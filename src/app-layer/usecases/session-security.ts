@@ -21,6 +21,7 @@
  * A session belongs to the person, not to a tenant: either mechanism signs the
  * person out of every workspace they belong to.
  */
+import { publishSessionRevocations } from '@/lib/collab/notices';
 import { prisma } from '@/lib/prisma';
 import type { RequestContext } from '../types';
 import { forbidden, notFound } from '@/lib/errors/types';
@@ -214,6 +215,8 @@ export async function revokeUserSessions(
         });
     } catch { /* audit is best-effort */ }
 
+    // After the commit: open page connections on these sessions close at once (4.1b, decision 360).
+    await publishSessionRevocations([effectiveUserId]);
     return {
         userId: updated.id,
         newSessionVersion: updated.sessionVersion,
@@ -261,6 +264,7 @@ export async function revokeOtherSessions(
                 },
             });
         } catch { /* audit is best-effort */ }
+        await publishSessionRevocations([ctx.userId]);
         return { userId: ctx.userId, currentSessionKept: false, sessionsRevoked };
     }
 
@@ -279,6 +283,7 @@ export async function revokeOtherSessions(
         });
     } catch { /* audit is best-effort */ }
 
+    await publishSessionRevocations([ctx.userId]);
     return { userId: ctx.userId, currentSessionKept: true, sessionsRevoked: rows.count };
 }
 
@@ -343,6 +348,8 @@ export async function revokeAllTenantSessions(
 
     // FALSE only when the caller was signed out with everyone else: a caller
     // who is not an ACTIVE member here was not revoked at all.
+    // Open page connections re-check at once; the caller's kept session passes (4.1b, decision 360).
+    await publishSessionRevocations(memberIds);
     return { usersAffected, currentSessionKept: kept !== null || !callerIsMember };
 }
 
