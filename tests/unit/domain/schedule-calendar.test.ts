@@ -186,7 +186,8 @@ describe('todayIn', () => {
         expect(ymd(todayIn('America/Sao_Paulo', new Date('2018-11-04T03:00:00Z')))).toBe('2018-11-04');
     });
 
-    const zones = ['Europe/London', 'America/Sao_Paulo', 'Australia/Lord_Howe', 'Pacific/Apia', 'UTC', 'Europe/Sofia'];
+    // Both hemispheres' daylight saving (H3): the north's, Chile's, Australia's and New Zealand's, a half-hour one, a skipped day, none.
+    const zones = ['Europe/London', 'America/New_York', 'America/Santiago', 'America/Sao_Paulo', 'Australia/Sydney', 'Australia/Lord_Howe', 'Pacific/Auckland', 'Pacific/Apia', 'UTC', 'Europe/Sofia'];
 
     /** The instants (ms) in [from, to) where the zone's UTC offset changes, found hourly then by bisection. */
     function transitions(zone: string, from: number, to: number): number[] {
@@ -216,7 +217,7 @@ describe('todayIn', () => {
     it.each(zones)('agrees with the wall clock one second either side of every offset change in %s, 2020 to 2030', (zone) => {
         const ts = transitions(zone, Date.UTC(2020, 0, 1), Date.UTC(2030, 11, 31));
         if (zone === 'UTC') expect(ts).toEqual([]);
-        if (zone === 'Europe/London' || zone === 'Australia/Lord_Howe') expect(ts.length).toBeGreaterThanOrEqual(20);
+        if (['Europe/London', 'America/New_York', 'America/Santiago', 'Australia/Sydney', 'Australia/Lord_Howe', 'Pacific/Auckland'].includes(zone)) expect(ts.length).toBeGreaterThanOrEqual(20);
         for (const t of ts) {
             for (const at of [t - 1000, t, t + 1000]) {
                 // An independent reading of the wall clock: the date part of the locale string.
