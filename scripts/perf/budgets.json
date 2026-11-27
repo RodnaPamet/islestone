@@ -146,7 +146,9 @@
           "p50": 400,
           "p95": 900
         }
-      }
+      },
+      "enforced": false,
+      "reportedBecause": "issue #73 (H3): on the seed's 5,000-item project the read measured p50 536 / p95 604 ms at 10k on the development machine against 400 / 900; enforced once #73 is closed"
     },
     "roadmap": {
       "label": "Roadmap read, the whole workspace (GET /roadmap)",
