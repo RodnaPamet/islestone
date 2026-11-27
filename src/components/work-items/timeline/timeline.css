@@ -23,6 +23,28 @@
     min-height: 24rem;
 }
 
+/*
+ * The widget's viewport is bounded from its first frame (issue #73, H3). The
+ * widget sizes its sticky viewport (`.wx-stuck`) from a height it measures
+ * after it has rendered; until then the viewport is as tall as every row, so
+ * its chart and grid draw every bar and link (37,000 elements at 5,000 items,
+ * well over a second of style and layout) before they shrink to the rows in
+ * view. With the timeline as a size container the viewport is never taller
+ * than the timeline itself, which is the height the widget then measures, so
+ * the first frame draws the same window as every later one. At md and up
+ * only, where the page locks the timeline to the viewport (below md the page
+ * scrolls and the timeline is as tall as its rows, as before).
+ */
+@media (min-width: 768px) {
+    .isl-timeline {
+        container-type: size;
+    }
+
+    .isl-timeline .wx-gantt .wx-stuck {
+        max-height: 100cqh;
+    }
+}
+
 .isl-timeline .wx-willow-theme {
     height: 100%;
     /* The base variables the core stylesheet would define. */
