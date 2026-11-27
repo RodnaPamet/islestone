@@ -283,20 +283,19 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 50,
     },
     // ── Pages and the tree (4.1a; decisions 341 to 344, 347's titles) ──────
-    // NOT MEASURED (4.1a could not seed here for lack of disk): every budget is an estimate. The 10k seed holds
-    // about 1,100 pages (100 per 1,000-item project, 100 in the workspace's tree, up to five deep), the 100k
-    // seed about 10,200 (2,000 in the large project). A tree read touches the partial index's entries of one
-    // parent and their counts: a few pages of each, estimated under 30 buffers at 10k, budget 100; the 100k
-    // large project's top level holds about 100 pages, budget 400. The breadcrumb reads at most five rows by
-    // key; a subtree at most a top-level page's descendants (about 20 at 10k, 400 in the large project at
-    // 100k); the Deleted list a project's deleted leaves and their groups; the title search the GIN entries of
-    // one word. Replace each with about twice CI's first measurement (docs/performance.md, "Plan checks").
-    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 100, maxBuffers100k: 400 },
-    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 100, maxBuffers100k: 300 },
-    { name: "pages: the workspace's tree, top level", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_workspace_tree'], maxBuffers: 100, maxBuffers100k: 300 },
-    { name: 'pages: the breadcrumb (one statement)', methods: ['PageRepository.chainUp'], indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'], maxBuffers: 50, maxBuffers100k: 50 },
-    { name: 'pages: a subtree (delete, move)', methods: ['PageRepository.subtree'], indexes: ['Page_tenantId_parentId_idx'], maxBuffers: 200, maxBuffers100k: 2000 },
-    { name: "pages: a tree's Deleted list", methods: ['PageRepository.listDeletedRoots'], indexes: ['Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 300, maxBuffers100k: 3000 },
+    // 10k measured (issue #134, H3's fresh 10k seed, about 1,100 pages a workspace: 100 per 1,000-item project, 100
+    // in the workspace's tree, up to five deep): a project's top level 14 buffers, a page's subpages 18, the
+    // workspace's top level 16, the breadcrumb 15, a subtree 49, the Deleted list 23, the title search 146. Each
+    // budget is about twice its measurement. 100k: NOT MEASURED (no disk for the seed here); each keeps the ratio
+    // to its 10k budget that 4.1a's estimate assumed (the tree reads about three to four times, the breadcrumb
+    // flat, a subtree and the Deleted list ten times, the title search as estimated); replace them with about
+    // twice the nightly's first 100k measurement (docs/performance.md, "Plan checks").
+    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 30, maxBuffers100k: 120 },
+    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 40, maxBuffers100k: 120 },
+    { name: "pages: the workspace's tree, top level", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_workspace_tree'], maxBuffers: 35, maxBuffers100k: 105 },
+    { name: 'pages: the breadcrumb (one statement)', methods: ['PageRepository.chainUp'], indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'], maxBuffers: 30, maxBuffers100k: 30 },
+    { name: 'pages: a subtree (delete, move)', methods: ['PageRepository.subtree'], indexes: ['Page_tenantId_parentId_idx'], maxBuffers: 100, maxBuffers100k: 1000 },
+    { name: "pages: a tree's Deleted list", methods: ['PageRepository.listDeletedRoots'], indexes: ['Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 50, maxBuffers100k: 500 },
     {
         name: 'pages: titles (trigram and full text)',
         methods: ['PageRepository.searchTitleIds', 'PageRepository.findSearchRows'],
