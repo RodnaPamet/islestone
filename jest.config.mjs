@@ -107,6 +107,11 @@ const ESM_PACKAGES = [
     // The timeline widget (3.1b): SVAR React Gantt's MIT core and the
     // packages it reaches ship ESM only.
     '@svar-ui/[^/]+',
+    // The page schema (4.1b): the table-of-contents extension's CommonJS
+    // build requires uuid 14, which ships ESM only (nested under it, so the
+    // extension is listed too or the pattern stops at its node_modules).
+    '@tiptap/extension-table-of-contents',
+    'uuid',
 ];
 
 const moduleNameMapper = {
