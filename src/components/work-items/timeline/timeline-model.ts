@@ -289,9 +289,12 @@ export function buildTimelineModel(resp: TimelineResponse, options: TimelineMode
     tasks.length = 0;
     tasks.push(...ordered);
 
-    // Links: every relation whose two ends are drawn.
+    // Links: every relation whose two ends are drawn, by relation id (H3: whatever order the read returned them in).
     const drawn = new Set(tasks.map((t) => t.id));
-    const links: ChartLink[] = resp.edges.filter((e) => drawn.has(e.fromId) && drawn.has(e.toId)).map((e) => ({ id: e.id, source: e.fromId, target: e.toId }));
+    const links: ChartLink[] = resp.edges
+        .filter((e) => drawn.has(e.fromId) && drawn.has(e.toId))
+        .map((e) => ({ id: e.id, source: e.fromId, target: e.toId }))
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const criticalPairs = new Set(schedule.criticalEdges.map((e) => `${e.from}\u0000${e.to}`));
     const criticalLinkIds = showCritical
         ? links.filter((l) => criticalPairs.has(`${l.source}\u0000${l.target}`) && SAFE_LINK_ID.test(l.id)).map((l) => l.id)
