@@ -1,0 +1,44 @@
+/*
+ * The page editor's content styles (sub-phase 4.1b), on the design tokens,
+ * scoped under .page-editor. Unlayered on purpose, like the timeline's: the
+ * editor's own markup carries no utility classes to compete with.
+ */
+.page-editor .ProseMirror {
+    min-height: 16rem;
+    padding: 1rem;
+    outline: none;
+    color: var(--content-default, inherit);
+    line-height: 1.6;
+}
+.page-editor .ProseMirror > * + * { margin-top: 0.75em; }
+.page-editor .ProseMirror h1 { font-size: 1.5rem; font-weight: 600; }
+.page-editor .ProseMirror h2 { font-size: 1.25rem; font-weight: 600; }
+.page-editor .ProseMirror h3 { font-size: 1.1rem; font-weight: 600; }
+.page-editor .ProseMirror ul { list-style: disc; padding-left: 1.5rem; }
+.page-editor .ProseMirror ol { list-style: decimal; padding-left: 1.5rem; }
+.page-editor .ProseMirror blockquote { border-left: 3px solid var(--border-default, currentColor); padding-left: 0.75rem; color: var(--content-muted, inherit); }
+.page-editor .ProseMirror pre { background: var(--bg-muted, transparent); border-radius: 0.375rem; padding: 0.75rem; font-family: ui-monospace, monospace; font-size: 0.85em; white-space: pre-wrap; }
+.page-editor .ProseMirror code { background: var(--bg-muted, transparent); border-radius: 0.25rem; padding: 0 0.25rem; font-family: ui-monospace, monospace; font-size: 0.9em; }
+.page-editor .ProseMirror hr { border: 0; border-top: 1px solid var(--border-default, currentColor); margin: 1rem 0; }
+.page-editor .ProseMirror a { text-decoration: underline; color: var(--content-info, inherit); }
+.page-editor .ProseMirror table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.page-editor .ProseMirror td,
+.page-editor .ProseMirror th { border: 1px solid var(--border-subtle, currentColor); padding: 0.25rem 0.5rem; vertical-align: top; }
+.page-editor .ProseMirror th { font-weight: 600; background: var(--bg-muted, transparent); }
+.page-editor .ProseMirror .selectedCell { background: var(--bg-subtle, transparent); }
+.page-editor .ProseMirror [data-callout] { border-left: 4px solid var(--border-info); border-radius: 0.375rem; padding: 0.5rem 0.75rem; background: var(--bg-info); }
+.page-editor .ProseMirror [data-callout][data-tone='success'] { background: var(--bg-success); }
+.page-editor .ProseMirror [data-callout][data-tone='warning'] { background: var(--bg-warning); }
+.page-editor .ProseMirror [data-callout][data-tone='danger'] { background: var(--bg-error); }
+.page-editor .ProseMirror [data-callout][data-tone='success'] { border-left-color: var(--border-success); }
+.page-editor .ProseMirror [data-callout][data-tone='warning'] { border-left-color: var(--border-warning); }
+.page-editor .ProseMirror [data-callout][data-tone='danger'] { border-left-color: var(--border-error); }
+.page-editor .ProseMirror [data-type='details'] { display: flex; gap: 0.25rem; }
+.page-editor .ProseMirror [data-type='details'] > button { flex: none; width: 1.25rem; cursor: pointer; }
+.page-editor .ProseMirror [data-type='details'] > div { flex: 1; }
+.page-editor .ProseMirror [data-type='details'] summary { font-weight: 600; list-style: none; }
+.page-editor .page-editor-toc { border: 1px dashed var(--border-subtle, currentColor); border-radius: 0.375rem; padding: 0.5rem 0.75rem; }
+.page-editor .page-editor-toc-title { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; color: var(--content-muted, inherit); }
+.page-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: var(--content-subtle, #888); }
+.page-editor .collaboration-carets__caret { position: relative; margin: 0 -1px; border-left: 1px solid; border-right: 1px solid; word-break: normal; pointer-events: none; }
+.page-editor .collaboration-carets__label { position: absolute; top: -1.3em; left: -1px; padding: 0 0.25rem; border-radius: 0.25rem 0.25rem 0.25rem 0; font-size: 0.7rem; font-weight: 600; line-height: 1.2; white-space: nowrap; color: #fff; user-select: none; }

@@ -3899,7 +3899,6 @@
         "showDeleted": "Show deleted pages",
         "hideDeleted": "Hide deleted pages",
         "bodyHeading": "Content",
-        "bodyEmpty": "This page has no content yet.",
         "subpagesHeading": "Subpages",
         "noSubpages": "No subpages.",
         "undo": "Undo",
@@ -3957,6 +3956,64 @@
             "meta": "deleted {date}, {count, plural, one {# page} other {# pages}}",
             "restore": "Restore",
             "restoreNamed": "Restore {title}"
+        },
+        "editor": {
+            "placeholder": "Write, or type / to insert a block…",
+            "editorAria": "Page content",
+            "toolbarLabel": "Formatting",
+            "bold": "Bold",
+            "italic": "Italic",
+            "strikethrough": "Strikethrough",
+            "inlineCode": "Inline code",
+            "heading1": "Heading 1",
+            "heading2": "Heading 2",
+            "heading3": "Heading 3",
+            "bulletList": "Bullet list",
+            "numberedList": "Numbered list",
+            "quote": "Quote",
+            "codeBlock": "Code block",
+            "divider": "Divider",
+            "table": "Table",
+            "toggle": "Toggle",
+            "callout": "Callout",
+            "calloutTone": "Tone",
+            "tones": {
+                "info": "Information",
+                "success": "Success",
+                "warning": "Warning",
+                "danger": "Danger"
+            },
+            "insertLink": "Insert link",
+            "linkUrlPrompt": "Link URL (https://…, mailto:…, tel:… or a path in Islestone)",
+            "linkRefused": "That link is not allowed: use https://, http://, mailto:, tel: or a path in Islestone.",
+            "failedToLoad": "The editor could not be loaded. Reload the page to try again.",
+            "status": {
+                "connecting": "Connecting…",
+                "offline": "Offline. Your changes are kept and sent when the connection returns.",
+                "readOnly": "Read only: you can read this page, not change it.",
+                "forbidden": "You can no longer open this page in the editor. It may have been deleted, or your access changed.",
+                "tooLarge": "This page is too large; changes after this point were not saved."
+            },
+            "toc": {
+                "label": "Table of contents",
+                "empty": "Add headings to list them here."
+            },
+            "slash": {
+                "label": "Insert",
+                "text": "Text",
+                "heading1": "Heading 1",
+                "heading2": "Heading 2",
+                "heading3": "Heading 3",
+                "bulletList": "Bullet list",
+                "numberedList": "Numbered list",
+                "quote": "Quote",
+                "codeBlock": "Code block",
+                "divider": "Divider",
+                "table": "Table",
+                "toggle": "Toggle",
+                "callout": "Callout",
+                "tableOfContents": "Table of contents"
+            }
         }
     }
 }

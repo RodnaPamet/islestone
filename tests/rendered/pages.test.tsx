@@ -5,7 +5,7 @@
  * expand button reading a page's subpages, the writes offered only where the
  * server said so (a viewer and an archived project see none), the undo-toast
  * delete, the reorder by neighbour, the create dialog, the rename sending its
- * version, and a page's breadcrumb, header and empty body.
+ * version, and a page's breadcrumb, header and body slot.
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
@@ -16,6 +16,12 @@ jest.mock('next/navigation', () => ({
     usePathname: () => '/t/acme/pages',
     useSearchParams: () => new URLSearchParams(),
     useParams: () => ({ tenantSlug: 'acme' }),
+}));
+
+// The body is the collaborative editor (4.1b), tested on its own
+// (tests/rendered/pages/page-editor.test.tsx); here it is the page's slot.
+jest.mock('@/components/pages/editor/PageBody', () => ({
+    PageBody: ({ pageId }: { pageId: string }) => <div data-testid="page-body" data-page-id={pageId} />,
 }));
 
 import { PageTreeView } from '@/components/pages/PageTreeView';
@@ -135,12 +141,12 @@ describe('a page', () => {
         affordances: ALL,
     };
 
-    it('shows its breadcrumb, header actions and empty body, and renames with its version', async () => {
+    it('shows its breadcrumb, header actions and its body, and renames with its version', async () => {
         const { calls } = installFetch({ 'GET /pages/pg-3': { body: DETAIL }, 'PATCH /pages/pg-3': { body: { ...DETAIL.page, title: 'Aims', version: 5 } } });
         const { container } = renderWorkspace(<PageView initialDetail={DETAIL} trees={TREES} />);
         expect(screen.getByRole('link', { name: 'Islestone pages' })).toHaveAttribute('href', '/t/acme/projects/ISL/pages');
         expect(screen.getByRole('link', { name: 'Spec' })).toHaveAttribute('href', '/t/acme/pages/pg-1');
-        expect(screen.getByTestId('page-body')).toHaveTextContent('This page has no content yet.');
+        expect(screen.getByTestId('page-body')).toHaveAttribute('data-page-id', 'pg-3');
         expect(screen.getByText('No subpages.')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
         const dialog = await screen.findByRole('dialog');

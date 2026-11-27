@@ -4,8 +4,8 @@
  * A page's own view (sub-phase 4.1a): the breadcrumb (its tree, then its
  * ancestors), the header with its title and, where the server offered them,
  * "New subpage", "Rename", "Move…" and "Delete" (through the undo toast),
- * the body area and the page's subpages. The body is written in 4.1b's
- * editor; until then the area shows that the page holds no content.
+ * the body area (4.1b: the live document in the collaborative editor,
+ * `editor/PageBody.tsx`) and the page's subpages.
  *
  * Written fresh for Islestone.
  */
@@ -18,6 +18,7 @@ import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { PageData, PageDetail } from '@/lib/pages/types';
 
+import { PageBody } from './editor/PageBody';
 import { MovePageDialog, type PageTreeOption } from './MovePageDialog';
 import { PageTitleDialog, type PageTitleDialogTarget } from './PageTitleDialog';
 import { PageTreeList } from './PageTree';
@@ -71,9 +72,7 @@ export function PageView({ initialDetail, trees }: { initialDetail: PageDetail; 
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                <p className="rounded-md border border-dashed border-border-subtle p-6 text-sm text-content-muted" data-testid="page-body">
-                    {t('bodyEmpty')}
-                </p>
+                <PageBody pageId={page.id} />
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">
