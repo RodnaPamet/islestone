@@ -49,7 +49,10 @@ describe('planTimelineProject (the map\'s shape)', () => {
     it('is deterministic, live and whole', () => {
         expect(planTimelineProject(stream('s', 'perf-10k-sibling:items:AA'), ctx)).toEqual(plans);
         expect(plans).toHaveLength(5_000);
-        expect(plans.every((p) => p.deletedAt === null && p.cycle === null)).toBe(true);
+        expect(plans.every((p) => p.deletedAt === null)).toBe(true);
+        // Half in a cycle: a closed item in an ended one, an open one in the current or a coming one.
+        expect(plans.filter((p) => p.cycle !== null).length / plans.length).toBeGreaterThan(0.4);
+        for (const p of plans) if (p.cycle !== null) expect(p.cycle < ctx.pastCycles).toBe(isClosedState(p.state));
         // The generic plan's comments are kept, so the sibling's other tables keep their volumes.
         expect(plans.reduce((n, p) => n + p.comments.length, 0) / plans.length).toBeGreaterThan(2);
     });

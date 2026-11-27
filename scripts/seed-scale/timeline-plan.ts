@@ -28,14 +28,15 @@
  *     (about 40 % Done, 11 % In progress, 45 % open, 3 % Cancelled: near the
  *     generic mix, so the sibling's back-dated record keeps its completions).
  *   - Everything else (titles, descriptions, comments, people, labels,
- *     fields) is the generic plan's, so the sibling's other tables keep their
- *     volumes too; cycles and deletions are left out.
+ *     fields, half the items in a cycle) is the generic plan's, so the
+ *     sibling's other tables and its back-dated record keep their volumes
+ *     too; nothing is deleted, so all 5,000 are on the timeline.
  *
  * Pure: `timeline.ts` and `seed.ts` seed and verify it.
  */
 import { planProject, type ItemPlan, type PlanContext, type StateName } from './plan';
 import type { Rng } from './random';
-import type { Shape } from './shapes';
+import { RATIOS, type Shape } from './shapes';
 
 const DAY_MS = 86_400_000;
 const dayKey = (d: Date): string => d.toISOString().slice(0, 10);
@@ -172,6 +173,13 @@ export function planTimelineProject(rng: Rng, ctx: PlanContext): ItemPlan[] {
         const createdAt = new Date(Math.min(begun === null ? plan.createdAt.getTime() : begun - DAY_MS, anchor - DAY_MS));
         const finishedAt = state === 'Done' || state === 'Cancelled' ? Math.min((d ?? anchor) + rng.int(0, 2) * DAY_MS, anchor - 1) : plan.updatedAt.getTime();
         const updatedAt = new Date(Math.max(createdAt.getTime() + 1, Math.min(finishedAt, anchor - 1)));
+        // Half the items in a cycle, as the generic plan has them: a closed item in an ended cycle, an open one in the current or a coming one.
+        const closed = state === 'Done' || state === 'Cancelled';
+        let cycle: number | null = null;
+        if (ctx.cycles > 0 && rng.chance(RATIOS.inCycle)) {
+            if (closed && ctx.pastCycles > 0) cycle = rng.int(0, ctx.pastCycles - 1);
+            else if (!closed && ctx.cycles > ctx.pastCycles) cycle = rng.int(ctx.pastCycles, Math.min(ctx.cycles - 1, ctx.pastCycles + 3));
+        }
         return {
             ...plan,
             state,
@@ -180,7 +188,7 @@ export function planTimelineProject(rng: Rng, ctx: PlanContext): ItemPlan[] {
             dueDate: d === null ? null : dayKey(new Date(d)),
             createdAt,
             updatedAt,
-            cycle: null,
+            cycle,
             waitingOn: state === 'Done' || state === 'Cancelled' ? null : plan.waitingOn,
             blocks: blocks.get(i)!,
             deletedAt: null,
