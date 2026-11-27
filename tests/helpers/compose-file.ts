@@ -30,6 +30,7 @@ export interface ComposeService {
     init?: boolean;
     cap_drop?: string[];
     security_opt?: string[];
+    stop_grace_period?: string;
 }
 
 export interface ComposeFile {

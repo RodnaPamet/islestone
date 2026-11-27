@@ -8,10 +8,11 @@
  *     production refusals, and no credential is written into the file;
  *   - each service is told only the variables it needs, and every name the
  *     app's processes receive is a variable src/env.ts declares;
- *   - only `app` joins the shared network; nothing publishes a port;
+ *   - only `app` and `collab` join the shared network; nothing publishes a port;
  *   - every service states a memory limit and a CPU cap, the long-running
- *     ones within the 4 GB budget, with Node's heap below its limit;
- *   - the healthchecks probe what they claim (readyz, the worker heartbeat);
+ *     ones within the 4.5 GB budget (decision 357), with Node's heap below its limit;
+ *   - the healthchecks probe what they claim (readyz, the worker heartbeat,
+ *     the collaboration server's private port);
  *   - migrations run once, as the superuser, before app and worker, and
  *     Watchtower is scoped to this project.
  */
@@ -37,7 +38,9 @@ const svc = (name: string): ComposeService => {
     if (!s) throw new Error(`no service ${name}`);
     return s;
 };
-const LONG_RUNNING = ['postgres', 'pgbouncer', 'redis', 'app', 'worker', 'watchtower'];
+const LONG_RUNNING = ['postgres', 'pgbouncer', 'redis', 'app', 'worker', 'collab', 'watchtower'];
+/** The Node services that run the app's code (its env, its secrets). */
+const NODE_SERVICES = ['app', 'worker', 'collab'];
 
 /** Megabytes from a Compose memory string (`1536m`, `1g`). */
 function megabytes(value: string | undefined): number {
@@ -54,10 +57,10 @@ function declaredServerVariables(): Set<string> {
 }
 
 describe('the stack', () => {
-    it('is the `islestone` project with exactly its seven services, each named islestone-<service>', () => {
+    it('is the `islestone` project with exactly its eight services, each named islestone-<service>', () => {
         expect(compose.name).toBe('islestone');
         expect(Object.keys(compose.services).sort()).toEqual(
-            ['app', 'migrate', 'pgbouncer', 'postgres', 'redis', 'watchtower', 'worker'].sort(),
+            ['app', 'collab', 'migrate', 'pgbouncer', 'postgres', 'redis', 'watchtower', 'worker'].sort(),
         );
         for (const [name, def] of Object.entries(compose.services)) {
             expect({ name, container: def.container_name }).toEqual({ name, container: `islestone-${name}` });
@@ -77,6 +80,8 @@ describe('the stack', () => {
         expect(svc('app').image).toBe('ghcr.io/rodnapamet/islestone:${ISLESTONE_IMAGE_TAG:-latest}');
         expect(svc('worker').image).toBe('ghcr.io/rodnapamet/islestone-worker:${ISLESTONE_IMAGE_TAG:-latest}');
         expect(svc('migrate').image).toBe(svc('worker').image);
+        // The collaboration server runs from the worker image (decision 357): no third image.
+        expect(svc('collab').image).toBe(svc('worker').image);
     });
 });
 
@@ -104,8 +109,8 @@ describe('secrets', () => {
         expect(vars.get('UPSTASH_REDIS_REST_TOKEN')?.required).toBe(false);
     });
 
-    it('gives the app and the worker an authenticated REDIS_URL, the runtime role and every refused-without key', () => {
-        for (const name of ['app', 'worker']) {
+    it('gives the app, the worker and the collaboration server an authenticated REDIS_URL, the runtime role and every refused-without key', () => {
+        for (const name of NODE_SERVICES) {
             const env = environmentOf(svc(name));
             expect(env.REDIS_URL).toMatch(/^redis:\/\/:\$\{REDIS_PASSWORD:\?[^}]+\}@islestone-redis:6379$/);
             expect(env.DATABASE_URL).toMatch(/^postgresql:\/\/islestone_app:\$\{APP_DB_PASSWORD:\?[^}]+\}@islestone-pgbouncer:5432\/islestone$/);
@@ -140,12 +145,12 @@ describe('secrets', () => {
         }
     });
 
-    it('tells the app and the worker only variables src/env.ts declares', () => {
+    it('tells the app, the worker and the collaboration server only variables src/env.ts declares', () => {
         const declared = declaredServerVariables();
         expect(declared.has('DATABASE_URL')).toBe(true);
-        for (const name of ['app', 'worker']) {
+        for (const name of NODE_SERVICES) {
             const unknown = Object.keys(environmentOf(svc(name))).filter(
-                (key) => !declared.has(key) && !['NODE_OPTIONS', 'NEXT_PUBLIC_APP_URL'].includes(key),
+                (key) => !declared.has(key) && !['NODE_OPTIONS', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_COLLAB_URL'].includes(key),
             );
             expect({ name, unknown }).toEqual({ name, unknown: [] });
         }
@@ -168,12 +173,12 @@ describe('secrets', () => {
 });
 
 describe('networks', () => {
-    it('puts only app on the shared Caddy network, and every service on islestone_internal', () => {
+    it('puts only app and collab on the shared Caddy network, and every service on islestone_internal', () => {
         for (const [name, def] of Object.entries(compose.services)) {
             const nets = networksOf(def).sort();
             expect({ name, nets }).toEqual({
                 name,
-                nets: name === 'app' ? ['agrent_internal', 'islestone_internal'] : ['islestone_internal'],
+                nets: name === 'app' || name === 'collab' ? ['agrent_internal', 'islestone_internal'] : ['islestone_internal'],
             });
         }
         expect(compose.networks?.agrent_internal).toEqual({ external: true });
@@ -196,13 +201,14 @@ describe('resources', () => {
         }
     });
 
-    it('keeps the long-running services within 4 GB of the shared VM', () => {
+    it('keeps the long-running services within 4.5 GB of the shared VM (decision 357)', () => {
         const total = LONG_RUNNING.reduce((sum, name) => sum + megabytes(svc(name).mem_limit), 0);
-        expect(total).toBeLessThanOrEqual(4096);
+        expect(total).toBeLessThanOrEqual(4608);
+        expect(megabytes(svc('collab').mem_limit)).toBe(384);
     });
 
     it("states Node's heap ceiling below each Node service's limit", () => {
-        for (const name of ['app', 'worker']) {
+        for (const name of NODE_SERVICES) {
             const heap = Number(/--max-old-space-size=(\d+)/.exec(environmentOf(svc(name)).NODE_OPTIONS ?? '')?.[1]);
             const limit = megabytes(svc(name).mem_limit);
             expect(heap).toBeGreaterThan(0);
@@ -220,6 +226,7 @@ describe('health', () => {
     it('probes the app through /api/readyz, the worker through its heartbeat, the stores natively', () => {
         expect(test('app')).toContain('http://127.0.0.1:3000/api/readyz');
         expect(test('worker')).toBe('CMD node dist/worker-healthcheck.mjs');
+        expect(test('collab')).toContain('http://127.0.0.1:1235/healthz');
         expect(test('postgres')).toContain('pg_isready');
         expect(test('pgbouncer')).toContain('pg_isready');
         expect(test('redis')).toContain('redis-cli ping');
@@ -235,13 +242,26 @@ describe('health', () => {
     });
 });
 
+describe('the collaboration server (4.1b)', () => {
+    it('starts dist/collab.mjs after its migrations, and stores and closes within its grace period', () => {
+        expect(svc('collab').command).toEqual(['/bin/sh', '-c', 'node scripts/wait-for-migrations.mjs && exec node dist/collab.mjs']);
+        expect(svc('collab').stop_grace_period).toBe('20s');
+        const env = environmentOf(svc('collab'));
+        expect(env.COLLAB_PORT).toBe('1234');
+        expect(env.COLLAB_INTERNAL_PORT).toBe('1235');
+        // The app reaches the private port by the container's name (decision 361).
+        expect(environmentOf(svc('app')).COLLAB_INTERNAL_URL).toBe('http://islestone-collab:1235');
+        expect(environmentOf(svc('app')).NEXT_PUBLIC_COLLAB_URL).toBe('wss://islestone.cloud/collab');
+    });
+});
+
 describe('migrations and rollout', () => {
     it('migrates once, as the superuser, directly, before app and worker start', () => {
         const migrate = svc('migrate');
         expect(migrate.command).toEqual(['node_modules/.bin/prisma', 'migrate', 'deploy']);
         expect(migrate.restart).toBe('no');
         expect(environmentOf(migrate).DIRECT_DATABASE_URL).toMatch(/^postgresql:\/\/islestone:\$\{POSTGRES_PASSWORD:\?[^}]+\}@islestone-postgres:5432\/islestone$/);
-        for (const name of ['app', 'worker']) {
+        for (const name of NODE_SERVICES) {
             const deps = svc(name).depends_on as Record<string, { condition?: string }>;
             expect(deps.migrate?.condition).toBe('service_completed_successfully');
             expect(deps.pgbouncer?.condition).toBe('service_healthy');
@@ -255,14 +275,14 @@ describe('migrations and rollout', () => {
         expect(volumes).toContain('./init-runtime-role.sh:/docker-entrypoint-initdb.d/02-runtime-role.sh:ro');
     });
 
-    it('lets Watchtower roll app, worker and migrate, scoped to islestone, and nothing stateful', () => {
-        for (const name of ['app', 'worker', 'migrate']) {
+    it('lets Watchtower roll app, worker, collab and migrate, scoped to islestone, and nothing stateful', () => {
+        for (const name of ['app', 'worker', 'collab', 'migrate']) {
             expect(labelsOf(svc(name))).toMatchObject({
                 'com.centurylinklabs.watchtower.enable': 'true',
                 'com.centurylinklabs.watchtower.scope': 'islestone',
             });
         }
-        for (const name of ['app', 'worker']) {
+        for (const name of NODE_SERVICES) {
             expect(labelsOf(svc(name))['com.centurylinklabs.watchtower.depends-on']).toBe('islestone-migrate');
         }
         for (const name of ['postgres', 'pgbouncer', 'redis', 'watchtower']) {
@@ -284,8 +304,8 @@ describe('migrations and rollout', () => {
         expect(Object.keys(environmentOf(svc('watchtower'))).filter((k) => /REPO_(USER|PASS)|REGISTRY/.test(k))).toEqual([]);
     });
 
-    it('runs the app, worker and migrate without privileges they never use', () => {
-        for (const name of ['app', 'worker', 'migrate']) {
+    it('runs the app, worker, collab and migrate without privileges they never use', () => {
+        for (const name of ['app', 'worker', 'collab', 'migrate']) {
             const def = svc(name);
             expect(def.user).toBeUndefined(); // the image's non-root `node`
             expect(def.cap_drop).toEqual(['ALL']);
