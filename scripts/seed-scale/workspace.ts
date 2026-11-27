@@ -110,6 +110,11 @@ export function dayKey(d: Date): string {
     return d.toISOString().slice(0, 10);
 }
 
+/** The heavy member's address in a workspace: the first plain MEMBER invited (k = 3), who signs in for H2b's harness. */
+export function heavyMemberEmail(slug: string): string {
+    return lookupEmail(`member003@${slug}.seed.invalid`);
+}
+
 /** The role of the k-th invited member (the owner is not invited). */
 function roleFor(k: number, total: number): Role {
     if (k === 1 || k === 2) return 'ADMIN';

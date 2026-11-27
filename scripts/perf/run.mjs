@@ -129,10 +129,12 @@ function bodyOf(r) {
     }
 }
 
-const api = (p) => `/api/t/${slug}${p}`;
+/** The timeline workspace (Hardening H3, `scripts/seed-scale/timeline.ts`): the 5,000-item project the timeline scenarios read. */
+const timelineSlug = `perf-${shape}-timeline`;
+const api = (p, at = slug) => `/api/t/${at}${p}`;
 
-async function getJson(p) {
-    const r = await call('GET', api(p));
+async function getJson(p, at = slug) {
+    const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
     return bodyOf(r);
 }
@@ -165,6 +167,7 @@ async function signIn() {
     const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie } })).body.json();
     if (session?.user?.email !== email) usage(`could not sign in as ${email} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
     if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${email} is not a member of ${slug}`);
+    if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: H3 added the timeline workspace)`);
     return { userId: session.user.id, jar };
 }
 
@@ -210,14 +213,13 @@ async function discover(userId) {
     const open = (await getJson(`/work-items?projectId=${project.id}&stateCategory=BACKLOG,UNSTARTED&order=manual&limit=100`)).items.filter((r) => r.id !== item.id);
     if (open.length < 60) usage(`${project.keyPrefix} has too few open items for the writes (${open.length})`);
     const types = await getJson('/work-item-types');
-    // The timeline: the largest scope the read accepts (at most 5,000 items).
-    const workspace = await getJson('/work-items/metrics');
-    const workspaceOpen = OPEN_CATEGORIES.split(',').reduce((n, c) => n + (workspace.byCategory[c] ?? 0), 0);
-    const candidates = [
-        { label: 'the workspace, open items', query: `stateCategory=${OPEN_CATEGORIES}`, count: workspaceOpen, page: `/t/${slug}/work-items?stateCategory=${OPEN_CATEGORIES}`, viewKey: 'workspace' },
-        ...sized.map((p) => ({ label: `project ${p.keyPrefix}`, query: `projectId=${p.id}`, count: p.total, page: `/t/${slug}/projects/${p.keyPrefix}`, viewKey: `project:${p.id}` })),
-    ].filter((c) => c.count <= TIMELINE_ITEM_LIMIT);
-    const timeline = candidates.sort((a, b) => b.count - a.count)[0];
+    // The timeline (H3; docs/porting/maps/3.1.md, "Performance"): the timeline workspace's one project, 5,000 items.
+    const timelineProjects = (await getJson('/projects', timelineSlug)).filter((p) => !p.archivedAt && !p.deletedAt);
+    if (timelineProjects.length !== 1) usage(`${timelineSlug} holds ${timelineProjects.length} projects, not the one timeline project`);
+    const tl = timelineProjects[0];
+    const tlTotal = (await getJson(`/work-items/metrics?projectId=${tl.id}`, timelineSlug)).total;
+    if (tlTotal > TIMELINE_ITEM_LIMIT) usage(`${timelineSlug}'s project holds ${tlTotal} items, above the timeline's ${TIMELINE_ITEM_LIMIT}`);
+    const timeline = { label: `project ${tl.keyPrefix} of ${timelineSlug}`, slug: timelineSlug, query: `projectId=${tl.id}`, count: tlTotal, page: `/t/${timelineSlug}/projects/${tl.keyPrefix}`, viewKey: `project:${tl.id}` };
     const columns = await firstCards(big, bigStates);
     // Time (3.4d's scenarios): last week, the heavy member's full one, and its item with an entry (My time, an item's time).
     const timeWeek = mondayOf(Date.now() - 7 * DAY_MS);
@@ -317,7 +319,7 @@ function scenarioRunners(w) {
         'my-work': parallel(() => myWork),
         timeline: single(
             'GET',
-            api(`/work-items/timeline?${w.timeline.query}`),
+            api(`/work-items/timeline?${w.timeline.query}`, w.timeline.slug),
             (b, r) => {
                 if (!Array.isArray(b?.rows)) return 'the timeline answered no rows';
                 timelineExtra = { rows: b.rows.filter((row) => !row.context).length, contextRows: b.rows.filter((row) => row.context).length, edges: b.edges?.length ?? 0, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };

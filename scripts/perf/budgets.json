@@ -136,7 +136,7 @@
       }
     },
     "timeline": {
-      "label": "Timeline read, the largest scope under 5,000 items",
+      "label": "Timeline read, the 5,000-item timeline project",
       "budgets": {
         "10k": {
           "p50": 400,
@@ -146,9 +146,7 @@
           "p50": 400,
           "p95": 900
         }
-      },
-      "enforced": false,
-      "reportedBecause": "H3's budget (docs/porting/maps/3.1.md, 'Performance'; issue #73): the 5,000-item project it names is not in the seed yet"
+      }
     },
     "roadmap": {
       "label": "Roadmap read, the whole workspace (GET /roadmap)",

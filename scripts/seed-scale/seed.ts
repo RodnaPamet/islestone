@@ -17,7 +17,8 @@ import { seedCapacityAndTimeOff } from './workload';
 import { seedProjectSample } from './sample';
 import { sampleCount, shapeItemCount, type Shape } from './shapes';
 import { verifySeed, type SeedReport } from './verify';
-import { existingWorkspace, seedConfiguration, type SeedEnv } from './workspace';
+import { seedTimelineWorkspace, timelineSlug, verifyTimelineWorkspace, type TimelineReport } from './timeline';
+import { existingWorkspace, heavyMemberEmail, seedConfiguration, type SeedEnv } from './workspace';
 
 export const DEFAULT_SEED = 'islestone-h2';
 
@@ -33,6 +34,8 @@ export function bulkClient(url: string): PrismaClient {
 
 export interface SeedRun {
     report: SeedReport;
+    /** Hardening H3: the timeline workspace (`timeline.ts`), when the shape has one. */
+    timeline: TimelineReport | null;
     seededSlugs: string[];
     seconds: number;
 }
@@ -93,13 +96,26 @@ export async function seedScale(opts: {
             await seedHistory(env, bulk, ws.tenantId, slug);
             seededSlugs.push(slug);
         }
+        // Hardening H3: the 5,000-item timeline project, in a workspace of its own beside the pair.
+        const heavyEmail = heavyMemberEmail(slugs[0]);
+        if (opts.shape.timeline) {
+            const slug = timelineSlug(opts.shape);
+            if (opts.verifyOnly || (await existingWorkspace(slug, opts.shape.timeline))) {
+                log(`${slug}: present, not seeded again`);
+            } else {
+                log(`${slug}: seeding the timeline project (${opts.shape.timeline} items)`);
+                await seedTimelineWorkspace(env, bulk, opts.shape, heavyEmail);
+                seededSlugs.push(slug);
+            }
+        }
         if (seededSlugs.length > 0) {
             log('ANALYZE');
             await bulk.$executeRawUnsafe('ANALYZE');
         }
         log('verifying');
         const report = await verifySeed(bulk, opts.shape, slugs);
-        return { report, seededSlugs, seconds: (Date.now() - started) / 1000 };
+        const timeline = opts.shape.timeline ? await verifyTimelineWorkspace(bulk, opts.shape, heavyEmail) : null;
+        return { report, timeline, seededSlugs, seconds: (Date.now() - started) / 1000 };
     } finally {
         await bulk.$disconnect();
     }
