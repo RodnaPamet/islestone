@@ -1,6 +1,6 @@
 # Pages
 
-Sub-phase 4.1 (`docs/porting/maps/4.1.md`; ADR 0015; ADR 0006 "Page words of sub-phase 4.1"; owner decisions 338 to 374). This page describes what is built. **4.1a is built**: pages and the tree, their routes, the purge and the rebalance, the `pages` permission domain, title search, Workspace pages, a project's Pages and a page's own view. The collaboration server and the editor (4.1b), mentions, embeds and links (4.1c), comments (4.1d), versions and export (4.1e), search over bodies and comments (4.1f) and rich text in work items (4.1g) are not built: a page holds no content yet, and its body area says so.
+Sub-phase 4.1 (`docs/porting/maps/4.1.md`; ADR 0015; ADR 0006 "Page words of sub-phase 4.1"; owner decisions 338 to 374). This page describes what is built. **4.1a and 4.1b are built**: pages and the tree, their routes, the purge and the rebalance, the `pages` permission domain, title search, Workspace pages, a project's Pages and a page's own view (4.1a); and the collaborative editor over the collaboration server, with the shared schema, its projections and the Pages sidebar entry (4.1b; the server is [`docs/collaboration.md`](collaboration.md)). Mentions, embeds and links (4.1c), comments (4.1d), versions and export (4.1e), search over bodies and comments (4.1f) and rich text in work items (4.1g) are not built.
 
 "Page" is the word (ADR 0006): never Doc, Document, Wiki, Note or Article. A workspace's own pages are "Workspace pages"; a project's are its "Pages". There is no "space".
 
@@ -18,14 +18,14 @@ A page is in a project's tree (`Page.projectId` set) or the workspace's (`projec
 | `parentId` | `(parentId, tenantId)` → `Page(id, tenantId)`, NO ACTION **DEFERRABLE INITIALLY DEFERRED**, like the work-item parent link, so a subtree move or a purge is one transaction. Never its own parent (CHECK). |
 | `projectId` | `(projectId, tenantId)` → `Project`, cascading with the project's purge. |
 | `deletedAt`, `deletedByUserId`, `deletionId` | Soft delete in groups (both or neither, CHECK `Page_deletion_group`). |
-| `contentUpdatedAt` | Set by the collaboration server's store path (4.1b); NULL until then. |
+| `contentUpdatedAt` | Set by the collaboration server's store path on every store; NULL while the page was never edited. |
 | `createdByUserId` | An actor stamp, no key (a page outlives its creator's membership). |
 
 **Same tree, always.** A composite key cannot carry a nullable scope column, so the deferred constraint trigger `page_same_scope` checks every inserted or re-parented row at commit: its parent's `projectId` equals its own, and so does every child's. The usecases check the same first; the trigger is the backstop for any writer.
 
 **The live tree reads** spell their predicates as two partial indexes do (Prisma cannot declare either; the drift check ignores them): `Page_live_project_tree` on `(tenantId, projectId, parentId, sortKey) WHERE deletedAt IS NULL AND projectId IS NOT NULL`, and `Page_live_workspace_tree` on `(tenantId, parentId, sortKey) WHERE deletedAt IS NULL AND projectId IS NULL`.
 
-`PageContent` is a page's content row: the encoded Yjs state as base64 text (`state`, decision 346), its ProseMirror JSON projection (`contentJson`) and its text projection (`plainText`), each in the encryption manifest, with `schemaRevision` (0: nothing projected yet) and `stateBytes`. A create writes it empty in the same transaction; only the collaboration server's store path writes it (4.1b). It has its own `id` because the key-rotation sweeps page every manifest table by `id`. `app_user` holds no DELETE on it: a content row goes with its page's cascade.
+`PageContent` is a page's content row: the encoded Yjs state as base64 text (`state`, decision 346), its ProseMirror JSON projection (`contentJson`) and its text projection (`plainText`), each in the encryption manifest, with `schemaRevision` (the `PAGE_SCHEMA_REVISION` the projections were built with; 0: nothing projected yet) and `stateBytes`. A create writes it empty in the same transaction; only the collaboration server's store path writes it (`PageContentRepository.store`, `docs/collaboration.md`, "The store path"). It has its own `id` because the key-rotation sweeps page every manifest table by `id`. `app_user` holds no DELETE on it: a content row goes with its page's cascade.
 
 Both tables are tenant tables with the standard policies; `app_user` holds DELETE on `Page` for the purge alone.
 
@@ -43,11 +43,11 @@ A page is never narrower than its tree. A project page is readable exactly when 
 
 - **Create** (`POST /pages`, `pages.create`): a tree (`projectId`, or `null` for the workspace's), an optional live parent in that tree (else 404 `PARENT_NOT_FOUND`) that a subpage still fits under, a place (`afterId` or `beforeId` a live sibling, else 400 `PLACEMENT_NOT_SIBLING`; last by default) and a title ("Untitled" when empty). Audited `PAGE_CREATED`.
 - **Rename** (`PATCH /pages/:id { title }`, `pages.edit`): `If-Match` required (428 without it); a stale version is 409 `VERSION_CONFLICT` with the current row. Audited `PAGE_RENAMED` with the old and new title (titles are plaintext, named as work-item titles are).
-- **Move** (`POST /pages/:id/move { projectId, parentId, afterId?, beforeId? }`, `pages.edit`, `If-Match` optional): to a new parent and a place, in the page's own tree or another (a project to the workspace, the workspace to a project, one project to another). The page's whole subtree, **deleted rows included**, takes the new tree in one transaction, so every row stays in its parent's tree and a later restore lands in the right one. Moving up or down among siblings is the same call naming the neighbour. Audited `PAGE_MOVED` with both parents and trees.
+- **Move** (`POST /pages/:id/move { projectId, parentId, afterId?, beforeId? }`, `pages.edit`, `If-Match` optional): to a new parent and a place, in the page's own tree or another (a project to the workspace, the workspace to a project, one project to another). The page's whole subtree, **deleted rows included**, takes the new tree in one transaction, so every row stays in its parent's tree and a later restore lands in the right one. Moving up or down among siblings is the same call naming the neighbour. Audited `PAGE_MOVED` with both parents and trees; open editors on the moved pages re-check their access.
 
 ## Delete, restore and the purge (decision 344)
 
-- **Delete** (`DELETE /pages/:id`, `pages.delete`, through the undo toast in the browser): the page and its live subtree, under one new `deletionId`; audited `PAGE_DELETED`. From 4.1b it also closes every open connection to them. There is no page archive: an archived project makes its pages read-only.
+- **Delete** (`DELETE /pages/:id`, `pages.delete`, through the undo toast in the browser): the page and its live subtree, under one new `deletionId`; audited `PAGE_DELETED`. After the commit, `page` notices close every open editor on them (`docs/collaboration.md`). There is no page archive: an archived project makes its pages read-only.
 - **Restore** (`POST /pages/:id/restore`, `pages.delete`): only through the group's root (409 `DELETED_WITH_PARENT`, naming the root), only under a live parent (409 `PARENT_DELETED`) in a live, unarchived project. A root whose kept sort key a live sibling now holds comes back right after that sibling. Audited `PAGE_RESTORED`.
 - **The Deleted list** (`GET /pages/deleted?scope=workspace|projectId=`, `pages.delete`): each deleted group's root in one tree, newest first, with the group's size.
 - **The purge** is the nightly `page-purge` (02:50 UTC): groups deleted more than `PAGE_PURGE_DAYS` (30) ago, under the tree lock, whole groups only, rows locked in id order, content cascading; one counts-only `PAGES_PURGED` per workspace, never a title. A page's descendants that are not in its group were all deleted before it (a delete takes the live subtree), so an older group always goes first.
@@ -59,7 +59,7 @@ A page is never narrower than its tree. A project page is readable exactly when 
 
 ## Keys (decision 339)
 
-The `pages` domain replaced the unused `docs` domain ("Doc" is banned for a page, and a key is customer-facing): `pages.view`, `pages.create`, `pages.edit` (rename, move, reorder; from 4.1b the body and versions), `pages.comment` (4.1d), `pages.delete` (delete, restore, the Deleted list). Owners, Admins and Members hold all; Viewers `view`; a Guest nothing until 8.4 (decision 204). Stored custom roles' `docs` grants were rewritten to `pages` by migration `20261230120100_pages_permission_domain` (`view`, `create` and `edit` kept; `comment` and `delete` taken from `edit`); it queues one counts-only `CUSTOM_ROLES_DOMAIN_RENAMED` per workspace on the audit outbox, which the `audit-outbox-flush` drain appends to the hash chain within five minutes (a migration cannot compute the chain's hash).
+The `pages` domain replaced the unused `docs` domain ("Doc" is banned for a page, and a key is customer-facing): `pages.view`, `pages.create`, `pages.edit` (rename, move, reorder, the body since 4.1b; versions from 4.1e), `pages.comment` (4.1d), `pages.delete` (delete, restore, the Deleted list). Owners, Admins and Members hold all; Viewers `view`; a Guest nothing until 8.4 (decision 204). Stored custom roles' `docs` grants were rewritten to `pages` by migration `20261230120100_pages_permission_domain` (`view`, `create` and `edit` kept; `comment` and `delete` taken from `edit`); it queues one counts-only `CUSTOM_ROLES_DOMAIN_RENAMED` per workspace on the audit outbox, which the `audit-outbox-flush` drain appends to the hash chain within five minutes (a migration cannot compute the chain's hash).
 
 Pages read what they offer from the server (`pageAffordances` in `src/app-layer/policies/page.policies.ts`: view, create, edit, delete, nothing but view in an archived project's tree); a component never checks a role or a key.
 
@@ -76,16 +76,37 @@ Pages read what they offer from the server (`pageAffordances` in `src/app-layer/
 | `DELETE /pages/:id` | `pages.delete` | Delete with its subtree |
 | `POST /pages/:id/move` | `pages.edit` | Move with its subtree |
 | `POST /pages/:id/restore` | `pages.delete` | Restore a group through its root |
+| `POST /pages/:id/collaboration-token` | `pages.view` | A 60-second collaboration token: `write` with `pages.edit` in a writable tree, else `read` (4.1b) |
 
 Every route is a literal `requirePermission` with a rule in `route-permissions.ts` and a row in the permission matrix (`tests/integration/permission-matrix/`, root `pages`). The usecases are `src/app-layer/usecases/page.ts`, the repository `PageRepository`.
 
 ## The pages (4.1a)
 
 - **Workspace pages** (`/t/<slug>/pages`, a main page) and **a project's Pages** (`/t/<slug>/projects/<KEY>/pages`, reached from the project page's "Pages" link for a reader of pages): the tree's top level; each row links to its page, expands to its subpages (read when opened, a page at a time with "Load more"), and offers "New subpage", "Rename", "Move…", "Up", "Down" and "Delete" where the server offered them; "New page"; and, for a holder of `pages.delete`, the Deleted list with "Restore".
-- **A page** (`/t/<slug>/pages/<id>`, whichever its tree, so a move keeps its address): the breadcrumb from its tree through its ancestors, the header's actions, the body area (empty until 4.1b) and its subpages.
-- **The Pages sidebar entry** is built and held back (`PAGES_IN_SIDEBAR` in `nav-config.ts`) until 4.1b merges the editor.
+- **A page** (`/t/<slug>/pages/<id>`, whichever its tree, so a move keeps its address): the breadcrumb from its tree through its ancestors, the header's actions, the body (the editor, below) and its subpages.
+- **The Pages sidebar entry** (`PAGES_IN_SIDEBAR` in `nav-config.ts`), for a holder of `pages.view`; built in 4.1a, turned on by 4.1b.
 
 Components are `src/components/pages/` (the data hook `use-pages.ts`, whose delete goes through the undo toast and is in `SITE_CONTRACTS`); the server reads `src/lib/server/page-pages.server.ts`; client-safe shapes `src/lib/pages/types.ts`. Copy is `pages.*`.
+
+## The schema and its projections (4.1b; decisions 345 and 351)
+
+`src/lib/pages/schema.ts` (client-safe) is the one list of Tiptap extensions that defines what a page may hold; the editor and the collaboration server both build from it, so a node the browser can write is a node the server can project, and nothing else is. Tiptap's API comes through `@tiptap/react`, never `@tiptap/core` (ADR 0001 D3's note; `tests/guards/tiptap-through-react.test.ts`).
+
+- **Page blocks** (decision 351): paragraphs; headings 1 to 3; bullet and numbered lists; quote; a plain code block (no language); divider; table; hard break; the marks bold, italic, strike, inline code and link; **toggles** (Tiptap's `details`, `detailsSummary` and `detailsContent`, `persist: false`: whether one is open is the reader's own view, never stored); **callouts** (Islestone's `callout` node, block content under a `tone` of `info`, `success`, `warning` or `danger`; an unknown tone reads as `info`); and a **table of contents** (Islestone's `tableOfContents` node, with no content: its list is computed from the headings each time it is drawn, never stored). Headings carry the `id` and `data-toc-id` the table-of-contents extension gives them (its extension renamed `headingAnchors`, so it does not collide with the node's name). No images (4.4), external embeds, checkbox lists (decision 352) or underline.
+- **Item text**: the subset descriptions and comments take from 4.1d and 4.1g: no table, toggle, callout or table of contents.
+- **Links** keep only `http`, `https`, `mailto` and `tel` URLs and same-origin paths (`isAllowedPageUri`, the sanitiser's schemes): the link extension asks it when it renders, parses, pastes and autolinks.
+- **`PAGE_SCHEMA_REVISION`** (1) changes with any change to the node set; the projections record the revision they were built with. Person and work-item mentions, embeds and page links join in 4.1c.
+
+`src/lib/pages/projection.ts` builds `contentJson` and `plainText` from a state on the server: the fragment read without a schema, then walked against the page schema, dropping and counting unknown nodes (with their text), marks and attributes, refused links and nesting past 48 levels, then built and checked over the schema; a structure the schema refuses produces no projection.
+
+## The editor (4.1b; decisions 351, 352 and 363)
+
+A page's body is `src/components/pages/editor/`: `PageBody` (the connection and its status line, the editor loaded with `next/dynamic`, `ssr: false`, behind an error boundary), `use-page-collaboration.ts` (mints the token, opens Hocuspocus's provider on the collaboration server, sends a fresh token every 45 seconds, follows the access the server grants and its downgrades), and `PageEditor` with `EditorToolbar`, copied and adapted from inflect-compliance's `RichTextEditor.tsx` (decision 366, `PROVENANCE.md`): bound to the page's Yjs document, never given content; the shared schema plus Collaboration, named carets and the placeholder.
+
+- **The slash menu** (`slash-menu.ts`, in-house on `@tiptap/suggestion`): `/` at a line's start or after a space lists the blocks above, filtered by label and keyword, chosen with the arrows and Enter or the pointer, closed with Escape, by the editor's own key handling. The work-item, mention, page-link and "Create work item" entries are 4.1c's.
+- **The toolbar** (for a writer only): bold, italic, strike, inline code, headings 1 to 3, the lists, quote, code block, divider, table, toggle, callout (and its tone while inside one) and link.
+- **What it says**: connecting, offline (changes kept and sent on reconnect), read only, no longer allowed (the page was deleted or the person lost access), or past its 4 MB.
+- Copy is `pages.editor.*`.
 
 ## Performance
 
