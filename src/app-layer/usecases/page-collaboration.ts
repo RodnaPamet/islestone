@@ -47,8 +47,7 @@ import {
     type CollabAccess,
     type CollabTokenClaims,
 } from '@/lib/collab/token';
-import { projectState, type ProjectionDrops } from '@/lib/pages/projection';
-import { PAGE_SCHEMA_REVISION } from '@/lib/pages/schema';
+import type { ProjectionDrops } from '@/lib/pages/projection';
 import { sessionIsLive } from '@/lib/security/session-liveness';
 
 export interface CollaborationToken {
@@ -180,6 +179,10 @@ export async function storePageContent(input: {
     auditFor: readonly string[];
     now?: Date;
 }): Promise<StoreOutcome> {
+    // Loaded here, not at the top: the token route shares this module, and the
+    // editor's schema (Tiptap) belongs to the collaboration server, not the app's routes.
+    const { projectState } = await import('@/lib/pages/projection');
+    const { PAGE_SCHEMA_REVISION } = await import('@/lib/pages/schema');
     const projection = projectState(input.state);
     const at = input.now ?? new Date();
     const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
