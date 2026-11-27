@@ -972,6 +972,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/route.ts', method: 'DELETE', key: 'pages.delete', subject: 'a fresh page', fixture: 'freshPage', expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/move/route.ts', method: 'POST', key: 'pages.edit', subject: 'a fresh page', fixture: 'freshPage', body: (s) => ({ projectId: s.projectId, parentId: null }), expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/restore/route.ts', method: 'POST', key: 'pages.delete', subject: 'a fresh deleted page', fixture: 'deletedPage', expect: MEMBER_WRITE },
+        // 4.1b: a collaboration token for every reader of the page (a Viewer's says `read`).
+        { route: 'pages/[pageId]/collaboration-token/route.ts', method: 'POST', key: 'pages.view', subject: 'a workspace page', expect: WS_READ },
     ],
 };
 

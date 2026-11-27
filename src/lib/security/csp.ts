@@ -38,6 +38,7 @@
  *     (nonce + strict-dynamic).
  *   - script-src dev: 'unsafe-eval' required for Next.js HMR/Fast Refresh eval().
  */
+import { collabConnectSource } from '@/lib/collab/url';
 
 // Edge-compatible crypto — works in both Node.js and Edge Runtime
 function getRandomBytes(size: number): Uint8Array {
@@ -142,6 +143,12 @@ export function isCspReportOnly(envValue?: string): boolean {
  * @param nonce  - The per-request nonce (base64)
  * @param isDev  - true for development mode (allows unsafe-eval for HMR)
  */
+/** The collaboration server's origin, when the client environment names one. */
+function collabSources(): string[] {
+    const source = collabConnectSource();
+    return source ? [source] : [];
+}
+
 export function buildCspHeader(nonce: string, isDev = false): string {
     const directives: CspDirectives = {
         'default-src': ["'self'"],
@@ -169,6 +176,10 @@ export function buildCspHeader(nonce: string, isDev = false): string {
             "'self'",
             'blob:',
             'https:',
+            // The collaboration server's WebSocket origin, said explicitly
+            // (sub-phase 4.1b, decision 358), so no browser depends on how it
+            // reads 'self' for a WebSocket scheme.
+            ...collabSources(),
             // In dev, allow HMR WebSocket
             ...(isDev ? ['ws://localhost:*', 'ws://127.0.0.1:*'] : []),
         ],

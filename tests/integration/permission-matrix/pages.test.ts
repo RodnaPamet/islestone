@@ -1,12 +1,21 @@
 /**
  * The H2 permission matrix: the pages routes (owner decisions 175 and
  * 176). The expected table is `table.ts`; the driver is `harness.ts`.
- * Only NextAuth's cookie decode and the job queue are replaced.
+ * Only NextAuth's cookie decode (and its JWT read, which the
+ * collaboration-token route makes) and the job queue are replaced.
  */
 import { DB_AVAILABLE } from '../db-helper';
 
 const mockAuth = jest.fn();
 jest.mock('@/auth', () => ({ auth: () => mockAuth() }));
+// The collaboration-token route reads the sign-in session its token binds
+// from the session JWT (4.1b); here it is the caller's mocked session.
+jest.mock('next-auth/jwt', () => ({
+    getToken: async () => {
+        const session = (await mockAuth()) as { user?: { id?: string } } | null;
+        return session?.user?.id ? { userId: session.user.id, userSessionId: 'matrixsession', sessionVersion: 0 } : null;
+    },
+}));
 const mockJobs = new Map<string, { id: string; name: string; data: unknown }>();
 jest.mock('@/app-layer/jobs/queue', () => ({
     enqueue: async (name: string, data: unknown) => {

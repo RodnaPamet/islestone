@@ -55,8 +55,11 @@ function nextAuthSeam(): string[] {
 }
 const NEXT_AUTH_SEAM = nextAuthSeam();
 
-/** The processes the worker image runs (scripts/build-worker.mjs builds these three). */
-const ENTRIES = ['scripts/worker.ts', 'scripts/scheduler.ts', 'scripts/worker-healthcheck.ts'];
+/**
+ * The processes the worker image runs (scripts/build-worker.mjs builds these
+ * four): the collaboration server joined in 4.1b (decision 357).
+ */
+const ENTRIES = ['scripts/worker.ts', 'scripts/scheduler.ts', 'scripts/worker-healthcheck.ts', 'scripts/collab.ts'];
 
 /** Modules that only resolve inside a Next server runtime. */
 const NEXT_ONLY_MODULES = ['next/headers', 'next/navigation', 'server-only'];

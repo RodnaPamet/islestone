@@ -42,6 +42,7 @@
  * failure.
  */
 
+import { publishSessionRevocations } from '@/lib/collab/notices';
 import { randomBytes } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 
@@ -453,6 +454,27 @@ export async function currentSessionIdOf(req: NextRequest): Promise<string | nul
 }
 
 /**
+ * The sign-in session this request's JWT names and the `sessionVersion` it
+ * carries, or `null` when it names none (sub-phase 4.1b: the collaboration
+ * token binds both, so a revocation by row or by version reaches an open
+ * editor). A token from before `sessionVersion` was stamped reads the
+ * person's current version, as the jwt callback compares nothing for it.
+ */
+export async function currentSessionClaimsOf(req: NextRequest): Promise<{ userSessionId: string; sessionVersion: number } | null> {
+    try {
+        const { getToken } = await import('next-auth/jwt');
+        const token = await getToken({ req, secret: env.AUTH_SECRET });
+        const id = token?.userSessionId;
+        if (typeof id !== 'string' || id === '' || !token?.userId) return null;
+        if (typeof token.sessionVersion === 'number') return { userSessionId: id, sessionVersion: token.sessionVersion };
+        const user = await prisma.user.findUnique({ where: { id: token.userId }, select: { sessionVersion: true } });
+        return user ? { userSessionId: id, sessionVersion: user.sessionVersion } : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * The same as `currentSessionIdOf`, for a server component that has no
  * request object: the session JWT is read from the request's own cookies.
  */
@@ -528,6 +550,8 @@ export async function revokeSessionById(input: {
         where: { id: existing.id },
         data: { revokedAt: new Date(), revokedReason: input.reason },
     });
+    // Open page connections on this session close at once (4.1b, decision 360).
+    await publishSessionRevocations([existing.userId]);
     return { revoked: true, sessionId: input.sessionId, userId: existing.userId };
 }
 

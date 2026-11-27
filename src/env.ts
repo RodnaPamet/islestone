@@ -451,6 +451,24 @@ export const env = createEnv({
          * hard-deletes it with its content (sub-phase 4.1a, owner decision 344: 30).
          */
         PAGE_PURGE_DAYS: z.coerce.number().int().min(1).default(30),
+        /**
+         * The collaboration server's public WebSocket port (sub-phase 4.1b,
+         * decision 358): Caddy routes `/collab/*` upgrades to it; never
+         * published on the host.
+         */
+        COLLAB_PORT: z.coerce.number().int().min(1).max(65535).default(1234),
+        /**
+         * The collaboration server's private HTTP port (decision 361): the
+         * app's signed server-side writes and the container's healthcheck.
+         * Caddy never routes it.
+         */
+        COLLAB_INTERNAL_PORT: z.coerce.number().int().min(1).max(65535).default(1235),
+        /**
+         * Where the app reaches that private port (decision 361), e.g.
+         * `http://islestone-collab:1235`. Unset, a server-side write of page
+         * content (a version restore, 4.1e) answers 503.
+         */
+        COLLAB_INTERNAL_URL: z.url({ protocol: /^https?$/ }).optional(),
         /** SMTP user; with SMTP_PASS, the relay's credentials. Both or neither. */
         SMTP_USER: z.string().min(1).optional(),
         /** SMTP password. A secret: never logged. */
@@ -541,6 +559,9 @@ export const env = createEnv({
         WORK_ITEM_PURGE_DAYS: process.env.WORK_ITEM_PURGE_DAYS,
         GOAL_PURGE_DAYS: process.env.GOAL_PURGE_DAYS,
         PAGE_PURGE_DAYS: process.env.PAGE_PURGE_DAYS,
+        COLLAB_PORT: process.env.COLLAB_PORT,
+        COLLAB_INTERNAL_PORT: process.env.COLLAB_INTERNAL_PORT,
+        COLLAB_INTERNAL_URL: process.env.COLLAB_INTERNAL_URL,
         SMTP_USER: process.env.SMTP_USER,
         SMTP_PASS: process.env.SMTP_PASS,
         SMTP_FROM: process.env.SMTP_FROM,

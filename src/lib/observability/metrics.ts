@@ -1036,3 +1036,41 @@ export function recordDispatchEnqueueFailed(attrs: { component: string }): void 
     }
     _dispatchEnqueueFailed.add(1, { component: attrs.component });
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// COLLABORATION SERVER (sub-phase 4.1b; docs/collaboration.md)
+//
+// Never a workspace, page or person id as an attribute: the reason and the
+// outcome only (decision 362: "every refusal is a metric").
+// ════════════════════════════════════════════════════════════════════════
+
+let _collabRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _collabStoreDuration: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
+let _collabStoreBytes: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
+
+/** A connection, upgrade, message or store the collaboration server refused, by reason. */
+export function recordCollabRefusal(reason: string): void {
+    if (!_collabRefusals) {
+        _collabRefusals = getMeter().createCounter('collab.refusals', {
+            description: 'Upgrades, connections, messages and stores the collaboration server refused, by reason',
+            unit: '1',
+        });
+    }
+    _collabRefusals.add(1, { reason });
+}
+
+/** One store of a page's state: its duration and the state's size. */
+export function recordCollabStore(attrs: { outcome: 'stored' | 'unchanged' | 'refused' | 'failed'; durationMs: number; stateBytes: number }): void {
+    if (!_collabStoreDuration) {
+        _collabStoreDuration = getMeter().createHistogram('collab.store.duration', {
+            description: 'Duration of a page store (projections, encryption, the write)',
+            unit: 'ms',
+        });
+        _collabStoreBytes = getMeter().createHistogram('collab.store.state_bytes', {
+            description: 'Size of a stored page state',
+            unit: 'By',
+        });
+    }
+    _collabStoreDuration.record(attrs.durationMs, { outcome: attrs.outcome });
+    _collabStoreBytes?.record(attrs.stateBytes, { outcome: attrs.outcome });
+}

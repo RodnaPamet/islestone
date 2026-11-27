@@ -29,7 +29,7 @@ import pino from 'pino';
 
 import { env } from '@/env';
 
-export type ProcessName = 'worker' | 'scheduler';
+export type ProcessName = 'worker' | 'scheduler' | 'collab';
 
 export function createProcessLogger(
     processName: ProcessName,

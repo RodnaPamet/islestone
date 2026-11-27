@@ -349,6 +349,9 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'PageRepository.siblingGroupsNeedingRebalance': "the nightly rebalance's probe for a key past 64 characters in one workspace's pages (no index serves length()), at most 500 groups",
     'PageRepository.siblingsInOrder': "the nightly rebalance's one sibling group in order, deleted rows included, on Page_tenantId_projectId_parentId_sortKey_idx",
     // ── end of the 4.1a pages exemptions ──
+    // ── 4.1b collaboration ──
+    'PageRepository.idsInProject': "one project's live page ids after its archive, delete or restore (the collaboration server's scope notices, 4.1b), on Page_live_project_tree, at most NOTICE_BATCH_MAX",
+    // ── end of the 4.1b exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */
