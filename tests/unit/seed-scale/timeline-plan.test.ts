@@ -1,5 +1,5 @@
 /**
- * The timeline workspace's plan (Hardening H3, `scripts/seed-scale/
+ * The timeline project's plan (Hardening H3, `scripts/seed-scale/
  * timeline-plan.ts`; docs/porting/maps/3.1.md, "Performance"): the map's
  * shape, held on the plan before any row is written. The seed's own
  * verification (`timeline.ts`) checks the written rows and that the timeline
@@ -11,8 +11,8 @@ import type { ScheduleInput } from '@/app-layer/domain/schedule/types';
 
 import { isClosedState, type PlanContext } from '../../../scripts/seed-scale/plan';
 import { stream } from '../../../scripts/seed-scale/random';
-import { SHAPES } from '../../../scripts/seed-scale/shapes';
-import { longestChain, planTimelineProject, TIMELINE_RATIOS, timelineShape, timelineSlug } from '../../../scripts/seed-scale/timeline-plan';
+import { SHAPES, shapeItemCount } from '../../../scripts/seed-scale/shapes';
+import { longestChain, planTimelineProject, siblingShape, TIMELINE_RATIOS } from '../../../scripts/seed-scale/timeline-plan';
 
 const ctx: PlanContext = {
     size: 5_000,
@@ -26,24 +26,32 @@ const ctx: PlanContext = {
     milestones: 3,
 };
 
-describe('the timeline workspace', () => {
-    it('is beside the measured pair, at 5,000 items for both measured shapes', () => {
+describe('the sibling\'s timeline project', () => {
+    it('is 5,000 items in both measured shapes, first in the sibling, taken from its last projects so the sibling keeps its size', () => {
         expect(SHAPES['10k'].timeline).toBe(5_000);
         expect(SHAPES['100k'].timeline).toBe(5_000);
-        expect(timelineSlug(SHAPES['10k'])).toBe('perf-10k-timeline');
-        expect(timelineShape(SHAPES['100k'])).toEqual({ name: '100k-timeline', teams: 2, members: 8, projects: [5_000] });
+        expect(siblingShape(SHAPES['10k']).projects).toEqual([5_000, 1_000, 1_000, 1_000, 1_000, 1_000]);
+        expect(siblingShape(SHAPES['100k']).projects).toEqual([5_000, ...new Array(10).fill(4_211), ...new Array(9).fill(4_210), 15_000]);
+        expect(siblingShape(SHAPES.mini).projects).toEqual([300, 200]);
+        for (const shape of Object.values(SHAPES)) {
+            expect(shapeItemCount(siblingShape(shape))).toBe(shapeItemCount(shape));
+            expect({ ...siblingShape(shape), projects: [] }).toEqual({ ...shape, projects: [] });
+        }
+        expect(() => siblingShape({ name: 'x', teams: 1, members: 2, projects: [10], timeline: 20 })).toThrow(/smaller/);
     });
 });
 
 describe('planTimelineProject (the map\'s shape)', () => {
-    const plans = planTimelineProject(stream('s', 'perf-10k-timeline:items:AA'), ctx);
+    const plans = planTimelineProject(stream('s', 'perf-10k-sibling:items:AA'), ctx);
     const parents = new Set(plans.map((p) => p.parent).filter((p): p is number => p !== null));
     const edges = plans.flatMap((p) => p.blocks.map((to) => ({ fromId: String(p.index), toId: String(to) })));
 
     it('is deterministic, live and whole', () => {
-        expect(planTimelineProject(stream('s', 'perf-10k-timeline:items:AA'), ctx)).toEqual(plans);
+        expect(planTimelineProject(stream('s', 'perf-10k-sibling:items:AA'), ctx)).toEqual(plans);
         expect(plans).toHaveLength(5_000);
-        expect(plans.every((p) => p.deletedAt === null && p.cycle === null && p.comments.length === 0)).toBe(true);
+        expect(plans.every((p) => p.deletedAt === null && p.cycle === null)).toBe(true);
+        // The generic plan's comments are kept, so the sibling's other tables keep their volumes.
+        expect(plans.reduce((n, p) => n + p.comments.length, 0) / plans.length).toBeGreaterThan(2);
     });
 
     it('nests sub-items under earlier items, to depth 3 exactly', () => {

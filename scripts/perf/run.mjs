@@ -129,8 +129,12 @@ function bodyOf(r) {
     }
 }
 
-/** The timeline workspace (Hardening H3, `scripts/seed-scale/timeline.ts`): the 5,000-item project the timeline scenarios read. */
-const timelineSlug = `perf-${shape}-timeline`;
+/**
+ * The sibling workspace, whose first project (`AA`) is the 5,000-item timeline project the timeline scenarios
+ * read (Hardening H3, `scripts/seed-scale/timeline.ts`); the seed invites the heavy member to it.
+ */
+const timelineSlug = `perf-${shape}-sibling`;
+const TIMELINE_PROJECT_PREFIX = 'AA';
 const api = (p, at = slug) => `/api/t/${at}${p}`;
 
 async function getJson(p, at = slug) {
@@ -167,7 +171,7 @@ async function signIn() {
     const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie } })).body.json();
     if (session?.user?.email !== email) usage(`could not sign in as ${email} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
     if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${email} is not a member of ${slug}`);
-    if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: H3 added the timeline workspace)`);
+    if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: since H3 the sibling holds the timeline project)`);
     return { userId: session.user.id, jar };
 }
 
@@ -213,10 +217,9 @@ async function discover(userId) {
     const open = (await getJson(`/work-items?projectId=${project.id}&stateCategory=BACKLOG,UNSTARTED&order=manual&limit=100`)).items.filter((r) => r.id !== item.id);
     if (open.length < 60) usage(`${project.keyPrefix} has too few open items for the writes (${open.length})`);
     const types = await getJson('/work-item-types');
-    // The timeline (H3; docs/porting/maps/3.1.md, "Performance"): the timeline workspace's one project, 5,000 items.
-    const timelineProjects = (await getJson('/projects', timelineSlug)).filter((p) => !p.archivedAt && !p.deletedAt);
-    if (timelineProjects.length !== 1) usage(`${timelineSlug} holds ${timelineProjects.length} projects, not the one timeline project`);
-    const tl = timelineProjects[0];
+    // The timeline (H3; docs/porting/maps/3.1.md, "Performance"): the sibling's timeline project, 5,000 items.
+    const tl = (await getJson('/projects', timelineSlug)).find((p) => p.keyPrefix === TIMELINE_PROJECT_PREFIX && !p.archivedAt && !p.deletedAt);
+    if (!tl) usage(`${timelineSlug} has no timeline project ${TIMELINE_PROJECT_PREFIX}`);
     const tlTotal = (await getJson(`/work-items/metrics?projectId=${tl.id}`, timelineSlug)).total;
     if (tlTotal > TIMELINE_ITEM_LIMIT) usage(`${timelineSlug}'s project holds ${tlTotal} items, above the timeline's ${TIMELINE_ITEM_LIMIT}`);
     const timeline = { label: `project ${tl.keyPrefix} of ${timelineSlug}`, slug: timelineSlug, query: `projectId=${tl.id}`, count: tlTotal, page: `/t/${timelineSlug}/projects/${tl.keyPrefix}`, viewKey: `project:${tl.id}` };

@@ -9,8 +9,8 @@
  * connection, through PgBouncer as in production; the usecases run on it as
  * `app_user` with row-level security) and `DIRECT_DATABASE_URL` (the
  * superuser, directly: the bulk writer and the verification's counts). Seeds
- * `perf-<shape>` and `perf-<shape>-sibling` (and, for H3, the timeline
- * workspace `perf-<shape>-timeline`, `timeline.ts`) into a migrated database; a
+ * `perf-<shape>` and `perf-<shape>-sibling` (whose first project is, since
+ * H3, the 5,000-item timeline project, `timeline.ts`) into a migrated database; a
  * workspace already complete is kept, a partial one refuses. Every run ends
  * with the verification; `--verify-only` runs only that (on a restored dump).
  * Exit 0 verified, 1 a verification or seed failure, 2 a usage error.
@@ -57,7 +57,7 @@ async function main(): Promise<number> {
         const t = run.timeline;
         if (t) {
             console.log(
-                `  ${t.slug}: ${t.items} items, ${t.relations} relations, the longest chain ${t.longestChain} items, sub-items to depth ${t.deepestSubItem}, ` +
+                `  ${t.slug}, the timeline project ${t.keyPrefix}: ${t.items} items, ${t.relations} relations, the longest chain ${t.longestChain} items, sub-items to depth ${t.deepestSubItem}, ` +
                     `${Math.round(t.datedShare * 100)} % dated; the timeline read ${t.timelineRows} rows, ${t.scheduled ? 'scheduled' : 'NOT scheduled'}`,
             );
         }

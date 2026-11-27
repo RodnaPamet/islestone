@@ -19,9 +19,9 @@ export interface Shape {
     /** Items per project, in order; the sum is the workspace's size. */
     projects: readonly number[];
     /**
-     * Hardening H3: the items of the timeline workspace's one project
-     * (`timeline.ts`; docs/porting/maps/3.1.md, "Performance"), seeded beside
-     * the measured pair so its 5,000 items move no other figure.
+     * Hardening H3: the items of the timeline project (`timeline-plan.ts`;
+     * docs/porting/maps/3.1.md, "Performance"), the sibling's first project,
+     * its items taken from the sibling's last projects (`siblingShape`).
      */
     timeline?: number;
 }

@@ -1,15 +1,16 @@
 /**
- * The timeline workspace's plan (Hardening H3; docs/porting/maps/3.1.md,
- * "Performance: the 5,000-item timeline"; issue #73): one project of
- * `shape.timeline` items (5,000 at 10k and 100k) shaped for the timeline,
- * seeded beside the measured pair as `perf-<shape>-timeline`, so the
- * 5,000-item scope H3 names exists without moving any figure of the measured
- * workspace (its plans, buffers, statements, forecast calibration and every
- * other scenario's target stay as they were).
+ * The timeline project's plan (Hardening H3; docs/porting/maps/3.1.md,
+ * "Performance: the 5,000-item timeline"; issue #73): `shape.timeline` items
+ * (5,000 at 10k and 100k) shaped for the timeline, seeded as the first project
+ * of the measured workspace's sibling (`siblingShape`). Its items are taken
+ * from the sibling's last projects, so each workspace keeps its size: a
+ * workspace of its own would change the tables' sizes and the share of rows a
+ * tenant holds, and with them the planner's choices for the measured
+ * workspace (a third workspace of 5,000 items pushed three plan checks over
+ * their buffer budgets).
  *
  * The map's shape: about one BLOCKS edge an item, in chains up to 40 long;
- * sub-items to depth 3; dates on 85 % of items; two team calendars with
- * holidays. How it holds:
+ * sub-items to depth 3; dates on 85 % of items. How it holds:
  *
  *   - **Sub-items** hang from an earlier item whose depth is under 3; an item
  *     with sub-items is a summary (decision 186) and carries no edge itself,
@@ -20,16 +21,17 @@
  *     of a nearby chain at a higher level, until there are about as many
  *     edges as items. Every edge climbs a level, so the graph is acyclic and
  *     its longest path has at most 40 items.
- *   - **Dates** follow each chain: a chain starts within three months either
- *     side of the run day and each leaf starts a day or two after the one
- *     before it ends. A dated item past the run day is mostly Done; one
- *     under way is In progress; the rest are Backlog or Todo.
- *   - Comments, cycles and deletions are left out: the timeline reads none
- *     of them. Every item is written in bulk (`seedProjectBulk`); the
- *     measured workspace's 1 % usecase sample already exercises the create
- *     path, and the timeline scenarios read rows only.
+ *   - **Dates** follow each chain: a chain starts in the 200 days before the
+ *     run day and each leaf starts a day or two after the one before it ends;
+ *     a summary spans its dated sub-items. A dated item past the run day is
+ *     mostly Done; one under way is In progress; the rest are Backlog or Todo
+ *     (about 40 % Done, 11 % In progress, 45 % open, 3 % Cancelled: near the
+ *     generic mix, so the sibling's back-dated record keeps its completions).
+ *   - Everything else (titles, descriptions, comments, people, labels,
+ *     fields) is the generic plan's, so the sibling's other tables keep their
+ *     volumes too; cycles and deletions are left out.
  *
- * Pure: `timeline.ts` seeds and verifies it.
+ * Pure: `timeline.ts` and `seed.ts` seed and verify it.
  */
 import { planProject, type ItemPlan, type PlanContext, type StateName } from './plan';
 import type { Rng } from './random';
@@ -52,15 +54,23 @@ export const TIMELINE_RATIOS = {
     dueOnly: 0.2,
 } as const;
 
-/** The timeline workspace of a shape. */
-export function timelineSlug(shape: Shape): string {
-    return `perf-${shape.name}-timeline`;
-}
-
-/** Its own configuration: two teams (two calendars), a few members, one project. */
-export function timelineShape(shape: Shape): Shape {
-    if (!shape.timeline) throw new Error(`seed-scale: the ${shape.name} shape has no timeline project`);
-    return { name: `${shape.name}-timeline`, teams: 2, members: 8, projects: [shape.timeline] };
+/**
+ * The sibling's shape when the shape has a timeline project: that project
+ * first, then the shape's projects with as many items taken from the last
+ * ones, so the workspace keeps its size.
+ */
+export function siblingShape(shape: Shape): Shape {
+    const size = shape.timeline;
+    if (!size) return shape;
+    const rest = [...shape.projects];
+    let take = size;
+    while (take > 0 && rest.length > 0) {
+        const last = rest.pop()!;
+        if (last > take) rest.push(last - take);
+        take -= Math.min(last, take);
+    }
+    if (take > 0) throw new Error(`seed-scale: the ${shape.name} shape is smaller than its timeline project`);
+    return { ...shape, projects: [size, ...rest] };
 }
 
 /**
@@ -126,7 +136,7 @@ export function planTimelineProject(rng: Rng, ctx: PlanContext): ItemPlan[] {
     const start = new Array<number | null>(n).fill(null);
     const due = new Array<number | null>(n).fill(null);
     for (const chain of chains) {
-        let day = anchor + rng.int(-90, 90) * DAY_MS;
+        let day = anchor + rng.int(-200, 0) * DAY_MS;
         for (const leaf of chain) {
             const length = rng.int(1, 8);
             if (rng.chance(TIMELINE_RATIOS.dated)) {
@@ -172,7 +182,6 @@ export function planTimelineProject(rng: Rng, ctx: PlanContext): ItemPlan[] {
             updatedAt,
             cycle: null,
             waitingOn: state === 'Done' || state === 'Cancelled' ? null : plan.waitingOn,
-            comments: [],
             blocks: blocks.get(i)!,
             deletedAt: null,
         };

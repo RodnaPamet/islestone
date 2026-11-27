@@ -6,7 +6,7 @@
  * it calls. The seed's own verification (counts, both audit chains, 100
  * decrypted descriptions found by their own text, the two-tenant read)
  * runs at the end of every seed and is asserted here, with the back-dated
- * record's (3.6a) rows, and the timeline workspace H3 added.
+ * record's (3.6a) rows, and the sibling's timeline project H3 added.
  */
 import type { PrismaClient } from '@prisma/client';
 
@@ -35,7 +35,7 @@ describeFn('the scale seeder (mini shape)', () => {
     it('seeds both workspaces and verifies them; a second run keeps them', async () => {
         // Small batches, so BLOCKS edges and sub-items cross from one batch into the next.
         const first = await seedScale({ shape: SHAPES.mini, bulkUrl: getTestDirectDatabaseUrl(), batchSize: 64 });
-        expect(first.seededSlugs).toEqual(['perf-mini', 'perf-mini-sibling', 'perf-mini-timeline']);
+        expect(first.seededSlugs).toEqual(['perf-mini', 'perf-mini-sibling']);
         const [a, b] = first.report.workspaces;
         for (const w of [a!, b!]) {
             expect(w.items).toBe(shapeItemCount(SHAPES.mini));
@@ -55,8 +55,8 @@ describeFn('the scale seeder (mini shape)', () => {
             expect(w.yearCompletions).toBeGreaterThan(w.items * 0.3);
         }
 
-        // Hardening H3: the timeline workspace, its shape, and the timeline read scheduling all of it as the heavy member.
-        expect(first.timeline).toMatchObject({ slug: 'perf-mini-timeline', items: SHAPES.mini.timeline, timelineRows: SHAPES.mini.timeline, scheduled: true, deepestSubItem: 3 });
+        // Hardening H3: the sibling's timeline project, its shape, and the timeline read scheduling all of it as the heavy member.
+        expect(first.timeline).toMatchObject({ slug: 'perf-mini-sibling', keyPrefix: 'AA', items: SHAPES.mini.timeline, timelineRows: SHAPES.mini.timeline, scheduled: true, deepestSubItem: 3 });
         expect(first.timeline!.longestChain).toBeLessThanOrEqual(40);
 
         const second = await seedScale({ shape: SHAPES.mini, bulkUrl: getTestDirectDatabaseUrl() });
