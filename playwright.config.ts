@@ -156,6 +156,7 @@ export default defineConfig({
             env: {
                 NODE_ENV: 'production',
                 APP_URL: BASE_URL,
+                NEXT_PUBLIC_APP_URL: BASE_URL,
                 COLLAB_PORT: String(COLLAB_PORT),
                 COLLAB_INTERNAL_PORT: String(COLLAB_INTERNAL_PORT),
                 DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://islestone:islestone_dev@127.0.0.1:6432/islestone',
@@ -163,6 +164,9 @@ export default defineConfig({
                 DATA_ENCRYPTION_KEY: process.env.DATA_ENCRYPTION_KEY ?? 'e2e-data-encryption-key-not-a-real-secret-0001', // pragma: allowlist secret
                 RATE_LIMIT_MODE: 'memory',
                 REDIS_URL: process.env.REDIS_URL ?? 'redis://:islestone_dev@127.0.0.1:6379', // pragma: allowlist secret
+                // The runner's E2E_TODAY reaches every server's environment;
+                // src/env.ts admits it only beside NEXT_TEST_MODE=1.
+                NEXT_TEST_MODE: '1',
             },
         },
     ],
