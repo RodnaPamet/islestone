@@ -337,6 +337,9 @@ jobs:
       SKIP_ENV_VALIDATION: '1'
       # Inlined into the client bundle; matches the e2e server's origin.
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100
+      # Sub-phase 4.1b: the collaboration server playwright.config.ts starts
+      # beside the app (its public port is the app's plus one).
+      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101
     steps:
       - uses: actions/checkout@v7
         with:

@@ -341,7 +341,9 @@ function bypassProblems(root: string): string[] {
     const baseURL = baseExpr ? staticText(baseExpr, parsed.checker) : null;
     if (baseURL === null) return ['use.baseURL cannot be read, so whether the specs share one address cannot be told'];
     if (!LOOPBACK.test(baseURL)) return [];
-    const server = propertyOf(config, 'webServer');
+    // One server, or a list whose first is the app's (4.1b adds the collaboration server after it).
+    const declared = propertyOf(config, 'webServer');
+    const server = declared && ts.isArrayLiteralExpression(declared) ? declared.elements[0] : declared;
     if (!server || !ts.isObjectLiteralExpression(server)) return [`the base URL is loopback (${baseURL.replace(/\0/g, '…')}) but there is no webServer object`];
     const commandExpr = propertyOf(server, 'command');
     const command = commandExpr ? (staticText(commandExpr, parsed.checker) ?? '') : '';
@@ -592,6 +594,11 @@ describe('the detectors, against a planted repository', () => {
         });
 
         it('does not apply to a base URL that is not loopback, and fails closed on one it cannot read', () => {
+            // A list of servers: the first is the app's, and it must hold both.
+            plant({ 'playwright.config.ts': config("[{ command: 'AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 node s.mjs' }, { command: 'node collab.mjs' }]") });
+            expect(bypassProblems(root)).toEqual([]);
+            plant({ 'playwright.config.ts': config("[{ command: 'NEXT_TEST_MODE=1 node s.mjs' }, { command: 'AUTH_TEST_MODE=1 node collab.mjs' }]") });
+            expect(bypassProblems(root)).toEqual(['the webServer does not set AUTH_TEST_MODE=1 while every spec reaches it from loopback']);
             plant({ 'playwright.config.ts': config("{ command: 'node s.mjs' }", "const BASE_URL = 'https://staging.example.test';") });
             expect(bypassProblems(root)).toEqual([]);
             plant({ 'playwright.config.ts': config("{ command: 'node s.mjs' }", 'const BASE_URL = computeBase();') });
