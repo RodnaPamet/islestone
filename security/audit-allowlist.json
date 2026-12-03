@@ -1,0 +1,23 @@
+{
+  "$comment": [
+    "Advisories the npm-audit gate (scripts/audit-gate.mjs) tolerates because no fixed",
+    "version EXISTS, or because the advisory's range has not caught up with a fix the",
+    "tree is already on. Copied in shape from inflect-compliance's",
+    "security/audit-allowlist.json at 5528464 (BUSL-1.1; PROVENANCE.md) for sub-phase",
+    "4.2a, owner decision 386. An entry is legitimate only when upgrading is impossible,",
+    "and must carry a reason, a reachability assessment, a reviewBy date and an upgrade",
+    "plan. The gate fails on an unlisted moderate+ advisory in a production dependency,",
+    "on an expired entry, and on an entry that matches nothing (STALE).",
+    "2026-12-03 (4.2a): the list is EMPTY. The 4.2 map expected one entry, inflect's",
+    "GHSA-cp6q-959q-f8rh for the @tiptap/core 2.27.3 tldraw 3.15.6 nests: that",
+    "advisory's range read '>=2.0.0-alpha.0 <3.30.4' although 2.27.3 carries the",
+    "backported fix. The advisory has since been amended: the npm registry's bulk",
+    "advisory endpoint now gives its 2.x range as '>=2.0.0-alpha.0 <2.27.3', and",
+    "`npm audit --omit=dev` reports 0 vulnerabilities for this tree. An entry for it",
+    "would be STALE and the gate would refuse it, so none is written.",
+    "tests/guards/tiptap-proto-merge-is-fixed.test.ts still runs the advisory's attack",
+    "against every @tiptap/core in the tree and holds the 2.27.3 floor: the advisory's",
+    "range is evidence about the metadata, the guard is evidence about the code."
+  ],
+  "allow": []
+}

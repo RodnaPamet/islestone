@@ -51,9 +51,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      # Reads the lockfile only; installs nothing. Fails on a moderate or
-      # worse advisory in a production dependency.
-      - run: npm audit --omit=dev --audit-level=moderate
+      # Reads the lockfile only; installs nothing. `npm audit --omit=dev`
+      # through the gate (sub-phase 4.2a, decision 386): fails on a moderate
+      # or worse advisory in a production dependency that
+      # security/audit-allowlist.json does not record, on an expired or stale
+      # entry, and when the registry gave no report.
+      - run: node scripts/audit-gate.mjs
 
   typecheck:
     name: Typecheck
