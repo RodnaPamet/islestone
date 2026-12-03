@@ -69,10 +69,13 @@ Each one, in order:
 2. inserts with `createMany({ skipDuplicates: true })`, so a repeat the same
    day collapses and the caller's transaction is never aborted by a unique
    violation;
-3. only when a row was inserted, reads the row's real id back
-   (`inserted-ids.ts`) and publishes it to the in-process bus
-   (`src/lib/notifications/notification-bus.ts`), filtered by workspace AND
-   user. The event carries the row id, which the bell needs to mark it read.
+3. for each person whose row it inserted, records a content-free
+   `{ kind: 'notification', userId }` change notice in the transaction it
+   writes in (`recordNotice`, sub-phase 4.3a, decision 426), published after
+   the commit on the workspace's change-notice channel, so a bell a job
+   writes reaches the person's open tabs too. Nothing is read back: the
+   bell refetches its rows through the API (docs/live-updates.md, "The
+   bell").
 
 The work-item writers fill `workItemId` (2.7c); the intake bells leave it
 NULL.
@@ -106,17 +109,20 @@ by a zone; only "today" is computed in `NOTIFICATIONS_TZ`.
 | `/api/t/<slug>/notifications/<id>` | PATCH | 2.7c: `{ read?, done? }`: read or unread, Done or back in the Inbox; Done also marks it read. Another member's row is a silent no-op. |
 | `/api/t/<slug>/notifications/bulk` | POST | 2.7c: `{ action: 'mark-all-read' }`, or `{ action: 'update', ids (≤ 200), read?, done? }`; only the caller's rows change. |
 | `/api/t/<slug>/notification-preferences` | GET, PUT | 2.7c: the caller's preferences (see "Preferences"). |
-| `/api/t/<slug>/notifications/stream` | GET | The SSE stream: subscribes on connect, a heartbeat comment every 25 s, unsubscribes on abort. Node runtime, never cached. |
 
 Every role may read and change its own bell and Inbox (`assertCanRead`); no
 route takes a permission key, because nobody acts on anybody else's rows: the
 repository filters every read and write by user and workspace
 (`tests/integration/notification-per-user-scope.test.ts`).
-The stream authenticates at connect only: a session revoked while a stream is
-open keeps receiving that user's events until the connection drops (a known
-limitation, ADR 0005). The bus is in-process, so with several web processes a
-user sees live events only from the process their stream is on; the list is
-always complete.
+The bell hears its live updates through the change-notice stream
+(`GET /api/t/<slug>/change-notices`, sub-phase 4.3a; docs/live-updates.md):
+a `notification` notice naming the person makes it refetch its rows,
+debounced 500 ms, and it polls every 5 minutes while the stream is live and
+every 60 seconds while it is down. The stream re-checks its person's
+membership and session every minute and ends at once on an `access` notice,
+and the notices travel through Redis, so every process's streams hear every
+process's writes. 1.6's in-process bus, the `/notifications/stream` route and
+`NEXT_PUBLIC_NOTIFICATIONS_SSE` are retired.
 
 ## Email
 

@@ -1,0 +1,90 @@
+# Live updates
+
+Sub-phase 4.3a (`docs/porting/maps/4.3.md`; ADR 0005 §3 to §5 as amended for 4.3; ADR 0006, "Live words of sub-phase 4.3"; owner decisions 421 to 442). What is built: content-free change notices recorded by every writer of a table a live view shows and published after the commit, the change-notice stream that carries them to the browser filtered per subscriber, the bell folded into it, the client that holds the tab's stream with its "Updates paused" chip, and the rows read and the list's `ids` filter the live views of 4.3b place items with. What 4.3b and 4.3c add (the views' placement and presence) is at the end.
+
+The words are ADR 0006's: a **change notice**, the **change-notice stream** (`ChangeNoticeStream`, route `/change-notices`, never shown in the UI). "Live updates" is prose and copy ("Updates paused"), never a status value.
+
+## Change notices
+
+A notice names what changed and nothing else (ADR 0005 §4, decision 428). The one schema is `ChangeNoticeSchema` in the client-safe `src/lib/live/notice-schema.ts`, re-exported by the server-only `src/lib/collab/notices.ts`; it is strict, every id matches the id pattern, every number is an integer, and a serialised notice is at most 512 characters (`parseChangeNotice`):
+
+| Kind | Fields | Who records it |
+|---|---|---|
+| `access` | `userId` | a member removed or deactivated, a role or custom role changed or assigned, a sign-in session revoked (4.1b) |
+| `page` | `op` (`delete`, `move`, `scope`), `pageId` | a page deleted or moved; a project archived, deleted or restored (`scope`) |
+| `pageTree` | `projectId`, or none for the workspace's tree | a page created, renamed, moved, deleted or restored |
+| `workItem` | `op` (`upsert`, `delete`), `id`, `projectId`, `fromProjectId` on a move, `version` | every write that changes what an item shows |
+| `workItemOrder` | `id`, `projectId` | a `sortKey` write (outside the version) |
+| `workItemPart` | `id`, `projectId`, `part` | a sub-resource: `comments`, `activity`, `watchers`, `links`, `relations`, `labels`, `review`, `fields`, `subItems` |
+| `resync` | `projectId` | more than 50 item notices for one project in one transaction, or a workspace over its rate |
+| `project` | `op`, `id`, `version` | a project's writes |
+| `cycle`, `milestone` | `op`, `id` (a milestone also `projectId`) | their writes |
+| `savedView` | `op`, `id`, `userId` for a personal view | a saved view's writes |
+| `notification` | `userId` | every bell row written (decision 426) |
+
+As built: a `cycle` notice carries no `version` and a `milestone` notice carries its `projectId` (so the filter can hold it to the project's visibility); `tests/unit/live/notice-schema-and-filter.test.ts` plants a title, a name, a body and an unknown key in every kind and expects each refused.
+
+## Recording and publishing (decision 427)
+
+- **One collector per transaction.** `runInTenantContext`, `runInTenantJobContext` and the system user's contexts (`withTenantDb`) open a collector bound to the transaction client (`withNotices` in `src/lib/db-context.ts`); `runInTenantReadContext` binds a refusing one (`refuseNotices`: a read records nothing). Repository writers call `recordNotice(db, …)` (`src/lib/live/collector.ts`); nothing is published inside the transaction.
+- **Before the commit** the collector fills in what a writer did not know, in the same transaction and with one statement per table or resolver: a work item's project and version after an `updateMany`, a project's version, and through `RowResolver`s the repositories supply, the item a review row belongs to (`ReviewRepository`) and the tree a page is in (`PageRepository`), so the SQL stays with the table's owner.
+- **After the commit** it coalesces (one notice per id and kind, the highest version; more than 50 item notices for one project become one `resync`, `RESYNC_THRESHOLD`), applies the workspace's rate (`notice-rate.ts`: 100 notices a second, bursts of 300, a second's excess becoming one `resync` per project touched; per process, so the app and the worker each hold one) and publishes through the ONE publish function, `publishChangeNotices`, on the workspace's Redis channel. A rolled-back or thrown transaction publishes nothing. A write through a client no wrapper bound (the global client outside a transaction) publishes its complete notices at once, an autocommit having committed; anything else is counted `unbound` and dropped.
+- **The worker publishes too**: jobs write through the same wrappers, so a rollover, a repeat copy or a bell a job writes reaches open streams.
+- **Failures never fail the write.** A Redis error is logged and swallowed; `live.notices` counts notices by kind and outcome (`published`, `coalesced`, `dropped`, `failed`, `unbound`), with no workspace or person attribute.
+- **The seam guard.** `tests/guards/change-notice-write-seam.test.ts` (an AST walk over the repositories and the bell writers, its population from git, proved against planted fixtures) fails on a method that writes a noticed table (`WorkItem`, `Comment`, `WorkItemWatcher`, `WorkItemLink`, `WorkItemLabel`, `WorkItemRelation`, `CustomFieldValue`, the review tables, `Project`, `Cycle`, `Milestone`, `SavedView`, `Notification`, `Page`) without calling `recordNotice`, unless it is exempt with a reason (the purges' hard deletes of rows already deleted, a project's tombstone, the Inbox's purge, the collaboration server's store of a page's content); it also fails on a stale exemption, on any module but the collector calling `publishChangeNotices`, and on a transaction wrapper that stops binding a collector. A new writer of a noticed table calls `recordNotice`.
+- 4.1b's nine hand-written publishers moved onto the collector; the one exception is a sign-in session's revocation (`publishSessionRevocations`), which is a person's, not a workspace's, and publishes `access` to every workspace the person is an ACTIVE member of after its own commit.
+
+## The change-notice stream (decisions 424, 425, 437 and 439)
+
+- **The route.** `GET /api/t/:slug/change-notices` (`text/event-stream`, Node runtime, `force-dynamic`, `withApiErrorHandling`, `getTenantCtx`, so the edge's membership, MFA and read-tier gates apply to the connect). No permission key: it is the caller's own stream (the matrix's `SELF`, every role and custom role, a guest included). An API key or an agent is refused 403 `NOT_A_PERSON` (ADR 0003 §4); a session that names no sign-in session is 401.
+- **What it holds** (`openChangeNoticeStream`, `src/app-layer/usecases/change-notice-stream.ts`): the person's permission set from the request's context, their visibility by role (`resolveProjectVisibility`: every live project, or a guest's granted projects, none before 8.4) and their sign-in session and its version. The connect runs no statement beyond `getTenantCtx`'s, and the stream holds no database connection while open.
+- **One Redis subscriber per process** (`src/app-layer/live/change-notice-hub.ts`). The first stream opens one subscriber connection (`islestone-app-notices`, `src/lib/live/notice-subscriber.ts`, shared with the collaboration server) on every workspace's channel; it stays connected. Each notice is fanned out in process to the streams of its workspace. A resubscribe tells every open stream `event: resync-all` (notices published meanwhile were lost).
+- **The server filters before it writes** (`noticeReaches`, `src/lib/live/notice-filter.ts`): item kinds and `resync` need `work_items.view` and the project visible (a move: either project); `project` and `milestone` need `projects.view` and the project visible; `cycle` needs `cycles.view`; `savedView` needs `views.view`, and a personal view's reaches its owner only; `page` and `pageTree` need `pages.view` (a project's tree: the project visible); `notification` and `access` reach only the person they name. A guest therefore hears only its own bell and access notices.
+- **Access.** An `access` notice naming the stream's person ends the stream with `event: end`, `data: {"reason":"access"}`; the client reconnects with a fresh request, which re-authenticates and reloads, or is refused.
+- **The 60-second re-check, batched.** Every minute the process re-checks all its open streams: per workspace with open streams, ONE statement (`MembershipRepository.streamRecheck`) reads the memberships (ACTIVE, the role and custom role) and the sign-in sessions (live, not revoked, `sessionVersion` unchanged, the session the person's) of the streams' people. A stream whose person or session fails ends with `access`; one whose permission set changed ends too, so its reconnect reloads it. A failed re-check decides nothing; the next minute tries again.
+- **The wire.** The first bytes are `retry: <1 to 5 seconds>` (jittered per stream, decision 431) and `: connected`, then `event: ready`; a comment every 25 seconds; `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`. Notices are `event: notice` with the notice as JSON. A stream lives at most 24 hours, then ends with `reason: "renew"`.
+- **Caps** (decision 437; H4 sets the final values; `src/lib/live/open-notice-streams.ts`): 10 streams per person per workspace, 500 per workspace, 2,000 per process; over a cap the connect is 429 `STREAM_CAP` with `Retry-After: 30`, counted in `live.refusals`.
+- **Shutdown.** `open-notice-streams.ts` is inflect-compliance's `open-run-streams.ts` copied and adapted (`PROVENANCE.md`): the shutdown's second stage, after the audit flush, ends every stream with `reason: "restart"` (`closeOpenNoticeStreams`), and the clients reconnect after their `retry:`.
+- **Tests.** `tests/integration/change-notices.test.ts` drives it end to end on a real Postgres and Redis: two workspaces' writes reach only their own streams, a guest hears no item, a rolled-back transaction publishes nothing and a job's bell does, a member's removal and a role change end their streams, the batched re-check ends a revoked session's and a changed permission set's, and the per-person cap. The unit suites (`tests/unit/live/`) cover the schema and the filter over every kind and role, the collector, the hub, the rules and the client; the permission matrix admits every role and custom role (`SELF`).
+- **Metrics**: `live.streams.open` (gauge), `live.streams.closed` by reason, `live.refusals` by cap, `live.notices`. Logs carry counts and reasons, never a notice's ids or a person's address.
+- **Caddy.** The production site compresses every response but this one (`@compressible`, `deploy/caddy/islestone.caddy`). Checked on 2026-12-03 against the `caddy:2.10.2` image: a `text/event-stream` response proxied through `encode zstd gzip` arrived event by event and uncompressed, with or without `no-transform`; the matcher makes the stream's path independent of that behaviour.
+
+## The bell (decision 426)
+
+Every bell writer (`createAssignmentNotification`, `createWatcherNotifications`, `createWorkItemDueNotification(s)`, `createMentionNotifications`, the page-mention, review, intake, calendar-change, time-off and timesheet writers) records `{ kind: 'notification', userId }` for each person whose row it inserted, in the transaction it writes in; the job's writes included. The bell (`notifications-bell.tsx`) hears `notification` through `useChangeNotices` and refetches `GET /notifications`, debounced 500 ms; it revalidates on every `useLiveResync`. Its poll stays as the fallback: every 5 minutes while the stream is live, every 60 seconds otherwise.
+
+Retired: the in-process notification bus (`notification-bus.ts`, `publishNotificationEvent`), the route `/notifications/stream` and `NEXT_PUBLIC_NOTIFICATIONS_SSE`. A bell writer no longer reads its rows back to publish them.
+
+## The client (decisions 425, 431 and 432)
+
+- **One provider.** `LiveUpdatesProvider` (`src/components/live/live-updates.tsx`), mounted by `AppShell` for the workspace shell, loads the stream client (`change-notice-stream.ts`) with a dynamic `import()` after the shell renders, so no page's first load carries it, and opens the tab's stream for the workspace in the URL. A browser without `EventSource` opens nothing.
+- **Hooks.** `useChangeNotices(kinds, handler)` is the only way a component hears a notice; `useLiveResync(handler)` hears "revalidate what you show" (a reconnect after more than 5 seconds down, an access change, the server's `resync-all`, a hidden tab shown again), jittered 0 to 3 seconds; `useLiveUpdatesStatus()` says `connecting`, `live`, `down`, `idle` or `off` (outside the provider) and whether updates are paused. `tests/guards/change-notice-client-seam.test.ts` refuses `EventSource` anywhere but the client and the provider, the client reached by anything but the provider, and any mention of the retired `notifications/stream`.
+- **Tabs.** A tab hidden for 5 minutes closes its stream (`idle`) and reopens it, with a revalidation, when it is shown. A connection the browser gave up on is retried with exponential backoff, 1 to 60 seconds, jittered. Every notice is parsed with the shared schema; an unknown kind is dropped and counted, so an older tab survives a newer server.
+- **"Updates paused"** (`UpdatesPausedChip`, beside the bell): shown while the stream has been down for more than 30 seconds, with the tooltip "Changes from others appear when the connection returns"; nothing while it is up. Copy is `panels.liveUpdates.*`.
+
+## The rows read and the `ids` filter (decision 430)
+
+- **The rows read.** `GET /api/t/:slug/work-items/rows?ids=` (`work_items.view`, at most 100 ids, `getWorkItemRows`, `src/app-layer/usecases/work-item-rows.ts`): one statement over the primary key (`WorkItemRepository.rowsByIds`, `deletedAt` and visibility in its own `where`, archived projects' items included as on the detail), each id answered with the list's own row (`toWorkItemDto`) and `access: 'read'`, or `{ id, access: 'none' }` alike for a missing, deleted or invisible item. 400 `TOO_MANY_ROWS` above 100 or for an id that is not one. Nothing stored or audited.
+- **The list's `ids` filter.** `GET /work-items?<the list's filters>&ids=…` (the list route's own key): at most 100 well-formed ids, checked in `resolveListFiltersInTx` (400 `IDS_FILTER_INVALID`), added to the list's own `where`, so a client asks a list which of a batch of changed items it holds. It is a request parameter only: not a page filter in the URL (`WORK_ITEM_FILTER_KEYS`) and not in saved views, since it names a batch, not a view.
+- Both are plan-checked (`PLAN_CHECKED_QUERIES`, "live: …") and counted in the statements per request.
+
+## End-to-end tests
+
+A signed-in page holds a change-notice stream open, so its network is never idle: no spec waits for `networkidle` (`tests/guards/e2e-no-networkidle.test.ts`). A spec waits on content: a role, a label, `waitForHydration`, a response it names.
+
+## The latency harness (decision 440)
+
+`scripts/perf/budgets.json` and `scripts/perf/run.mjs`, enforced as decision 440 says, like every scenario: by the nightly 100k run, with its 25 % tolerance and one re-run (`tests/unit/perf/harness.test.ts` holds them enforced). A pull request's 10k run reports them:
+
+| Scenario | What | 10k | 100k |
+|---|---|---|---|
+| `stream-connect` | connect until the stream's `ready` | p50 80, p95 250 ms | the same |
+| `notice-place` | the rows read of 20 changed items | p50 60, p95 150 ms | p50 80, p95 200 ms |
+| `notice-delivery` (write) | an edit by the heavy member until a second session's open stream receives its notice | p50 150, p95 500 ms | the same |
+| `notice-fanout` (write) | 300 open streams in one workspace (30 accounts, ten each, the per-person cap), one edit, until the last stream receives it | p95 1,000 ms | the same |
+
+Since 4.3a every seeded account carries the seed's password, so the fan-out signs in as the owner and the first 29 members other than the heavy member, whose own sessions already count against its cap. Measured through the built app on a fresh 10k seed (the development machine, 4 CPUs; p50 / p95): `stream-connect` 9.7 / 14.9 ms, `notice-place` 22.3 / 34.5, `notice-delivery` 24.0 / 31.9, `notice-fanout` 32.6 / 41.8 (30 samples). The rows read and the list's `ids` filter each run 8 statements and read 73 and 68 buffers on that seed, whose newest rows sit together on its last pages, and 851 and 560 once the harness's writes had spread the 100 newest over the table, as a live batch is (budgets 1,700, twice the spread measurement; 1,900 at 100k).
+
+## Not built yet
+
+4.3b, the live views: the work-item cache's placement for lists, boards, My Work, the detail, timeline and calendar (the handlers that read the rows read and ask a list with `ids`), the other kinds' revalidation in the views, and their end-to-end specs. Until then only the bell hears notices, and every other view revalidates on focus as before. 4.3c, presence: the shared socket per tab, the item room and its token, and "Here now".

@@ -50,7 +50,7 @@ A `read` connection is read-only: Hocuspocus applies none of its updates. Any re
 
 **Refresh.** The editor fetches a fresh token every 45 seconds and sends it over the open connection (`onTokenSync`); each refresh re-runs every check, binds the same person, workspace and page, and may downgrade `write` to `read` or, with a new `write` token, back. A connection whose token was not refreshed within its 60 seconds is closed by the server's sweep (`token-expired`).
 
-**Losing access at once (decision 360).** After their commits, the usecases that take access away publish content-free change notices on the workspace's Redis channel through the one guarded publish function, `publishChangeNotices` (`src/lib/collab/notices.ts`, a strict Zod schema: a notice carries a kind, an operation and ids, never a title or a value):
+**Losing access at once (decision 360).** The usecases that take access away record content-free change notices into their transaction's collector, which publishes them on the workspace's Redis channel after the commit through the one guarded publish function, `publishChangeNotices` (`src/lib/collab/notices.ts`, a strict Zod schema: a notice carries a kind, an operation and ids, never a title or a value). Since 4.3a every writer of a table a live view shows records its notices the same way (docs/live-updates.md, "Recording and publishing"); a session's revocation, a person's rather than a workspace's, publishes after its own commit:
 
 | Act | Notice |
 |---|---|
@@ -59,7 +59,7 @@ A `read` connection is read-only: Hocuspocus applies none of its updates. Any re
 | A page deleted or moved (`page.ts`) | `{ kind: 'page', op: 'delete' \| 'move', pageId }` for every page of the subtree |
 | A project archived, deleted or restored (`project.ts`) | `{ kind: 'page', op: 'scope', pageId }` for each of its live pages (at most 2,000) |
 
-The server subscribes to every workspace's channel (`src/collab/notice-subscriber.ts`) and re-checks the connections a notice names with `authorizeCollaboration`: closed (`forbidden`) when the person may no longer read the page, downgraded to read-only (a stateless `{ type: 'access', access: 'read' }` the editor follows) when they may no longer write. Delivery is at most once; a lost notice is caught by the refresh within a minute. 4.3 builds its SSE stream and the other notice kinds on the same function and channel.
+The server subscribes to every workspace's channel (`src/lib/live/notice-subscriber.ts`, shared since 4.3a with the app's change-notice stream) and re-checks the connections a notice names with `authorizeCollaboration`: closed (`forbidden`) when the person may no longer read the page, downgraded to read-only (a stateless `{ type: 'access', access: 'read' }` the editor follows) when they may no longer write. Delivery is at most once; a lost notice is caught by the refresh within a minute. 4.3a built the change-notice stream and the other notice kinds on the same function and channel (docs/live-updates.md); the server ignores every kind but `access` and `page`.
 
 ## The store path
 
