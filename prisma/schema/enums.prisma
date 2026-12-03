@@ -127,6 +127,9 @@ enum NotificationType {
   /// Sub-phase 3.5a: someone else added, changed or removed your time off,
   /// in-app only, never naming the type (owner decision 300).
   TIME_OFF_CHANGED_BY_OTHER
+  /// Sub-phase 4.1c: someone mentioned you in a page's body (owner decisions
+  /// 354 and 364); never the page's text.
+  PAGE_MENTIONED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -169,6 +172,10 @@ enum EmailNotificationType {
   /// your preference says so (owner decision 276; the default); never the
   /// explanation's text.
   TIMESHEET_RETURNED
+  /// Sub-phase 4.1c: someone mentioned you in a page's body, mailed at once
+  /// when your preference says so (owner decision 364; the default); never
+  /// the page's text.
+  PAGE_MENTIONED
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,

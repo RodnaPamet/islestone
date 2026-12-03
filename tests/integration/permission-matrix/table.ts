@@ -353,6 +353,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             fixture: 'itemWithDue', query: () => ({ from: '2051-05-15', to: '2051-06-15' }), reveals: (s) => s.workItemId, expect: LIST,
         },
         { route: 'work-items/by-key/[key]/route.ts', method: 'GET', key: 'work_items.view', subject: 'an item by its key', expect: READ },
+        // 4.1c (decision 353): a page's work-item chips, read under visibility.
+        { route: 'work-items/refs/route.ts', method: 'GET', key: 'work_items.view', subject: "an item's chip", query: (s) => ({ ids: s.workItemId }), expect: READ },
         { route: 'work-items/bulk/assign/route.ts', method: 'POST', key: 'work_items.assign', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], assigneeId: s.annId }), expect: ITEM_ASSIGN },
         { route: 'work-items/bulk/state/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], stateCategory: 'STARTED' }), expect: ITEM_EDIT },
         { route: 'work-items/bulk/due/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], dueDate: '2051-01-02' }), expect: ITEM_EDIT },
@@ -442,6 +444,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // Sub-phase 3.4a (decision 257): an item's estimate is a work-item field, in its team's unit (the matrix team estimates in points).
         { route: `${W}/estimate/route.ts`, method: 'PUT', key: 'work_items.edit', subject: 'a fresh item of a team that estimates', fixture: 'item', body: () => ({ value: 3, unit: 'POINTS' }), expect: ITEM_EDIT },
         { route: `${W}/ancestry/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's ancestry", expect: READ },
+        // 4.1c (decision 353): the pages that name an item, filtered by page visibility (none without pages.view).
+        { route: `${W}/pages/route.ts`, method: 'GET', key: 'work_items.view', subject: '"Mentioned in pages" of an item', expect: READ },
     ],
 
     reviews: [
@@ -974,6 +978,12 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/restore/route.ts', method: 'POST', key: 'pages.delete', subject: 'a fresh deleted page', fixture: 'deletedPage', expect: MEMBER_WRITE },
         // 4.1b: a collaboration token for every reader of the page (a Viewer's says `read`).
         { route: 'pages/[pageId]/collaboration-token/route.ts', method: 'POST', key: 'pages.view', subject: 'a workspace page', expect: WS_READ },
+        // 4.1c (decision 364): page links' chips, and watching a page, for every reader of it.
+        { route: 'pages/refs/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's chip", query: (s) => ({ ids: s.pageId }), expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'GET', key: 'pages.view', subject: 'whether the caller watches a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'PUT', key: 'pages.view', subject: 'watching a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'DELETE', key: 'pages.view', subject: 'stopping watching a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/mentions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's recorded mentions", expect: WS_READ },
     ],
 };
 

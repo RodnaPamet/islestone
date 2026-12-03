@@ -23,6 +23,7 @@ import {
     buildWorkItemAssignedEmail,
     buildWorkItemWaitingOnEmail,
     buildWorkItemMentionedEmail,
+    buildPageMentionedEmail,
     buildWorkItemReviewEmail,
     buildTimesheetReturnedEmail,
     type EmailTemplateResult,
@@ -33,6 +34,7 @@ import {
     type WorkItemAssignedPayload,
     type WorkItemWaitingOnPayload,
     type WorkItemMentionedPayload,
+    type PageMentionedPayload,
     type WorkItemReviewPayload,
     type TimesheetReturnedPayload,
 } from './templates';
@@ -70,6 +72,8 @@ export interface EmailPayloadByType {
     WORK_ITEM_REVIEW_RETURNED: WorkItemReviewPayload;
     /** Sub-phase 3.4c: your week returned or reopened, when your preference is IMMEDIATE (decision 276: never the explanation). */
     TIMESHEET_RETURNED: TimesheetReturnedPayload;
+    /** Sub-phase 4.1c (decision 364). */
+    PAGE_MENTIONED: PageMentionedPayload;
 }
 
 type EmailPayloadMap = { [K in EmailNotificationType]: EmailPayloadByType[K] };
@@ -219,6 +223,8 @@ async function buildEmailContent(input: EnqueueEmailInput): Promise<EmailTemplat
             return buildWorkItemReviewEmail('RETURNED', input.payload);
         case 'TIMESHEET_RETURNED':
             return buildTimesheetReturnedEmail(input.payload);
+        case 'PAGE_MENTIONED':
+            return buildPageMentionedEmail(input.payload);
         case 'INTAKE_CONFIRM_ADDRESS':
             return buildIntakeRequesterEmail('CONFIRM', input.payload);
         case 'INTAKE_ACCEPTED':

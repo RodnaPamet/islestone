@@ -176,3 +176,14 @@ export function insertMention(text: string, at: { start: number; query: string }
     const rest = text.slice(end).replace(/^ /, '');
     return { text: text.slice(0, at.start) + token + rest, caret: at.start + token.length };
 }
+
+/**
+ * A work-item key just typed before a space (sub-phase 4.1c, decision 353):
+ * the page editor turns `ISL-123 ` into a chip. `before` is the text block's
+ * text up to the caret; the key must be the last word, upper case, decision
+ * 131's grammar (the same as `segmentText`'s keys). Returns the key, or `null`.
+ */
+export function keyBeforeCaret(before: string): string | null {
+    const m = /(?<![A-Za-z0-9-])([A-Z][A-Z0-9]{1,9})-(\d{1,10})$/.exec(before);
+    return m ? `${m[1]}-${m[2]}` : null;
+}

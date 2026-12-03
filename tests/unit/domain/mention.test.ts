@@ -9,6 +9,7 @@ import fc from 'fast-check';
 import {
     MAX_MENTIONS_PER_TEXT,
     insertMention,
+    keyBeforeCaret,
     mentionQueryAt,
     mentionTarget,
     mentionToken,
@@ -140,5 +141,14 @@ describe('the picker', () => {
         expect(insertMention('Hi @ad, thanks', at, 'ada')).toEqual({ text: 'Hi <@ada> , thanks', caret: 10 });
         expect(insertMention('@', { start: 0, query: '' }, 'bob')).toEqual({ text: '<@bob> ', caret: 7 });
         expect(() => mentionToken('agent:x')).toThrow();
+    });
+});
+
+describe('keyBeforeCaret (4.1c)', () => {
+    it("finds decision 131's key as the last word, upper case only", () => {
+        expect(keyBeforeCaret('see ISL-123')).toBe('ISL-123');
+        expect(keyBeforeCaret('ISL-1')).toBe('ISL-1');
+        expect(keyBeforeCaret('(PLT2-45')).toBe('PLT2-45');
+        for (const no of ['isl-123', 'XISL-12a', 'see ISL-', 'ISL-123 more', 'a-ISL-1', 'I-1', '']) expect(keyBeforeCaret(no)).toBeNull();
     });
 });

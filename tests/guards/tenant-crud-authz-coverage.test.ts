@@ -31,6 +31,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${W}/timeline/route.ts`]: { GET: 'work_items.view' },
     [`${W}/calendar/route.ts`]: { GET: 'work_items.view' },
     [`${W}/by-key/[key]/route.ts`]: { GET: 'work_items.view' },
+    // 4.1c (decision 353): a page's work-item chips.
+    [`${W}/refs/route.ts`]: { GET: 'work_items.view' },
     [`${W}/bulk/assign/route.ts`]: { POST: 'work_items.assign' },
     [`${W}/bulk/state/route.ts`]: { POST: 'work_items.edit' },
     [`${W}/bulk/due/route.ts`]: { POST: 'work_items.edit' },
@@ -84,6 +86,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     // Sub-phase 3.4a (owner decision 257: an estimate is an item field).
     [`${W}/[workItemId]/estimate/route.ts`]: { PUT: 'work_items.edit' },
     [`${W}/[workItemId]/ancestry/route.ts`]: { GET: 'work_items.view' },
+    // 4.1c (decision 353): "Mentioned in pages".
+    [`${W}/[workItemId]/pages/route.ts`]: { GET: 'work_items.view' },
     [`${T}/projects/[projectId]/initiative/route.ts`]: { PUT: 'projects.edit' },
     [`${T}/goals/route.ts`]: { GET: 'goals.view', POST: 'goals.manage' },
     [`${T}/goals/[goalId]/route.ts`]: { GET: 'goals.view', PATCH: 'goals.manage', DELETE: 'goals.manage' },

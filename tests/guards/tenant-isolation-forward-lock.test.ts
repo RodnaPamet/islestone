@@ -76,6 +76,8 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     // Sub-phase 4.1a.
     Page: 'tests/integration/pages.test.ts',
     PageContent: 'tests/integration/pages.test.ts',
+    PageWatcher: 'tests/integration/page-mentions.test.ts',
+    PageItemMention: 'tests/integration/page-mentions.test.ts',
     // Sub-phases 2.1–2.2.
     Team: 'tests/integration/work-tables-isolation.test.ts',
     WorkflowState: 'tests/integration/work-tables-isolation.test.ts',

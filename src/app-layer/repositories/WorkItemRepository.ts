@@ -1122,6 +1122,31 @@ export class WorkItemRepository {
         });
     }
 
+    /**
+     * The chips' fields of the visible live items among `ids` (4.1c, the refs
+     * read, decision 353): one statement, `deletedAt` and visibility in its
+     * own `where` (archived projects' items included: they are readable). An
+     * id it does not answer reads "No access", whatever the reason.
+     */
+    static async refsByIds(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, ids: readonly string[]) {
+        if (ids.length === 0) return [];
+        return db.workItem.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
+            take: ids.length,
+            select: {
+                id: true,
+                number: true,
+                title: true,
+                stateCategory: true,
+                assigneeId: true,
+                dueDate: true,
+                project: { select: { keyPrefix: true } },
+                state: { select: { name: true } },
+                reviewRounds: workItemListSelect.reviewRounds,
+            },
+        });
+    }
+
     /** The last `sortKey` among a project's live items, for an append. */
     static async lastSortKey(db: PrismaTx, ctx: RequestContext, projectId: string): Promise<string | null> {
         const last = await db.workItem.findFirst({

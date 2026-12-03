@@ -174,6 +174,8 @@ const LIST_MODELS_TENANT_INDEX_SUFFICIENT: Record<string, string> = {
     RecipientListMember: "A page of lists' people: @@index([tenantId, listId]); a member's lists: @@index([tenantId, userId]).",
     // Sub-phase 2.7d. One source's people (at most MAX_MENTIONS_PER_TEXT
     // recorded per text), or a page of an item's comments' people.
+    PageItemMention: "A page's named items (the store's replace): the key @@id([tenantId, pageId, workItemId]); an item's pages: @@index([tenantId, workItemId]).",
+    PageWatcher: "One page's watchers (the mention fan-out, the count): the key @@id([tenantId, pageId, userId]); a member's: @@index([tenantId, userId]).",
     Mention: "One comment's or description's mentions, or a page of comments': @@index([tenantId, commentId]) and @@index([tenantId, workItemId]).",
     // Sub-phase 2.7c. A member's rows (at most one per notification type),
     // read under the primary key's [tenantId, userId, type] prefix.
@@ -238,7 +240,8 @@ function fkAdequatelyIndexed(model: SchemaModel, fk: string): boolean {
     if (leadingIndexedFields(model).has(fk)) return true;
     if (isTenantModel(model)) {
         const inTenantComposite = (groups: string[][]) => groups.some((g) => g[0] === 'tenantId' && g[1] === fk);
-        if (inTenantComposite(model.blockIndexes) || inTenantComposite(model.blockUniques)) return true;
+        // A primary key is a btree too: `@@id([tenantId, fk, …])` serves the FK as `[tenantId, fk]` does (4.1c's join tables).
+        if (inTenantComposite(model.blockIndexes) || inTenantComposite(model.blockUniques) || inTenantComposite(model.blockId ? [model.blockId] : [])) return true;
     }
     return false;
 }
@@ -281,7 +284,7 @@ describe('schema-index-coverage — parser sanity', () => {
     it('parses the tenancy models, their indexes and their relation FK groups', () => {
         const membership = MODELS.find((m) => m.name === 'TenantMembership');
         expect(MODELS.map((m) => m.name).sort()).toEqual([
-            'Account', 'AuditLog', 'AuditOutbox', 'BillableRate', 'CalendarConnection', 'CalendarSyncedEvent', 'Comment', 'CustomField', 'CustomFieldOption', 'CustomFieldValue', 'Cycle', 'CycleSchedule', 'Dashboard', 'DashboardWidget', 'Goal', 'Initiative', 'IntakeBlockedSender', 'IntakeFollowUp', 'IntakeForm', 'IntakeInboundEmail', 'IntakeNotifyMember', 'IntakeRequest', 'Label', 'MemberCapacity', 'Mention', 'Milestone', 'Notification', 'NotificationOutbox', 'NotificationPreference', 'OrgAuditLog', 'OrgInvite', 'OrgMembership', 'Organization', 'Page', 'PageContent', 'PasswordResetToken', 'Project', 'ProjectIntake', 'ProjectKeyPrefix', 'ProjectKeySequence', 'ProjectTemplate', 'RecipientList', 'RecipientListMember', 'SavedView', 'SearchVector', 'Team', 'Tenant', 'TenantCalendarSettings', 'TenantCustomRole', 'TenantInvite', 'TenantMembership', 'TenantNotificationSettings', 'TenantSecuritySettings', 'TenantTimeSettings', 'TenantWorkloadSettings', 'TimeEntry', 'TimeOff', 'Timesheet', 'User', 'UserMfaEnrollment', 'UserSession', 'VerificationToken', 'WorkItem', 'WorkItemKeyAlias', 'WorkItemLabel', 'WorkItemLink', 'WorkItemRecurrence', 'WorkItemRelation', 'WorkItemReviewRound', 'WorkItemReviewStep', 'WorkItemReviewStepList', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplateLabel', 'WorkItemTransition', 'WorkItemType', 'WorkItemTypeField', 'WorkItemTypeReviewStep', 'WorkItemTypeReviewStepReviewer', 'WorkItemWatcher', 'WorkflowState', 'WorkingCalendar', 'WorkingCalendarHoliday',
+            'Account', 'AuditLog', 'AuditOutbox', 'BillableRate', 'CalendarConnection', 'CalendarSyncedEvent', 'Comment', 'CustomField', 'CustomFieldOption', 'CustomFieldValue', 'Cycle', 'CycleSchedule', 'Dashboard', 'DashboardWidget', 'Goal', 'Initiative', 'IntakeBlockedSender', 'IntakeFollowUp', 'IntakeForm', 'IntakeInboundEmail', 'IntakeNotifyMember', 'IntakeRequest', 'Label', 'MemberCapacity', 'Mention', 'Milestone', 'Notification', 'NotificationOutbox', 'NotificationPreference', 'OrgAuditLog', 'OrgInvite', 'OrgMembership', 'Organization', 'Page', 'PageContent', 'PageItemMention', 'PageWatcher', 'PasswordResetToken', 'Project', 'ProjectIntake', 'ProjectKeyPrefix', 'ProjectKeySequence', 'ProjectTemplate', 'RecipientList', 'RecipientListMember', 'SavedView', 'SearchVector', 'Team', 'Tenant', 'TenantCalendarSettings', 'TenantCustomRole', 'TenantInvite', 'TenantMembership', 'TenantNotificationSettings', 'TenantSecuritySettings', 'TenantTimeSettings', 'TenantWorkloadSettings', 'TimeEntry', 'TimeOff', 'Timesheet', 'User', 'UserMfaEnrollment', 'UserSession', 'VerificationToken', 'WorkItem', 'WorkItemKeyAlias', 'WorkItemLabel', 'WorkItemLink', 'WorkItemRecurrence', 'WorkItemRelation', 'WorkItemReviewRound', 'WorkItemReviewStep', 'WorkItemReviewStepList', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplateLabel', 'WorkItemTransition', 'WorkItemType', 'WorkItemTypeField', 'WorkItemTypeReviewStep', 'WorkItemTypeReviewStepReviewer', 'WorkItemWatcher', 'WorkflowState', 'WorkingCalendar', 'WorkingCalendarHoliday',
         ]);
         expect(membership?.fieldIdName).toBe('id');
         expect(membership?.blockIndexes).toContainEqual(['tenantId', 'status']);

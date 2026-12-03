@@ -82,40 +82,40 @@ model WorkflowState {
 /// (`projectVisibilityWhere`); the items' own `deletedAt` is not touched, so a
 /// project restore brings every item back as it was.
 model Project {
-  id              String    @id @default(cuid())
-  tenantId        String
+  id                    String    @id @default(cuid())
+  tenantId              String
   /// The project's team. NULL only on a tombstone (issue #120, owner decision
   /// 305): the purge clears it, so the team can be deleted (CHECK
   /// `Project_team_unless_tombstone`). A live or deleted project always has one.
-  teamId          String?
-  name            String
+  teamId                String?
+  name                  String
   /// The current prefix of the project's keys (`ISL` in `ISL-123`). Every
   /// prefix it has had is in `ProjectKeyPrefix`; no prefix is ever reused.
-  keyPrefix       String
+  keyPrefix             String
   /// The project's due date (roadmap 3.1, owner decision 188, ADR 0002 §16):
   /// date-only, optional, a deadline for the schedule and nothing else.
-  dueDate         DateTime? @db.Date
+  dueDate               DateTime? @db.Date
   /// The initiative the project serves (sub-phase 3.2, ADR 0002 §2): at most
   /// one; `(initiativeId, tenantId)` → `Initiative(id, tenantId)`,
   /// `ON DELETE SET NULL ("initiativeId")` in SQL, so the purge (decision
   /// 219) clears the link. Kept while the initiative is soft-deleted.
-  initiativeId    String?
-  version         Int       @default(1)
-  archivedAt      DateTime?
-  deletedAt       DateTime?
+  initiativeId          String?
+  version               Int       @default(1)
+  archivedAt            DateTime?
+  deletedAt             DateTime?
   /// An actor stamp, like an audit row's user id: a plain column, no FK.
-  deletedByUserId String?
+  deletedByUserId       String?
   /// Set only on a tombstone (issue #117, owner decision 281): a deleted
   /// project the purge emptied but kept because time entries name it. It
   /// names no due date or initiative and is never restored (CHECK
   /// `Project_purged_is_tombstone`); only time totals read it.
-  purgedAt        DateTime?
+  purgedAt              DateTime?
   /// New time entries on this project are billable unless the person unticks
   /// one (sub-phase 3.4d, owner decision 271); off unless set. Set under
   /// `time.rates`.
-  timeBillableByDefault Boolean @default(false)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  timeBillableByDefault Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   team                 Team?                 @relation(fields: [teamId, tenantId], references: [id, tenantId], onDelete: Restrict)
@@ -343,6 +343,8 @@ model WorkItem {
   reviewers         WorkItemReviewer[]
   /// Time recorded on it (3.4b, ADR 0012).
   timeEntries       TimeEntry[]
+  /// The pages whose bodies name it (4.1c, decision 353).
+  pageMentions      PageItemMention[]
 
   @@unique([tenantId, projectId, number])
   @@unique([id, tenantId])
@@ -537,17 +539,27 @@ model SearchVector {
 /// (two partial uniques in the migration). The item and the comment cascade,
 /// and so does the membership: a removed member's mentions go and render as
 /// plain text. `mentionedById` is an actor stamp, a plain column with no FK.
+///
+/// Sub-phase 4.1c (owner decision 354): a mention has one of two parents, a
+/// work item (`workItemId`) or a page (`pageId`), exactly one by the CHECK
+/// `Mention_one_parent`. A page body's mention (`pageId` set, `commentId`
+/// NULL) is recorded by the collaboration server's store path for the person
+/// whose Yjs client inserted its node; page comments' mentions are 4.1d's.
 model Mention {
   id              String   @id @default(cuid())
   tenantId        String
-  workItemId      String
+  /// The work item whose description or comment mentions; NULL for a page.
+  workItemId      String?
+  /// The page whose body mentions (4.1c); NULL for a work item.
+  pageId          String?
   commentId       String?
   mentionedUserId String
   mentionedById   String
   createdAt       DateTime @default(now())
 
   tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  workItem WorkItem         @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  workItem WorkItem?        @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  page     Page?            @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
   comment  Comment?         @relation(fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade)
   member   TenantMembership @relation("MentionMember", fields: [tenantId, mentionedUserId], references: [tenantId, userId], onDelete: Cascade)
 
@@ -555,6 +567,8 @@ model Mention {
   @@index([tenantId, mentionedUserId, createdAt])
   @@index([tenantId, workItemId])
   @@index([tenantId, commentId])
+  /// A page's mentions (4.1c), and the page key.
+  @@index([tenantId, pageId])
 }
 
 /// A member watching a work item. The member FK cascades: a removed member

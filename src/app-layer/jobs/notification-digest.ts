@@ -41,6 +41,7 @@ import { dateOnlyKey, dayKeyInTz, todayInTz, MS_PER_DAY } from '../notifications
 import type { DigestDueGroup } from '../notifications/templates';
 import { resolveProjectVisibility } from '../policies/project-visibility';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
+import { PageRepository } from '../repositories/PageRepository';
 import { env } from '@/env';
 import { runInTenantJobContext, type PrismaTx } from '@/lib/db-context';
 import { runWithoutRls } from '@/lib/db/rls-middleware';
@@ -71,6 +72,8 @@ const WORK_ITEM_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>
     'WORK_ITEM_REVIEW_RETURNED',
     'WORK_ITEM_REVIEW_COMPLETED',
 ]);
+/** The page types (4.1c), read only by a member who reads pages and the row's page. */
+const PAGE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['PAGE_MENTIONED']);
 /** The intake types, read only by a member who holds `intake.view`. */
 const INTAKE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['INTAKE_REQUEST_RECEIVED', 'INTAKE_REQUEST_WOKEN']);
 /** A submitted week (3.4c), read only by a member who still approves weeks (`time.approve`). */
@@ -134,6 +137,7 @@ interface MemberPlan {
     rowTypes: ReadonlySet<NotificationType>;
     visibility: ReturnType<typeof resolveProjectVisibility>;
     intakeView: boolean;
+    pagesView: boolean;
     timeApprove: boolean;
     timeTrack: boolean;
 }
@@ -175,6 +179,7 @@ async function digestPage(
             rowTypes: new Set(daily.filter((t) => t !== 'WORK_ITEM_DUE')),
             visibility: resolveProjectVisibility({ role: authority.role, membershipRole: m.role }),
             intakeView: authority.appPermissions.intake?.view === true,
+            pagesView: authority.appPermissions.pages?.view === true,
             timeApprove: authority.appPermissions.time?.approve === true,
             timeTrack: authority.appPermissions.time?.track === true,
         });
@@ -197,10 +202,14 @@ async function digestPage(
                   } satisfies Prisma.NotificationWhereInput,
                   orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
                   take: rowUsers.length * (DIGEST_SECTION_CAP + 1),
-                  select: { userId: true, type: true, title: true, body: true, linkUrl: true, workItemId: true },
+                  select: { userId: true, type: true, title: true, body: true, linkUrl: true, workItemId: true, pageId: true },
               });
     const rowItems = new Map(
         (await WorkItemRepository.liveForDigest(db, tenant.id, [...new Set(rows.map((r) => r.workItemId).filter((x): x is string => !!x))])).map((i) => [i.id, i.projectId]),
+    );
+
+    const rowPages = new Map(
+        (await PageRepository.liveForDigest(db, tenant.id, [...new Set(rows.map((r) => r.pageId).filter((x): x is string => !!x))])).map((p) => [p.id, p.projectId]),
     );
 
     const dueUsers = plans.filter((p) => p.dueDaily).map((p) => p.userId);
@@ -214,6 +223,12 @@ async function digestPage(
             if (WORK_ITEM_TYPES.has(r.type)) {
                 const projectId = r.workItemId ? rowItems.get(r.workItemId) : undefined;
                 return projectId !== undefined && canSeeProject(plan, projectId);
+            }
+            if (PAGE_TYPES.has(r.type)) {
+                // A live page the member still reads: a workspace page, or one of a project they see.
+                if (!plan.pagesView || !r.pageId || !rowPages.has(r.pageId)) return false;
+                const projectId = rowPages.get(r.pageId);
+                return projectId === null || projectId === undefined ? projectId === null : canSeeProject(plan, projectId);
             }
             if (INTAKE_TYPES.has(r.type)) return plan.intakeView;
             if (TIMESHEET_APPROVER_TYPES.has(r.type)) return plan.timeApprove;

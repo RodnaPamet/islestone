@@ -193,7 +193,7 @@ describeFn('the collaboration server', () => {
             typeParagraph(b, 'from mia');
             await waitFor(() => paragraphs(a).length === 2 && paragraphs(b).length === 2, 'convergence');
             expect(paragraphs(a)).toEqual(paragraphs(b));
-            await waitFor(async () => (await content(page.id)).schemaRevision === 1 && (await content(page.id)).stateBytes > 0, 'the store');
+            await waitFor(async () => (await content(page.id)).schemaRevision === 2 && (await content(page.id)).stateBytes > 0, 'the store');
 
             // Encrypted at rest: the raw row holds ciphertext, not the words.
             const [raw] = await prisma.$queryRaw<Array<{ state: string; contentJson: string; plainText: string }>>`

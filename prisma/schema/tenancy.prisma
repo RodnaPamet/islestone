@@ -120,6 +120,9 @@ model Tenant {
   // Sub-phase 4.1a: pages (ADR 0015).
   pages                           Page[]
   pageContents                    PageContent[]
+  // Sub-phase 4.1c: page watchers and the pages naming work items (ADR 0015 §6, §11).
+  pageWatchers                    PageWatcher[]
+  pageItemMentions                PageItemMention[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]
@@ -203,6 +206,8 @@ model TenantMembership {
   /// Capacity and time off (3.5a); both cascade with the membership.
   capacities        MemberCapacity[]                 @relation("MemberCapacityMembership")
   timeOff           TimeOff[]                        @relation("TimeOffMembership")
+  /// Pages this member watches (4.1c, decision 364); cascade with the membership.
+  watchingPages     PageWatcher[]                    @relation("PageWatcherMember")
 
   @@unique([tenantId, userId])
   /// The composite an FK from a tenant-scoped child references. `id` alone is
@@ -275,9 +280,9 @@ model User {
   calendarConnections CalendarConnection[]
 
   // Sub-phase 3.4b: the person's own time entries (ADR 0012).
-  timeEntries TimeEntry[] @relation("TimeEntryPerson")
+  timeEntries   TimeEntry[]    @relation("TimeEntryPerson")
   // Sub-phase 3.4c: the person's own weeks (ADR 0012 §5).
-  timesheets  Timesheet[] @relation("TimesheetPerson")
+  timesheets    Timesheet[]    @relation("TimesheetPerson")
   // Sub-phase 3.4d: the person's member-level billable rates (ADR 0012 §6).
   billableRates BillableRate[] @relation("BillableRateMember")
 }
