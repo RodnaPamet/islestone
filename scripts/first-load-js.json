@@ -1,0 +1,270 @@
+{
+  "/": {
+    "gzip": 284080,
+    "bytes": 930696
+  },
+  "/_global-error": {
+    "gzip": 136263,
+    "bytes": 460385
+  },
+  "/_not-found": {
+    "gzip": 284080,
+    "bytes": 930696
+  },
+  "/account/profile": {
+    "gzip": 292145,
+    "bytes": 951660
+  },
+  "/account/security": {
+    "gzip": 291959,
+    "bytes": 952168
+  },
+  "/f/[publicId]": {
+    "gzip": 391738,
+    "bytes": 1262254
+  },
+  "/f/confirm/[token]": {
+    "gzip": 284747,
+    "bytes": 932001
+  },
+  "/forgot-password": {
+    "gzip": 288780,
+    "bytes": 944424
+  },
+  "/gallery": {
+    "gzip": 423605,
+    "bytes": 1368262
+  },
+  "/invite/[token]": {
+    "gzip": 286014,
+    "bytes": 934889
+  },
+  "/invite/org/[token]": {
+    "gzip": 286003,
+    "bytes": 934908
+  },
+  "/invite/result": {
+    "gzip": 287433,
+    "bytes": 938646
+  },
+  "/login": {
+    "gzip": 291377,
+    "bytes": 952326
+  },
+  "/no-tenant": {
+    "gzip": 284908,
+    "bytes": 932286
+  },
+  "/reset-password": {
+    "gzip": 289338,
+    "bytes": 945957
+  },
+  "/t/[tenantSlug]/(app)": {
+    "gzip": 316575,
+    "bytes": 1032156
+  },
+  "/t/[tenantSlug]/(app)/analytics": {
+    "gzip": 475966,
+    "bytes": 1521127
+  },
+  "/t/[tenantSlug]/(app)/analytics/dashboards/[dashboardId]": {
+    "gzip": 475966,
+    "bytes": 1521127
+  },
+  "/t/[tenantSlug]/(app)/cycles": {
+    "gzip": 405737,
+    "bytes": 1308861
+  },
+  "/t/[tenantSlug]/(app)/cycles/[cycleId]": {
+    "gzip": 583596,
+    "bytes": 1883540
+  },
+  "/t/[tenantSlug]/(app)/forms": {
+    "gzip": 319823,
+    "bytes": 1042269
+  },
+  "/t/[tenantSlug]/(app)/forms/[formId]": {
+    "gzip": 422549,
+    "bytes": 1359853
+  },
+  "/t/[tenantSlug]/(app)/inbox": {
+    "gzip": 378410,
+    "bytes": 1215430
+  },
+  "/t/[tenantSlug]/(app)/inbox/preferences": {
+    "gzip": 381274,
+    "bytes": 1224957
+  },
+  "/t/[tenantSlug]/(app)/intake": {
+    "gzip": 412562,
+    "bytes": 1332469
+  },
+  "/t/[tenantSlug]/(app)/my-work": {
+    "gzip": 496141,
+    "bytes": 1608382
+  },
+  "/t/[tenantSlug]/(app)/pages": {
+    "gzip": 380963,
+    "bytes": 1225259
+  },
+  "/t/[tenantSlug]/(app)/pages/[pageId]": {
+    "gzip": 427960,
+    "bytes": 1382535
+  },
+  "/t/[tenantSlug]/(app)/projects": {
+    "gzip": 448795,
+    "bytes": 1451456
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]": {
+    "gzip": 576845,
+    "bytes": 1865766
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]/intake": {
+    "gzip": 412562,
+    "bytes": 1332469
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]/milestones": {
+    "gzip": 347528,
+    "bytes": 1134924
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]/milestones/[milestoneId]": {
+    "gzip": 573765,
+    "bytes": 1854981
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]/pages": {
+    "gzip": 380963,
+    "bytes": 1225259
+  },
+  "/t/[tenantSlug]/(app)/projects/[projectKey]/recipient-lists": {
+    "gzip": 380739,
+    "bytes": 1224734
+  },
+  "/t/[tenantSlug]/(app)/roadmap": {
+    "gzip": 440671,
+    "bytes": 1421382
+  },
+  "/t/[tenantSlug]/(app)/roadmap/goals": {
+    "gzip": 453912,
+    "bytes": 1469853
+  },
+  "/t/[tenantSlug]/(app)/roadmap/goals/[goalId]": {
+    "gzip": 443184,
+    "bytes": 1424033
+  },
+  "/t/[tenantSlug]/(app)/roadmap/initiatives": {
+    "gzip": 453774,
+    "bytes": 1469851
+  },
+  "/t/[tenantSlug]/(app)/roadmap/initiatives/[initiativeId]": {
+    "gzip": 494421,
+    "bytes": 1590073
+  },
+  "/t/[tenantSlug]/(app)/settings": {
+    "gzip": 320885,
+    "bytes": 1045970
+  },
+  "/t/[tenantSlug]/(app)/settings/calendar-sync": {
+    "gzip": 322834,
+    "bytes": 1051302
+  },
+  "/t/[tenantSlug]/(app)/settings/intake": {
+    "gzip": 432127,
+    "bytes": 1393423
+  },
+  "/t/[tenantSlug]/(app)/settings/labels": {
+    "gzip": 425030,
+    "bytes": 1371253
+  },
+  "/t/[tenantSlug]/(app)/settings/notifications": {
+    "gzip": 324922,
+    "bytes": 1058843
+  },
+  "/t/[tenantSlug]/(app)/settings/project-templates": {
+    "gzip": 419314,
+    "bytes": 1356027
+  },
+  "/t/[tenantSlug]/(app)/settings/projects": {
+    "gzip": 459481,
+    "bytes": 1489702
+  },
+  "/t/[tenantSlug]/(app)/settings/recipient-lists": {
+    "gzip": 380739,
+    "bytes": 1224734
+  },
+  "/t/[tenantSlug]/(app)/settings/teams": {
+    "gzip": 425940,
+    "bytes": 1376753
+  },
+  "/t/[tenantSlug]/(app)/settings/teams/[teamId]": {
+    "gzip": 425851,
+    "bytes": 1374235
+  },
+  "/t/[tenantSlug]/(app)/settings/time-tracking": {
+    "gzip": 408968,
+    "bytes": 1319099
+  },
+  "/t/[tenantSlug]/(app)/settings/work-item-types": {
+    "gzip": 420635,
+    "bytes": 1358683
+  },
+  "/t/[tenantSlug]/(app)/settings/work-item-types/[typeId]": {
+    "gzip": 421662,
+    "bytes": 1361203
+  },
+  "/t/[tenantSlug]/(app)/settings/work-item-types/[typeId]/review-steps": {
+    "gzip": 444328,
+    "bytes": 1429258
+  },
+  "/t/[tenantSlug]/(app)/settings/working-calendars": {
+    "gzip": 407325,
+    "bytes": 1314047
+  },
+  "/t/[tenantSlug]/(app)/settings/working-calendars/[teamId]": {
+    "gzip": 407325,
+    "bytes": 1314047
+  },
+  "/t/[tenantSlug]/(app)/settings/workload": {
+    "gzip": 422575,
+    "bytes": 1356859
+  },
+  "/t/[tenantSlug]/(app)/time": {
+    "gzip": 410025,
+    "bytes": 1319928
+  },
+  "/t/[tenantSlug]/(app)/time/timesheets": {
+    "gzip": 420485,
+    "bytes": 1358934
+  },
+  "/t/[tenantSlug]/(app)/time/totals": {
+    "gzip": 448980,
+    "bytes": 1451388
+  },
+  "/t/[tenantSlug]/(app)/views": {
+    "gzip": 415864,
+    "bytes": 1345179
+  },
+  "/t/[tenantSlug]/(app)/work-items": {
+    "gzip": 570359,
+    "bytes": 1844876
+  },
+  "/t/[tenantSlug]/(app)/work-items/[workItemKey]": {
+    "gzip": 444022,
+    "bytes": 1435273
+  },
+  "/t/[tenantSlug]/(app)/workload": {
+    "gzip": 514837,
+    "bytes": 1663250
+  },
+  "/t/[tenantSlug]/(mfa)/auth/mfa": {
+    "gzip": 290035,
+    "bytes": 947539
+  },
+  "/t/[tenantSlug]/(mfa)/security/mfa": {
+    "gzip": 299168,
+    "bytes": 973995
+  },
+  "/tenants": {
+    "gzip": 284080,
+    "bytes": 930696
+  }
+}

@@ -353,6 +353,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Sub-phase 4.2a: no route's first-load JavaScript grows by more than
+      # 1 KB over its record, and none carries tldraw (docs/canvas.md, "The
+      # bundle"). Growth that is meant is recorded again with --write.
+      - name: First-load JavaScript
+        run: node scripts/first-load-js.mjs --check scripts/first-load-js.json
       # The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs,
       # sub-phase 1.6), into dist/; not uploaded.
       - run: npm run build:worker

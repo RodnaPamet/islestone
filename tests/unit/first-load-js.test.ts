@@ -1,0 +1,79 @@
+/**
+ * The first-load JavaScript check (sub-phase 4.2a; `scripts/first-load-js.mjs`;
+ * `docs/canvas.md`, "The bundle"): a route whose first load grows by more than
+ * 1 KB (gzip) over its record fails, as does an unrecorded route and any
+ * route whose first load carries tldraw. Measured against a planted `.next`.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+import { compare, GROWTH_ALLOWED_BYTES, measure, TLDRAW_MARKER } from '../../scripts/first-load-js.mjs';
+
+/** A planted `.next` with two routes sharing a root chunk. */
+function plantNext(pageBody: Record<string, string>): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'first-load-'));
+    const write = (rel: string, body: string) => {
+        fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+        fs.writeFileSync(path.join(dir, rel), body);
+    };
+    write('build-manifest.json', JSON.stringify({ rootMainFiles: ['static/chunks/root.js'] }));
+    write('static/chunks/root.js', 'root();');
+    for (const [route, body] of Object.entries(pageBody)) {
+        const chunk = `static/chunks/${route.replace(/\W/g, '_')}.js`;
+        write(chunk, body);
+        const manifest = { [`${route}/page`]: { entryJSFiles: { '[project]/src/app/layout': ['static/chunks/root.js'], [`[project]/src/app${route}/page`]: [chunk, 'static/x.css'] } } };
+        write(`server/app${route}/page_client-reference-manifest.js`, `globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};\nglobalThis.__RSC_MANIFEST[${JSON.stringify(`${route}/page`)}] = ${JSON.stringify(manifest[`${route}/page`])};\n`);
+    }
+    return dir;
+}
+
+describe('first-load JavaScript', () => {
+    it('measures each route as its root files plus its entry chunks, in gzip bytes', () => {
+        const dir = plantNext({ '/a': 'a();', '/b': 'bbbb();' });
+        try {
+            const m = measure(dir);
+            expect(Object.keys(m)).toEqual(['/a', '/b']);
+            expect(m['/a']).toEqual({
+                files: 2,
+                bytes: 'root();'.length + 'a();'.length,
+                gzip: gzipSync('root();', { level: 9 }).length + gzipSync('a();', { level: 9 }).length,
+                tldraw: false,
+            });
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('fails on growth past the allowance, an unrecorded route and tldraw in a first load', () => {
+        const dir = plantNext({ '/a': 'a();', '/b': `x("${TLDRAW_MARKER}");`, '/c': 'c();' });
+        try {
+            const m = measure(dir);
+            const { problems, notes } = compare(m, {
+                '/a': { gzip: m['/a']!.gzip - GROWTH_ALLOWED_BYTES - 1 },
+                '/b': { gzip: m['/b']!.gzip },
+                '/gone': { gzip: 1 },
+            });
+            expect(problems).toEqual([
+                `/a: first load grew by ${GROWTH_ALLOWED_BYTES + 1} gzip bytes (${m['/a']!.gzip - GROWTH_ALLOWED_BYTES - 1} -> ${m['/a']!.gzip}), more than ${GROWTH_ALLOWED_BYTES}`,
+                `/b: its first load carries tldraw (${TLDRAW_MARKER}); load the editor with next/dynamic only`,
+                `/c: not in the record (${m['/c']!.gzip} gzip bytes); record it with --write`,
+            ]);
+            expect(notes).toEqual(['/gone: recorded but no longer built']);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('passes growth within the allowance and any shrink', () => {
+        const dir = plantNext({ '/a': 'a();' });
+        try {
+            const m = measure(dir);
+            expect(compare(m, { '/a': { gzip: m['/a']!.gzip - GROWTH_ALLOWED_BYTES } }).problems).toEqual([]);
+            expect(compare(m, { '/a': { gzip: m['/a']!.gzip + 5000 } }).problems).toEqual([]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
