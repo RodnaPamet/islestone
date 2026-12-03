@@ -52,6 +52,7 @@ export const PREFERENCE_TYPES = [
     'TIMESHEET_REMINDER',
     'TIME_OFF_CHANGED_BY_OTHER',
     'PAGE_MENTIONED',
+    'PAGE_COMMENTED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -151,6 +152,9 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     TIME_OFF_CHANGED_BY_OTHER: { inApp: true, email: 'OFF' },
     // Sub-phase 4.1c (decision 364): a page mention at once, as an item's.
     PAGE_MENTIONED: { inApp: true, email: 'IMMEDIATE' },
+    // Sub-phase 4.1d (decision 364): a page comment in the bell and the
+    // digest, as a watched item's update; never at once by email.
+    PAGE_COMMENTED: { inApp: true, email: 'DAILY' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

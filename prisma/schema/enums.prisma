@@ -130,6 +130,10 @@ enum NotificationType {
   /// Sub-phase 4.1c: someone mentioned you in a page's body (owner decisions
   /// 354 and 364); never the page's text.
   PAGE_MENTIONED
+  /// Sub-phase 4.1d: a new comment or reply on a page you watch, never to its
+  /// author (owner decision 364); in the bell and the daily digest, never by
+  /// immediate email, and never the comment's text.
+  PAGE_COMMENTED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
