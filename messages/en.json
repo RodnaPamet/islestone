@@ -591,6 +591,10 @@
             "sessionExpiredAction": "Sign in again",
             "loadFailed": "Notifications couldn't be loaded."
         },
+        "liveUpdates": {
+            "paused": "Updates paused",
+            "pausedTooltip": "Changes from others appear when the connection returns"
+        },
         "sessionExpired": {
             "body": "Your session has expired. Anything on screen may be out of date.",
             "action": "Sign in again"

@@ -5,6 +5,7 @@ import { signOutToLogin } from '@/lib/auth/client-sign-out';
 import { SidebarContent } from '@/components/layout/SidebarNav';
 import { MobileNavDrawer } from '@/components/layout/MobileNavDrawer';
 import { AppShellFrame } from '@/components/layout/AppShellFrame';
+import { LiveUpdatesProvider } from '@/components/live/live-updates';
 import { SidebarCollapseProvider } from '@/components/layout/sidebar-collapse-context';
 import { BreadcrumbsProvider } from './breadcrumbs-store';
 import { TopChrome } from './TopChrome';
@@ -122,7 +123,7 @@ export function AppShell({
     // route is full-bleed yet; the canvas (sub-phase 4.2) adds its route here.
     const Sidebar = SidebarContent;
 
-    return (
+    const shell = (
         <AppShellFrame
             fullBleed={false}
             sidebar={({ collapsed, onToggleCollapse }) => (
@@ -169,4 +170,7 @@ export function AppShell({
             {children}
         </AppShellFrame>
     );
+    // The tab's change-notice stream for the workspace (4.3a, decision 424);
+    // the org shell (8.3) opens none.
+    return variant === 'tenant' ? <LiveUpdatesProvider>{shell}</LiveUpdatesProvider> : shell;
 }
