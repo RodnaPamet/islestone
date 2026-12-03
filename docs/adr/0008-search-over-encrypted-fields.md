@@ -1,6 +1,6 @@
 # 0008 — Search over encrypted fields
 
-Status: Accepted (owner decisions 124 to 126 and 145 to 147, 2026-11-20): a plaintext full-text index over work-item descriptions and comment bodies (D1, option C), Bulgarian and English stemming through one custom text-search configuration (D2, revised by the owner; the dictionary, its licence, the image and the rollout decided in 145 to 147), the token key moot (D3); amended by owner decisions 340 and 347, 2026-11-27 (ADR 0015): pages' titles, bodies and comments searched through `PageSearchVector`, and descriptions and comments, now rich text, vectorised from their plain-text projection; amended by owner decision 396, 2026-12-03 (ADR 0016): a canvas's shape texts, and from roadmap 4.6 its electrical designations, are its page body
+Status: Accepted (owner decisions 124 to 126 and 145 to 147, 2026-11-20): a plaintext full-text index over work-item descriptions and comment bodies (D1, option C), Bulgarian and English stemming through one custom text-search configuration (D2, revised by the owner; the dictionary, its licence, the image and the rollout decided in 145 to 147), the token key moot (D3); amended by owner decisions 340 and 347, 2026-11-27 (ADR 0015): pages' titles, bodies and comments searched through `PageSearchVector`, and descriptions and comments, now rich text, vectorised from their plain-text projection; amended by owner decision 396, 2026-12-03 (ADR 0016): a canvas's shape texts, and from roadmap 4.6 its electrical designations, are its page body; amended by owner decision 452, 2026-12-03 (ADR 0017): the names of listed attachments searched through `AttachmentSearchVector`, their stemmed words plaintext in dumps and backups as decision 124 accepted
 
 ## Context
 
@@ -49,7 +49,7 @@ No search vector, index or other derivative is stored for:
 - **Encrypted template text**: `WorkItemTemplate.description`.
 - **Project-template content**: `ProjectTemplate.contentJson`.
 - **Personal data**: every field in `PII_FIELD_MAP` (`src/lib/security/pii-middleware.ts`): a user's email and name, OAuth tokens, the outbox address, the intake requester's name and address, and any field added to it later.
-- Every other field in the encryption manifest not listed under "What is indexed", notification text, audit details and the transition record.
+- Every other field in the encryption manifest not listed under "What is indexed", notification text, audit details and the transition record. File names are the exception decision 452 made ("File names", below); an intake request's attachments and images embedded in a page or canvas stay excluded.
 - Embeddings (roadmap 6.5): they need their own amendment to this ADR before they are built. Pages' plain-text projection was such an amendment and is now indexed (owner decision 347, below).
 
 A new searchable source is an amendment to this ADR, never a code change alone.
@@ -89,6 +89,31 @@ Roadmap 4.1 adds pages (ADR 0015). Owner decision 347 (2026-11-27, relayed) amen
 - **Still excluded.** Page versions, comment anchors, version names and everything in "What is excluded, entirely" above; embeddings over pages need a further amendment (6.5).
 
 **Descriptions and comments are rich text from roadmap 4.1g** (owner decision 340, 2026-11-27). Each is stored as an encrypted document beside its encrypted plain-text projection, which keeps the column the vector was always written from (`WorkItem.description`, `Comment.body`). What is indexed, who may read it and the readable-words trade-off do not change: the vector is written from the projection through the same seam, mention nodes never become lexemes (a mention projects as its old token, which `searchableText` strips), and the conversion job that turns existing text into documents calls the seam with the vector's time kept, so decision 250's "recent" order still means when a person last wrote the text. The change of source format bumps `SEARCH_VECTOR_REVISION` to 2, so the nightly rebuild re-vectorises every description and comment once (a revision and a rebuild, never a data migration). Snippets are built from the projection.
+
+#### File names (amendment, owner decision 452)
+
+Roadmap 4.4 adds attachments (ADR 0017). The map recommended leaving file names out of search; owner decision 452 (2026-12-03, relayed; option B, a departure from the recommendation) amends this ADR to search them. The owner chose it knowing what it costs, stated as for decision 124: **the stemmed words of every listed attachment's name are readable in the database, its dumps and its off-host backups.** The name itself stays encrypted (`StoredFile.fileName` is in the manifest).
+
+- **What is indexed.**
+  - The name of every listed attachment of a work item, a comment or a page.
+  - Not an intake request's attachments: a request's content stays out until a person accepts it, and the copy accept makes on the item is indexed.
+  - Not an image embedded in a page or canvas, and not an allowance's reason.
+- **The stored form.** A table of its own, `AttachmentSearchVector`. It holds `tenantId`, `attachmentId` (unique, cascading with the attachment), the parent's ids for the visibility join, `lexemes` `tsvector`, the configuration name, a revision and `updatedAt`. It is a sibling rather than a parent on `SearchVector` or `PageSearchVector`, so their pinned functions do not change.
+  - The same rules as `SearchVector`: a GIN index leading with `tenantId` and partial on the configuration, and a recent-walk index.
+  - Row-level security, its own grants and a two-tenant test.
+  - Classified in `PLAINTEXT_DERIVATIVES`, with `StoredFile.fileName` as its source, and left out of workspace exports.
+- **Writing.** Only through `SearchVectorRepository`'s seam (`replaceForSource` / `removeForSource`, source kind `attachmentName`), which stays the only module with SQL against search vectors of items, comments and attachments.
+  - The writers: binding an upload as an attachment, copying attachments on intake accept and merge, and restoring a removed attachment, each in its own transaction. The write-seam guard pins them.
+  - The text is `fileNameSearchText(name)`: the sanitised name with `_`, `-`, `.` and camel-case boundaries turned into spaces, then `searchableText`, so a name is not one opaque `file` token.
+- **Lifetime.** A person's removal of an attachment deletes its vector in the same transaction. A parent's soft delete keeps it, with the parent's `deletedAt` filtered on read. The attachment's purge, its parent's and the workspace's deletion cascade.
+- **The read path.** One scoped SECURITY DEFINER function, `search_attachment_names`, on decision 245's pattern:
+  - the workspace from `app.tenant_id`;
+  - in its own `WHERE`: the attachment listed and live, each parent live, and the parent's visibility (projects for items, item comments and project pages; 4.1a's page predicate for pages);
+  - bounded like decision 250 (the caller's 2,000 most recently written matches, with `bounded`);
+  - ids and ranks only, never text.
+
+  Its hits are shown through their parent: the palette's item and page results with `matchedIn: 'attachment'`, and the list's `q`. A snippet is the name, decrypted under the same visibility and never stored.
+- **Revision.** `SEARCH_VECTOR_REVISION` is not bumped: the source starts empty and every row is written at the current revision. A change to `fileNameSearchText` is a normaliser change and bumps it, as for any normaliser. `search-index-rebuild` reaches these rows with a third walk, keeping each vector's time.
 
 #### Handling the plaintext on the way in
 

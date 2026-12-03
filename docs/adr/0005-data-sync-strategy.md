@@ -1,6 +1,6 @@
 # 0005 — Data sync strategy
 
-Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13); amended for roadmap 4.2 by owner decisions 376, 387 and 392, 2026-12-03, ADR 0016: a canvas is a page, named as one (§6.2), its item links read from `PageItemMention` instead of `CanvasNode` and `CanvasEdge` rows (§6.5), and the binding written in-house with `@tldraw/sync` read (§6.14); amended for roadmap 4.3 by owner decisions 421 to 442, 2026-12-03: SWR, as built, as the client cache (§3), the change-notice stream with its collector, notice kinds, bell, live views, catch-up, caps, single app container and budgets (§4), and presence on items, pages and canvases through one socket per tab, with the rooms' caps (§5))
+Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13); amended for roadmap 4.2 by owner decisions 376, 387 and 392, 2026-12-03, ADR 0016: a canvas is a page, named as one (§6.2), its item links read from `PageItemMention` instead of `CanvasNode` and `CanvasEdge` rows (§6.5), and the binding written in-house with `@tldraw/sync` read (§6.14); amended for roadmap 4.3 by owner decisions 421 to 442, 2026-12-03: SWR, as built, as the client cache (§3), the change-notice stream with its collector, notice kinds, bell, live views, catch-up, caps, single app container and budgets (§4), and presence on items, pages and canvases through one socket per tab, with the rooms' caps (§5); amended for roadmap 4.4 by owner decision 457, 2026-12-03, ADR 0017: an image in a page or canvas names an embedded attachment by id (§6.7))
 
 ## Context
 
@@ -265,7 +265,8 @@ type ChangeNotice =
 - caps the stored document size (`onStoreDocument`);
 - validates the document against the editor's schema when building projections, dropping unknown nodes and marks and recording that it did;
 - sanitises HTML before any export or email (H4);
-- never renders stored Yjs content as HTML by any other path.
+- never renders stored Yjs content as HTML by any other path;
+- accepts an image (a page's image node, a canvas's `image` shape and its `asset` record) only when it names, by id, an embedded attachment of the same page or canvas, never a URL or a `data:` URI (owner decision 457, 2026-12-03; ADR 0017).
 
 **6.8 Encryption.**
 
