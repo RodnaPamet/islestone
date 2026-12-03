@@ -8,7 +8,10 @@
 #                                                 server and nothing else.
 #   worker  ghcr.io/rodnapamet/islestone-worker   the BullMQ worker, the
 #                                                 scheduler, the worker health
-#                                                 probe and the Prisma CLI that
+#                                                 probe, the collaboration
+#                                                 server (`dist/collab.mjs`, the
+#                                                 `collab` service, sub-phase
+#                                                 4.1b) and the Prisma CLI that
 #                                                 the one-shot `migrate` service
 #                                                 runs.
 #
