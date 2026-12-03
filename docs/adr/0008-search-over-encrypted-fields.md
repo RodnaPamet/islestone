@@ -1,6 +1,6 @@
 # 0008 — Search over encrypted fields
 
-Status: Accepted (owner decisions 124 to 126 and 145 to 147, 2026-11-20): a plaintext full-text index over work-item descriptions and comment bodies (D1, option C), Bulgarian and English stemming through one custom text-search configuration (D2, revised by the owner; the dictionary, its licence, the image and the rollout decided in 145 to 147), the token key moot (D3); amended by owner decisions 340 and 347, 2026-11-27 (ADR 0015): pages' titles, bodies and comments searched through `PageSearchVector`, and descriptions and comments, now rich text, vectorised from their plain-text projection
+Status: Accepted (owner decisions 124 to 126 and 145 to 147, 2026-11-20): a plaintext full-text index over work-item descriptions and comment bodies (D1, option C), Bulgarian and English stemming through one custom text-search configuration (D2, revised by the owner; the dictionary, its licence, the image and the rollout decided in 145 to 147), the token key moot (D3); amended by owner decisions 340 and 347, 2026-11-27 (ADR 0015): pages' titles, bodies and comments searched through `PageSearchVector`, and descriptions and comments, now rich text, vectorised from their plain-text projection; amended by owner decision 396, 2026-12-03 (ADR 0016): a canvas's shape texts, and from roadmap 4.6 its electrical designations, are its page body
 
 ## Context
 
@@ -127,6 +127,14 @@ What it costs, recorded for 2.7f to measure:
 
 ### D3. The token key
 
+#### Canvases (amendment, owner decision 396)
+
+Roadmap 4.2 adds canvases as a page kind (ADR 0016, decision 376). Owner decision 396 (2026-12-03, relayed) amends this ADR to search them, with the cost stated as for decisions 124 and 347: **the searchable words written on every canvas become readable in the database, its dumps and its off-host backups.**
+
+- **What is indexed.** A canvas's plain-text projection (`PageContent.plainText`: its shape texts in reading order, frames first, then shapes top to bottom and left to right, then connector labels; from roadmap 4.6 also each electrical symbol's designation) is its page body: one `PageSearchVector` row with `commentId` NULL, written by the collaboration server's store path in the store's transaction, exactly as a text page's body. A canvas's title and its page comments are a page's.
+- **The read path** is the pages' unchanged: `search_page_titles` and `search_page_contents`, under page visibility, bounded, ids and ranks only; snippets from the decrypted projection, never stored. A work item shape's item is never indexed through the canvas (it holds an id, not text).
+- **Still excluded.** A canvas's versions, its Yjs state, shape positions and properties other than text and designations, electrical values (ratings, lengths, check results), and everything excluded above.
+
 **Moot.** Owner decision 125, 2026-11-20: with D1 option C there are no keyed tokens, so there is no key to derive.
 
 ### Open questions for the owner
@@ -142,6 +150,7 @@ None.
 - Islestone runs its own Postgres image, and the database refuses to migrate, and the app to start, without the Bulgarian dictionary.
 - ADR 0002 §11's S1 is superseded for descriptions and comments.
 - From roadmap 4.1 the searchable words of pages and page comments are readable in the same places (decision 347), and every description and comment is re-vectorised once from its rich text's projection (decision 340).
+- From roadmap 4.2 the words written on canvases, and from 4.6 the electrical designations on them, are readable in the same places (decision 396).
 
 ## What would change this decision
 
@@ -155,6 +164,7 @@ None.
 
 - Roadmap (`docs/ROADMAP.md`): 2.2 (descriptions and comments encrypted), 2.7, 4.1, 6.5.
 - ADR 0015 (pages, page comments and rich-text descriptions and comments); `docs/porting/maps/4.1.md` ("Search", "Rich text in work items"); `docs/HANDOFF.md` decisions 340 and 347.
+- ADR 0016 (canvases); `docs/porting/maps/4.2.md` ("Search", question 22) and `docs/porting/maps/4.6.md`; `docs/HANDOFF.md` decision 396.
 - ADR 0002 §11 (encryption and the search options S1 to S4); ADR 0005 §6.4 (page projections); ADR 0007 (third-party licence exceptions).
 - `docs/porting/maps/2.7.md` (parts 2 and 3, open questions 1 to 3); `docs/HANDOFF.md` decisions 124 to 126.
 - inflect-compliance at `5528464fc54a8681956f3b9ce23ca9c075f0420e`: `src/app-layer/usecases/search.ts`, `src/lib/search/rank.ts`, `docs/ai-architecture/weaviate.md` (D-L4-2, D-L4-7). Pattern reuse: the search usecase and ranking are copied in 2.7b (`PROVENANCE.md`); nothing else.

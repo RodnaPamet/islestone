@@ -1,6 +1,6 @@
 # 0005 — Data sync strategy
 
-Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13))
+Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13); amended for roadmap 4.2 by owner decisions 376, 387 and 392, 2026-12-03, ADR 0016: a canvas is a page, named as one (§6.2), its item links read from `PageItemMention` instead of `CanvasNode` and `CanvasEdge` rows (§6.5), and the binding written in-house with `@tldraw/sync` read (§6.14))
 
 ## Context
 
@@ -210,6 +210,7 @@ type ChangeNotice =
 - The app mints a **collaboration token** through an authorised route. It is signed, lives at most 60 seconds (Owner decision, 2026-11-19, open question 10), and binds the user, the sign-in session, the workspace, the document name and the access level (read or write). Minting runs `requirePermission` for that page or canvas.
 - `onAuthenticate` verifies the token. Then it re-reads the database: the sign-in session is live, the membership is active, the page or canvas exists in that workspace (read under RLS), and the person may read it or write it. Read-only access makes the connection read-only, so its updates are not applied.
 - Document names include the workspace: `<tenantId>/page/<pageId>`, `<tenantId>/canvas/<canvasId>`. A name alone grants nothing: the token must name it.
+- **Amendment for roadmap 4.2 (owner decision 376, 2026-12-03; ADR 0016 §1).** A canvas is a page kind, so its document name is the page's, `<tenantId>/page/<pageId>`, and its token is minted by the page's token route; `<tenantId>/canvas/<canvasId>` is not used.
 - The server checks the `Origin` header on upgrade. A token fetched by same-origin script also avoids a WebSocket authenticated by cookie alone, which Zero's documentation warns can be hijacked cross-site. That warning applies to any cookie-authenticated WebSocket.
 - **Tokens are refreshed over the open connection** through `onTokenSync`. Each refresh re-runs every check. A connection whose token expires without a refresh is closed. So a revocation takes effect within one token lifetime even if its notice is lost.
 - On an `access` notice, the server closes that person's connections in that workspace at once (H4).
@@ -233,6 +234,7 @@ type ChangeNotice =
 - **C1. The stored Yjs state is the source of truth**, as for pages. `CanvasNode` and `CanvasEdge` rows are a projection written on store, used for queries such as "which canvases link this item". One write path and one persistence model for all collaborative content, and no lossy rebuild from rows at each session start. **Decision: C1.** Owner decision, 2026-11-19 (open question 2); the owner chose "Accept all".
 - **C2. Rows are the source of truth; Yjs is a transient layer.** Not chosen. The session rebuilds the Yjs document from rows and writes rows back on store. This keeps the ported serializer and row model unchanged, which is why inflect-compliance's doc recommends it for its product. Islestone has no such code yet, which weakens that reason. Costs: a full rewrite of the canvas's rows on every store, and every row write outside the session must still go through the live document.
 - Under either option, inflect-compliance's whole-graph save endpoint is not ported as a client save path. Saving is the collaboration server's job.
+- **Amendment for roadmap 4.2 (owner decision 392, 2026-12-03; ADR 0016 §4).** C1 stands; the `CanvasNode` and `CanvasEdge` projection is not built. A canvas is a page (decision 376), so its projections are the page's (`contentJson`, `plainText`), and "which canvases show this item" is read from 4.1c's `PageItemMention` rows, written on store for work item shapes. Nothing reads every shape as a row, and no shape's text is stored a further time.
 
 **6.6 One write path for content.** Any server-side change to page or canvas content goes through the collaboration server's direct connection: an approved agent proposal (ADR 0003), an automation, an import, a template, a version restore. It runs as the approving or acting person. Live editors see it at once, and the next store cannot overwrite it. No other code writes the stored Yjs state or its projections. A guard enforces this single write seam.
 
@@ -270,6 +272,7 @@ ADR 0001 D3 is decided: tldraw 3.x with the watermark, not a licensed tldraw (ow
 
 - **T1. Yjs for the canvas, whichever library is chosen.** One collaboration server and one permission model for pages and canvases. **Decision: T1.** Owner decision, 2026-11-19 (open question 3); the owner chose "Accept all". With Excalidraw, I found no maintained official binding: `y-excalidraw` was last published 2024-12-10. So the binding (shapes in a `Y.Map` keyed by shape id) is written in-house.
 - **T2. tldraw sync**, only if D3 chooses a licensed tldraw. Not chosen. It is under tldraw's own licence, adds a second realtime server, and ties canvas collaboration to the licence's renewals. Whether tldraw sync runs under 3.x was not checked.
+- **Amendment for roadmap 4.2 (owner decision 387, 2026-12-03; ADR 0016 §3).** Checked on 2026-12-03: no Yjs binding for tldraw is published, and `@tldraw/sync` 3.15.6 exists under tldraw's licence with its own server, so T2 stays not chosen. The binding is written in-house: one `Y.Map` of tldraw records keyed by record id and one of metadata holding tldraw's store schema, every record validated against Islestone's own canvas schema in the browser and in the collaboration server; a client on another tldraw schema opens read-only, and a tldraw upgrade carries a tested transform the server runs on load.
 
 ### 7. A sync engine is deferred
 
@@ -317,7 +320,7 @@ Questions 1 to 7, 10 and 11 were answered on 2026-11-19 in the working session; 
 
 1. Answered: E0 is approved, with section 7's reopen thresholds as written.
 2. Answered: canvas persistence is C1 (section 6.5).
-3. Answered: canvas transport is T1 (section 6.14). Whether tldraw sync runs under 3.x was not checked; under T1 it is not needed.
+3. Answered: canvas transport is T1 (section 6.14). Whether tldraw sync runs under 3.x was not checked; under T1 it is not needed. `@tldraw/sync` 3.15.6 exists under tldraw's licence (read 2026-12-03; section 6.14's amendment).
 4. Answered: the client cache is TanStack Query (section 3).
 5. Answered: item presence is R1 (section 5).
 6. Answered: stored Yjs state and snapshots are encrypted (section 6.8). Page text is searched under ADR 0002's S1 for now, so not until the search ADR chooses between S2 and S3. ADR 0008 (2026-11-20) covers work-item descriptions and comments only; page text needs an amendment to it at 4.1.

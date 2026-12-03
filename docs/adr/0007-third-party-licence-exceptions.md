@@ -1,6 +1,6 @@
 # 0007 — Third-party licence exceptions
 
-Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20)
+Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03)
 
 ## Context
 
@@ -88,7 +88,7 @@ MIT-0, BlueOak-1.0.0, CC0-1.0, the Unlicense and Python-2.0 are permissive or pu
 - When a dependency needs one, add it through an amendment to this ADR, or through an exemption that cites one.
 - CC0-1.0 will come up first: option F2 of ADR 0002 uses `fractional-indexing`, which is CC0-1.0. Decide CC0-1.0 together with that choice.
 
-**Decision: add no other licence until a dependency needs one.** Owner decision, 2026-11-18; the owner chose "ADR 0007 as proposed".
+**Decision: add no other licence until a dependency needs one.** Owner decision, 2026-11-18; the owner chose "ADR 0007 as proposed". Since owner decision 380 (2026-12-03) one CC0-1.0 package passes the gate by an exemption (E11); CC0-1.0 itself is still not on `ALLOWED_LICENCES`. ADR 0002 chose F1, an in-house fractional index, so `fractional-indexing` never arrived.
 
 ### E5 — Licence exceptions after `WITH` (recorded, no owner decision needed)
 
@@ -176,6 +176,25 @@ Options were: A, take it under MPL-1.1 and use it under MPL-2.0 through section 
 - `ALLOWED_LICENCES` is not widened. Three things hold the file set to this entry instead: `deploy/postgres/dictionary.json` records the source, the licence and every hash; `tests/guards/postgres-dictionary-pinned.test.ts` fails when a file in `deploy/postgres/tsearch_data/` differs from that record, when a file is added or removed, or when the record's hashes, archive digest or licence differ from this entry; and `deploy/postgres/Dockerfile` checks the two hashes with `sha256sum -c` before it installs them. Any other dictionary, version or conversion is an amendment to this entry.
 - `PROVENANCE.md` lists it and `NOTICE` carries its copyright line and licence.
 
+### E11 — `fractional-indexing-jittered`, CC0-1.0, for tldraw (sub-phase 4.2)
+
+Sub-phase 4.2 installs tldraw 3.15.6 (ADR 0001 D3, ADR 0016). **Verified** on 2026-12-03 from the npm registry and the package tarballs (`docs/porting/maps/4.2.md`): `@tldraw/utils` 3.15.6 depends on `fractional-indexing-jittered` 1.1.0, which declares `CC0-1.0`, a public-domain dedication with no conditions; CC0-1.0 is not on `ALLOWED_LICENCES` (E4).
+
+Options were: A, one exemption entry for that package at that version; B, add CC0-1.0 to `ALLOWED_LICENCES`, which E4 reserved for an amendment.
+
+**Decision: A.** Owner decision 380, 2026-12-03 (relayed as "one licence exemption entry for tldraw", read as the 4.2 map's option A, the one entry its question was about). Sub-phase 4.2a adds one entry to `scripts/licence-exemptions.json` for `fractional-indexing-jittered`, `"licence": "CC0-1.0"`, `"version": "1.1.0"`, citing this ADR, with the evidence above as its `reason`. `ALLOWED_LICENCES` is not widened: another CC0-1.0 package, or another version of this one, needs its own entry or an amendment.
+
+### E12 — One OFL-1.1 font with Cyrillic, for 4.6's server-rendered PDF (sub-phase 4.6g)
+
+Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner decision 408, `docs/porting/maps/4.6.md`). A PDF embeds its font, and Islestone's users write Bulgarian, so the font must cover Cyrillic. The usable fonts are licensed under the SIL Open Font License 1.1 (OFL-1.1), which is not on `ALLOWED_LICENCES`; decision 365 (sub-phase 4.1e) declined a server-side PDF for pages for that reason.
+
+**Decision.** Owner decision 417, 2026-12-03 (relayed): the server-rendered PDF of sub-phase 4.6 admits **one** pinned font licensed OFL-1.1 that covers Cyrillic (Noto Sans is named as the example), through this entry, which is Accepted for that font only:
+
+- `ALLOWED_LICENCES` is not widened, and no other font or OFL-1.1 package passes under this entry.
+- The exemption itself is added when 4.6g installs the font, in the same pull request: the font's package name and exact version (or, for a font taken as files, a pinned file record with each file's sha256 and a guard on E10's pattern) are written into this entry and into `scripts/licence-exemptions.json`, citing this ADR, with `NOTICE` carrying the font's copyright and licence and `PROVENANCE.md` its row. Choosing a font that is not one pinned OFL-1.1 font with Cyrillic coverage is an amendment to this entry.
+- The font is used only by the PDF rendered in the worker with an MIT-licensed PDF library, with no browser on the server. The web app ships no font file under this entry (the 4.2 map's decision 382 stands).
+- It reopens decision 365 only for 4.6's PDF: 4.1e's page export (Markdown and a print view) is unchanged.
+
 ## Consequences
 
 - The state of the gate: `ALLOWED_LICENCES` holds roadmap 0.3's list plus `0BSD` (E2b), `Unlicense` (E6), `BlueOak-1.0.0` (E7), `MIT-0` (E8) and `FSL-1.1-Apache-2.0` (E9). `scripts/licence-exemptions.json` holds 18 entries: 17 cite this ADR (the 14 sharp packages, E1a; `caniuse-lite`, E3a; `@visx/vendor` at two versions, E6 and E7; `elkjs`, E7) and one cites ADR 0001 (`@inflect/ui`, the BUSL-1.1 mirror). There is no `tslib` entry (E2b).
@@ -184,6 +203,7 @@ Options were: A, take it under MPL-1.1 and use it under MPL-2.0 through section 
 - The `caniuse-lite` entry is bound to its declared licence. A licence change fails the gate; a version change does not.
 - Sub-phase 1.8 inherits the EPL-2.0 notice for `elkjs` (E7) and two obligations from E1a: the LGPL notice in the image, with a `NOTICE` entry in the same change, and a replaceable library.
 - E10 admits one data file set, bgOffice's Bulgarian dictionary used under MPL-2.0, outside the npm gate; a guard and the Postgres image's build hold its hashes and this record together.
+- E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font for 4.6g's PDF, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
 - Widening `ALLOWED_LICENCES` stays an amendment to this ADR, never a change made to get a build through.
 
 ## What would change this decision
@@ -196,5 +216,6 @@ Options were: A, take it under MPL-1.1 and use it under MPL-2.0 through section 
 
 - Roadmap (`docs/ROADMAP.md`): 0.3 and H0; 2.5 (licence traps); 1.8 (container build).
 - `scripts/licence-gate.mjs` (the policy constants at the top) and `scripts/licence-exemptions.json`.
-- ADR 0001 (provenance and the tldraw exception), ADR 0002 (option F2, `fractional-indexing`).
+- ADR 0001 (provenance and the tldraw exception), ADR 0002 (option F2, `fractional-indexing`), ADR 0016 (the canvas: E11 and E12).
+- `docs/porting/maps/4.2.md` (question 6, decision 380) and `docs/porting/maps/4.6.md` (questions E10 and E19, decisions 408 and 417).
 - npm packages as installed from `package-lock.json`: `robust-predicates` 3.0.3 and `@visx/vendor` 4.0.0 (E6), `graceful-fs` 4.2.12, `elkjs` 0.11.1 and `@visx/vendor` 4.0.0-alpha.0 (E7), `tslib` 2.9.1, `caniuse-lite` 1.0.30001826, `sharp` 0.35.5 and the `@img/*` packages listed in E1.

@@ -1,6 +1,6 @@
 # 0001 — Code provenance and licences
 
-Status: Accepted (owner decisions, 2026-11-18)
+Status: Accepted (owner decisions, 2026-11-18; D3's note for 4.2 and open questions 3 to 5 by owner decisions 379 to 386, 2026-12-03, ADR 0016)
 
 ## Context
 
@@ -215,8 +215,9 @@ Rules that follow:
   - a guard that pins the canvas library's major at 3 (H4), on the parent's pattern;
   - a Dependabot hold on `tldraw` `>=4.0.0` and on transitive `@tiptap/core` `>=3.0.0`;
   - an audit exemption for tiptap 2.x under tldraw, re-justified on its own evidence;
-  - a licence-gate exemption for `tldraw` and `@tldraw/editor`, which declare `SEE LICENSE IN LICENSE.md`. Each entry pins `version` and cites this ADR.
+  - a licence-gate exemption for each package that declares `SEE LICENSE IN LICENSE.md` at 3.15.6: `tldraw`, `@tldraw/editor`, `@tldraw/utils`, `@tldraw/validate` and `@tldraw/assets` (decision 379). Each entry pins `version` and cites this ADR.
 - The roadmap's own Tiptap editor (sub-phase 4.1) is Tiptap 3, as in the parent (`package.json` lines 141–142 declare `@tiptap/react` and `@tiptap/starter-kit` at `^3.33.1`). It sits beside tldraw's tiptap 2.x in the same tree, as it does in the parent. **Note for roadmap 4.1** (owner decisions 338 to 367, 2026-11-27; ADR 0015): 4.1 installs Tiptap 3 only and declares no `@tiptap/core` directly (its API comes through `@tiptap/react` and the extensions' peers), so the hold on transitive `@tiptap/core` `>=3.0.0` that 4.2 brings stays harmless, and 4.1 needs no tiptap 2.x audit exemption (GHSA-cp6q-959q-f8rh is fixed below the pinned 3.x). Under D1, 4.1 copies inflect-compliance's `RichTextEditor.tsx`, its `richtext` copy, its rendered test and `VersionDiff.tsx`, each with a `PROVENANCE.md` row (decision 366); the licence gate gains no deny-list entry for Tiptap's paid `@tiptap-pro/*` packages.
+- **Note for roadmap 4.2** (owner decisions 379 to 386, 2026-12-03; ADR 0016). The five packages that carry tldraw's licence at 3.15.6 (`tldraw`, `@tldraw/editor`, `@tldraw/utils`, `@tldraw/validate`, `@tldraw/assets`; the rest of `@tldraw/*` is MIT) are pinned exactly at 3.15.6, each with an exemption citing this ADR; any upgrade, even a patch, is a pull request that re-reads the licence and the trademark policy (decision 379). tldraw's CC0-1.0 dependency `fractional-indexing-jittered` 1.1.0 passes under ADR 0007 E11 (decision 380). The audit exemption for tiptap 2.x under tldraw is inflect-compliance's audit gate, ported (decision 386). **tldraw's tracking request is blocked by the Content-Security-Policy's `connect-src`** (decision 383, a departure from the 4.2 map's recommendation to allow and disclose it): tldraw's code, `LicenseManager` and the watermark are untouched and no licence key is used; the owner reads blocking the browser's request as not interfering with the key validation this section forbids touching. **No watermark guard test is built** (decision 385, a departure from the map's recommendation), and **the rule above is unchanged and still binds**: the watermark stays visible, and nobody disables, hides, removes or alters it, or the key validation that governs it.
 
 Options considered and not chosen: **3b** (a commercial tldraw key: time-limited, with a usage-data clause and renewals), **3c** (Excalidraw, MIT, at the cost of rewriting the parent's editor layer).
 
@@ -267,9 +268,9 @@ These remain after the decisions above.
 
 1. The owner states that inflect-compliance is their software. Its `NOTICE` line 2 credits "contributors", and no CLA or DCO was found. Does any file Islestone will copy contain code by an outside contributor? The checkout is shallow, so authorship could not be read. Third-party-derived code is D4's subject.
 2. Which Change Date does a file copied into Islestone carry: inflect-compliance's (its `LICENSE` states 2030-07-17, and each version has its own date) or Islestone's (2030-11-18)? Both are Inflect Ltd.'s to set.
-3. Does tldraw 3.15.6's watermark or key check contact tldraw's servers? Not tested. Under D3 this matters for privacy.
-4. `elkjs` (`EPL-2.0 OR GPL-3.0-or-later`) is not on the 0.3 allowlist. The parent's canvas uses elk for auto-layout (roadmap 4.2). Add an EPL-2.0 entry, or use dagre (MIT) only?
-5. Should 4.2 add a test that the tldraw watermark stays visible? The parent has none (Context).
+3. Does tldraw 3.15.6's watermark or key check contact tldraw's servers? Not tested. Under D3 this matters for privacy. **Answered** (the 4.2 map, by reading; owner decision 383, 2026-12-03): yes, one `GET https://cdn.tldraw.com/3.15.6/watermarks/watermark-track.svg` per production mount of an unlicensed editor, its response neither awaited nor read; Islestone's `connect-src` blocks it (ADR 0016 §6).
+4. `elkjs` (`EPL-2.0 OR GPL-3.0-or-later`) is not on the 0.3 allowlist. The parent's canvas uses elk for auto-layout (roadmap 4.2). Add an EPL-2.0 entry, or use dagre (MIT) only? **Answered** (owner decision 381, 2026-12-03): dagre only; elk is not taken, and ADR 0007 E7's `elkjs` entry stays as it is.
+5. Should 4.2 add a test that the tldraw watermark stays visible? The parent has none (Context). **Answered** (owner decision 385, 2026-12-03): no; neither a rendered check nor a source guard is built. The D3 rule still binds and review holds it.
 
 ## Consequences
 
@@ -278,9 +279,9 @@ These remain after the decisions above.
 - Islestone is source-available, not open source. Each version converts to Apache-2.0 on its own Change Date. Copied code stays BUSL-1.1 from the same licensor.
 - `@inflect/ui`, copied as a workspace package (1.2), keeps `"license": "BUSL-1.1"`. The licence gate checks a workspace that holds an `UPSTREAM.json` (a byte-for-byte mirror) like any dependency, not as Islestone's own code, so the change that lands `@inflect/ui` also adds its exemption (`BUSL-1.1`), citing this ADR.
 - A port of the AI guard carries the pipelock attribution in Islestone's `NOTICE`.
-- Under D3, production shows tldraw's watermark, and the canvas gets no upgrades past 3.x. If a security fix is published only for 4.x or later, D3 has to be reopened to take it. Sub-phase 4.2 adds the H4 guard on major 3, the Dependabot hold, the tiptap 2.x audit exemption and the tldraw licence-gate exemption.
+- Under D3, production shows tldraw's watermark, and the canvas gets no upgrades past 3.x. If a security fix is published only for 4.x or later, D3 has to be reopened to take it. Sub-phase 4.2 adds the H4 guard on major 3, the Dependabot hold, the tiptap 2.x audit exemption and the tldraw licence-gate exemptions; it adds no watermark test (decision 385).
 - Under D4, Islestone carries AGPL-3.0-derived code and Nucleo icons under an accepted, unresolved licence risk, from the day `packages/ui` lands. `NOTICE` names both from that day. The finding's options 1 to 3 remain open as later ways to remove the risk.
-- The licence gate accepts an exemption only when the ADR it cites names the package and has an Accepted status line. This ADR names `tldraw` and `@tldraw/editor`, so their 4.2 exemptions can cite it.
+- The licence gate accepts an exemption only when the ADR it cites names the package and has an Accepted status line. This ADR names `tldraw`, `@tldraw/editor`, `@tldraw/utils`, `@tldraw/validate` and `@tldraw/assets` (decision 379), so their 4.2 exemptions can cite it.
 
 ## What would change this decision
 
