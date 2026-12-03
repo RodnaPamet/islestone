@@ -39,8 +39,9 @@ import { BULGARIAN_WORDS, ENGLISH_WORDS } from './words';
 import { seedEstimateUnit } from './workload';
 
 /**
- * The password of the two seeded accounts that sign in (the owner and the
- * heavy member, for H2b's harness): a throwaway value on a throwaway database.
+ * The password of every seeded account (the owner and each member; H2b's
+ * harness signs in as the heavy member, and since 4.3a its `notice-fanout`
+ * as 30 accounts): a throwaway value on a throwaway database.
  */
 export const SEED_PASSWORD = 'seed-scale-perf-2026'; // pragma: allowlist secret — a seeded test account on a disposable database
 
@@ -190,9 +191,11 @@ export async function seedConfiguration(env: SeedEnv, bulk: PrismaClient, shape:
     for (let k = 1; k < shape.members; k++) {
         const email = lookupEmail(`member${String(k).padStart(3, '0')}@${domain}`);
         const role = roleFor(k, shape.members);
-        // The heavy member (k = 3, the first plain MEMBER) signs in for H2b's harness.
+        // The heavy member (k = 3, the first plain MEMBER) signs in for H2b's harness; since 4.3a every
+        // member can, so the harness's `notice-fanout` holds 300 change-notice streams in one workspace
+        // under the per-person cap of 10 (decision 437; 30 accounts).
         const user = await prisma.user.create({
-            data: { email, name: `Seed Member ${k}`, passwordHash: k === 3 ? passwordHash : null },
+            data: { email, name: `Seed Member ${k}`, passwordHash },
             select: { id: true },
         });
         const { invite } = await createInviteToken(owner, { email, role });

@@ -88,6 +88,14 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     { name: 'detail: comments', methods: ['CommentRepository.list'], indexes: ['Comment_tenantId_workItemId_createdAt_idx'], maxBuffers: 100, maxBuffers100k: 100 },
     { name: 'detail: sub-items and their progress', methods: ['WorkItemRepository.listSubItems', 'WorkItemRepository.subItemProgress'], indexes: ['WorkItem_tenantId_parentId_sortKey_idx'], maxBuffers: 100, maxBuffers100k: 100 },
     { name: 'detail: the subtree and ancestors', methods: ['WorkItemRepository.liveSubtree', 'WorkItemRepository.subtreeHeight', 'WorkItemRepository.ancestors'], indexes: ['WorkItem_tenantId_parentId_sortKey_idx'], maxBuffers: 150, maxBuffers100k: 150 },
+    // ── Live updates (4.3a, decision 430): the rows read and the list's `ids` filter, 100 changed items. Measured on the
+    // 10k seed: 73 and 68 buffers on a fresh seed, whose newest rows sit together on the last pages it wrote, and 851
+    // and 560 once the latency harness's writes had spread the 100 newest over the table (100 lookups by key, a heap
+    // page each, and the rows' labels and field values), which is what a live batch looks like. The 10k budget is
+    // twice the spread measurement; 100 lookups by key grow with the depth of the index, not the workspace, so the
+    // 100k budget adds one index level a lookup (100 buffers) to it, rounded up. ──
+    { name: 'live: the rows read (100 ids)', methods: ['WorkItemRepository.rowsByIds'], indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key|WorkItem_id_projectId_tenantId_key'], maxBuffers: 1700, maxBuffers100k: 1900 },
+    { name: "live: the list's ids filter (100 ids)", methods: ['WorkItemRepository.list'], indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key|WorkItem_id_projectId_tenantId_key'], maxBuffers: 1700, maxBuffers100k: 1900 },
     // ── Counts: metrics, cycles, milestones ────────────────────────────────
     { name: 'counts: list metrics (one project)', methods: ['WorkItemRepository.metrics'], indexes: ['WorkItem_tenantId_projectId_sortKey_id_idx|WorkItem_tenantId_projectId_stateId_sortKey_idx|WorkItem_tenantId_projectId_dueDate_id_idx'], maxBuffers: 1400, maxBuffers100k: 5300 },
     { name: 'counts: cycles', methods: ['WorkItemRepository.countsByCycle', 'WorkItemRepository.cycleIdsInUse'], indexes: ['WorkItem_tenantId_cycleId_stateCategory_idx'], maxBuffers: 1100, maxBuffers100k: 1800 },

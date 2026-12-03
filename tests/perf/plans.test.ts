@@ -120,6 +120,8 @@ const RUNNERS: Record<string, Runner> = {
         await WorkItemRepository.subtreeHeight(db, ctx, w.itemId);
         return WorkItemRepository.ancestors(db, ctx, w.leafId);
     },
+    'live: the rows read (100 ids)': (w, db, ctx, v) => WorkItemRepository.rowsByIds(db, ctx, v, w.changedItemIds),
+    "live: the list's ids filter (100 ids)": (w, db, ctx, v) => list({ ids: w.changedItemIds.join(',') })(w, db, ctx, v),
     'counts: list metrics (one project)': (w, db, ctx, v) => WorkItemRepository.metrics(db, ctx, v, { projectId: w.projectId }, today()),
     'counts: cycles': async (w, db, ctx, v) => {
         await WorkItemRepository.countsByCycle(db, ctx, v, [w.currentCycleId]);
