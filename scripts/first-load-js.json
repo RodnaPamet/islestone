@@ -1,270 +1,271 @@
 {
+  "$comment": "Each route's first-load JavaScript (gzip level 9, and raw bytes), recorded by `node scripts/first-load-js.mjs --write scripts/first-load-js.json` from `next build` with NEXT_PUBLIC_APP_URL=http://127.0.0.1:3100 (docs/canvas.md, \"The bundle\"). Recorded from the canvas build of sub-phase 4.2a by owner decision 444 (2026-12-03): the canvas's next/dynamic import made Turbopack cut the shared framework chunks into more pieces, so every route grew by 2,115 to 2,382 gzip bytes over the pre-canvas record with the same modules and no tldraw in any first load; the 1 KB rule holds from this record on.",
   "/": {
-    "gzip": 284080,
-    "bytes": 930696
+    "gzip": 286195,
+    "bytes": 932466
   },
   "/_global-error": {
-    "gzip": 136263,
-    "bytes": 460385
+    "gzip": 136642,
+    "bytes": 460499
   },
   "/_not-found": {
-    "gzip": 284080,
-    "bytes": 930696
+    "gzip": 286195,
+    "bytes": 932466
   },
   "/account/profile": {
-    "gzip": 292145,
-    "bytes": 951660
+    "gzip": 294260,
+    "bytes": 953430
   },
   "/account/security": {
-    "gzip": 291959,
-    "bytes": 952168
+    "gzip": 294074,
+    "bytes": 953938
   },
   "/f/[publicId]": {
-    "gzip": 391738,
-    "bytes": 1262254
+    "gzip": 393886,
+    "bytes": 1264191
   },
   "/f/confirm/[token]": {
-    "gzip": 284747,
-    "bytes": 932001
+    "gzip": 286862,
+    "bytes": 933771
   },
   "/forgot-password": {
-    "gzip": 288780,
-    "bytes": 944424
+    "gzip": 290895,
+    "bytes": 946194
   },
   "/gallery": {
-    "gzip": 423605,
-    "bytes": 1368262
+    "gzip": 425987,
+    "bytes": 1370301
   },
   "/invite/[token]": {
-    "gzip": 286014,
-    "bytes": 934889
+    "gzip": 288129,
+    "bytes": 936659
   },
   "/invite/org/[token]": {
-    "gzip": 286003,
-    "bytes": 934908
+    "gzip": 288118,
+    "bytes": 936678
   },
   "/invite/result": {
-    "gzip": 287433,
-    "bytes": 938646
+    "gzip": 289548,
+    "bytes": 940416
   },
   "/login": {
-    "gzip": 291377,
-    "bytes": 952326
+    "gzip": 293492,
+    "bytes": 954096
   },
   "/no-tenant": {
-    "gzip": 284908,
-    "bytes": 932286
+    "gzip": 287023,
+    "bytes": 934056
   },
   "/reset-password": {
-    "gzip": 289338,
-    "bytes": 945957
+    "gzip": 291453,
+    "bytes": 947727
   },
   "/t/[tenantSlug]/(app)": {
-    "gzip": 316575,
-    "bytes": 1032156
+    "gzip": 318741,
+    "bytes": 1034093
   },
   "/t/[tenantSlug]/(app)/analytics": {
-    "gzip": 475966,
-    "bytes": 1521127
+    "gzip": 478184,
+    "bytes": 1523064
   },
   "/t/[tenantSlug]/(app)/analytics/dashboards/[dashboardId]": {
-    "gzip": 475966,
-    "bytes": 1521127
+    "gzip": 478184,
+    "bytes": 1523064
   },
   "/t/[tenantSlug]/(app)/cycles": {
-    "gzip": 405737,
-    "bytes": 1308861
+    "gzip": 407903,
+    "bytes": 1310798
   },
   "/t/[tenantSlug]/(app)/cycles/[cycleId]": {
-    "gzip": 583596,
-    "bytes": 1883540
+    "gzip": 585793,
+    "bytes": 1885477
   },
   "/t/[tenantSlug]/(app)/forms": {
-    "gzip": 319823,
-    "bytes": 1042269
+    "gzip": 321989,
+    "bytes": 1044206
   },
   "/t/[tenantSlug]/(app)/forms/[formId]": {
-    "gzip": 422549,
-    "bytes": 1359853
+    "gzip": 424715,
+    "bytes": 1361790
   },
   "/t/[tenantSlug]/(app)/inbox": {
-    "gzip": 378410,
-    "bytes": 1215430
+    "gzip": 380576,
+    "bytes": 1217367
   },
   "/t/[tenantSlug]/(app)/inbox/preferences": {
-    "gzip": 381274,
-    "bytes": 1224957
+    "gzip": 383440,
+    "bytes": 1226894
   },
   "/t/[tenantSlug]/(app)/intake": {
-    "gzip": 412562,
-    "bytes": 1332469
+    "gzip": 414728,
+    "bytes": 1334406
   },
   "/t/[tenantSlug]/(app)/my-work": {
-    "gzip": 496141,
-    "bytes": 1608382
+    "gzip": 498307,
+    "bytes": 1610319
   },
   "/t/[tenantSlug]/(app)/pages": {
-    "gzip": 380963,
-    "bytes": 1225259
+    "gzip": 383205,
+    "bytes": 1227541
   },
   "/t/[tenantSlug]/(app)/pages/[pageId]": {
-    "gzip": 427960,
-    "bytes": 1382535
+    "gzip": 431015,
+    "bytes": 1386376
   },
   "/t/[tenantSlug]/(app)/projects": {
-    "gzip": 448795,
-    "bytes": 1451456
+    "gzip": 450961,
+    "bytes": 1453393
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]": {
-    "gzip": 576845,
-    "bytes": 1865766
+    "gzip": 579096,
+    "bytes": 1867703
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/intake": {
-    "gzip": 412562,
-    "bytes": 1332469
+    "gzip": 414728,
+    "bytes": 1334406
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/milestones": {
-    "gzip": 347528,
-    "bytes": 1134924
+    "gzip": 349694,
+    "bytes": 1136861
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/milestones/[milestoneId]": {
-    "gzip": 573765,
-    "bytes": 1854981
+    "gzip": 575962,
+    "bytes": 1856918
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/pages": {
-    "gzip": 380963,
-    "bytes": 1225259
+    "gzip": 383205,
+    "bytes": 1227541
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/recipient-lists": {
-    "gzip": 380739,
-    "bytes": 1224734
+    "gzip": 382905,
+    "bytes": 1226671
   },
   "/t/[tenantSlug]/(app)/roadmap": {
-    "gzip": 440671,
-    "bytes": 1421382
+    "gzip": 442837,
+    "bytes": 1423319
   },
   "/t/[tenantSlug]/(app)/roadmap/goals": {
-    "gzip": 453912,
-    "bytes": 1469853
+    "gzip": 456078,
+    "bytes": 1471790
   },
   "/t/[tenantSlug]/(app)/roadmap/goals/[goalId]": {
-    "gzip": 443184,
-    "bytes": 1424033
+    "gzip": 445427,
+    "bytes": 1425970
   },
   "/t/[tenantSlug]/(app)/roadmap/initiatives": {
-    "gzip": 453774,
-    "bytes": 1469851
+    "gzip": 455940,
+    "bytes": 1471788
   },
   "/t/[tenantSlug]/(app)/roadmap/initiatives/[initiativeId]": {
-    "gzip": 494421,
-    "bytes": 1590073
+    "gzip": 496627,
+    "bytes": 1592010
   },
   "/t/[tenantSlug]/(app)/settings": {
-    "gzip": 320885,
-    "bytes": 1045970
+    "gzip": 323051,
+    "bytes": 1047907
   },
   "/t/[tenantSlug]/(app)/settings/calendar-sync": {
-    "gzip": 322834,
-    "bytes": 1051302
+    "gzip": 325000,
+    "bytes": 1053239
   },
   "/t/[tenantSlug]/(app)/settings/intake": {
-    "gzip": 432127,
-    "bytes": 1393423
+    "gzip": 434293,
+    "bytes": 1395360
   },
   "/t/[tenantSlug]/(app)/settings/labels": {
-    "gzip": 425030,
-    "bytes": 1371253
+    "gzip": 427196,
+    "bytes": 1373190
   },
   "/t/[tenantSlug]/(app)/settings/notifications": {
-    "gzip": 324922,
-    "bytes": 1058843
+    "gzip": 327088,
+    "bytes": 1060780
   },
   "/t/[tenantSlug]/(app)/settings/project-templates": {
-    "gzip": 419314,
-    "bytes": 1356027
+    "gzip": 421480,
+    "bytes": 1357964
   },
   "/t/[tenantSlug]/(app)/settings/projects": {
-    "gzip": 459481,
-    "bytes": 1489702
+    "gzip": 461647,
+    "bytes": 1491639
   },
   "/t/[tenantSlug]/(app)/settings/recipient-lists": {
-    "gzip": 380739,
-    "bytes": 1224734
+    "gzip": 382905,
+    "bytes": 1226671
   },
   "/t/[tenantSlug]/(app)/settings/teams": {
-    "gzip": 425940,
-    "bytes": 1376753
+    "gzip": 428188,
+    "bytes": 1378792
   },
   "/t/[tenantSlug]/(app)/settings/teams/[teamId]": {
-    "gzip": 425851,
-    "bytes": 1374235
+    "gzip": 428017,
+    "bytes": 1376172
   },
   "/t/[tenantSlug]/(app)/settings/time-tracking": {
-    "gzip": 408968,
-    "bytes": 1319099
+    "gzip": 411134,
+    "bytes": 1321036
   },
   "/t/[tenantSlug]/(app)/settings/work-item-types": {
-    "gzip": 420635,
-    "bytes": 1358683
+    "gzip": 422801,
+    "bytes": 1360620
   },
   "/t/[tenantSlug]/(app)/settings/work-item-types/[typeId]": {
-    "gzip": 421662,
-    "bytes": 1361203
+    "gzip": 423828,
+    "bytes": 1363140
   },
   "/t/[tenantSlug]/(app)/settings/work-item-types/[typeId]/review-steps": {
-    "gzip": 444328,
-    "bytes": 1429258
+    "gzip": 446494,
+    "bytes": 1431195
   },
   "/t/[tenantSlug]/(app)/settings/working-calendars": {
-    "gzip": 407325,
-    "bytes": 1314047
+    "gzip": 409491,
+    "bytes": 1315984
   },
   "/t/[tenantSlug]/(app)/settings/working-calendars/[teamId]": {
-    "gzip": 407325,
-    "bytes": 1314047
+    "gzip": 409491,
+    "bytes": 1315984
   },
   "/t/[tenantSlug]/(app)/settings/workload": {
-    "gzip": 422575,
-    "bytes": 1356859
+    "gzip": 424804,
+    "bytes": 1358898
   },
   "/t/[tenantSlug]/(app)/time": {
-    "gzip": 410025,
-    "bytes": 1319928
+    "gzip": 412191,
+    "bytes": 1321865
   },
   "/t/[tenantSlug]/(app)/time/timesheets": {
-    "gzip": 420485,
-    "bytes": 1358934
+    "gzip": 422651,
+    "bytes": 1360871
   },
   "/t/[tenantSlug]/(app)/time/totals": {
-    "gzip": 448980,
-    "bytes": 1451388
+    "gzip": 451146,
+    "bytes": 1453325
   },
   "/t/[tenantSlug]/(app)/views": {
-    "gzip": 415864,
-    "bytes": 1345179
+    "gzip": 418030,
+    "bytes": 1347116
   },
   "/t/[tenantSlug]/(app)/work-items": {
-    "gzip": 570359,
-    "bytes": 1844876
+    "gzip": 572556,
+    "bytes": 1846813
   },
   "/t/[tenantSlug]/(app)/work-items/[workItemKey]": {
-    "gzip": 444022,
-    "bytes": 1435273
+    "gzip": 446188,
+    "bytes": 1437210
   },
   "/t/[tenantSlug]/(app)/workload": {
-    "gzip": 514837,
-    "bytes": 1663250
+    "gzip": 517066,
+    "bytes": 1665289
   },
   "/t/[tenantSlug]/(mfa)/auth/mfa": {
-    "gzip": 290035,
-    "bytes": 947539
+    "gzip": 292150,
+    "bytes": 949309
   },
   "/t/[tenantSlug]/(mfa)/security/mfa": {
-    "gzip": 299168,
-    "bytes": 973995
+    "gzip": 301283,
+    "bytes": 975765
   },
   "/tenants": {
-    "gzip": 284080,
-    "bytes": 930696
+    "gzip": 286195,
+    "bytes": 932466
   }
 }

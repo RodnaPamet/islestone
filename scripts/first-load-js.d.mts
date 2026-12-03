@@ -11,7 +11,10 @@ export interface RouteFirstLoad {
     tldraw: boolean;
 }
 export declare function measure(nextDir: string): Record<string, RouteFirstLoad>;
+/** A record: a route's figures, or a `$`-prefixed note such as `$comment`. */
+export type FirstLoadRecord = Record<string, { gzip: number; bytes?: number } | string>;
+export declare function recordOf(measured: Record<string, RouteFirstLoad>, previous: FirstLoadRecord): FirstLoadRecord;
 export declare function compare(
     measured: Record<string, RouteFirstLoad>,
-    recorded: Record<string, { gzip: number; bytes?: number }>,
+    recorded: FirstLoadRecord,
 ): { problems: string[]; notes: string[] };

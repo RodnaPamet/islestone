@@ -32,6 +32,10 @@
  *     tldraw's editor carries.
  * A recorded route that is no longer built is reported, not failed.
  *
+ * The record may carry a `$comment` (why it holds what it holds: decision 444
+ * recorded the canvas build once). Keys starting with `$` are not routes:
+ * the check skips them and `--write` keeps them.
+ *
  * Written fresh for Islestone.
  */
 import fs from 'node:fs';
@@ -108,6 +112,18 @@ export function measure(nextDir) {
     return Object.fromEntries(Object.entries(routes).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
+/** A key of the record that is not a route (`$comment`). */
+function isNote(key) {
+    return key.startsWith('$');
+}
+
+/** The record `--write` stores: the previous record's `$` keys, then every route measured. */
+export function recordOf(measured, previous) {
+    const kept = Object.entries(previous).filter(([key]) => isNote(key));
+    const routes = Object.entries(measured).map(([route, m]) => [route, { gzip: m.gzip, bytes: m.bytes }]);
+    return Object.fromEntries([...kept, ...routes]);
+}
+
 /** The check: problems (failures) and notes (reported only). */
 export function compare(measured, recorded) {
     const problems = [];
@@ -122,7 +138,7 @@ export function compare(measured, recorded) {
         const growth = m.gzip - r.gzip;
         if (growth > GROWTH_ALLOWED_BYTES) problems.push(`${route}: first load grew by ${growth} gzip bytes (${r.gzip} -> ${m.gzip}), more than ${GROWTH_ALLOWED_BYTES}`);
     }
-    for (const route of Object.keys(recorded)) if (!measured[route]) notes.push(`${route}: recorded but no longer built`);
+    for (const route of Object.keys(recorded)) if (!isNote(route) && !measured[route]) notes.push(`${route}: recorded but no longer built`);
     return { problems, notes };
 }
 
@@ -132,9 +148,11 @@ function main(argv) {
     const measured = measure(nextDir);
     const [mode, file] = argv;
     if (mode === '--write') {
-        const record = Object.fromEntries(Object.entries(measured).map(([route, m]) => [route, { gzip: m.gzip, bytes: m.bytes }]));
-        fs.writeFileSync(path.resolve(file), `${JSON.stringify(record, null, 2)}\n`);
-        console.log(`Recorded the first load of ${Object.keys(record).length} routes in ${file}.`);
+        const target = path.resolve(file);
+        const record = recordOf(measured, fs.existsSync(target) ? readJson(target) : {});
+        const routes = Object.keys(record).filter((key) => !isNote(key));
+        fs.writeFileSync(target, `${JSON.stringify(record, null, 2)}\n`);
+        console.log(`Recorded the first load of ${routes.length} routes in ${file}.`);
         return 0;
     }
     if (mode === '--check') {

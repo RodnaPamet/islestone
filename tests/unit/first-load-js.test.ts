@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { compare, GROWTH_ALLOWED_BYTES, measure, TLDRAW_MARKER } from '../../scripts/first-load-js.mjs';
+import { compare, GROWTH_ALLOWED_BYTES, measure, recordOf, TLDRAW_MARKER } from '../../scripts/first-load-js.mjs';
 
 /** A planted `.next` with two routes sharing a root chunk. */
 function plantNext(pageBody: Record<string, string>): string {
@@ -72,6 +72,20 @@ describe('first-load JavaScript', () => {
             const m = measure(dir);
             expect(compare(m, { '/a': { gzip: m['/a']!.gzip - GROWTH_ALLOWED_BYTES } }).problems).toEqual([]);
             expect(compare(m, { '/a': { gzip: m['/a']!.gzip + 5000 } }).problems).toEqual([]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it("keeps the record's $comment through a rewrite, and never reads it as a route", () => {
+        const dir = plantNext({ '/a': 'a();' });
+        try {
+            const m = measure(dir);
+            const previous = { $comment: 'why the record holds what it holds', '/a': { gzip: 1, bytes: 1 }, '/gone': { gzip: 1, bytes: 1 } };
+            const record = recordOf(m, previous);
+            expect(record).toEqual({ $comment: 'why the record holds what it holds', '/a': { gzip: m['/a']!.gzip, bytes: m['/a']!.bytes } });
+            expect(Object.keys(record)[0]).toBe('$comment');
+            expect(compare(m, record)).toEqual({ problems: [], notes: [] });
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
