@@ -42,7 +42,7 @@ import { ENCRYPTED_FIELDS } from '@/lib/security/encrypted-fields';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
-type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyContent';
+type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyContent' | 'sanitizeRichTextDocument';
 
 /**
  * Encrypted-content model → the usecase file(s) that route its
@@ -55,11 +55,18 @@ type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyC
  * every `ENCRYPTED_FIELDS` model is classified.
  */
 const RICH_TEXT_COVERAGE: Readonly<
-    Record<string, { usecases: readonly string[]; sanitizer: Sanitizer }>
+    Record<string, { usecases: readonly string[]; sanitizer: Sanitizer; perUsecase?: Readonly<Record<string, Sanitizer>> }>
 > = {
     // Sub-phase 2.2: the work-item description and the comment body.
     WorkItem: { usecases: ['src/app-layer/usecases/work-item.ts'], sanitizer: 'sanitizePlainText' },
-    Comment: { usecases: ['src/app-layer/usecases/work-item-collab.ts'], sanitizer: 'sanitizePlainText' },
+    // Sub-phase 4.1d: a page comment is a rich-text document from the start
+    // (decision 356), validated and sanitised node by node by
+    // sanitizeRichTextDocument before `bodyJson` and its projection are stored.
+    Comment: {
+        usecases: ['src/app-layer/usecases/work-item-collab.ts', 'src/app-layer/usecases/page-comment.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/page-comment.ts': 'sanitizeRichTextDocument' },
+    },
     // Sub-phase 2.5c: an item template's description, and a project
     // template's content, sanitised field by field before it is serialised.
     WorkItemTemplate: { usecases: ['src/app-layer/usecases/work-item-template.ts'], sanitizer: 'sanitizePlainText' },
@@ -186,15 +193,15 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
     });
 
     const coverageEntries = Object.entries(RICH_TEXT_COVERAGE).flatMap(
-        ([model, { usecases, sanitizer }]) =>
-            usecases.map((u) => [model, u, sanitizer] as const),
+        ([model, { usecases, sanitizer, perUsecase }]) =>
+            usecases.map((u) => [model, u, perUsecase?.[u] ?? sanitizer] as const),
     );
 
     it('has a population to check, or says why it has none', () => {
         // The population is the two bodies sub-phase 2.2 encrypts and the
         // two template columns of 2.5c and the intake request of 2.6a; another
         // encrypted free-text model must be classified before it lands.
-        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate']);
+        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate']);
         expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'TimeOff']);
     });
 

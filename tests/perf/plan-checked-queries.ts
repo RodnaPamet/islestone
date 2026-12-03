@@ -358,6 +358,12 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'PageRepository.refsByIds': "at most 100 given ids by primary key (page links' chips, and an item's page links); decision 447 keeps it exempt until issue #137 seeds page references and adds the check",
     'PageRepository.liveForDigest': 'the given ids by primary key (the daily digest re-checks its page rows, 4.1c); decision 447 keeps it exempt until issue #137 seeds page references and adds the check',
     // ── end of the 4.1c exemptions ──
+    // ── 4.1d page comments ──
+    'PageCommentRepository.listForPage': "one page's live comments on Comment_tenantId_pageId_createdAt_idx, oldest first, at most PAGE_COMMENTS_MAX + 1; exempt until issue #137's seed holds page comments (decision 447's reason: the seed has no page rows of this kind to plan against)",
+    'PageCommentRepository.get': 'one comment by primary key, narrowed to its page (a write re-reads the row it changed)',
+    'PageCommentRepository.lock': 'one comment by primary key, narrowed to its page, locked FOR UPDATE (a reply locks its root; an edit, delete or resolution the comment)',
+    'PageCommentRepository.liveReplyIds': "one root's live replies on Comment_tenantId_parentCommentId_idx, at most PAGE_COMMENT_REPLIES_MAX + 1",
+    // ── end of the 4.1d exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

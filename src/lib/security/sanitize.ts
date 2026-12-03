@@ -305,7 +305,12 @@ const MARK_KEYS = new Set(['type', 'attrs']);
 const MARK_RANK = new Map<string, number>(ITEM_TEXT_MARKS.map((m, i) => [m, i]));
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
-    return v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+    // A plain object of any realm (a request body parsed by the runtime's own
+    // JSON may come from another one): its prototype is null, or an
+    // `Object.prototype`, whose own prototype is null.
+    const proto: unknown = Object.getPrototypeOf(v);
+    return proto === null || Object.getPrototypeOf(proto) === null;
 }
 
 interface WalkState {

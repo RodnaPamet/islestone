@@ -13,6 +13,8 @@
  *     `javascript:` link, an agent mention, too deep, too many nodes, too
  *     many people, too long.
  */
+import vm from 'node:vm';
+
 import fc from 'fast-check';
 import { getSchema } from '@tiptap/react';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
@@ -199,5 +201,16 @@ describe('every accepted document is a valid ProseMirror document', () => {
         );
         // Not vacuous: the generator reaches accepted documents.
         expect(accepts).toBeGreaterThan(20);
+    });
+});
+
+describe('a document from another realm', () => {
+    it('is accepted as a plain object (a request body the runtime parsed), while a class instance is not', () => {
+        const foreign = vm.runInNewContext('({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "from afar" }] }] })') as unknown;
+        expect(Object.getPrototypeOf(foreign)).not.toBe(Object.prototype);
+        const r = sanitizeRichTextDocument(foreign);
+        expect(r).toMatchObject({ ok: true, plainText: 'from afar' });
+        expect(sanitizeRichTextDocument(Object.assign(new Date(0), { type: 'doc', content: [] }))).toMatchObject({ ok: false, refusal: { path: '(document)' } });
+        expect(sanitizeRichTextDocument(Object.assign(Object.create(null) as object, { type: 'doc', content: [{ type: 'paragraph' }] }))).toMatchObject({ ok: true });
     });
 });

@@ -246,6 +246,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             // Roadmap 3.3b (decision 238): a member's calendar token blob.
             'CalendarConnection.tokenEncrypted',
             'Comment.body',
+            // Sub-phase 4.1d: a page comment's item-text document.
+            'Comment.bodyJson',
             // Sub-phase 3.2a: goals' and initiatives' descriptions.
             'Goal.description',
             'Initiative.description',

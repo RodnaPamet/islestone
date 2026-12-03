@@ -72,8 +72,9 @@ ALTER TABLE "Comment" ADD CONSTRAINT "Comment_anchor_page_root"
 -- Positions only: base64, bounded, so no text can be stored in them.
 ALTER TABLE "Comment" ADD CONSTRAINT "Comment_anchor_shape"
     CHECK (
-        ("anchorFrom" IS NULL OR "anchorFrom" ~ '^[A-Za-z0-9+/]{1,508}={0,2}$')
-        AND ("anchorTo" IS NULL OR "anchorTo" ~ '^[A-Za-z0-9+/]{1,508}={0,2}$')
+        -- Postgres caps a regex's repetition count at 255, so the length is its own term.
+        ("anchorFrom" IS NULL OR ("anchorFrom" ~ '^[A-Za-z0-9+/]+={0,2}$' AND char_length("anchorFrom") <= 512))
+        AND ("anchorTo" IS NULL OR ("anchorTo" ~ '^[A-Za-z0-9+/]+={0,2}$' AND char_length("anchorTo") <= 512))
     );
 
 -- ─── 4) Replies: page comments only, one level deep ───────────────

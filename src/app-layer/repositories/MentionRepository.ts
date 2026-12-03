@@ -106,4 +106,47 @@ export class MentionRepository {
         if (userIds.length === 0) return { count: 0 };
         return db.mention.deleteMany({ where: { tenantId: ctx.tenantId, pageId, commentId: null, mentionedUserId: { in: [...userIds] } } });
     }
+
+    // ─── A page comment (4.1d, decision 356): `pageId` and `commentId` set ───
+
+    /** The people one page comment mentions. */
+    static async listForPageComment(db: PrismaTx, ctx: RequestContext, pageId: string, commentId: string): Promise<Set<string>> {
+        const rows = await db.mention.findMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId },
+            take: SOURCE_TAKE,
+            select: { mentionedUserId: true },
+        });
+        return new Set(rows.map((r) => r.mentionedUserId));
+    }
+
+    /** The rows of a page's comments, in one read, for the comments' chips. */
+    static async listForPageComments(db: PrismaTx, ctx: RequestContext, pageId: string, commentIds: readonly string[]) {
+        if (commentIds.length === 0) return [];
+        return db.mention.findMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId: { in: [...commentIds] } },
+            take: commentIds.length * SOURCE_TAKE,
+            select: { commentId: true, mentionedUserId: true },
+        });
+    }
+
+    /** Record people for one page comment, as `ctx`'s person; a row already there is kept. */
+    static async addForPageComment(db: PrismaTx, ctx: RequestContext, pageId: string, commentId: string, userIds: readonly string[]) {
+        if (userIds.length === 0) return { count: 0 };
+        return db.mention.createMany({
+            data: userIds.map((mentionedUserId) => ({ tenantId: ctx.tenantId, pageId, commentId, mentionedUserId, mentionedById: ctx.userId })),
+            skipDuplicates: true,
+        });
+    }
+
+    /** Remove people from one page comment (their node left its text). */
+    static async removeForPageComment(db: PrismaTx, ctx: RequestContext, pageId: string, commentId: string, userIds: readonly string[]) {
+        if (userIds.length === 0) return { count: 0 };
+        return db.mention.deleteMany({ where: { tenantId: ctx.tenantId, pageId, commentId, mentionedUserId: { in: [...userIds] } } });
+    }
+
+    /** The rows of deleted page comments (a deleted comment mentions nobody). */
+    static async removeForPageComments(db: PrismaTx, ctx: RequestContext, pageId: string, commentIds: readonly string[]) {
+        if (commentIds.length === 0) return { count: 0 };
+        return db.mention.deleteMany({ where: { tenantId: ctx.tenantId, pageId, commentId: { in: [...commentIds] } } });
+    }
 }

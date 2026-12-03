@@ -60,8 +60,8 @@ const SPEC = node('pg-1', 'Spec', 2);
 const NOTES = node('pg-2', 'Meeting minutes');
 const TOP: PageChildren = { pages: [SPEC, NOTES], nextAfter: null };
 const UNDER_SPEC: PageChildren = { pages: [node('pg-3', 'Goals', 0, 'pg-1'), node('pg-4', 'Risks', 0, 'pg-1')], nextAfter: null };
-const ALL: PageAffordances = { view: true, create: true, edit: true, delete: true };
-const READ: PageAffordances = { view: true, create: false, edit: false, delete: false };
+const ALL: PageAffordances = { view: true, create: true, edit: true, comment: true, delete: true };
+const READ: PageAffordances = { view: true, create: false, edit: false, comment: false, delete: false };
 const TREES: PageTreeOption[] = [{ key: { kind: 'workspace' }, label: 'Workspace pages' }];
 const TREE_GET = 'GET /pages';
 

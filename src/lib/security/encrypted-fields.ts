@@ -80,7 +80,9 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // `title` stays plaintext (searched, shown in notifications, quoted in
     // commit messages). Both are sanitised before they are stored.
     WorkItem: ['description'],
-    Comment: ['body'],
+    // Sub-phase 4.1d (decision 356): a page comment's rich-text document;
+    // `body` holds its plain-text projection, encrypted the same.
+    Comment: ['body', 'bodyJson'],
     // Templates (sub-phase 2.5c, owner decision 73). An item template's
     // description is the same kind of text as an item's, so it is encrypted
     // the same way; a project template's whole content (fields, milestones,

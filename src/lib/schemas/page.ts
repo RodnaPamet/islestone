@@ -7,6 +7,7 @@
  */
 import { z } from 'zod';
 
+import { COMMENT_ANCHOR_MAX, COMMENT_ANCHOR_PATTERN } from '@/lib/pages/comments';
 import { PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
 
 const id = z.string().min(1).max(64);
@@ -64,3 +65,25 @@ export const PageSearchQuerySchema = z
     .object({ q: z.string().max(200), scope: z.enum(['workspace']).optional(), projectId: id.optional() })
     .strict()
     .refine((q) => !(q.scope === 'workspace' && q.projectId !== undefined), { message: 'Name the workspace or one project, not both.' });
+
+// ─── Comments (sub-phase 4.1d; decisions 355 and 356) ───────────────────
+
+const anchorHalf = z.string().max(COMMENT_ANCHOR_MAX).regex(COMMENT_ANCHOR_PATTERN);
+
+/**
+ * A new comment or reply. `body` is an item-text document, checked node by
+ * node by `sanitizeRichTextDocument` in the usecase (400 `RICH_TEXT_INVALID`
+ * naming the path); a reply names its root and carries no anchor.
+ */
+export const CreatePageCommentSchema = z
+    .object({
+        body: z.unknown(),
+        parentCommentId: id.nullish(),
+        anchor: z.object({ from: anchorHalf, to: anchorHalf }).strict().nullish(),
+    })
+    .strict()
+    .refine((b) => !(b.parentCommentId && b.anchor), { message: 'A reply takes no anchor.' });
+
+export const EditPageCommentSchema = z.object({ body: z.unknown() }).strict();
+
+export const ResolvePageCommentSchema = z.object({ resolved: z.boolean() }).strict();

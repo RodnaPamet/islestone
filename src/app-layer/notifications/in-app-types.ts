@@ -31,6 +31,7 @@ import { CALENDAR_CHANGE_NOTIFICATION_TITLE, CALENDAR_CHANGE_NOTIFICATION_TYPE }
 import { TIMESHEET_NOTIFICATION_COPY, type TimesheetNotificationType } from './timesheet';
 import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from './time-off';
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from './page-mention';
+import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from './page-comment';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -62,5 +63,6 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
         })),
         { type: TIME_OFF_NOTIFICATION_TYPE, title: TIME_OFF_NOTIFICATION_TITLE },
         { type: PAGE_MENTION_NOTIFICATION_TYPE, title: PAGE_MENTION_NOTIFICATION_TITLE },
+        { type: PAGE_COMMENT_NOTIFICATION_TYPE, title: PAGE_COMMENT_NOTIFICATION_TITLE },
     ];
 }
