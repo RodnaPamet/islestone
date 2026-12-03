@@ -66,6 +66,14 @@ const EXEMPT: Record<string, string> = {
         "the nightly retention purge of Done and long-read rows (2.7c): the bell's fallback poll and the Inbox's reads catch it, and nobody waits to see a purge",
     'src/app-layer/repositories/PageRepository.ts#purge':
         'the purge of pages soft-deleted long ago: their `page` delete notice went out with the soft delete',
+    'src/app-layer/repositories/PageCommentRepository.ts#create':
+        "a page comment (4.1d): no live view shows a page's comments (decision 428 names no kind for them; the panel reads when opened and on focus), and the `PAGE_COMMENTED` bell records its own `notification` notice",
+    'src/app-layer/repositories/PageCommentRepository.ts#edit':
+        "a page comment (4.1d): no live view shows a page's comments (decision 428 names no kind for them; the panel reads when opened and on focus), and the `PAGE_COMMENTED` bell records its own `notification` notice",
+    'src/app-layer/repositories/PageCommentRepository.ts#setResolved':
+        "a page comment (4.1d): no live view shows a page's comments (decision 428 names no kind for them; the panel reads when opened and on focus), and the `PAGE_COMMENTED` bell records its own `notification` notice",
+    'src/app-layer/repositories/PageCommentRepository.ts#softDelete':
+        "a page comment (4.1d): no live view shows a page's comments (decision 428 names no kind for them; the panel reads when opened and on focus), and the `PAGE_COMMENTED` bell records its own `notification` notice",
     'src/app-layer/repositories/PageContentRepository.ts#store':
         "a page's content and `contentUpdatedAt`: the editor's own document carries the change to everyone in it, and the `page` kind names deletes, moves and scope only (decision 428)",
 };
