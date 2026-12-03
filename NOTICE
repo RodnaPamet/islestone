@@ -125,6 +125,16 @@ depend on), used unmodified, with its watermark visible and unaltered.
   trademark of tldraw, Inc.; Islestone uses the name only to say what it
   embeds (ADR 0001, decision D3; ADR 0016).
 
+With tldraw, the production dependency tree carries argparse 3.0.4
+(node_modules/argparse; reached through tldraw's @tiptap/pm >
+prosemirror-markdown > markdown-it 15.0.3, and loaded only by markdown-it's
+command-line entry, which Islestone never runs), a JavaScript port of
+Python's argparse module.
+  Licensed under the Python Software Foundation License Version 2
+  (PSF-2.0), https://docs.python.org/3/license.html; its LICENSE file, with
+  the PSF's copyright notice, is kept beside it in any image that carries the
+  production tree. Used unmodified (ADR 0007, decision E13).
+
 Planned
 -------
 

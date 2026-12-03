@@ -1,6 +1,6 @@
 # 0007 — Third-party licence exceptions
 
-Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03)
+Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03)
 
 ## Context
 
@@ -195,15 +195,24 @@ Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner
 - The font is used only by the PDF rendered in the worker with an MIT-licensed PDF library, with no browser on the server. The web app ships no font file under this entry (the 4.2 map's decision 382 stands).
 - It reopens decision 365 only for 4.6's PDF: 4.1e's page export (Markdown and a print view) is unchanged.
 
+### E13 — `argparse` 3.0.4, PSF-2.0, through tldraw's Markdown parser (sub-phase 4.2a)
+
+Sub-phase 4.2a installed tldraw 3.15.6 (ADR 0001 D3, ADR 0016). **Verified** on 2026-12-03 from the installed tree (`npm ls argparse`) and the package's own files: `tldraw` 3.15.6 depends on `@tiptap/pm` 2.27.3, whose `prosemirror-markdown` 1.14.0 depends on `markdown-it` 15.0.3, which depends on `argparse` ^3.0.3, installed at 3.0.4. `argparse` 3.0.4 declares `PSF-2.0` (its `LICENSE` is the Python Software Foundation License Version 2, sha256 `ab745c5061d1dea43a3885e5b4b6befc7e983954954775c5736debeefcdfd89b`); PSF-2.0 is not on `ALLOWED_LICENCES`. `markdown-it` loads it only from its command-line entry, `bin/markdown-it.mjs`, which nothing in Islestone runs: the browser bundle and the server never load it. Before tldraw it was in the tree only as a development dependency (through `js-yaml`), outside the gate.
+
+Options were: A, one exemption entry for that package at that version; B, add PSF-2.0 to `ALLOWED_LICENCES`; C, an `overrides` entry, which cannot help: `markdown-it` 14 depends on `argparse` 2.0.1, declared `Python-2.0`, also not allowed, and `markdown-it` 15 needs 3.x.
+
+**Decision: A.** Owner decision 443, 2026-12-03 (relayed). One entry in `scripts/licence-exemptions.json` for `argparse`, `"licence": "PSF-2.0"`, `"version": "3.0.4"`, citing this ADR, with the evidence above as its `reason`. `ALLOWED_LICENCES` is not widened: another PSF-2.0 or Python-2.0 package, or another version of this one, needs its own entry or an amendment. The package is used unmodified and keeps its own `LICENSE` file in the images' `node_modules`; `NOTICE` names it.
+
 ## Consequences
 
-- The state of the gate: `ALLOWED_LICENCES` holds roadmap 0.3's list plus `0BSD` (E2b), `Unlicense` (E6), `BlueOak-1.0.0` (E7), `MIT-0` (E8) and `FSL-1.1-Apache-2.0` (E9). `scripts/licence-exemptions.json` holds 18 entries: 17 cite this ADR (the 14 sharp packages, E1a; `caniuse-lite`, E3a; `@visx/vendor` at two versions, E6 and E7; `elkjs`, E7) and one cites ADR 0001 (`@inflect/ui`, the BUSL-1.1 mirror). There is no `tslib` entry (E2b).
+- The state of the gate: `ALLOWED_LICENCES` holds roadmap 0.3's list plus `0BSD` (E2b), `Unlicense` (E6), `BlueOak-1.0.0` (E7), `MIT-0` (E8) and `FSL-1.1-Apache-2.0` (E9). `scripts/licence-exemptions.json` holds 25 entries: 19 cite this ADR (the 14 sharp packages, E1a; `caniuse-lite`, E3a; `@visx/vendor` at two versions, E6 and E7; `elkjs`, E7; `fractional-indexing-jittered`, E11; `argparse`, E13) and six cite ADR 0001 (`@inflect/ui`, the BUSL-1.1 mirror, and tldraw's five packages, D3). There is no `tslib` entry (E2b).
 - The gate accepts an exemption only when the ADR it cites exists, names the package, and has an Accepted status line. An exemption that cites a Proposed ADR fails the gate.
 - The LGPL entries are pinned to versions, so a `next` or `sharp` upgrade that moves them fails the gate until a person re-reads the new versions.
 - The `caniuse-lite` entry is bound to its declared licence. A licence change fails the gate; a version change does not.
 - Sub-phase 1.8 inherits the EPL-2.0 notice for `elkjs` (E7) and two obligations from E1a: the LGPL notice in the image, with a `NOTICE` entry in the same change, and a replaceable library.
 - E10 admits one data file set, bgOffice's Bulgarian dictionary used under MPL-2.0, outside the npm gate; a guard and the Postgres image's build hold its hashes and this record together.
 - E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font for 4.6g's PDF, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
+- E13 admits one PSF-2.0 package at one version, `argparse` 3.0.4, reached only by `markdown-it`'s command line under tldraw; it does not widen `ALLOWED_LICENCES`.
 - Widening `ALLOWED_LICENCES` stays an amendment to this ADR, never a change made to get a build through.
 
 ## What would change this decision

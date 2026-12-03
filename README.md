@@ -86,7 +86,7 @@ The policy is written out at the top of the script. The production tree is walke
 
 An exemption applies only while the package still declares the licence it was granted for. The gate reports an exemption that is stale (the package has left the tree) or not needed (the licence is already allowed). An exemption cannot lift a deny-listed package. A workspace that holds an `UPSTREAM.json`, such as the `packages/ui` mirror, is checked like any dependency rather than as Islestone's own code, so it needs an exemption too.
 
-Today the file holds 24 exemptions:
+Today the file holds 25 exemptions:
 
 - the 14 `@img/sharp-*` packages ([ADR 0007](docs/adr/0007-third-party-licence-exceptions.md) E1): prebuilt libvips binaries under LGPL-3.0-or-later, which `next` installs through its optional `sharp` dependency for image optimisation. Each names the version whose README and integrity hash were checked.
 - `caniuse-lite` (ADR 0007 E3; CC-BY-4.0, a browser-support database), bound to its declared licence rather than to a version.
@@ -95,6 +95,7 @@ Today the file holds 24 exemptions:
 - `@inflect/ui` ([ADR 0001](docs/adr/0001-code-provenance-and-licences.md) D1; BUSL-1.1), the shared UI mirror in `packages/ui`.
 - tldraw 3.15.6 ([ADR 0001](docs/adr/0001-code-provenance-and-licences.md) D3, owner decision of 2026-11-18, option 3a; decision 379), the canvas's editor (sub-phase 4.2a, [`docs/canvas.md`](docs/canvas.md)): `tldraw`, `@tldraw/editor` and `@tldraw/assets` as `LicenseRef-tldraw-3` (production use with the watermark visible and unaltered; the licence at tag `v3.15.6`, sha256 `a051565874fd424cc9c19049d425ead719b9b7cf214546f31a368b4a3822755d`, is served at `/licences/tldraw/LICENSE.md`), and `@tldraw/utils` and `@tldraw/validate`, which declare `SEE LICENSE IN` and are MIT by their own licence files; each pinned to 3.15.6. Never hide or alter the watermark, and never move to tldraw 4.x.
 - `fractional-indexing-jittered` 1.1.0 (ADR 0007 E11; CC0-1.0), reached through tldraw.
+- `argparse` 3.0.4 (ADR 0007 E13, decision 443; PSF-2.0), reached through tldraw's `@tiptap/pm` and loaded only by `markdown-it`'s command line, pinned to 3.0.4.
 
 `tslib` (0BSD), `robust-predicates` (Unlicense) and `graceful-fs` (BlueOak-1.0.0) need no exemption, because their licences are on the allowlist.
 
