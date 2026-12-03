@@ -71,6 +71,32 @@ export function parseMentionIds(text: string | null | undefined): string[] {
     return out;
 }
 
+/**
+ * The people a rich-text document's mention nodes name (sub-phase 4.1d;
+ * decisions 340 and 356): each `personMention` node's `id`, in order of
+ * first appearance, each once, at most {@link MAX_MENTIONS_PER_TEXT}. A
+ * document whose mentions name more is refused before this runs
+ * (`sanitizeRichTextDocument`); the bound here only keeps the read finite.
+ */
+export function mentionIdsOf(document: { content?: readonly unknown[] } | null | undefined): string[] {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const walk = (node: unknown): void => {
+        if (out.length >= MAX_MENTIONS_PER_TEXT || !node || typeof node !== 'object') return;
+        const n = node as { type?: unknown; attrs?: { id?: unknown }; content?: unknown };
+        if (n.type === 'personMention' && typeof n.attrs?.id === 'string') {
+            const id = mentionTarget(n.attrs.id);
+            if (id && !seen.has(id)) {
+                seen.add(id);
+                out.push(id);
+            }
+        }
+        if (Array.isArray(n.content)) for (const child of n.content) walk(child);
+    };
+    for (const block of document?.content ?? []) walk(block);
+    return out;
+}
+
 export interface MentionChange {
     /** People to record: allowed, and not recorded for this source before. */
     add: string[];
