@@ -118,13 +118,22 @@ function runGate(script: string, extraEnv: Record<string, string> = {}): { code:
     }
 }
 
+/**
+ * Backoff in milliseconds for a case whose subject is not the backoff's
+ * length. At the gate's real schedule (5, 15, 30 and 60 s) a registry that
+ * never answers costs 110 s of waiting per case; the code path is the same,
+ * and the backoff only decides how long the gate waits, never what it
+ * accepts. The one case that keeps the real first backoff says so.
+ */
+const FAST_RETRY = { AUDIT_BACKOFF_MS: '50' } as const;
+
 const emits = (body: string, exit = 1) => `#!/bin/sh\ncat <<'PAYLOAD'\n${body}\nPAYLOAD\nexit ${exit}\n`;
 
 jest.setTimeout(120_000);
 
 describe('audit gate: an unreachable registry is not a clean result', () => {
     it('fails, and blames the registry rather than the allowlist', () => {
-        const { code, out } = runGate(emits('{ "error": { "code": "E503", "summary": "Service Unavailable" } }'));
+        const { code, out } = runGate(emits('{ "error": { "code": "E503", "summary": "Service Unavailable" } }'), FAST_RETRY);
 
         // Fail CLOSED — an audit that could not run is not a pass.
         expect(code).toBe(1);
@@ -133,12 +142,14 @@ describe('audit gate: an unreachable registry is not a clean result', () => {
         expect(out).not.toContain('STALE');
         // The instruction that made the old failure dangerous must not appear.
         expect(out).toContain('Do NOT edit security/audit-allowlist.json');
+        // It asked every time it was allowed to before giving up.
+        expect(out).toContain('after 5 attempts');
     });
 
     it('does not report a payload with no report keys as a clean audit', () => {
         // Not an `error` object either — just not a report. `vulnerabilities: {}`
         // is what a genuinely clean audit emits, so an ABSENT key is never clean.
-        const { code, out } = runGate(emits('{ "audited": false }'));
+        const { code, out } = runGate(emits('{ "audited": false }'), FAST_RETRY);
         expect(code).toBe(1);
         expect(out).toContain('the audit could not be run');
         expect(out).not.toContain('STALE');
@@ -183,7 +194,7 @@ describe('audit gate: an unreachable registry is not a clean result', () => {
             `#!/bin/sh\nn=$(cat ${counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counter}\n` +
                 `if [ $n -lt 4 ]; then echo '{ "error": { "code": "E503" } }'; exit 1; fi\n` +
                 `cat <<'PAYLOAD'\n${report}\nPAYLOAD\nexit 1\n`,
-            { AUDIT_BACKOFF_MS: '50' },
+            FAST_RETRY,
         );
 
         expect(code).toBe(0);
@@ -197,7 +208,7 @@ describe('audit gate: an unreachable registry is not a clean result', () => {
         const { code, out } = runGate(
             `#!/bin/sh\nn=$(cat ${counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counter}\n` +
                 `echo '{ "error": { "code": "E503" } }'; exit 1\n`,
-            { AUDIT_BACKOFF_MS: '50' },
+            FAST_RETRY,
         );
 
         expect(code).toBe(1);
