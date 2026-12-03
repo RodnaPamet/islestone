@@ -11,6 +11,7 @@ import type { PrismaTx } from '@/lib/db-context';
 import { SEARCH_ROW_CAP, containsPattern, prefixPattern } from '@/lib/search/query';
 import { projectRowVisibilityWhere, projectVisibilityArgs, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
+import { recordNotice } from '@/lib/live/collector';
 
 export const PROJECT_LIST_TAKE = 200;
 
@@ -210,6 +211,7 @@ export class ProjectRepository {
             data: { tenantId: ctx.tenantId, prefix: data.keyPrefix, projectId: project.id },
         });
         await db.projectKeySequence.create({ data: { tenantId: ctx.tenantId, projectId: project.id, lastValue: 0 } });
+        recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id: project.id, version: project.version });
         return project;
     }
 
@@ -236,6 +238,7 @@ export class ProjectRepository {
             });
             await db.projectKeyPrefix.create({ data: { tenantId: ctx.tenantId, prefix: data.keyPrefix, projectId: id } });
         }
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
         return result;
     }
 
@@ -249,6 +252,7 @@ export class ProjectRepository {
             where: { id, tenantId: ctx.tenantId, deletedAt: null, ...(expectedVersion !== undefined ? { version: expectedVersion } : {}) },
             data: { timeBillableByDefault: value, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
         return result.count;
     }
 
@@ -258,7 +262,9 @@ export class ProjectRepository {
      * create, so the version does not move.
      */
     static async setDueDateAtCreate(db: PrismaTx, ctx: RequestContext, id: string, dueDate: Date) {
-        return db.project.updateMany({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, data: { dueDate } });
+        const result = await db.project.updateMany({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, data: { dueDate } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
+        return result;
     }
 
     /**
@@ -271,6 +277,7 @@ export class ProjectRepository {
             where: { id, tenantId: ctx.tenantId, deletedAt: null, ...(expectedVersion !== undefined ? { version: expectedVersion } : {}) },
             data: { initiativeId, version: { increment: 1 } },
         });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
         return r.count;
     }
 
@@ -352,24 +359,30 @@ export class ProjectRepository {
     }
 
     static async setArchived(db: PrismaTx, ctx: RequestContext, id: string, archivedAt: Date | null) {
-        return db.project.updateMany({
+        const result = await db.project.updateMany({
             where: { id, tenantId: ctx.tenantId, deletedAt: null },
             data: { archivedAt, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
+        return result;
     }
 
     static async softDelete(db: PrismaTx, ctx: RequestContext, id: string) {
-        return db.project.updateMany({
+        const result = await db.project.updateMany({
             where: { id, tenantId: ctx.tenantId, deletedAt: null },
             data: { deletedAt: new Date(), deletedByUserId: ctx.userId, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'delete', id });
+        return result;
     }
 
     static async restore(db: PrismaTx, ctx: RequestContext, id: string) {
-        return db.project.updateMany({
+        const result = await db.project.updateMany({
             where: { id, tenantId: ctx.tenantId, deletedAt: { not: null }, purgedAt: null },
             data: { deletedAt: null, deletedByUserId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'project', op: 'upsert', id });
+        return result;
     }
 
     /**

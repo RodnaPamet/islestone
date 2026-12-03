@@ -13,6 +13,7 @@ import type { Prisma, SavedViewVisibility, ViewLayout } from '@prisma/client';
 import type { PrismaTx } from '@/lib/db-context';
 import { projectRowVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
+import { recordNotice } from '@/lib/live/collector';
 
 /** Views one list returns (one past it marks truncation). */
 export const SAVED_VIEW_LIST_CAP = 200;
@@ -45,6 +46,19 @@ function readableWhere(ctx: RequestContext, v: ProjectVisibility): Prisma.SavedV
     };
 }
 
+/**
+ * A saved view's change notice (4.3a): a personal view's reaches only its
+ * owner (`userId`); one that is or was shared reaches every view reader.
+ */
+function savedViewNotice(
+    op: 'upsert' | 'delete',
+    view: { id: string; visibility: SavedViewVisibility; createdByUserId: string },
+    after: SavedViewVisibility,
+) {
+    const personal = view.visibility === 'PERSONAL' && after === 'PERSONAL';
+    return { kind: 'savedView' as const, op, id: view.id, ...(personal ? { userId: view.createdByUserId } : {}) };
+}
+
 export class SavedViewRepository {
     static async list(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, scope: SavedViewScopeFilter) {
         const where = readableWhere(ctx, v);
@@ -69,21 +83,25 @@ export class SavedViewRepository {
         ctx: RequestContext,
         data: { name: string; visibility: SavedViewVisibility; projectId: string | null; layout: ViewLayout; configJson: Prisma.InputJsonValue },
     ) {
-        return db.savedView.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data }, select: savedViewSelect });
+        const row = await db.savedView.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data }, select: savedViewSelect });
+        recordNotice(db, ctx.tenantId, savedViewNotice('upsert', row, row.visibility));
+        return row;
     }
 
     static async update(
         db: PrismaTx,
         ctx: RequestContext,
-        id: string,
+        view: { id: string; visibility: SavedViewVisibility; createdByUserId: string },
         data: { name?: string; visibility?: SavedViewVisibility; layout?: ViewLayout; configJson?: Prisma.InputJsonValue },
     ) {
-        const result = await db.savedView.updateMany({ where: { id, tenantId: ctx.tenantId }, data });
+        const result = await db.savedView.updateMany({ where: { id: view.id, tenantId: ctx.tenantId }, data });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, savedViewNotice('upsert', view, data.visibility ?? view.visibility));
         return result.count;
     }
 
-    static async delete(db: PrismaTx, ctx: RequestContext, id: string) {
-        const result = await db.savedView.deleteMany({ where: { id, tenantId: ctx.tenantId } });
+    static async delete(db: PrismaTx, ctx: RequestContext, view: { id: string; visibility: SavedViewVisibility; createdByUserId: string }) {
+        const result = await db.savedView.deleteMany({ where: { id: view.id, tenantId: ctx.tenantId } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, savedViewNotice('delete', view, view.visibility));
         return result.count;
     }
 }

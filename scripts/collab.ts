@@ -27,7 +27,7 @@ import { SHUTDOWN_AUDIT_FLUSH_MS, SHUTDOWN_COLLAB_STORE_MS } from '../src/lib/ob
 import { createProcessLogger } from '../src/lib/observability/process-logger';
 import { createCollabServer, type CollabServer } from '../src/collab/server';
 import { createInternalServer } from '../src/collab/internal-server';
-import { subscribeToChangeNotices, type NoticeSubscription } from '../src/collab/notice-subscriber';
+import { subscribeToChangeNotices, type NoticeSubscription } from '../src/lib/live/notice-subscriber';
 
 const log = createProcessLogger('collab');
 

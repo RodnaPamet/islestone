@@ -1100,3 +1100,77 @@ export function recordCollabStore(attrs: { outcome: 'stored' | 'unchanged' | 're
     _collabStoreDuration.record(attrs.durationMs, { outcome: attrs.outcome });
     _collabStoreBytes?.record(attrs.stateBytes, { outcome: attrs.outcome });
 }
+
+// ════════════════════════════════════════════════════════════════════════
+// LIVE UPDATES (sub-phase 4.3a; docs/live-updates.md; ADR 0005 §4)
+//
+// Never a workspace, item or person id as an attribute: the notice's kind,
+// the outcome and the reason only.
+// ════════════════════════════════════════════════════════════════════════
+
+let _liveNotices: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveStreamCloses: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveStreamsGaugeRegistered = false;
+let _liveStreamsSource: (() => number) | null = null;
+
+/**
+ * Change notices by kind and what became of them: `published` on the
+ * workspace's channel, `coalesced` into another notice or a `resync`,
+ * `dropped` by the rate cap or an unknown kind, `failed` when Redis refused
+ * the publish, `unbound` when a writer recorded outside a collector, and
+ * `written` to an open stream.
+ */
+export function recordLiveNotices(kind: string, outcome: 'published' | 'coalesced' | 'dropped' | 'failed' | 'unbound' | 'written', count = 1): void {
+    if (count <= 0) return;
+    if (!_liveNotices) {
+        _liveNotices = getMeter().createCounter('live.notices', {
+            description: 'Change notices by kind and outcome',
+            unit: '1',
+        });
+    }
+    _liveNotices.add(count, { kind, outcome });
+}
+
+/** A change-notice stream refused at connect, by reason (a cap, no session). */
+export function recordLiveRefusal(reason: string): void {
+    if (!_liveRefusals) {
+        _liveRefusals = getMeter().createCounter('live.refusals', {
+            description: 'Change-notice stream connects refused, by reason',
+            unit: '1',
+        });
+    }
+    _liveRefusals.add(1, { reason });
+}
+
+/** A change-notice stream closed, by reason (access, renew, restart, client). */
+export function recordLiveStreamClose(reason: string): void {
+    if (!_liveStreamCloses) {
+        _liveStreamCloses = getMeter().createCounter('live.streams.closed', {
+            description: 'Change-notice streams closed, by reason',
+            unit: '1',
+        });
+    }
+    _liveStreamCloses.add(1, { reason });
+}
+
+/**
+ * Report the process's open change-notice streams on the
+ * `live.streams.open` observable gauge. Idempotent; the source is read at
+ * collection only.
+ */
+export function startLiveStreamsReporting(source: () => number): void {
+    _liveStreamsSource = source;
+    if (_liveStreamsGaugeRegistered) return;
+    _liveStreamsGaugeRegistered = true;
+    bindObservable(() => {
+        const gauge = getMeter().createObservableGauge('live.streams.open', {
+            description: 'Open change-notice streams in this process',
+            unit: '1',
+        });
+        gauge.addCallback((result) => {
+            const read = _liveStreamsSource;
+            if (read) result.observe(read());
+        });
+    });
+}

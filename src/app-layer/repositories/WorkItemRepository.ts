@@ -479,6 +479,11 @@ export interface AncestryRow {
 export const ANCESTRY_ITEM_DEPTH = 5;
 export const ANCESTRY_GOAL_DEPTH = 2;
 
+/** A parent change re-reads the new parent's sub-items (the old one hears the item's own notice). */
+function subItemPartsOf(patch: WorkItemPatch) {
+    return patch.parentId ? itemPartNotices('subItems', [patch.parentId]) : [];
+}
+
 export class WorkItemRepository {
     /**
      * The `where` of a list read. `deletedAt: null` is explicit, and the
@@ -1256,10 +1261,18 @@ export class WorkItemRepository {
             cancelledAt: Date | null;
         },
     ) {
-        return db.workItem.create({
+        const row = await db.workItem.create({
             data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data },
             select: workItemListSelect,
         });
+        // Complete at the write: the create path resolves nothing (4.3a).
+        recordNotice(
+            db,
+            ctx.tenantId,
+            { kind: 'workItem', op: 'upsert', id: row.id, projectId: data.projectId, version: row.version },
+            ...itemPartNotices('subItems', [data.parentId], { projectId: data.projectId }),
+        );
+        return row;
     }
 
     /**
@@ -1286,6 +1299,7 @@ export class WorkItemRepository {
             },
             data: { ...patch, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', [id]), ...subItemPartsOf(patch));
         return result.count;
     }
 
@@ -1295,6 +1309,7 @@ export class WorkItemRepository {
             where: { id, tenantId: ctx.tenantId, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
             data: { version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', [id]));
         return result.count;
     }
 
@@ -1305,6 +1320,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
             data: { version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -1332,6 +1348,7 @@ export class WorkItemRepository {
             });
             count += result.count;
         }
+        if (count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', changes.map((c) => c.id)));
         return count;
     }
 
@@ -1341,6 +1358,7 @@ export class WorkItemRepository {
             where: { id, tenantId: ctx.tenantId, deletedAt: null, AND: [projectVisibilityWhere(v)] },
             data: { sortKey },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'workItemOrder', id });
         return result.count;
     }
 
@@ -1355,6 +1373,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, deletedAt: null, AND: [projectVisibilityWhere(v)] },
             data: { ...patch, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -1505,6 +1524,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, deletedAt: null },
             data: { deletedAt: now, deletedByUserId: ctx.userId, deletionId },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('delete', ids));
         return result.count;
     }
 
@@ -1535,6 +1555,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, deletionId, deletedAt: { not: null } },
             data: { deletedAt: null, deletedByUserId: null, deletionId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -1551,6 +1572,7 @@ export class WorkItemRepository {
             where: { tenantId: ctx.tenantId, waitingOnUserId: userId },
             data: { waitingOnUserId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', _locked));
         return result.count;
     }
 
@@ -1561,6 +1583,7 @@ export class WorkItemRepository {
             where: { tenantId: ctx.tenantId, assigneeId: userId },
             data: { assigneeId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', _locked));
         return result.count;
     }
 
@@ -1743,6 +1766,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, cycleId: from, deletedAt: null, AND: [JOB_PROJECT_VISIBILITY_WHERE] },
             data: { cycleId: to, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -1776,6 +1800,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, cycleId },
             data: { cycleId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -2013,6 +2038,7 @@ export class WorkItemRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, milestoneId },
             data: { milestoneId: null, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', ids));
         return result.count;
     }
 
@@ -2213,6 +2239,15 @@ export class WorkItemRepository {
             where: { id, tenantId: ctx.tenantId, projectId: fromProjectId, deletedAt: null },
             data: { ...data, version: { increment: 1 } },
         });
+        if (result.count > 0) {
+            recordNotice(db, ctx.tenantId, {
+                kind: 'workItem',
+                op: 'upsert',
+                id,
+                projectId: data.projectId,
+                ...(data.projectId !== fromProjectId ? { fromProjectId } : {}),
+            });
+        }
         return result.count;
     }
 
@@ -2312,7 +2347,9 @@ export class WorkItemRepository {
     /** Rewrite one item's `sortKey` (rebalance; no version bump), one row of a page the job locked. */
     static async rewriteSortKey(db: PrismaTx, ctx: RequestContext, locked: LockedWorkItemIds, id: string, sortKey: string) {
         if (!isLocked(locked, id)) throw new Error('rewriteSortKey: the row is not in the locked page');
-        return db.workItem.updateMany({ where: { id, tenantId: ctx.tenantId }, data: { sortKey } });
+        const result = await db.workItem.updateMany({ where: { id, tenantId: ctx.tenantId }, data: { sortKey } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, { kind: 'workItemOrder', id });
+        return result;
     }
 
     /** Live items in a project. */
@@ -2497,21 +2534,27 @@ export class CommentRepository {
     }
 
     static async create(db: PrismaTx, ctx: RequestContext, workItemId: string, body: string) {
-        return db.comment.create({
+        const row = await db.comment.create({
             data: { tenantId: ctx.tenantId, workItemId, authorUserId: ctx.userId, body },
             select: { id: true, workItemId: true, authorUserId: true, body: true, editedAt: true, createdAt: true },
         });
+        recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));
+        return row;
     }
 
-    static async edit(db: PrismaTx, ctx: RequestContext, id: string, body: string) {
-        return db.comment.updateMany({
-            where: { id, tenantId: ctx.tenantId, deletedAt: null },
+    static async edit(db: PrismaTx, ctx: RequestContext, workItemId: string, id: string, body: string) {
+        const result = await db.comment.updateMany({
+            where: { id, workItemId, tenantId: ctx.tenantId, deletedAt: null },
             data: { body, editedAt: new Date() },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));
+        return result;
     }
 
-    static async softDelete(db: PrismaTx, ctx: RequestContext, id: string) {
-        return db.comment.updateMany({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, data: { deletedAt: new Date() } });
+    static async softDelete(db: PrismaTx, ctx: RequestContext, workItemId: string, id: string) {
+        const result = await db.comment.updateMany({ where: { id, workItemId, tenantId: ctx.tenantId, deletedAt: null }, data: { deletedAt: new Date() } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));
+        return result;
     }
 }
 
@@ -2528,7 +2571,9 @@ export class WorkItemWatcherRepository {
     }
 
     static async add(db: PrismaTx, ctx: RequestContext, workItemId: string, userId: string) {
-        return db.workItemWatcher.createMany({ data: [{ tenantId: ctx.tenantId, workItemId, userId }], skipDuplicates: true });
+        const result = await db.workItemWatcher.createMany({ data: [{ tenantId: ctx.tenantId, workItemId, userId }], skipDuplicates: true });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('watchers', [workItemId]));
+        return result;
     }
 
     /**
@@ -2547,12 +2592,15 @@ export class WorkItemWatcherRepository {
         const added = ids.filter((id) => !watching.has(id));
         if (added.length > 0) {
             await db.workItemWatcher.createMany({ data: added.map((userId) => ({ tenantId: ctx.tenantId, workItemId, userId })), skipDuplicates: true });
+            recordNotice(db, ctx.tenantId, ...itemPartNotices('watchers', [workItemId]));
         }
         return added;
     }
 
     static async remove(db: PrismaTx, ctx: RequestContext, workItemId: string, userId: string) {
-        return db.workItemWatcher.deleteMany({ where: { tenantId: ctx.tenantId, workItemId, userId } });
+        const result = await db.workItemWatcher.deleteMany({ where: { tenantId: ctx.tenantId, workItemId, userId } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('watchers', [workItemId]));
+        return result;
     }
 
     /** Every watcher of a page of items, for the fan-out (one read). */
@@ -2580,10 +2628,12 @@ export class WorkItemLinkRepository {
     }
 
     static async link(db: PrismaTx, ctx: RequestContext, workItemId: string, data: { type: string; location: string; title: string | null }) {
-        return db.workItemLink.create({
+        const row = await db.workItemLink.create({
             data: { tenantId: ctx.tenantId, workItemId, createdByUserId: ctx.userId, ...data },
             select: { id: true, type: true, location: true, title: true, createdByUserId: true, createdAt: true },
         });
+        recordNotice(db, ctx.tenantId, ...itemPartNotices('links', [workItemId]));
+        return row;
     }
 
     /** Delete a link scoped to the item that owns it (the source's fix). */
@@ -2593,7 +2643,8 @@ export class WorkItemLinkRepository {
             select: { id: true, type: true },
         });
         if (!link) return null;
-        await db.workItemLink.deleteMany({ where: { id: linkId, workItemId, tenantId: ctx.tenantId } });
+        const result = await db.workItemLink.deleteMany({ where: { id: linkId, workItemId, tenantId: ctx.tenantId } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('links', [workItemId]));
         return link;
     }
 }

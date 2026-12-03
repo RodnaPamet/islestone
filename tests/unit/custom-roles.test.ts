@@ -72,7 +72,8 @@ beforeEach(() => {
     // The carriage check's reads (2026-10-30): no member carries the role
     // being saved, and the custom role being assigned is read for its base and
     // blob. Tests that drive that rule are tests/unit/custom-role-carriage-writers.test.ts.
-    mockTx.tenantMembership = { groupBy: jest.fn(async () => []) };
+    // Since 4.3a the carriers' `access` notices are read in the transaction.
+    mockTx.tenantMembership = { groupBy: jest.fn(async () => []), findMany: jest.fn(async () => []) };
 });
 
 // ─── Authorization Tests ───

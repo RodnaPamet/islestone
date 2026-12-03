@@ -11,7 +11,8 @@
  *
  * @module usecases/custom-roles
  */
-import { NOTICE_BATCH_MAX, accessNotices, publishChangeNotices } from '@/lib/collab/notices';
+import { NOTICE_BATCH_MAX, accessNotices } from '@/lib/collab/notices';
+import { recordNotice } from '@/lib/live/collector';
 import type { RequestContext } from '../types';
 import { assertCanManageMembers } from '../policies/admin.policies';
 import { logEvent } from '../events/audit';
@@ -267,12 +268,12 @@ export interface UpdateCustomRoleInput {
  * publishes after its commit (4.1b, decision 360). A failed read is no
  * notice: the collaboration token's refresh re-checks within a minute.
  */
-async function carriersOf(ctx: RequestContext, roleId: string): Promise<string[]> {
+async function carriersOf(ctx: RequestContext, roleId: string, db?: PrismaTx): Promise<string[]> {
+    const read = (tx: PrismaTx) =>
+        tx.tenantMembership.findMany({ where: { tenantId: ctx.tenantId, customRoleId: roleId }, select: { userId: true }, take: NOTICE_BATCH_MAX });
+    if (db) return (await read(db)).map((m) => m.userId);
     try {
-        const rows = await runInTenantReadContext(ctx, (db) =>
-            db.tenantMembership.findMany({ where: { tenantId: ctx.tenantId, customRoleId: roleId }, select: { userId: true }, take: NOTICE_BATCH_MAX }),
-        );
-        return rows.map((m) => m.userId);
+        return (await runInTenantReadContext(ctx, read)).map((m) => m.userId);
     } catch {
         return [];
     }
@@ -409,10 +410,10 @@ export async function updateCustomRole(
             },
         });
 
+        // After the commit: its carriers' open page connections and change-notice streams re-check at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices(await carriersOf(ctx, roleId, db)));
         return updated;
     });
-    // After the commit: its carriers' open page connections re-check at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, accessNotices(await carriersOf(ctx, roleId)));
     return out;
 }
 
@@ -481,10 +482,10 @@ export async function deleteCustomRole(ctx: RequestContext, roleId: string) {
             },
         });
 
+        // After the commit: their open page connections and change-notice streams re-check at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices(carriers));
         return { deleted, membersCleared: cleared.count };
     });
-    // After the commit: their open page connections re-check at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, accessNotices(carriers));
     return out;
 }
 
@@ -574,7 +575,6 @@ export async function assignCustomRole(
 ) {
     assertCanManageMembers(ctx);
 
-    let memberUserId: string | null = null;
     const out = await runInTenantContext(ctx, async (db) => {
         // Verify membership exists in this tenant
         const membership = await db.tenantMembership.findFirst({
@@ -598,13 +598,12 @@ export async function assignCustomRole(
             { role: membership.role, customRoleId: membership.customRoleId },
             'assign-custom-role',
         );
-        memberUserId = membership.userId;
         const updated = await writeCustomRoleInTx(db, membership.id, customRoleId);
         await logCustomRoleChange(db, ctx, { membership, updated, customRoleId });
+        // After the commit: their open page connections and change-notice streams re-check at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices([membership.userId]));
         return updated;
     });
-    // After the commit: their open page connections re-check at once (4.1b, decision 360).
-    if (memberUserId) await publishChangeNotices(ctx.tenantId, accessNotices([memberUserId]));
     return out;
 }
 

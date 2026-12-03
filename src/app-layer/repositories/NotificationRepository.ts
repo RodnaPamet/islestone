@@ -16,6 +16,7 @@ import type { PrismaTx } from '@/lib/db-context';
 import { buildKeysetWhere, keysetOrderBy, type CursorPayload, type KeysetOrder } from '@/lib/pagination';
 import type { InboxView } from '@/lib/notifications/inbox';
 import type { RequestContext } from '../types';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 
 /** The Inbox's order: newest first, `id` breaking ties (docs/pagination.md). */
 export const INBOX_ORDER: KeysetOrder<'createdAt'> = { column: 'createdAt', direction: 'desc', kind: 'date' };
@@ -84,10 +85,12 @@ export class NotificationRepository {
 
     /** Mark one read (the bell's `PUT`). */
     static async markAsRead(db: PrismaTx, ctx: RequestContext, id: string, now: Date = new Date()) {
-        return db.notification.updateMany({
+        const result = await db.notification.updateMany({
             where: { id, tenantId: ctx.tenantId, userId: ctx.userId, read: false },
             data: { read: true, readAt: now },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...notificationNotices([ctx.userId]));
+        return result;
     }
 
     /**
@@ -101,10 +104,12 @@ export class NotificationRepository {
         change: { read?: boolean; done?: boolean },
         now: Date = new Date(),
     ) {
-        return db.notification.updateMany({
+        const result = await db.notification.updateMany({
             where: { id, tenantId: ctx.tenantId, userId: ctx.userId },
             data: changeData(change, now),
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...notificationNotices([ctx.userId]));
+        return result;
     }
 
     /** The same change on several of the member's rows (at most `BULK_IDS_MAX`). */
@@ -116,18 +121,22 @@ export class NotificationRepository {
         now: Date = new Date(),
     ) {
         if (ids.length === 0) return { count: 0 };
-        return db.notification.updateMany({
+        const result = await db.notification.updateMany({
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, userId: ctx.userId },
             data: changeData(change, now),
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...notificationNotices([ctx.userId]));
+        return result;
     }
 
     /** "Mark all read": every unread row still in the Inbox. */
     static async markAllRead(db: PrismaTx, ctx: RequestContext, now: Date = new Date()) {
-        return db.notification.updateMany({
+        const result = await db.notification.updateMany({
             where: { tenantId: ctx.tenantId, userId: ctx.userId, archivedAt: null, read: false },
             data: { read: true, readAt: now },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...notificationNotices([ctx.userId]));
+        return result;
     }
 
     /**

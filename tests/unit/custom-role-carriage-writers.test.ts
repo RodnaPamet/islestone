@@ -355,6 +355,8 @@ describe('BEHAVIOUR — updateCustomRole, judged against every carrier', () => {
             tenantCustomRole: customRoleTable(),
             tenantMembership: {
                 groupBy: jest.fn(async () => carriers.map((c) => ({ role: c.role, _count: { _all: c.n } }))),
+                // The carriers' `access` notices (4.1b, recorded in the transaction since 4.3a).
+                findMany: jest.fn(async () => []),
             },
         };
         db.tenantCustomRole.findFirst.mockResolvedValueOnce(ROLES[existing]);

@@ -6,6 +6,7 @@ import { TENANT_TX_OPTIONS } from '@/lib/db/concurrency-limits';
 import type { PriorStateReader, SoftDeleteWriter } from './audit-context';
 import { runWithAuditContext } from './audit-context';
 import { KEK_BYPASS_SOURCES, isKekBypassSource } from './db/kek-bypass-sources';
+import { openNoticeCollector, publishCollectedNotices, refuseNotices, resolveCollectedNotices, type NoticeCollector } from './live/collector';
 import { prisma, prismaRead } from './prisma';
 
 export type PrismaTx = Omit<
@@ -87,6 +88,25 @@ function priorStateReaderFor(tx: PrismaTx): PriorStateReader {
 }
 
 /**
+ * The change-notice collector's two steps around a transaction (sub-phase
+ * 4.3a, owner decision 427): bound to the client before the callback runs,
+ * resolved inside the transaction after it returns, published after the
+ * commit. A throw skips both, so a rolled-back write never notifies.
+ */
+async function withNotices<T>(
+    tenantId: string,
+    open: (bind: (tx: PrismaTx) => NoticeCollector) => Promise<T>,
+): Promise<T> {
+    let collector: NoticeCollector | undefined;
+    const result = await open((tx) => {
+        collector = openNoticeCollector(tx, tenantId);
+        return collector;
+    });
+    if (collector) await publishCollectedNotices(collector);
+    return result;
+}
+
+/**
  * Runs a function within a Prisma transaction where the Postgres session
  * variable `app.tenant_id` is set to the provided tenantId.
  * 
@@ -106,8 +126,9 @@ export async function withTenantDb<T>(
     const p = customPrisma || prisma;
 
     // Bind audit context so middleware can access tenantId
-    return runWithAuditContext({ tenantId, source: 'api' }, () =>
+    return withNotices(tenantId, (bind) => runWithAuditContext({ tenantId, source: 'api' }, () =>
         p.$transaction(async (tx) => {
+            const notices = bind(tx);
             // Drop superuser privileges to ensure RLS policies are enforced
             await tx.$executeRaw`SET LOCAL ROLE app_user`;
             // Use SET LOCAL to scope the variable to the current transaction.
@@ -126,10 +147,14 @@ export async function withTenantDb<T>(
                     readPriorState: priorStateReaderFor(tx),
                     softDeleteWrite: softDeleteWriterFor(tx),
                 },
-                () => callback(tx),
+                async () => {
+                    const out = await callback(tx);
+                    await resolveCollectedNotices(tx, notices);
+                    return out;
+                },
             );
         }, TENANT_TX_OPTIONS)
-    ) as Promise<T>;
+    ) as Promise<T>);
 }
 
 /**
@@ -159,7 +184,7 @@ export async function runInTenantContext<T>(
     if (options?.maxWait) txOptions.maxWait = options.maxWait;
 
     // Bind full audit context so middleware can access tenantId, userId, requestId
-    return runWithAuditContext(
+    return withNotices(ctx.tenantId, (bind) => runWithAuditContext(
         {
             tenantId: ctx.tenantId,
             actorUserId: ctx.userId,
@@ -168,6 +193,7 @@ export async function runInTenantContext<T>(
         },
         () =>
             p.$transaction(async (tx) => {
+                const notices = bind(tx);
                 await tx.$executeRaw`SET LOCAL ROLE app_user`;
                 // PR3 perf: combine the two GUC writes into ONE round-trip
                 // (was two separate `SELECT set_config(...)` calls). RLS
@@ -190,10 +216,14 @@ export async function runInTenantContext<T>(
                         readPriorState: priorStateReaderFor(tx),
                         softDeleteWrite: softDeleteWriterFor(tx),
                     },
-                    () => callback(tx),
+                    async () => {
+                        const out = await callback(tx);
+                        await resolveCollectedNotices(tx, notices);
+                        return out;
+                    },
                 );
             }, txOptions)
-    ) as Promise<T>;
+    ) as Promise<T>);
 }
 
 
@@ -248,6 +278,8 @@ export async function runInTenantReadContext<T>(
                 // read-only tx (it mutates session state, not tables).
                 await tx.$executeRaw`SET TRANSACTION READ ONLY`;
                 await tx.$executeRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId}, true), set_config('app.request_id', ${ctx.requestId}, true)`;
+                // A read records no change notice (4.3a).
+                refuseNotices(tx, ctx.tenantId);
                 return callback(tx);
             }, txOptions)
     ) as Promise<T>;
@@ -344,7 +376,7 @@ export async function runInTenantJobContext<T>(
 
     const requestId = job.requestId ?? `job:${job.source}`;
 
-    return runWithAuditContext(
+    return withNotices(job.tenantId, (bind) => runWithAuditContext(
         {
             tenantId: job.tenantId,
             actorUserId: job.actorUserId ?? undefined,
@@ -353,6 +385,7 @@ export async function runInTenantJobContext<T>(
         },
         () =>
             p.$transaction(async (tx) => {
+                const notices = bind(tx);
                 await tx.$executeRaw`SET LOCAL ROLE app_user`;
                 await tx.$executeRaw`SELECT set_config('app.tenant_id', ${job.tenantId}, true), set_config('app.request_id', ${requestId}, true)`;
                 // RE-BOUND INSIDE THE TRANSACTION, because `tx` does not exist
@@ -369,9 +402,13 @@ export async function runInTenantJobContext<T>(
                         readPriorState: priorStateReaderFor(tx),
                         softDeleteWrite: softDeleteWriterFor(tx),
                     },
-                    () => callback(tx),
+                    async () => {
+                        const out = await callback(tx);
+                        await resolveCollectedNotices(tx, notices);
+                        return out;
+                    },
                 );
             }, txOptions)
-    ) as Promise<T>;
+    ) as Promise<T>);
 }
 

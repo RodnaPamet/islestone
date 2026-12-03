@@ -199,7 +199,7 @@ export async function updateSavedView(ctx: RequestContext, id: string, input: Up
         if (input.config !== undefined) data.configJson = cleanConfig(input.config);
         const changedFields = Object.keys(data);
         if (changedFields.length > 0) {
-            await SavedViewRepository.update(db, ctx, view.id, data);
+            await SavedViewRepository.update(db, ctx, view, data);
             await logEvent(db, ctx, {
                 action: 'SAVED_VIEW_UPDATED',
                 entityType: 'SavedView',
@@ -223,7 +223,7 @@ export async function deleteSavedView(ctx: RequestContext, id: string) {
         if (!basis) {
             await refuseSavedView(ctx, view.id, 'delete', 'SAVED_VIEW_DELETE_CREATOR_OR_ADMIN', 'Only the person who saved a view, or a workspace admin for a shared view, can delete it.');
         }
-        await SavedViewRepository.delete(db, ctx, view.id);
+        await SavedViewRepository.delete(db, ctx, view);
         await logEvent(db, ctx, {
             action: basis === 'moderation' ? 'SAVED_VIEW_MODERATED' : 'SAVED_VIEW_DELETED',
             entityType: 'SavedView',

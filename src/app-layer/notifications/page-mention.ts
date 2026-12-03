@@ -7,8 +7,7 @@
  * `mention.ts`.
  */
 import type { PrismaClient } from '@prisma/client';
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
-import { insertedNotificationIds } from './inserted-ids';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 import { isInAppTypeEnabled } from './settings';
 
 /** The bell type this writer emits; `in-app-types.ts` lists it. */
@@ -62,21 +61,6 @@ export async function createPageMentionNotifications(
     }));
 
     const result = await db.notification.createMany({ data: rows, skipDuplicates: true });
-    if (result.count > 0) {
-        const inserted = await insertedNotificationIds(db, t.tenantId, rows.map((r) => r.dedupeKey));
-        for (const row of rows) {
-            const written = inserted.get(row.dedupeKey);
-            if (!written) continue;
-            publishNotificationEvent(t.tenantId, row.userId, {
-                id: written.id,
-                type: row.type,
-                title: row.title,
-                body: row.body,
-                read: false,
-                linkUrl: row.linkUrl,
-                createdAt: written.createdAt.toISOString(),
-            });
-        }
-    }
+    if (result.count > 0) recordNotice(db, t.tenantId, ...notificationNotices(rows.map((r) => r.userId)));
     return { created: result.count };
 }

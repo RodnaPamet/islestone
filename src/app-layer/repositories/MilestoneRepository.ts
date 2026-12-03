@@ -10,6 +10,7 @@ import type { Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
+import { recordNotice } from '@/lib/live/collector';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
 
@@ -127,16 +128,20 @@ export class MilestoneRepository {
     }
 
     static async create(db: PrismaTx, ctx: Ctx, data: { projectId: string; name: string; dueDate: Date | null; sortKey: string }): Promise<MilestoneRow> {
-        return db.milestone.create({ data: { tenantId: ctx.tenantId, ...data }, select: milestoneSelect });
+        const row = await db.milestone.create({ data: { tenantId: ctx.tenantId, ...data }, select: milestoneSelect });
+        recordNotice(db, ctx.tenantId, { kind: 'milestone', op: 'upsert', id: row.id, projectId: data.projectId });
+        return row;
     }
 
-    static async update(db: PrismaTx, ctx: Ctx, id: string, data: Partial<{ name: string; dueDate: Date | null; sortKey: string }>): Promise<number> {
-        const r = await db.milestone.updateMany({ where: { id, tenantId: ctx.tenantId }, data });
+    static async update(db: PrismaTx, ctx: Ctx, m: { id: string; projectId: string }, data: Partial<{ name: string; dueDate: Date | null; sortKey: string }>): Promise<number> {
+        const r = await db.milestone.updateMany({ where: { id: m.id, tenantId: ctx.tenantId }, data });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'milestone', op: 'upsert', id: m.id, projectId: m.projectId });
         return r.count;
     }
 
-    static async delete(db: PrismaTx, ctx: Ctx, id: string): Promise<number> {
-        const r = await db.milestone.deleteMany({ where: { id, tenantId: ctx.tenantId } });
+    static async delete(db: PrismaTx, ctx: Ctx, m: { id: string; projectId: string }): Promise<number> {
+        const r = await db.milestone.deleteMany({ where: { id: m.id, tenantId: ctx.tenantId } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'milestone', op: 'delete', id: m.id, projectId: m.projectId });
         return r.count;
     }
 }
