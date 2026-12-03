@@ -31,7 +31,7 @@ jest.mock('next/navigation', () => ({
 import { ChangeDatesDialog } from '@/components/work-items/timeline/ChangeDatesDialog';
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
 import { fromEpochDay, toEpochDay } from '@/app-layer/domain/schedule/calendar';
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import { scheduleTimeline, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
 
 import { detail, installFetch, PROJECT, renderWorkspace, row as listRow, TEAM } from '../helpers/work-items-harness';
 
@@ -73,7 +73,8 @@ const DATA: TimelineData = {
     hiddenDependencies: 0,
     omittedContextRows: 0,
 };
-const RESPONSE = { ...DATA, schedule: computeTimelineSchedule(DATA) };
+// The route's answer: the read alone; the browser computes the schedule (decision 418).
+const RESPONSE = DATA;
 const ROUTE = 'GET /work-items/timeline';
 
 function Harness({ canEdit = true }: { canEdit?: boolean }) {
@@ -196,7 +197,7 @@ describe('changing dates from the schedule table', () => {
         };
         renderWorkspace(
             <ChangeDatesDialog
-                data={{ ...data, schedule: computeTimelineSchedule(data) }}
+                data={scheduleTimeline(data)}
                 row={rows[0]!}
                 proposed={{ startDate: '2026-03-04', dueDate: '2026-03-04' }}
                 hiddenDates={() => ({ startDate: false, dueDate: false })}

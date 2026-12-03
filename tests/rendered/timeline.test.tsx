@@ -20,7 +20,7 @@ jest.mock('next/navigation', () => ({
 }));
 
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
 
 import { installFetch, PROJECT, renderWorkspace, TEAM } from '../helpers/work-items-harness';
 
@@ -63,7 +63,8 @@ const DATA: TimelineData = {
     hiddenDependencies: 2,
     omittedContextRows: 0,
 };
-const RESPONSE = { ...DATA, schedule: computeTimelineSchedule(DATA) };
+// The route's answer: the read alone; the browser computes the schedule (decision 418).
+const RESPONSE = DATA;
 const ROUTE = 'GET /work-items/timeline';
 
 function Harness({ initialMode = 'table' as TimelineMode, initial = DEFAULT_TIMELINE_SETTINGS }: { initialMode?: TimelineMode; initial?: TimelineSettings }) {
@@ -123,7 +124,7 @@ describe('the schedule table (decision 203)', () => {
 
     it('says "Add dates to see the critical path" rather than inventing one', async () => {
         const undated: TimelineData = { ...DATA, rows: [item('w4', 4)], edges: [], hiddenDependencies: 0, projects: [{ ...DATA.projects[0]!, dueDate: null }] };
-        installFetch({ [ROUTE]: { body: { ...undated, schedule: computeTimelineSchedule(undated) } } });
+        installFetch({ [ROUTE]: { body: undated } });
         renderWorkspace(<Harness />);
         expect(await screen.findByText('Add dates to see the critical path.')).toBeInTheDocument();
     });

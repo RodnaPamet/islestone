@@ -22,7 +22,7 @@ import type { WorkflowStateCategory } from '@prisma/client';
 import { fromEpochDay, isoWeekday, toEpochDay, type IsoWeekday } from '@/app-layer/domain/schedule/calendar';
 import { WEEK_STARTS_ON } from '@/components/ui/date-picker/week-start';
 import type { CalendarCycle, CalendarItem, CalendarMilestone, CalendarProject, CalendarResponse } from '@/lib/work-items/calendar';
-import type { TimelineResponse, TimelineRow } from '@/lib/work-items/timeline';
+import type { ScheduledTimeline, TimelineRow } from '@/lib/work-items/timeline';
 
 import { editableRows } from '../timeline/timeline-model';
 
@@ -180,7 +180,7 @@ export function movableItems(
     resp: CalendarResponse,
     options: { canEdit: boolean; hiddenDates: (row: TimelineRow) => { startDate: boolean; dueDate: boolean } },
 ): ReadonlySet<string> {
-    const asTimeline: TimelineResponse = {
+    const asTimeline: ScheduledTimeline = {
         asOf: resp.asOf,
         rows: resp.items.map(asTimelineRow),
         edges: [],

@@ -1,10 +1,10 @@
 /**
  * The timeline's view model (roadmap 3.1b): pure, so the chart, the schedule
- * table and the summary line are built from ONE reading of the server's
- * answer and tested without a browser. It decides nothing about the
- * schedule: every float, finish, critical item and conflict is the engine's
- * (`TimelineResponse.schedule`, decision 197); this module only lays the
- * rows out.
+ * table and the summary line are built from ONE reading of the timeline
+ * read and tested without a browser. It decides nothing about the schedule:
+ * every float, finish, critical item and conflict is the engine's
+ * (`ScheduledTimeline.schedule`, computed in the browser from the read,
+ * decision 418); this module only lays the rows out.
  *
  *   - **A leaf's bar is its stored dates** (decision 184: the timeline shows
  *     what people planned and reports what does not fit): start to due; one
@@ -24,7 +24,7 @@
  */
 import { fromEpochDay, toEpochDay, compileCalendar, workingDaysInclusive, type EpochDay, type IsoWeekday } from '@/app-layer/domain/schedule/calendar';
 import type { ItemSchedule, ScheduleConflict } from '@/app-layer/domain/schedule/types';
-import { scheduleStatusOf, type TimelineResponse, type TimelineRow } from '@/lib/work-items/timeline';
+import { scheduleStatusOf, type ScheduledTimeline, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
 
 export type TimelineZoom = 'day' | 'week' | 'month' | 'quarter';
 
@@ -176,7 +176,7 @@ function byManualOrder(a: TimelineRow, b: TimelineRow): number {
     return compareText(a.sortKey, b.sortKey) || compareText(a.id, b.id);
 }
 
-export function buildTimelineModel(resp: TimelineResponse, options: TimelineModelOptions): TimelineModel | TimelineModelError {
+export function buildTimelineModel(resp: ScheduledTimeline, options: TimelineModelOptions): TimelineModel | TimelineModelError {
     if (!resp.schedule.ok) {
         const byId = new Map(resp.rows.map((r) => [r.id, r.key]));
         return {
@@ -372,7 +372,7 @@ export function treeOrder(tasks: readonly ChartTask[]): ChartTask[] {
  * The days in `range` that are non-working on every calendar the rows count
  * on (with several calendars in view, a day one team works is not shaded).
  */
-export function nonWorkingEverywhere(resp: TimelineResponse, range: { start: string; end: string }): ReadonlySet<EpochDay> {
+export function nonWorkingEverywhere(resp: TimelineData, range: { start: string; end: string }): ReadonlySet<EpochDay> {
     const used = new Set(resp.rows.map((r) => r.calendarId));
     const calendars = resp.calendars.filter((c) => used.has(c.id));
     const list = calendars.length > 0 ? calendars : resp.calendars;
@@ -520,7 +520,7 @@ export function dropFromWidget(ev: { diff?: unknown; task?: unknown } | null | u
  *     the rest (a cycle): its refusal is shown.
  */
 export function editableRows(
-    resp: TimelineResponse,
+    resp: ScheduledTimeline,
     options: { canEdit: boolean; hiddenDates: (row: TimelineRow) => { startDate: boolean; dueDate: boolean } },
 ): { dates: ReadonlySet<string>; dependencies: ReadonlySet<string> } {
     const dates = new Set<string>();

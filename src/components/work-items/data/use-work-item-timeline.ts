@@ -4,10 +4,14 @@
  * The timeline's read (roadmap 3.1b): `GET /work-items/timeline` with the
  * list's filters, in the one SWR cache. It reads the whole scope at once (at
  * most 5,000 items, decision 196), so it does not page through
- * `useWorkItemList`. It registers with `work-item-cache.ts`: a write in any
- * view places the changed row here and re-runs the scheduling engine over
- * the cached data (`placeRowInTimeline`, the module the server runs); a row
- * the timeline does not hold re-reads it.
+ * `useWorkItemList`. The cache holds the read as the route answers it, with
+ * no engine result (decision 418); this hook answers it scheduled, the
+ * engine run once per answer (`scheduleTimeline`, memoised on the answer, so
+ * every view on the same read shares the run). Its refusals (`CYCLE`,
+ * `TOO_LARGE`) are in `schedule`, as they were when the server sent it. It
+ * registers with `work-item-cache.ts`: a write in any view places the changed
+ * row in the cached read (`placeRowInTimeline`) and the engine re-runs over
+ * the new answer; a row the timeline does not hold re-reads it.
  *
  * A 422 `TIMELINE_TOO_LARGE` is not an error to retry: `tooLarge` carries
  * the count, and the page asks to narrow the filter.
@@ -18,13 +22,14 @@ import { useEffect, useMemo, useRef } from 'react';
 
 import { ApiClientError } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
-import { TIMELINE_TOO_LARGE, type TimelineResponse, type TimelineTooLargeDetails } from '@/lib/work-items/timeline';
+import { scheduleTimeline, TIMELINE_TOO_LARGE, type ScheduledTimeline, type TimelineData, type TimelineTooLargeDetails } from '@/lib/work-items/timeline';
 
 import { listQueryString, normaliseFilters, type WorkItemListFilters } from './list-filters';
 import { registerWorkItemTimeline } from './work-item-cache';
 
 export interface WorkItemTimelineResult {
-    data: TimelineResponse | undefined;
+    /** The read with the engine's answer over it, computed here (decision 418). */
+    data: ScheduledTimeline | undefined;
     isLoading: boolean;
     error: Error | undefined;
     /** The scope holds more than the timeline shows: the count, and what was counted. */
@@ -51,7 +56,7 @@ function tooLargeOf(error: unknown): TimelineTooLargeDetails | null {
 export function useWorkItemTimeline(filters: WorkItemListFilters, options: { enabled?: boolean } = {}): WorkItemTimelineResult {
     const { enabled = true } = options;
     const path = useMemo(() => timelinePath(filters), [filters]);
-    const { data, error, isLoading, mutate } = useTenantSWR<TimelineResponse>(enabled ? path : null, {
+    const { data: read, error, isLoading, mutate } = useTenantSWR<TimelineData>(enabled ? path : null, {
         // A new filter's failure must never show the previous filter's rows.
         keepPreviousData: false,
         // A refusal for size is an answer, not a blip.
@@ -87,6 +92,9 @@ export function useWorkItemTimeline(filters: WorkItemListFilters, options: { ena
             },
         });
     }, [enabled, path]);
+
+    // Once per answer: a placed change is a new answer, and runs it again.
+    const data = useMemo(() => (read ? scheduleTimeline(read) : undefined), [read]);
 
     const tooLarge = tooLargeOf(error);
     return {

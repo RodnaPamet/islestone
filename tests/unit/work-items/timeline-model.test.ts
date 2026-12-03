@@ -1,19 +1,21 @@
 /**
  * The timeline's read model and view model (roadmap 3.1b): the engine's
  * input built from a timeline (cancelled items and context parents left
- * out), the browser's re-run after a write, and the layout of bars, groups,
+ * out), the browser's run over the read and its re-run after a write
+ * (decision 418: the read carries no engine result), and the layout of bars, groups,
  * the "No dates" list, the critical links and the summary line.
  */
 import {
     computeTimelineSchedule,
     placeRowInTimeline,
+    scheduleTimeline,
     removeRowFromTimeline,
     withEdge,
     withoutEdge,
     withRowDates,
     scheduleInputOf,
+    type ScheduledTimeline,
     type TimelineData,
-    type TimelineResponse,
     type TimelineRow,
 } from '@/lib/work-items/timeline';
 import { buildTimelineModel, cellContainsDay, criticalLinkCss, dropFromWidget, editableRows, leafSpan, nonWorkingEverywhere, toWidgetTask, treeOrder, type ChartTask } from '@/components/work-items/timeline/timeline-model';
@@ -60,8 +62,8 @@ function data(rows: TimelineRow[], over: Partial<TimelineData> = {}): TimelineDa
     };
 }
 
-function respond(d: TimelineData): TimelineResponse {
-    return { ...d, schedule: computeTimelineSchedule(d) };
+function respond(d: TimelineData): ScheduledTimeline {
+    return scheduleTimeline(d);
 }
 
 describe('scheduleInputOf', () => {
@@ -123,19 +125,22 @@ describe('scheduleInputOf', () => {
     });
 });
 
-describe('the browser re-run after a write (decision 197)', () => {
+describe('the browser re-run after a write (decisions 197 and 418)', () => {
     const base = respond(
         data([row('a', { startDate: '2026-03-02', dueDate: '2026-03-04' }), row('b', { startDate: '2026-03-05', dueDate: '2026-03-06' })], {
             edges: [{ id: 'e1', fromId: 'a', toId: 'b' }],
         }),
     );
 
-    it('places the new dates and recomputes: equal to the server computing from scratch', () => {
-        const placed = placeRowInTimeline(base, { id: 'a', title: 'Item a', stateCategory: 'UNSTARTED', assigneeId: null, parentId: null, startDate: '2026-03-02', dueDate: '2026-03-09', milestoneId: null, version: 2 });
-        expect(placed).not.toBeNull();
-        const fresh = respond({ ...base, rows: placed!.rows });
-        expect(placed!.schedule).toEqual(fresh.schedule);
-        const b = placed!.schedule.ok ? placed!.schedule.items.find((i) => i.id === 'b')! : null;
+    it('places the new dates and recomputes: equal to computing from scratch, and never the old result', () => {
+        const placedData = placeRowInTimeline(base, { id: 'a', title: 'Item a', stateCategory: 'UNSTARTED', assigneeId: null, parentId: null, startDate: '2026-03-02', dueDate: '2026-03-09', milestoneId: null, version: 2 });
+        expect(placedData).not.toBeNull();
+        // The placement changes the data only: the stale result never travels with it.
+        expect(placedData).not.toHaveProperty('schedule');
+        const placed = scheduleTimeline(placedData!);
+        expect(placed.schedule).toEqual(computeTimelineSchedule({ ...base, rows: placedData!.rows }));
+        expect(placed.schedule).not.toEqual(base.schedule);
+        const b = placed.schedule.ok ? placed.schedule.items.find((i) => i.id === 'b')! : null;
         expect(b?.conflicts).toContain('STARTS_BEFORE_BLOCKER_FINISHES');
     });
 
@@ -380,11 +385,11 @@ describe('changes from the timeline (3.1c)', () => {
 
     it('places new dates and takes a relation out and back, re-running the engine', () => {
         const resp = respond(data([row('a', { startDate: '2026-03-02', dueDate: '2026-03-03' }), row('b', { startDate: '2026-03-04', dueDate: '2026-03-04' })], { edges: [{ id: 'r1', fromId: 'a', toId: 'b' }] }));
-        const moved = withRowDates(resp, [{ id: 'a', startDate: '2026-03-02', dueDate: '2026-03-05', version: 9 }]);
+        const moved = scheduleTimeline(withRowDates(resp, [{ id: 'a', startDate: '2026-03-02', dueDate: '2026-03-05', version: 9 }]));
         expect(moved.rows.find((r) => r.id === 'a')).toMatchObject({ dueDate: '2026-03-05', version: 9 });
         const b = moved.schedule.ok ? moved.schedule.items.find((i) => i.id === 'b')! : null;
         expect(b?.conflicts).toContain('STARTS_BEFORE_BLOCKER_FINISHES');
-        const cut = withoutEdge(moved, 'r1');
+        const cut = scheduleTimeline(withoutEdge(moved, 'r1'));
         expect(cut.edges).toEqual([]);
         expect(cut.schedule.ok && cut.schedule.items.find((i) => i.id === 'b')!.conflicts).toEqual([]);
         expect(withEdge(cut, { id: 'r1', fromId: 'a', toId: 'b' }).edges).toHaveLength(1);

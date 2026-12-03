@@ -3,16 +3,28 @@
  * results stable under input reordering"; docs/scheduling.md, "Hardening
  * H3"). The engine's own properties are `tests/unit/domain/schedule-
  * properties.test.ts`; these hold the layer every caller goes through: the
- * server answers `computeTimelineSchedule` over rows in whatever order its
- * reads returned them, and the browser builds the chart and the table from
- * them (`buildTimelineModel`). Neither may depend on that order, and a cycle
- * among the rows is refused with the same cycle named whatever the order.
+ * browser runs `computeTimelineSchedule` over the read's rows in whatever
+ * order the server's reads returned them, and builds the chart and the table
+ * from them (`buildTimelineModel`). Neither may depend on that order, and a
+ * cycle among the rows is refused with the same cycle named whatever the
+ * order. Since decision 418 the read carries no engine result: the schedule
+ * the browser computes from the answer equals the one the server used to
+ * send with it.
  */
 import fc from 'fast-check';
 
 import type { WorkflowStateCategory } from '@prisma/client';
 
-import { computeTimelineSchedule, scheduleInputOf, type TimelineCalendar, type TimelineData, type TimelineEdge, type TimelineRow } from '@/lib/work-items/timeline';
+import {
+    computeTimelineSchedule,
+    scheduleInputOf,
+    scheduleTimeline,
+    type ScheduledTimeline,
+    type TimelineCalendar,
+    type TimelineData,
+    type TimelineEdge,
+    type TimelineRow,
+} from '@/lib/work-items/timeline';
 import { buildTimelineModel } from '@/components/work-items/timeline/timeline-model';
 import { fromEpochDay } from '@/app-layer/domain/schedule/calendar';
 
@@ -169,6 +181,41 @@ describe('the timeline read model: stable under reordering (H3)', () => {
     it('draws mostly schedulable timelines (a relation into a summary can close a cycle through its leaves, decision 186)', () => {
         const drawn = fc.sample(dataArb, { numRuns: 200, seed: 3_101 });
         expect(drawn.filter((d) => computeTimelineSchedule(d.data).ok).length).toBeGreaterThan(120);
+    });
+});
+
+describe("the browser's schedule is the server's (decision 418)", () => {
+    /** What the route answered before decision 418, as the browser parsed it: the read and the engine's result over it. */
+    const oldAnswer = (data: TimelineData): ScheduledTimeline => JSON.parse(JSON.stringify({ ...data, schedule: computeTimelineSchedule(data) })) as ScheduledTimeline;
+    /** What the route answers now, as the browser parses it, scheduled there. */
+    const newAnswer = (data: TimelineData): ScheduledTimeline => scheduleTimeline(JSON.parse(JSON.stringify(data)) as TimelineData);
+
+    it('the schedule computed from the parsed read equals the one the server sent, refusals (CYCLE, TOO_LARGE) included', () => {
+        fc.assert(
+            fc.property(dataArb, ({ data }) => {
+                expect(newAnswer(data).schedule).toEqual(oldAnswer(data).schedule);
+            }),
+            { numRuns: 300 },
+        );
+    });
+
+    it('and so does everything drawn from it: the chart, the table, the "No dates" list, the summary and the refusal', () => {
+        fc.assert(
+            fc.property(dataArb, fc.boolean(), ({ data }, showCriticalPath) => {
+                expect(buildTimelineModel(newAnswer(data), { showCriticalPath })).toEqual(buildTimelineModel(oldAnswer(data), { showCriticalPath }));
+            }),
+            { numRuns: 200 },
+        );
+    });
+
+    it('runs once per answer, and never trusts a result the input already carries', () => {
+        const [{ data }] = fc.sample(dataArb, { numRuns: 1, seed: 418 });
+        const first = scheduleTimeline(data!);
+        expect(scheduleTimeline(data!)).toBe(first);
+        expect(scheduleTimeline(first)).toBe(first);
+        const stale = { ...data!, schedule: { ok: false as const, error: 'TOO_LARGE' as const, items: 0, limit: 0 } };
+        expect(scheduleTimeline(stale).schedule).toEqual(computeTimelineSchedule(data!));
+        expect(Object.keys(scheduleTimeline(stale)).sort()).toEqual([...Object.keys(data!), 'schedule'].sort());
     });
 });
 

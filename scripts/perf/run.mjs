@@ -325,6 +325,8 @@ function scenarioRunners(w) {
             api(`/work-items/timeline?${w.timeline.query}`, w.timeline.slug),
             (b, r) => {
                 if (!Array.isArray(b?.rows)) return 'the timeline answered no rows';
+                // Decision 418: the browser computes the schedule; the read never carries it.
+                if (b && 'schedule' in b) return 'the timeline answered an engine result (decision 418: the browser computes it)';
                 timelineExtra = { rows: b.rows.filter((row) => !row.context).length, contextRows: b.rows.filter((row) => row.context).length, edges: b.edges?.length ?? 0, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };
                 return null;
             },

@@ -31,7 +31,7 @@ import { DatePicker } from '@/components/ui/date-picker/date-picker';
 import { parseYMD, toYMD } from '@/components/ui/date-picker/date-utils';
 import { FormField } from '@/components/ui/form-field';
 import { Modal } from '@/components/ui/modal';
-import type { TimelineResponse, TimelineRow } from '@/lib/work-items/timeline';
+import type { ScheduledTimeline, TimelineRow } from '@/lib/work-items/timeline';
 import { planDateChange, RESCHEDULE_MAX, type DatePlan, type ItemDates, type NamedItem, type PushedItem } from '@/lib/work-items/reschedule';
 
 import { formatDay } from './TimelineScheduleTable';
@@ -43,7 +43,7 @@ export interface ChangeDatesConfirm {
 }
 
 export interface ChangeDatesDialogProps {
-    data: TimelineResponse;
+    data: ScheduledTimeline;
     row: TimelineRow;
     /** The dates the drop proposed, or the row's own when the dialog was opened to edit them. */
     proposed: ItemDates;

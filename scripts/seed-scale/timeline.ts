@@ -14,6 +14,7 @@ import { createInviteToken, redeemInvite } from '../../src/app-layer/usecases/te
 import { getWorkItemTimeline } from '../../src/app-layer/usecases/work-item-timeline';
 import { prisma } from '../../src/lib/prisma';
 import { hashForLookup } from '../../src/lib/security/encryption';
+import { computeTimelineSchedule } from '../../src/lib/work-items/timeline';
 
 import type { Shape } from './shapes';
 import { longestChain, TIMELINE_RATIOS } from './timeline-plan';
@@ -96,7 +97,9 @@ export async function verifyTimelineProject(bulk: PrismaClient, shape: Shape, sl
     const read = await getWorkItemTimeline(ctx!, { projectId });
     const timelineRows = read.rows.filter((r) => !r.context).length;
     check(timelineRows === size, `${slug}: the timeline read ${timelineRows} scope rows of ${size}`);
-    check(read.schedule.ok, `${slug}: the engine refused the timeline (${read.schedule.ok ? '' : read.schedule.error})`);
+    // The read carries no schedule (decision 418); the browser runs this same function over it.
+    const schedule = computeTimelineSchedule(read);
+    check(schedule.ok, `${slug}: the engine refused the timeline (${schedule.ok ? '' : schedule.error})`);
     return {
         slug,
         keyPrefix: TIMELINE_PROJECT_PREFIX,
@@ -106,6 +109,6 @@ export async function verifyTimelineProject(bulk: PrismaClient, shape: Shape, sl
         deepestSubItem: deepest,
         datedShare: dated / size,
         timelineRows,
-        scheduled: read.schedule.ok,
+        scheduled: schedule.ok,
     };
 }

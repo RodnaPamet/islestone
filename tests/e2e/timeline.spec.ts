@@ -17,7 +17,7 @@
  */
 import type { APIRequestContext, Request } from '@playwright/test';
 
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '../../src/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '../../src/lib/work-items/timeline';
 
 import { e2eToday, plannedDay as day } from './e2e-utils';
 import { expect, test } from './fixtures';
@@ -74,7 +74,10 @@ test.describe('the timeline', () => {
 
         const timelineRead = page.waitForResponse((r) => r.url().includes('/work-items/timeline') && r.request().method() === 'GET');
         await main.getByRole('radio', { name: 'Timeline' }).click();
-        expect((await timelineRead).status()).toBe(200);
+        const read = await timelineRead;
+        expect(read.status()).toBe(200);
+        // Decision 418: the read carries no engine result; the critical path below is the browser's.
+        expect(await read.json()).not.toHaveProperty('schedule');
         const chart = main.getByRole('region', { name: 'Timeline chart' });
         await expect(chart.locator('.isl-timeline-bar').first()).toBeVisible();
         await expect.poll(() => scripts.some((s) => s.includes('wx-willow-theme'))).toBe(true);
@@ -148,7 +151,8 @@ test.describe('the timeline', () => {
             hiddenDependencies: 0,
             omittedContextRows: 0,
         };
-        const body = JSON.stringify({ ...data, schedule: computeTimelineSchedule(data) });
+        // The route's answer: the read alone; the browser computes the schedule (decision 418).
+        const body = JSON.stringify(data);
         await page.route('**/work-items/timeline**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body }));
 
         await page.goto(`/t/${slug}/projects/BRG`);

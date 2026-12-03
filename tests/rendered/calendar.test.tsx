@@ -37,7 +37,7 @@ import { CalendarMonth, type CalendarMonthProps } from '@/components/work-items/
 import { CalendarView, DEFAULT_CALENDAR_SETTINGS, type CalendarSettings } from '@/components/work-items/calendar/CalendarView';
 import { itemsByDay } from '@/components/work-items/calendar/calendar-model';
 import type { CalendarItem, CalendarResponse } from '@/lib/work-items/calendar';
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
 
 import { detail, installFetch, PROJECT, renderWorkspace, row as listRow, TEAM } from '../helpers/work-items-harness';
 
@@ -214,7 +214,8 @@ const TIMELINE_DATA: TimelineData = {
     hiddenDependencies: 0,
     omittedContextRows: 0,
 };
-const TIMELINE = { ...TIMELINE_DATA, schedule: computeTimelineSchedule(TIMELINE_DATA) };
+// The route's answer: the read alone; the browser computes the schedule (decision 418).
+const TIMELINE = TIMELINE_DATA;
 
 const onOpen = jest.fn();
 beforeEach(() => onOpen.mockReset());
@@ -335,7 +336,7 @@ describe('the calendar view', () => {
 
     it('refuses a parent whose dates follow its sub-items with a sentence, offering the item', async () => {
         const data: TimelineData = { ...TIMELINE_DATA, rows: [...TIMELINE_DATA.rows, tlRow('w9', 9, { parentId: 'w1', startDate: '2026-03-02', dueDate: '2026-03-03' })] };
-        installFetch({ 'GET /work-items/calendar': { body: CALENDAR }, 'GET /work-items/timeline': { body: { ...data, schedule: computeTimelineSchedule(data) } } });
+        installFetch({ 'GET /work-items/calendar': { body: CALENDAR }, 'GET /work-items/timeline': { body: data } });
         const { container } = renderWorkspace(<Harness />);
         await screen.findByRole('button', { name: /ISL-1 Item 1/ });
         // The keyboard path from the day panel: Enter on the day, then "Move to date…" in its row.

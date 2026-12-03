@@ -10,7 +10,7 @@ import fc from 'fast-check';
 
 import { compileCalendar, fromEpochDay, toEpochDay, workingDaysInclusive } from '@/app-layer/domain/schedule/calendar';
 import { BULK_MAX } from '@/lib/schemas/work-item';
-import { computeTimelineSchedule, type TimelineData, type TimelineResponse, type TimelineRow } from '@/lib/work-items/timeline';
+import { computeTimelineSchedule, type TimelineData, type ScheduledTimeline, type TimelineRow } from '@/lib/work-items/timeline';
 import { downstreamOf, planDateChange, proposeDates, RESCHEDULE_MAX, type DatePlan } from '@/lib/work-items/reschedule';
 
 const MON_FRI = compileCalendar({ id: 'cal', workingWeekdays: [1, 2, 3, 4, 5], holidays: [] });
@@ -40,7 +40,7 @@ function row(id: string, over: Partial<TimelineRow> = {}): TimelineRow {
     };
 }
 
-function timeline(rows: TimelineRow[], edges: Array<[string, string]>, over: Partial<TimelineData> = {}): TimelineResponse {
+function timeline(rows: TimelineRow[], edges: Array<[string, string]>, over: Partial<TimelineData> = {}): ScheduledTimeline {
     const data: TimelineData = {
         asOf: '2026-03-02', // a Monday
         rows,

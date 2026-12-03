@@ -53,7 +53,7 @@ jest.mock('@svar-ui/react-gantt/style.css', () => ({}), { virtual: true });
 jest.mock('@svar-ui/react-grid/style.css', () => ({}), { virtual: true });
 
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
 
 import { installFetch, PROJECT, renderWorkspace, TEAM } from '../helpers/work-items-harness';
 
@@ -95,7 +95,8 @@ const DATA: TimelineData = {
     hiddenDependencies: 0,
     omittedContextRows: 0,
 };
-const RESPONSE = { ...DATA, schedule: computeTimelineSchedule(DATA) };
+// The route's answer: the read alone; the browser computes the schedule (decision 418).
+const RESPONSE = DATA;
 
 function Harness({ canEdit }: { canEdit: boolean }) {
     const [mode, setMode] = useState<TimelineMode>('chart');
