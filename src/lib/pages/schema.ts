@@ -18,11 +18,19 @@
  *     `callout` node with a closed `tone`) and a table of contents
  *     (Islestone's `tableOfContents` node, computed when shown, never stored
  *     as text). Headings carry the `id` / `data-toc-id` attributes the
- *     table-of-contents extension gives them. Mentions, embeds and page links
- *     join in 4.1c with a revision bump.
- *   - **Item text** (decisions 340 and 356; used from 4.1d): the subset
- *     descriptions and comments take: no table, toggle, callout or table of
- *     contents. Person mentions join it in 4.1c.
+ *     table-of-contents extension gives them.
+ *   - **References** (sub-phase 4.1c; decisions 353 and 354; ADR 0005
+ *     §6.3): a person mention (`personMention`), a work-item chip
+ *     (`workItemMention`), a work-item embed (`workItemEmbed`, a block) and a
+ *     page link (`pageLink`), each storing an `id` and nothing else, so a
+ *     chip always shows the current name, key, title or state, read under
+ *     the reader's visibility (`GET /work-items/refs`, `GET /pages/refs`), and
+ *     what a reader may not see reads "No access". A person mention is
+ *     recorded as a `Mention` row only for the person whose client inserted it
+ *     (the collaboration server's store path).
+ *   - **Item text** (decisions 340, 356 and 368; used from 4.1d): the subset
+ *     descriptions and comments take: no table, toggle, callout, table of
+ *     contents, work-item chip, embed or page link; person mentions, yes.
  *   - **Links** keep only the sanitiser's schemes (`http`, `https`, `mailto`,
  *     `tel`) and same-origin paths (`isAllowedPageUri`): the link extension
  *     calls it when it renders, parses and pastes, so a link another client
@@ -45,8 +53,10 @@ import { TableKit } from '@tiptap/extension-table';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { TableOfContents } from '@tiptap/extension-table-of-contents';
 
+import { isRefId } from './ref-id';
+
 /** The node set's revision. Bump with any change to the extensions below. */
-export const PAGE_SCHEMA_REVISION = 1;
+export const PAGE_SCHEMA_REVISION = 2;
 
 /** The Yjs fragment a page's content lives in (Collaboration's default). */
 export const PAGE_FRAGMENT = 'default';
@@ -135,6 +145,64 @@ export const TableOfContentsBlock = Node.create({
  */
 export const HeadingAnchors = TableOfContents.extend({ name: 'headingAnchors' });
 
+export { REF_ID, isRefId } from './ref-id';
+
+/** The reference nodes, by name: each stores `id` alone (ADR 0005 §6.3). */
+export const REFERENCE_NODES = ['personMention', 'workItemMention', 'workItemEmbed', 'pageLink'] as const;
+export type ReferenceNode = (typeof REFERENCE_NODES)[number];
+
+export function isReferenceNode(name: string): name is ReferenceNode {
+    return (REFERENCE_NODES as readonly string[]).includes(name);
+}
+
+/**
+ * A reference node: an atom holding one `id` (a person, a work item or a
+ * page), never a name, key or title. `data-*` names it in HTML; nothing in it
+ * is text, so a projection's plain text holds none of it (never a person's
+ * name in a search row, ADR 0008).
+ */
+function referenceNode(name: ReferenceNode, tag: 'span' | 'div', block: boolean) {
+    const marker = `data-${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+    return Node.create({
+        name,
+        group: block ? 'block' : 'inline',
+        inline: !block,
+        atom: true,
+        selectable: true,
+        draggable: block,
+        addAttributes() {
+            return {
+                id: {
+                    default: null,
+                    parseHTML: (el: HTMLElement) => {
+                        const id = el.getAttribute('data-id');
+                        return isRefId(id) ? id : null;
+                    },
+                    renderHTML: (attrs: { id?: unknown }) => (isRefId(attrs.id) ? { 'data-id': attrs.id } : {}),
+                },
+            };
+        },
+        parseHTML() {
+            return [{ tag: `${tag}[${marker}]` }];
+        },
+        renderHTML({ HTMLAttributes }) {
+            return [tag, mergeAttributes(HTMLAttributes, { [marker]: '' })];
+        },
+        renderText() {
+            return '';
+        },
+    });
+}
+
+/** A person, by id (decision 354); `@` chooses one. */
+export const PersonMention = referenceNode('personMention', 'span', false);
+/** A work item as an inline chip, by id (decision 353). */
+export const WorkItemMention = referenceNode('workItemMention', 'span', false);
+/** A work item as a block, by id (decision 353). */
+export const WorkItemEmbed = referenceNode('workItemEmbed', 'div', true);
+/** Another page, by id: shown with its current title. */
+export const PageLink = referenceNode('pageLink', 'span', false);
+
 /** The hardened link mark: our schemes, no automatic opening, safe `rel`. */
 function pageLink() {
     return Link.configure({
@@ -172,10 +240,14 @@ export function pageSchemaExtensions(): Extensions {
         HeadingAnchors.configure({ anchorTypes: ['heading'] }),
         TableOfContentsBlock,
         Callout,
+        PersonMention,
+        WorkItemMention,
+        WorkItemEmbed,
+        PageLink,
     ];
 }
 
-/** The item-text subset: descriptions and comments (decisions 340, 356; 4.1d and 4.1g). */
+/** The item-text subset: descriptions and comments (decisions 340, 356 and 368; 4.1d and 4.1g). */
 export function itemTextSchemaExtensions(): Extensions {
-    return core(false);
+    return [...core(false), PersonMention];
 }

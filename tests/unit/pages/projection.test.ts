@@ -8,25 +8,29 @@ import * as Y from 'yjs';
 import { getSchema } from '@tiptap/react';
 
 import { PAGE_SCHEMA_REVISION, isAllowedPageUri, itemTextSchemaExtensions, pageSchemaExtensions } from '@/lib/pages/schema';
-import { pageSchema, projectDoc, projectDocumentJson, projectState, replaceDocContent } from '@/lib/pages/projection';
+import { pageReferences, pageSchema, projectDoc, projectDocumentJson, projectState, replaceDocContent } from '@/lib/pages/projection';
 
 function para(text: string, marks?: unknown[]) {
     return { type: 'paragraph', content: [{ type: 'text', text, ...(marks ? { marks } : {}) }] };
 }
 
 describe('the page schema', () => {
-    it("holds decision 351's blocks and nothing for images, embeds or checkbox lists", () => {
+    it("holds decision 351's blocks and 4.1c's references, and nothing for images, external embeds or checkbox lists", () => {
         const nodes = Object.keys(pageSchema().nodes).sort();
         expect(nodes).toEqual(
-            ['blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'listItem', 'orderedList', 'paragraph', 'table', 'tableCell', 'tableHeader', 'tableOfContents', 'tableRow', 'text'].sort(),
+            [
+                'blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'listItem', 'orderedList', 'pageLink',
+                'paragraph', 'personMention', 'table', 'tableCell', 'tableHeader', 'tableOfContents', 'tableRow', 'text', 'workItemEmbed', 'workItemMention',
+            ].sort(),
         );
         expect(Object.keys(pageSchema().marks).sort()).toEqual(['bold', 'code', 'italic', 'link', 'strike']);
-        expect(PAGE_SCHEMA_REVISION).toBe(1);
+        expect(PAGE_SCHEMA_REVISION).toBe(2);
     });
 
-    it('item text is the subset: no table, toggle, callout or table of contents', () => {
+    it('item text is the subset: no table, toggle, callout, table of contents, work-item chip, embed or page link; person mentions yes', () => {
         const nodes = Object.keys(getSchema(itemTextSchemaExtensions()).nodes);
-        for (const n of ['table', 'details', 'callout', 'tableOfContents']) expect(nodes).not.toContain(n);
+        for (const n of ['table', 'details', 'callout', 'tableOfContents', 'workItemMention', 'workItemEmbed', 'pageLink']) expect(nodes).not.toContain(n);
+        expect(nodes).toContain('personMention');
         for (const n of ['paragraph', 'heading', 'bulletList', 'orderedList', 'blockquote', 'codeBlock', 'horizontalRule', 'hardBreak']) expect(nodes).toContain(n);
         expect(getSchema(pageSchemaExtensions()).nodes.callout).toBeDefined();
     });
@@ -36,6 +40,49 @@ describe('the page schema', () => {
         for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', '/\\evil.test', 'ftp://x', '', ' ', 'x'.repeat(3000), 42, null]) {
             expect(isAllowedPageUri(bad)).toBe(false);
         }
+    });
+});
+
+describe('reference nodes (4.1c)', () => {
+    it('keep only an id; a node without a valid id is dropped and counted; no text reaches plainText', () => {
+        const out = projectDocumentJson({
+            type: 'doc',
+            content: [
+                {
+                    type: 'paragraph',
+                    content: [
+                        { type: 'text', text: 'Ask ' },
+                        { type: 'personMention', attrs: { id: 'user_1', name: 'Ada Secret' } },
+                        { type: 'text', text: ' about ' },
+                        { type: 'workItemMention', attrs: { id: 'wi_1', key: 'ISL-1', title: 'leak' } },
+                        { type: 'pageLink', attrs: { id: 'bad id!' } },
+                        { type: 'personMention', attrs: {} },
+                    ],
+                },
+                { type: 'workItemEmbed', attrs: { id: 'wi_2' } },
+            ],
+        });
+        expect(out.ok).toBe(true);
+        if (!out.ok) return;
+        const json = JSON.stringify(out.contentJson);
+        expect(json).not.toMatch(/Ada Secret|ISL-1|leak|bad id/);
+        expect(json).toContain('"personMention"');
+        expect(json).toContain('"workItemEmbed"');
+        expect(out.plainText).not.toMatch(/user_1|wi_1|wi_2/);
+        expect(out.drops.nodes).toBe(2);
+        expect(pageReferences(out.contentJson)).toEqual({ people: ['user_1'], workItems: ['wi_1', 'wi_2'], pages: [] });
+    });
+
+    it('pageReferences dedupes and reads every kind, nested', () => {
+        const refs = pageReferences({
+            type: 'doc',
+            content: [
+                { type: 'callout', content: [{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { id: 'p1' } }, { type: 'pageLink', attrs: { id: 'p1' } }] }] },
+                { type: 'paragraph', content: [{ type: 'personMention', attrs: { id: 'u1' } }, { type: 'personMention', attrs: { id: 'u1' } }] },
+                { type: 'workItemEmbed', attrs: { id: 'w1' } },
+            ],
+        });
+        expect(refs).toEqual({ people: ['u1'], workItems: ['w1'], pages: ['p1'] });
     });
 });
 
