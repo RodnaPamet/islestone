@@ -92,6 +92,8 @@ The app never writes `PageContent`. `applyPageChange` (`src/lib/collab/internal.
 
 Every refusal is a metric (`collab.refusals`, by reason, never a workspace, page or person); stores are `collab.store.duration` and `collab.store.state_bytes`.
 
+These are the values that run today (decision 362). Owner decision 438 (2026-12-03) amends them for 4.3's presence rooms: 30 connections per person per workspace and 600 per workspace, the rooms counted beside pages with separate metrics, and the message rate per document on a socket. 4.3c changes `src/collab/limits.ts` and this table together; H4 sets the final values.
+
 ## Presence (decision 363)
 
 Carets and selections, named, inside the editor (Tiptap's collaboration caret over Yjs awareness). The server rewrites every awareness state's user to the connection's person, named as it read them from the membership and coloured from their id (ADR 0005 §5): a client cannot appear as someone else, and a connection's awareness is limited to the one Yjs client it first used. "Who is here" elsewhere is 4.3's.
