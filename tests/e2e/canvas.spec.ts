@@ -72,6 +72,18 @@ test.describe('canvas', () => {
             lastSettled = Date.now();
             settledAt.push({ url, at: lastSettled });
         };
+        // The icon sprite and the translations, which `scripts/canvas-assets.mjs`
+        // copies into public/canvas-assets/, are served: a missing copy is named
+        // here, not as a hang. (Embed icons are not copied, embeds being off, so
+        // their requests may 404.)
+        const missingAssets: string[] = [];
+        const COPIED = /^\/canvas-assets\/[^/]+\/(icons|translations)\//;
+        page.on('response', (response) => {
+            const url = new URL(response.url());
+            if (url.origin === appOrigin && COPIED.test(url.pathname) && response.status() >= 400) {
+                missingAssets.push(`${response.status()} ${url.pathname}`);
+            }
+        });
         page.on('requestfinished', settle);
         page.on('requestfailed', settle);
         await page.reload();
@@ -96,11 +108,17 @@ test.describe('canvas', () => {
         while (!(pending.size === 0 && Date.now() - lastSettled >= 1_000)) {
             if (Date.now() > deadline) {
                 const recent = settledAt.filter((s) => s.at > Date.now() - 5_000).map((s) => s.url);
-                throw new Error(`asset requests did not settle: pending ${JSON.stringify([...pending.values()])}, finished in the last 5 s ${JSON.stringify(recent)}`);
+                // A 404's page left unread by tldraw (its translations fetch reads no
+                // body that is not ok) keeps Chrome's request open, so a missing
+                // copy shows here as pending: name the misses beside it.
+                throw new Error(
+                    `asset requests did not settle: pending ${JSON.stringify([...pending.values()])}, finished in the last 5 s ${JSON.stringify(recent)}, answered >= 400 ${JSON.stringify(missingAssets)}`,
+                );
             }
             await page.waitForTimeout(100);
         }
         expect(outside).toEqual([]);
+        expect(missingAssets).toEqual([]);
 
         // The tracking URL is the one the CSP sink counts, and the page's CSP refuses it.
         let carried = false;
