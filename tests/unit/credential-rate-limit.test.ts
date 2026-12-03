@@ -97,30 +97,51 @@ describe('checkCredentialsAttempt — memory fallback', () => {
 
 describe('resetCredentialsBackoff — Upstash', () => {
     // The REAL `@upstash/ratelimit` over a fake Redis that runs the two
-    // scripts it sends: the sliding-window limit (counts per window key) and
-    // the reset (deletes every key matching a `…:*` pattern). The fake keeps
-    // a `del` too, so a reset that DELs a key the limiter never wrote is
-    // observed as what it is — a no-op on the stored counts (#5306).
+    // scripts it sends, as their Lua does: the sliding-window limit (the
+    // current window's count plus the weighted previous one, refused at the
+    // limit without counting) and the reset (deletes the keys matching its
+    // `…:*` pattern which are the identifier, a colon and a window number:
+    // 2.2.4's `start` argument). The fake keeps a `del` too, so a reset that
+    // DELs a key the limiter never wrote is observed as what it is — a no-op
+    // on the stored counts (#5306).
+    //
+    // Since 2.2.4 the limiter sends `EVALSHA` only to a client whose
+    // `client.baseUrl` is an Upstash host and `EVAL` with the script's source
+    // to any other; production's client is built from an Upstash URL, so the
+    // fake carries one and its `eval` answers too (the NOSCRIPT fallback).
     const store = new Map<string, number>();
-    const fakeRedis = {
-        evalsha: jest.fn(async (_hash: string, keys: string[], args: unknown[]) => {
-            if (keys.length === 1 && keys[0].endsWith(':*')) {
-                const prefix = keys[0].slice(0, -1);
-                for (const k of [...store.keys()]) if (k.startsWith(prefix)) store.delete(k);
-                return null;
+    const runScript = async (keys: string[], args: unknown[]) => {
+        if (keys.length === 1 && keys[0].endsWith(':*')) {
+            // SCAN MATCH over the escaped identifier, then the `start` rule.
+            const prefix = keys[0].slice(0, -1).replace(/\\(.)/g, '$1');
+            const start = String(args[0] ?? '');
+            for (const k of [...store.keys()]) {
+                if (!k.startsWith(prefix)) continue;
+                if (start !== '' && !(k.startsWith(start) && /^\d+$/.test(k.slice(start.length)))) continue;
+                store.delete(k);
             }
-            const tokens = Number(args[0]);
-            const used = (store.get(keys[0]) ?? 0) + 1;
-            store.set(keys[0], used);
-            return [tokens - used, tokens];
-        }),
-        eval: jest.fn(),
+            return null;
+        }
+        const [currentKey, previousKey] = keys;
+        const [tokens, now, window, incrementBy] = args.map(Number);
+        const current = store.get(currentKey) ?? 0;
+        const previous = Math.floor((1 - (now % window) / window) * (store.get(previousKey) ?? 0));
+        if (incrementBy > 0 && current + previous >= tokens) return [-1, tokens];
+        const next = current + incrementBy;
+        store.set(currentKey, next);
+        return [tokens - (next + previous), tokens];
+    };
+    const fakeRedis = {
+        client: { baseUrl: 'https://credential-limiter.upstash.io' },
+        evalsha: jest.fn(async (_hash: string, keys: string[], args: unknown[]) => runScript(keys, args)),
+        eval: jest.fn(async (_script: string, keys: string[], args: unknown[]) => runScript(keys, args)),
         del: jest.fn(async (k: string) => (store.delete(k) ? 1 : 0)),
     };
 
     beforeEach(() => {
         store.clear();
         fakeRedis.evalsha.mockClear();
+        fakeRedis.eval.mockClear();
         fakeRedis.del.mockClear();
         jest.resetModules();
         // The limiter builds its client with `new Redis({ url, token })` from
@@ -137,6 +158,19 @@ describe('resetCredentialsBackoff — Upstash', () => {
     afterEach(() => {
         jest.dontMock('@upstash/redis');
         mockEnv.RATE_LIMIT_MODE = 'memory';
+    });
+
+    it('the limiter is live: the sixth attempt without a reset is refused', async () => {
+        // Without this the reset test below could pass on a limiter that
+        // throws and fails open: every check would answer `ok`.
+        const fresh = await import('@/lib/auth/credential-rate-limit');
+        fresh.__resetCredentialsRateLimitForTests();
+        for (let i = 0; i < CREDENTIALS_RATE_LIMIT.maxAttempts; i++) {
+            expect(await fresh.checkCredentialsAttempt('carol@example.com')).toEqual({ ok: true });
+        }
+        const blocked = await fresh.checkCredentialsAttempt('carol@example.com');
+        expect(blocked.ok).toBe(false);
+        expect(fakeRedis.evalsha).toHaveBeenCalled();
     });
 
     it('a successful sign-in clears the bucket the limiter actually wrote', async () => {
