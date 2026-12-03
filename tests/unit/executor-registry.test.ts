@@ -58,6 +58,7 @@ describe('executorRegistry — default registrations', () => {
             'notification-purge',
             'page-purge',
             'page-sortkey-rebalance',
+            'page-version-compaction',
             'search-index-rebuild',
             'tenant-dek-rotation',
             'timesheet-reminder',

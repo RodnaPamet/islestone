@@ -33,7 +33,13 @@
  *     never what they wrote. From 4.1c the same transaction writes what the
  *     validated content names: `PageItemMention` (the work items, decision
  *     353) and the person mentions the server attributed (decision 354,
- *     `page-mention.ts`), whose bells ring after the commit.
+ *     `page-mention.ts`), whose bells ring after the commit. From 4.1e it
+ *     locks the content row first and writes the page's versions in the same
+ *     transaction (`planPageVersions`, `docs/pages.md`, "Versions"): the
+ *     automatic ones by the quiet and hourly rules, and the saved and
+ *     before-restore ones the collaboration server's private port asked for,
+ *     each audited as the person who asked (`PAGE_VERSION_SAVED`,
+ *     `PAGE_VERSION_RESTORED`; ids and numbers, never a name or text).
  *
  * Written fresh for Islestone.
  */
@@ -43,6 +49,8 @@ import { MembershipRepository } from '../repositories/MembershipRepository';
 import { PageContentRepository } from '../repositories/PageContentRepository';
 import { PageItemMentionRepository } from '../repositories/PageItemMentionRepository';
 import { PageRepository } from '../repositories/PageRepository';
+import { PageVersionRepository } from '../repositories/PageVersionRepository';
+import { planPageVersions, type PageVersionRequest } from '../domain/page-version';
 import { visibleProjects } from '../policies/project-visibility';
 import { assertCanReadPages, mayEditPages, mayReadPages } from '../policies/page.policies';
 import { assertActingAsPerson } from '../policies/person-only.policies';
@@ -170,6 +178,18 @@ export async function authorizeServerWrite(input: { tenantId: string; userId: st
     }
 }
 
+/**
+ * The version a restore puts back (4.1e), read as the person restoring (whose
+ * context `authorizeServerWrite` answered): its id, number and content JSON,
+ * or `null` when the page holds no such version.
+ */
+export async function loadPageVersionForRestore(ctx: RequestContext, pageId: string, versionId: string): Promise<{ id: string; number: number; contentJson: string } | null> {
+    return runInTenantReadContext(ctx, async (db) => {
+        const v = await PageVersionRepository.get(db, ctx, pageId, versionId);
+        return v ? { id: v.id, number: v.number, contentJson: v.contentJson } : null;
+    });
+}
+
 /** The stored Yjs state of a page, decoded from base64, or `null` while it was never stored. */
 export async function loadPageContentState(tenantId: string, pageId: string): Promise<{ state: Uint8Array | null; stateBytes: number }> {
     const ctx = await buildTenantSystemJobContext({ tenantId, job: 'collab-load' });
@@ -185,6 +205,8 @@ export interface StoreOutcome {
     projected: boolean;
     stateBytes: number;
     drops: ProjectionDrops;
+    /** The versions this store wrote (4.1e); `request` is the index in `versionRequests` a version answers. */
+    versions: Array<{ id: string; number: number; origin: 'AUTOMATIC' | 'SAVED' | 'BEFORE_RESTORE'; request?: number }>;
 }
 
 /**
@@ -199,6 +221,12 @@ export async function storePageContent(input: {
     auditFor: readonly string[];
     /** The page's person mentions as the server attributed them (4.1c); absent: left as stored. */
     mentions?: PageMentionInput;
+    /** Who changed the document since the last store (4.1e: a version's contributors). */
+    contributors?: readonly string[];
+    /** Versions a person asked for through the private port (4.1e). */
+    versionRequests?: readonly PageVersionRequest[];
+    /** False when the document did not change since the last store (a save): the page's `contentUpdatedAt` is kept. */
+    contentChanged?: boolean;
     now?: Date;
 }): Promise<StoreOutcome> {
     // Loaded here, not at the top: the token route shares this module, and the
@@ -215,6 +243,12 @@ export async function storePageContent(input: {
             ctx: await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }),
         })),
     );
+    const requests = input.versionRequests ?? [];
+    const requesters = new Map<string, RequestContext | null>();
+    for (const userId of new Set(requests.map((r) => r.actorUserId))) {
+        // guardrail-allow: n+1 — one resolve per person who asked for a version (at most a few a store).
+        requesters.set(userId, await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }));
+    }
     const mentionAuthors = new Map<string, RequestContext | null>();
     if (references && input.mentions) {
         for (const authorUserId of new Set(input.mentions.added.map((a) => a.authorUserId))) {
@@ -224,16 +258,84 @@ export async function storePageContent(input: {
     }
     let notices: PageMentionNotice[] = [];
     let pageRef: PageRef | null = null;
+    let written: StoreOutcome['versions'] = [];
+    const newContentJson = projection.ok ? JSON.stringify(projection.contentJson) : null;
     const stored = await runInTenantContext(sys, async (db) => {
+        // The content row first (4.1e): the versions are planned from what it holds.
+        const locked = await PageContentRepository.lockForStore(db, sys, input.pageId);
+        if (!locked) return false;
+        const newest = await PageVersionRepository.newest(db, sys, input.pageId);
+        const plan = planPageVersions({
+            now: at,
+            prevStoreAt: locked.prevStoreAt,
+            prevContentJson: locked.contentJson,
+            newContentJson,
+            editingSince: locked.editingSince,
+            accumulated: locked.contributorIds,
+            storeContributors: input.contributors ?? input.auditFor,
+            newest: newest ? { contentJson: newest.contentJson, createdAt: newest.createdAt } : null,
+            requests,
+        });
         const ok = await PageContentRepository.store(db, sys, input.pageId, {
             state: Buffer.from(input.state).toString('base64'),
             stateBytes: input.state.byteLength,
-            projections: projection.ok
-                ? { contentJson: JSON.stringify(projection.contentJson), plainText: projection.plainText, schemaRevision: PAGE_SCHEMA_REVISION }
+            projections: projection.ok && newContentJson !== null
+                ? { contentJson: newContentJson, plainText: projection.plainText, schemaRevision: PAGE_SCHEMA_REVISION }
                 : null,
             at,
+            touchPage: input.contentChanged !== false,
+            versioning: { editingSince: plan.editingSince, contributorIds: plan.contributorIds },
         });
         if (!ok) return false;
+        const rows = await PageVersionRepository.insert(
+            db,
+            sys,
+            input.pageId,
+            newest?.number ?? 0,
+            plan.versions.map((v) => ({
+                origin: v.origin,
+                contentJson: v.contentJson,
+                // What the previous store left keeps its own revision; everything else was projected now.
+                schemaRevision: v.origin === 'AUTOMATIC' && v.contentJson === locked.contentJson && locked.schemaRevision > 0 ? locked.schemaRevision : PAGE_SCHEMA_REVISION,
+                name: v.name,
+                createdByUserId: v.createdByUserId,
+                contributorIds: v.contributorIds,
+                createdAt: v.createdAt,
+            })),
+        );
+        written = plan.versions.map((v, i) => ({ id: rows[i]!.id, number: rows[i]!.number, origin: v.origin, ...(v.request !== undefined ? { request: v.request } : {}) }));
+        for (const version of written) {
+            if (version.request === undefined) continue;
+            const request = requests[version.request]!;
+            const actor = requesters.get(request.actorUserId) ?? null;
+            // A person who no longer resolves is named by id in the system user's entry, never made the actor.
+            const metadata = actor ? {} : { requestedByUserId: request.actorUserId };
+            if (request.origin === 'SAVED') {
+                await logEvent(db, actor ?? sys, {
+                    action: 'PAGE_VERSION_SAVED',
+                    entityType: 'Page',
+                    entityId: input.pageId,
+                    details: `Saved version ${version.number}`,
+                    detailsJson: { category: 'entity_lifecycle', entityName: 'PageVersion', operation: 'created' },
+                    metadata: { ...metadata, versionId: version.id, versionNumber: version.number, named: request.name !== null },
+                });
+            } else {
+                await logEvent(db, actor ?? sys, {
+                    action: 'PAGE_VERSION_RESTORED',
+                    entityType: 'Page',
+                    entityId: input.pageId,
+                    details: `Restored version ${request.restored.number}`,
+                    detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
+                    metadata: {
+                        ...metadata,
+                        versionId: request.restored.id,
+                        versionNumber: request.restored.number,
+                        beforeRestoreVersionId: version.id,
+                        beforeRestoreVersionNumber: version.number,
+                    },
+                });
+            }
+        }
         // The projections the validated content names (4.1c): the items behind
         // "Mentioned in pages", and the person mentions. A content that did not
         // validate leaves both as stored; a deleted page keeps them for a restore.
@@ -269,5 +371,5 @@ export async function storePageContent(input: {
     // After the commit: the bells and emails of the new mentions (decision 364).
     const ref = pageRef as PageRef | null;
     if (stored && ref) for (const notice of notices) await emitPageMentionBells(ref, notice);
-    return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops };
+    return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops, versions: stored ? written : [] };
 }

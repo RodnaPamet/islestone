@@ -115,6 +115,12 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // them. Written only by the collaboration server's store path (4.1b); a
     // page's create writes the row empty. Titles stay plaintext.
     PageContent: ['state', 'contentJson', 'plainText'],
+    // Page versions (sub-phase 4.1e; owner decision 348): the page's
+    // ProseMirror JSON at one moment, written by the store path alone, under
+    // the workspace's DEK so both key rotations re-wrap it (the write-once
+    // trigger admits only that re-wrap). A saved version's name stays
+    // plaintext: a label, sanitised, never audited.
+    PageVersion: ['contentJson'],
     // Calendar sync (roadmap 3.3b, owner decision 238; ADR 0011 §7): a member's
     // OAuth token pair and its expiry, as one JSON blob, under the workspace's
     // DEK so both key rotations re-encrypt it. A secret, never rendered,

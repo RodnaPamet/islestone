@@ -180,6 +180,13 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'page-version-compaction',
+        pattern: '30 3 * * *',    // 03:30 UTC
+        // After the 02:50 page purge, a quiet hour (docs/pages.md, "Versions").
+        description: 'Thin automatic page versions: every one for 7 days, then the last of each day to 90 days, then the last of each week, at most 500 a page. Saved and before-restore versions are kept. Counts-only audit entry per workspace.',
+        defaultPayload: {},
+    },
+    {
         name: 'page-sortkey-rebalance',
         pattern: '55 3 * * *',    // 03:55 UTC
         // After the work-item rebalance at 03:45, a quiet hour.

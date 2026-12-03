@@ -32,6 +32,14 @@
  * load and store (4 MB: past it the page stops taking updates and its
  * connections are told why); projections validated on store.
  *
+ * Versions (4.1e, `docs/pages.md`, "Versions"): a save or a restore through
+ * the private port asks the next store to record a version
+ * (`requestVersion`); the store hook passes the requests to the store path,
+ * which writes them in the store's own transaction, and answers each with
+ * the version it wrote. A store that fails drops a save (its caller answers
+ * 503) and keeps a restore's request for the next store, because the
+ * restored content is already in the live document.
+ *
  * Logs carry connection ids, page ids, sizes and reasons; never an update, a
  * projection, a name or a token. Written fresh for Islestone.
  */
@@ -45,6 +53,7 @@ import { recordCollabRefusal, recordCollabStore } from '@/lib/observability/metr
 import { ClientClaims, mentionDelta, mentionNodesOf } from './attribution';
 import { parsePageDocumentName, verifyCollabToken, type CollabAccess, type CollabTokenClaims } from '@/lib/collab/token';
 import type { ChangeNotice } from '@/lib/collab/notices';
+import type { PageVersionRequest } from '@/app-layer/domain/page-version';
 import {
     authorizeCollaboration,
     loadPageContentState,
@@ -112,6 +121,19 @@ interface DocState {
     claims: ClientClaims;
     /** The person mention nodes the last store (or the load) saw. */
     seenMentions: Set<string>;
+    /** Versions asked for through the private port, for the next store (4.1e). */
+    pending: PendingVersion[];
+}
+
+/** What a requested version came to: the version the store wrote, or nothing when it failed. */
+export interface VersionOutcome {
+    stored: boolean;
+    version: { id: string; number: number } | null;
+}
+
+interface PendingVersion {
+    request: PageVersionRequest;
+    resolve: (outcome: VersionOutcome) => void;
 }
 
 function connectionKey(socketId: string, documentName: string): string {
@@ -163,6 +185,14 @@ export interface CollabServer {
     sweep(): void;
     /** Stop: no new upgrades, store what is pending, close every connection. */
     stop(): Promise<void>;
+    /**
+     * Ask the next store of a loaded document to record a version (4.1e). The
+     * caller holds a direct connection and disconnects it, which stores at
+     * once; the promise settles when that store has run.
+     */
+    requestVersion(documentName: string, request: PageVersionRequest): Promise<VersionOutcome>;
+    /** Who has changed the live document since its last store (a restore's before-version names them). */
+    editorsOf(documentName: string): string[];
 }
 
 export function createCollabServer(options: CollabServerOptions): CollabServer {
@@ -174,7 +204,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
     const docState = (name: string): DocState => {
         let s = docs.get(name);
         if (!s) {
-            s = { contributors: new Set(), lastVector: null, overCap: false, claims: new ClientClaims(), seenMentions: new Set() };
+            s = { contributors: new Set(), lastVector: null, overCap: false, claims: new ClientClaims(), seenMentions: new Set(), pending: [] };
             docs.set(name, s);
         }
         return s;
@@ -362,12 +392,21 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             const s = docState(documentName);
             const started = now();
             const vector = Y.encodeStateVector(document);
-            if (sameBytes(s.lastVector, vector) && s.contributors.size === 0) {
+            const unchanged = sameBytes(s.lastVector, vector);
+            const pending = s.pending.splice(0);
+            // A save is dropped when its store fails (its caller answers 503); a restore's request
+            // waits for the next store, since the restored content is already in the document.
+            const failPending = () => {
+                s.pending.unshift(...pending.filter((p) => p.request.origin === 'BEFORE_RESTORE'));
+                for (const p of pending) p.resolve({ stored: false, version: null });
+            };
+            if (unchanged && s.contributors.size === 0 && pending.length === 0) {
                 recordCollabStore({ outcome: 'unchanged', durationMs: 0, stateBytes: 0 });
                 return;
             }
             const state = Y.encodeStateAsUpdate(document);
             if (state.byteLength > COLLAB_LIMITS.stateBytes) {
+                failPending();
                 s.overCap = true;
                 recordCollabRefusal('state_too_large');
                 recordCollabStore({ outcome: 'refused', durationMs: now() - started, stateBytes: state.byteLength });
@@ -385,6 +424,13 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                     state,
                     auditFor: due,
                     mentions: { named: delta.named, added: delta.added },
+                    contributors,
+                    versionRequests: pending.map((p) => p.request),
+                    contentChanged: !unchanged,
+                });
+                pending.forEach((p, i) => {
+                    const version = outcome.versions.find((v) => v.request === i);
+                    p.resolve({ stored: outcome.stored, version: version ? { id: version.id, number: version.number } : null });
                 });
                 s.lastVector = vector;
                 s.seenMentions = delta.seen;
@@ -400,6 +446,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                     });
                 }
             } catch (err) {
+                failPending();
                 auditWindow.release(named.pageId, due);
                 recordCollabStore({ outcome: 'failed', durationMs: now() - started, stateBytes: state.byteLength });
                 logger.error('collab: store failed', { component: 'collab', pageId: named.pageId, error: err instanceof Error ? err.message : String(err) });
@@ -459,5 +506,15 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         await server.destroy();
     }
 
-    return { server, hocuspocus, handleNotice, sweep, stop };
+    function requestVersion(documentName: string, request: PageVersionRequest): Promise<VersionOutcome> {
+        return new Promise((resolve) => {
+            docState(documentName).pending.push({ request, resolve });
+        });
+    }
+
+    function editorsOf(documentName: string): string[] {
+        return [...(docs.get(documentName)?.contributors ?? [])];
+    }
+
+    return { server, hocuspocus, handleNotice, sweep, stop, requestVersion, editorsOf };
 }

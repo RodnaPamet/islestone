@@ -600,6 +600,15 @@ executorRegistry.register('page-purge', async (payload) => {
     return makeResult('page-purge', startedAt, startMs, r.pages, r.pages, 0, { tenants: r.tenants, pages: r.pages, groups: r.groups });
 });
 
+executorRegistry.register('page-version-compaction', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processPageVersionCompaction } = await import('./page-version-compaction');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processPageVersionCompaction(forwarded);
+    return makeResult('page-version-compaction', startedAt, startMs, r.versions, r.versions, 0, { tenants: r.tenants, pages: r.pages, versions: r.versions });
+});
+
 executorRegistry.register('page-sortkey-rebalance', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

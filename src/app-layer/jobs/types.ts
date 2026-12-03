@@ -223,6 +223,11 @@ export interface PagePurgePayload {
     tenantId?: string;
 }
 
+/** Nightly thinning of automatic page versions (4.1e; decisions 348, 349 and 362). */
+export interface PageVersionCompactionPayload {
+    tenantId?: string;
+}
+
 /** Daily rebalance of page sibling groups whose sort keys passed the length bound (4.1a; ADR 0002 §5). */
 export interface PageSortKeyRebalancePayload {
     tenantId?: string;
@@ -370,6 +375,7 @@ export interface JobPayloadMap {
     'goal-purge': GoalPurgePayload;
     'page-purge': PagePurgePayload;
     'page-sortkey-rebalance': PageSortKeyRebalancePayload;
+    'page-version-compaction': PageVersionCompactionPayload;
     'work-item-sortkey-rebalance': WorkItemSortKeyRebalancePayload;
     'cycle-rollover': CycleRolloverPayload;
     'intake-snooze-wake': IntakeSnoozeWakePayload;
@@ -493,6 +499,14 @@ export const JOB_DEFAULTS: Record<JobName, {
     'page-purge': {
         // One attempt: the next nightly run is the retry, and every pass it
         // finished is already committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'page-version-compaction': {
+        // One attempt: the next nightly run is the retry, and every page it
+        // thinned is already committed.
         attempts: 1,
         backoff: { type: 'fixed', delay: 60_000 },
         removeOnComplete: 30,

@@ -12,7 +12,9 @@
 /// own tree), the length and deletion-group CHECKs, the two partial tree
 /// indexes, the title search indexes and `search_page_titles`. Migration
 /// `20270103120100_page_kind` (4.2a) adds `kind` and its write-once trigger
-/// `page_kind_immutable`.
+/// `page_kind_immutable`. Migrations `20270106120000_page_version_origin_enum`
+/// and `20270106120100_page_versions` (4.1e) add `PageVersion`, its CHECKs and
+/// write-once trigger, and `PageContent.editingSince` / `contributorIds`.
 
 /// A page (ADR 0006 "Page"; never Doc, Document, Wiki, Note or Article).
 /// Nested at most ten levels (decision 341), held by the usecases under the
@@ -63,6 +65,8 @@ model Page {
   /// Its comments and replies (4.1d, decision 355).
   comments      Comment[]
   notifications Notification[]
+  /// Its versions (4.1e, decisions 348 to 350).
+  versions      PageVersion[]
 
   @@unique([id, tenantId])
   /// Target for comments and mentions that must match a page's tree (4.1c, 4.1d).
@@ -84,9 +88,9 @@ model Page {
 /// `src/lib/security/encrypted-fields.ts`, decision 346).
 model PageContent {
   /// Its own key: the key-rotation sweeps page every manifest table by `id`.
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   /// One content row per page.
-  pageId         String   @unique
+  pageId         String    @unique
   tenantId       String
   /// The encoded Yjs state, base64, then encrypted (decision 346). NULL: never stored.
   state          String?
@@ -95,10 +99,18 @@ model PageContent {
   /// The text projection, encrypted (decisions 345 and 347).
   plainText      String?
   /// `PAGE_SCHEMA_REVISION` the projections were built with; 0: none built yet.
-  schemaRevision Int      @default(0)
+  schemaRevision Int       @default(0)
   /// The decoded state's size in bytes, for the cap (decision 362); 0 while empty.
-  stateBytes     Int      @default(0)
-  updatedAt      DateTime @updatedAt
+  stateBytes     Int       @default(0)
+  /// When the editing session the stored content belongs to began: the first
+  /// store after ten quiet minutes (4.1e, decision 349). NULL: never stored.
+  /// Written only by the store path.
+  editingSince   DateTime?
+  /// The people whose edits are in the stored content and in no version yet
+  /// (4.1e): a version made from the content takes them as its contributors.
+  /// User ids, never names. Written only by the store path.
+  contributorIds String[]  @default([])
+  updatedAt      DateTime  @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   page   Page   @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
@@ -147,4 +159,51 @@ model PageItemMention {
   @@id([tenantId, pageId, workItemId])
   /// "Mentioned in pages": an item's pages (and the item key).
   @@index([tenantId, workItemId])
+}
+
+/// A version of a page (sub-phase 4.1e; ADR 0006 "Page version"; ADR 0015 §4;
+/// owner decisions 348 to 350): the page's content JSON at one moment, never a
+/// Yjs state (decision 348, a departure from ADR 0005 §6.9). Made by the
+/// collaboration server's store path only, in the store's transaction:
+/// automatically when an editing session goes quiet (ten minutes without a
+/// store) and at most once an hour while it continues, when a person saves
+/// one (with an optional name), and before every restore (decision 349).
+///
+/// Write-once (the trigger `page_version_write_once`, migration
+/// `20270106120100_page_versions`): the only change admitted is the key
+/// rotations' re-wrap of `contentJson`; a delete only of an AUTOMATIC version
+/// (`page-version-compaction`) or by a cascade (the page's purge, the
+/// workspace's delete). Numbered from 1 per page (pattern only:
+/// inflect-compliance's `PolicyVersion`).
+model PageVersion {
+  id              String            @id @default(cuid())
+  tenantId        String
+  pageId          String
+  /// Per page, from 1, in the order versions are made; never reused.
+  number          Int
+  origin          PageVersionOrigin
+  /// A saved version's name: plaintext, sanitised, 1..120 characters (CHECK);
+  /// NULL for the others and for a saved version without one.
+  name            String?
+  /// The page's ProseMirror JSON projection at that moment, schema-validated,
+  /// ENCRYPTED (manifest, decision 346).
+  contentJson     String
+  /// `PAGE_SCHEMA_REVISION` the content was projected with.
+  schemaRevision  Int
+  /// The person who saved or restored; NULL for an automatic version. An
+  /// actor stamp, like an audit row's user id: a plain column, no FK.
+  createdByUserId String?
+  /// Who edited the content since the version before it (user ids).
+  contributorIds  String[]          @default([])
+  /// When the content was the page's: for an automatic version of a session
+  /// that went quiet, the time of that session's last store.
+  createdAt       DateTime          @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page   Page   @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  /// A page's versions in order (the list, the newest, the next number).
+  @@unique([tenantId, pageId, number])
+  /// The compaction's sweep of old automatic versions.
+  @@index([tenantId, origin, createdAt])
 }

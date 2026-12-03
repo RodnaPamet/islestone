@@ -3,7 +3,7 @@
  * spelling, 30 seconds, the exact body; and the app's client answering 503
  * when the server cannot be reached.
  */
-import { CollaborationUnavailableError, INTERNAL_MAX_AGE_MS, applyPageChange, signInternalRequest, verifyInternalRequest } from '@/lib/collab/internal';
+import { CollaborationRefusedError, CollaborationUnavailableError, INTERNAL_MAX_AGE_MS, PageChangeSchema, applyPageChange, signInternalRequest, verifyInternalRequest } from '@/lib/collab/internal';
 
 const NOW = 1_800_000_000_000;
 const body = '{"tenantId":"t1","pageId":"p1","actorUserId":"u1","change":{"kind":"replace","contentJson":{"type":"doc"}}}';
@@ -37,6 +37,39 @@ describe('the private port', () => {
                 return new Response('{"applied":true}', { status: 200 });
             }) as unknown as typeof fetch);
             expect(seen).toEqual(['http://collab.internal:1235/internal/pages/p1/apply', '43']);
+        } finally {
+            if (saved === undefined) delete process.env.COLLAB_INTERNAL_URL;
+            else process.env.COLLAB_INTERNAL_URL = saved;
+        }
+    });
+
+    it('carries a save and a restore (4.1e), strictly', () => {
+        const base = { tenantId: 't1', pageId: 'p1', actorUserId: 'u1' };
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'saveVersion', name: 'Draft' } }).success).toBe(true);
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'saveVersion', name: null } }).success).toBe(true);
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'saveVersion', name: 'x'.repeat(121) } }).success).toBe(false);
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'restoreVersion', versionId: 'v1' } }).success).toBe(true);
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'restoreVersion', versionId: 'v1', contentJson: {} } }).success).toBe(false);
+        expect(PageChangeSchema.safeParse({ ...base, change: { kind: 'restoreVersion', versionId: '../x' } }).success).toBe(false);
+    });
+
+    it("reads the server's answer, and its 404 and 400 as refusals that changed nothing", async () => {
+        const change = { tenantId: 't1', pageId: 'p1', actorUserId: 'u1', change: { kind: 'restoreVersion' as const, versionId: 'v1' } };
+        const saved = process.env.COLLAB_INTERNAL_URL;
+        const answer = (status: number, text: string) => (async () => new Response(text, { status })) as unknown as typeof fetch;
+        try {
+            process.env.COLLAB_INTERNAL_URL = 'http://collab.internal:1235';
+            await expect(applyPageChange(change, answer(200, '{"applied":true,"stored":true,"version":{"id":"v1","number":1},"beforeRestoreVersion":{"id":"v2","number":2}}'))).resolves.toEqual({
+                applied: true,
+                stored: true,
+                version: { id: 'v1', number: 1 },
+                beforeRestoreVersion: { id: 'v2', number: 2 },
+            });
+            await expect(applyPageChange(change, answer(404, ''))).rejects.toMatchObject({ refusal: 'not_found', status: 409 });
+            await expect(applyPageChange(change, answer(400, ''))).rejects.toBeInstanceOf(CollaborationRefusedError);
+            // An answer the schema does not know, or no JSON at all: unavailable, never trusted.
+            await expect(applyPageChange(change, answer(200, '{"applied":true,"extra":1}'))).rejects.toMatchObject({ status: 503 });
+            await expect(applyPageChange(change, answer(200, 'not json'))).rejects.toMatchObject({ status: 503 });
         } finally {
             if (saved === undefined) delete process.env.COLLAB_INTERNAL_URL;
             else process.env.COLLAB_INTERNAL_URL = saved;

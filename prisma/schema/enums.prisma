@@ -514,3 +514,13 @@ enum PageKind {
   TEXT
   CANVAS
 }
+
+/// How a page version was made (sub-phase 4.1e; ADR 0006 "Page version"; ADR
+/// 0015 §4; owner decision 349): automatically, when an editing session went
+/// quiet or after an hour of continued editing; saved by a person, with an
+/// optional name; or before a restore replaced the content.
+enum PageVersionOrigin {
+  AUTOMATIC
+  SAVED
+  BEFORE_RESTORE
+}

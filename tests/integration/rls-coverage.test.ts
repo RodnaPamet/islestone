@@ -324,6 +324,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'Page',
             'PageContent',
             'PageItemMention',
+            'PageVersion',
             'PageWatcher',
             'Project',
             'ProjectIntake',

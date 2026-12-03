@@ -14,11 +14,20 @@
  * store keeps it. Content that does not project over the page schema is a
  * 400 and changes nothing.
  *
+ * Versions (4.1e): `saveVersion` asks the store the disconnect runs to record
+ * a saved version of the live content and answers it (503 when the store
+ * failed); `restoreVersion` reads the version as the person restoring (404
+ * when the page holds no such version), takes the live content's projection,
+ * replaces it with the version's in one Yjs transaction, and asks the store
+ * to record a before-restore version of what it replaced, answering it with
+ * the restored version (`stored: false` when the store failed: the restore
+ * is in the live document and the next store records it).
+ *
  * Written fresh for Islestone.
  */
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 
-import type { CollabServer, DirectConnectionContext } from './server';
+import type { CollabServer, DirectConnectionContext, VersionOutcome } from './server';
 import { logger } from '@/lib/observability/logger';
 import { recordCollabRefusal } from '@/lib/observability/metrics';
 import {
@@ -29,8 +38,9 @@ import {
     verifyInternalRequest,
 } from '@/lib/collab/internal';
 import { pageDocumentName } from '@/lib/collab/token';
-import { replaceDocContent } from '@/lib/pages/projection';
-import { authorizeServerWrite } from '@/app-layer/usecases/page-collaboration';
+import { projectDoc, replaceDocContent } from '@/lib/pages/projection';
+import { authorizeServerWrite, loadPageVersionForRestore } from '@/app-layer/usecases/page-collaboration';
+import { EMPTY_PAGE_CONTENT_JSON } from '@/app-layer/domain/page-version';
 
 function send(res: ServerResponse, status: number, body: Record<string, unknown>): void {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -77,11 +87,71 @@ async function apply(collab: CollabServer, req: IncomingMessage, res: ServerResp
         return send(res, 403, { error: 'forbidden' });
     }
     const context: DirectConnectionContext = { kind: 'direct', tenantId: change.tenantId, pageId, userId: change.actorUserId };
-    const connection = await collab.hocuspocus.openDirectConnection(pageDocumentName(change.tenantId, pageId), context);
+    const documentName = pageDocumentName(change.tenantId, pageId);
+    const kind = change.change;
+
+    if (kind.kind === 'saveVersion') {
+        const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
+        let outcome: Promise<VersionOutcome>;
+        try {
+            outcome = collab.requestVersion(documentName, { origin: 'SAVED', actorUserId: change.actorUserId, name: kind.name });
+        } finally {
+            // Stores at once; the store records the version.
+            await connection.disconnect();
+        }
+        const saved = await outcome;
+        if (!saved.stored || !saved.version) return send(res, 503, { error: 'unavailable' });
+        return send(res, 200, { stored: true, version: saved.version });
+    }
+
+    if (kind.kind === 'restoreVersion') {
+        const version = await loadPageVersionForRestore(ctx, pageId, kind.versionId);
+        if (!version) return send(res, 404, { error: 'not_found' });
+        let target: unknown;
+        try {
+            target = JSON.parse(version.contentJson);
+        } catch {
+            return send(res, 400, { error: 'content' });
+        }
+        const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
+        let applied = false;
+        let outcome: Promise<VersionOutcome> | null = null;
+        try {
+            const editorsBefore = collab.editorsOf(documentName);
+            let before: string | null = null;
+            await connection.transact((doc) => {
+                const projected = projectDoc(doc);
+                before = projected.ok ? JSON.stringify(projected.contentJson) : null;
+                applied = replaceDocContent(doc, target);
+            });
+            if (applied) {
+                if (before === null) logger.warn('collab: the content a restore replaced did not project; its version is empty', { component: 'collab', pageId });
+                outcome = collab.requestVersion(documentName, {
+                    origin: 'BEFORE_RESTORE',
+                    actorUserId: change.actorUserId,
+                    beforeContentJson: before ?? EMPTY_PAGE_CONTENT_JSON,
+                    editorsBefore: editorsBefore.filter((id) => id !== change.actorUserId),
+                    restored: { id: version.id, number: version.number },
+                });
+            }
+        } finally {
+            await connection.disconnect();
+        }
+        if (!applied || !outcome) return send(res, 400, { error: 'content' });
+        const stored = await outcome;
+        return send(res, 200, {
+            applied: true,
+            stored: stored.stored,
+            version: { id: version.id, number: version.number },
+            beforeRestoreVersion: stored.version,
+        });
+    }
+
+    const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
     let applied = false;
     try {
         await connection.transact((doc) => {
-            applied = replaceDocContent(doc, change.change.contentJson);
+            applied = replaceDocContent(doc, kind.contentJson);
         });
     } finally {
         // Stores at once (Hocuspocus's default for a direct connection's disconnect).

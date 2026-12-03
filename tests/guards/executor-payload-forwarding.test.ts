@@ -68,6 +68,7 @@ describe('GUARD: executors read their payload', () => {
             'notification-purge',
             'page-purge',
             'page-sortkey-rebalance',
+            'page-version-compaction',
             'search-index-rebuild',
             'tenant-dek-rotation',
             'timesheet-reminder',
