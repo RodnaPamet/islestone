@@ -83,7 +83,10 @@ export async function verifyTimelineProject(bulk: PrismaClient, shape: Shape, sl
     check(edges.length > size * 0.9 && edges.length <= size * 1.1, `${slug}: ${edges.length} BLOCKS edges in the timeline project for ${size} items (about one each)`);
     check(longest <= TIMELINE_RATIOS.maxChain && longest >= Math.min(20, size / 10), `${slug}: the longest chain holds ${longest} items (at most ${TIMELINE_RATIOS.maxChain})`);
     check(deepest === TIMELINE_RATIOS.maxDepth, `${slug}: sub-items reach depth ${deepest}, not ${TIMELINE_RATIOS.maxDepth}`);
-    check(dated > size * 0.8 && dated < size * 0.9, `${slug}: ${dated} of ${size} items dated (about 85 %)`);
+    // About 85 % dated: three standard deviations of the draw for this size, plus 3 points for the summaries,
+    // which take their dated sub-items' span (0.805 to 0.895 for 5,000 items, wider for the mini shape's 300).
+    const datedTolerance = 0.03 + 3 * Math.sqrt((TIMELINE_RATIOS.dated * (1 - TIMELINE_RATIOS.dated)) / size);
+    check(Math.abs(dated / size - TIMELINE_RATIOS.dated) <= datedTolerance, `${slug}: ${dated} of ${size} items dated (about 85 %)`);
 
     // The read the scenarios measure: every item a scope row, and the engine schedules them (no cycle, not too large).
     const heavy = await prisma.user.findFirst({ where: { emailHash: hashForLookup(heavyEmail) }, select: { id: true } });
