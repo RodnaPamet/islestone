@@ -1,6 +1,6 @@
 # 0007 — Third-party licence exceptions
 
-Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03; E14, `combine-errors` 3.0.4, with owner decisions 448 to 465, 2026-12-03)
+Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03; E14, `combine-errors` 3.0.4, with owner decisions 448 to 465, 2026-12-03; the amendment of E12 for the checklist walkthrough's PDF, owner decision 474, 2026-12-03)
 
 ## Context
 
@@ -184,7 +184,7 @@ Options were: A, one exemption entry for that package at that version; B, add CC
 
 **Decision: A.** Owner decision 380, 2026-12-03 (relayed as "one licence exemption entry for tldraw", read as the 4.2 map's option A, the one entry its question was about). Sub-phase 4.2a adds one entry to `scripts/licence-exemptions.json` for `fractional-indexing-jittered`, `"licence": "CC0-1.0"`, `"version": "1.1.0"`, citing this ADR, with the evidence above as its `reason`. `ALLOWED_LICENCES` is not widened: another CC0-1.0 package, or another version of this one, needs its own entry or an amendment.
 
-### E12 — One OFL-1.1 font with Cyrillic, for 4.6's server-rendered PDF (sub-phase 4.6g)
+### E12 — One OFL-1.1 font with Cyrillic, for 4.6's server-rendered PDF (sub-phase 4.6g; widened for 4.5c by decision 474)
 
 Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner decision 408, `docs/porting/maps/4.6.md`). A PDF embeds its font, and Islestone's users write Bulgarian, so the font must cover Cyrillic. The usable fonts are licensed under the SIL Open Font License 1.1 (OFL-1.1), which is not on `ALLOWED_LICENCES`; decision 365 (sub-phase 4.1e) declined a server-side PDF for pages for that reason.
 
@@ -194,6 +194,13 @@ Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner
 - The exemption itself is added when 4.6g installs the font, in the same pull request: the font's package name and exact version (or, for a font taken as files, a pinned file record with each file's sha256 and a guard on E10's pattern) are written into this entry and into `scripts/licence-exemptions.json`, citing this ADR, with `NOTICE` carrying the font's copyright and licence and `PROVENANCE.md` its row. Choosing a font that is not one pinned OFL-1.1 font with Cyrillic coverage is an amendment to this entry.
 - The font is used only by the PDF rendered in the worker with an MIT-licensed PDF library, with no browser on the server. The web app ships no font file under this entry (the 4.2 map's decision 382 stands).
 - It reopens decision 365 only for 4.6's PDF: 4.1e's page export (Markdown and a print view) is unchanged.
+
+**Amended for the checklist walkthrough's PDF (sub-phase 4.5c).** Owner decision 474, 2026-12-03 (relayed; `docs/porting/maps/4.5.md`, open question 9; ADR 0018 §7):
+
+- **Two files of one family.** E12's "one pinned font" is one font family: its regular file and its bold file, both OFL-1.1, both covering Cyrillic, pinned together (package and version, or a file record with each file's sha256). No other weight, style or family passes; a third file is an amendment to E12.
+- **A second user.** The same font serves the checklist walkthrough's PDF of sub-phase 4.5 (rendered once in the worker when a walkthrough completes, ADR 0018), as well as 4.6's PDF. Decision 365 is reopened for that PDF too (ADR 0015 §11 amended); 4.1e's page export is unchanged.
+- **The library is PDFKit** (MIT, 0.21.0 when 4.5c or 4.6g installs it; its eleven dependencies MIT, on the allowlist, no entry needed). Rendering stays in the worker with no browser on the server, and the web app ships no font file under E12. PDFKit 0.20.2 is not taken: its `png-js` 2.0.0 declares no licence and would need an entry of its own.
+- **Who installs it.** Whichever of 4.5c and 4.6g lands first adds PDFKit, the font, the `scripts/licence-exemptions.json` entry citing this ADR, `NOTICE` and `PROVENANCE.md` in its pull request; the other reuses them.
 
 ### E13 — `argparse` 3.0.4, PSF-2.0, through tldraw's Markdown parser (sub-phase 4.2a)
 
@@ -234,7 +241,7 @@ E14 follows E11 to E13. The 4.4 map (`docs/porting/maps/4.4.md`, decisions 448 t
 - The `caniuse-lite` entry is bound to its declared licence. A licence change fails the gate; a version change does not.
 - Sub-phase 1.8 inherits the EPL-2.0 notice for `elkjs` (E7) and two obligations from E1a: the LGPL notice in the image, with a `NOTICE` entry in the same change, and a replaceable library.
 - E10 admits one data file set, bgOffice's Bulgarian dictionary used under MPL-2.0, outside the npm gate; a guard and the Postgres image's build hold its hashes and this record together.
-- E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font for 4.6g's PDF, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
+- E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font family (its regular and bold files) for 4.6g's and 4.5c's PDFs, rendered with PDFKit, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
 - E13 admits one PSF-2.0 package at one version, `argparse` 3.0.4, reached only by `markdown-it`'s command line under tldraw; it does not widen `ALLOWED_LICENCES`.
 - E14 admits one package with no declared licence, `combine-errors` 3.0.4, on the MIT text its tarball ships; its entry is written when 4.4b installs it. `sharp`'s direct use in 4.4b stays inside E1's pins.
 - Widening `ALLOWED_LICENCES` stays an amendment to this ADR, never a change made to get a build through.

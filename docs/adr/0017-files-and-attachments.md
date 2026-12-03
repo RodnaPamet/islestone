@@ -1,6 +1,6 @@
 # 0017 — Files and attachments
 
-Status: Accepted (owner decisions 448 to 465, 2026-12-03): the words File, Attachment, Upload, Preview, Quarantined, Could not be checked, Allow this file, File limits and Usage; files in a Google Cloud Storage bucket reached through its S3-compatible API with a dedicated service account's key, created by the operator; ClamAV on the VM with concurrent reload off and the stack's ceiling at 6.0 GB; the store's encryption at rest only, names encrypted under the workspace's key; **names searched through their stemmed words (452, a departure from the recommendation; ADR 0008 amended)**; deployment ceilings of 100 MB a file and 10 GB a workspace, lowered per workspace; any type but executables and scripts, detected from the bytes; verified senders' email attachments; the parent's keys; images inline in pages and canvases; thumbnails and previews stripped by the worker, originals kept; downloads by a 300-second signed URL, previews from the app; pdf.js with scripting off; an Owner's allowance for a held file, else removal after 30 days; images in item text with 4.1g; four pull requests
+Status: Accepted (owner decisions 448 to 465, 2026-12-03): the words File, Attachment, Upload, Preview, Quarantined, Could not be checked, Allow this file, File limits and Usage; files in a Google Cloud Storage bucket reached through its S3-compatible API with a dedicated service account's key, created by the operator; ClamAV on the VM with concurrent reload off and the stack's ceiling at 6.0 GB; the store's encryption at rest only, names encrypted under the workspace's key; **names searched through their stemmed words (452, a departure from the recommendation; ADR 0008 amended)**; deployment ceilings of 100 MB a file and 10 GB a workspace, lowered per workspace; any type but executables and scripts, detected from the bytes; verified senders' email attachments; the parent's keys; images inline in pages and canvases; thumbnails and previews stripped by the worker, originals kept; downloads by a 300-second signed URL, previews from the app; pdf.js with scripting off; an Owner's allowance for a held file, else removal after 30 days; images in item text with 4.1g; four pull requests; amended by owner decisions 469 and 474, 2026-12-03 (ADR 0018): two more parents, a check result and a checklist walkthrough, and the `GENERATED` placement ("Amendment for roadmap 4.5")
 
 ## Context
 
@@ -113,6 +113,10 @@ The porting map is `docs/porting/maps/4.4.md`. Its open questions 1 to 18 were d
 ### Amendment to ADR 0016
 
 Decision 457 amends ADR 0016 ("Canvas"): `image` assets and shapes naming an embedded attachment of the same canvas, the image types, and the end of decision 388's "no images until 4.4". The amendment is recorded in ADR 0016, "Amendment for roadmap 4.4".
+
+### Amendment for roadmap 4.5 (decisions 469 and 474, ADR 0018)
+
+The checklists of 4.5 amend this ADR: the attachment's parents gain `CHECK_RESULT` (evidence) and `CHECKLIST_WALKTHROUGH` (the PDF), and its placement `GENERATED`, written only by the PDF job and never removable by a person; a check result's attachments are frozen with its walkthrough or section. A check result's evidence and a walkthrough's PDF are attachments like any other: stored through the upload path and checked by the malware check (a `GENERATED` file gets no synthetic clean result), read under their parent's keys.
 
 ## Consequences
 
