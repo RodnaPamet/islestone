@@ -1023,6 +1023,14 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             body: () => ({ resolved: true }),
             expect: MEMBER_WRITE,
         },
+        // 4.1e (decisions 348 to 350 and 365): a page's versions, a version's content and the Markdown export for
+        // every reader; saving and restoring take pages.edit, which the narrowed member keeps (its base is MEMBER).
+        // The collaboration server is not running here: the suite answers its private port.
+        { route: 'pages/[pageId]/versions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's versions", reveals: (s) => s.versionId, expect: WS_READ },
+        { route: 'pages/[pageId]/versions/route.ts', method: 'POST', key: 'pages.edit', subject: 'saving a version of a workspace page', body: () => ({ name: 'Matrix save' }), expect: MEMBER_WRITE },
+        { route: 'pages/[pageId]/versions/[versionId]/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's saved version", expect: WS_READ },
+        { route: 'pages/[pageId]/versions/[versionId]/restore/route.ts', method: 'POST', key: 'pages.edit', subject: 'restoring a workspace page to a version', expect: MEMBER_WRITE },
+        { route: 'pages/[pageId]/export/route.ts', method: 'GET', key: 'pages.view', subject: 'a workspace page as Markdown', query: () => ({ format: 'md' }), expect: WS_READ },
     ],
 };
 

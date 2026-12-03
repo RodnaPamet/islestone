@@ -1,0 +1,314 @@
+/**
+ * Page versions, the export and the print view (sub-phase 4.1e;
+ * docs/pages.md, "Versions" and "Export and print"; docs/porting/maps/4.1.md,
+ * "Versions (decisions 348 to 350; 4.1e)" and "Export (decision 365; 4.1e)";
+ * ADR 0015 §4 and §11; owner decisions 348 to 350, 361 and 365).
+ *
+ *   - `listPageVersions` (`GET /pages/:id/versions`, `pages.view`): a page's
+ *     versions, newest first, without their content, and what the caller may
+ *     do (`save`, `restore`: a person who edits pages, on a text page in a
+ *     writable tree), with the people's names for a reader of work items.
+ *   - `getPageVersionContent` (`GET /pages/:id/versions/:versionId`,
+ *     `pages.view`; `current` is the page's stored content): the content as
+ *     Markdown (the compare's input, decision 350) and sanitised HTML (the
+ *     view), with references resolved under the caller's visibility.
+ *   - `savePageVersion` (`POST /pages/:id/versions`, `pages.edit`) and
+ *     `restorePageVersion` (`POST /pages/:id/versions/:versionId/restore`,
+ *     `pages.edit`): a person's act, sent to the collaboration server's
+ *     private port (decision 361), which records the version in the store
+ *     path's own transaction and audits it as the person
+ *     (`PAGE_VERSION_SAVED`, `PAGE_VERSION_RESTORED`). The app never writes
+ *     `PageVersion` or `PageContent` itself. A canvas is refused until 4.2d
+ *     (409 `CANVAS_NOT_EDITABLE_YET`), an archived project's page too (409
+ *     `PROJECT_ARCHIVED`); the server unreachable is a 503 and changes nothing.
+ *   - `exportPageMarkdown` (`GET /pages/:id/export?format=md`, `pages.view`)
+ *     and `printPage` (the print view, `/t/<slug>/pages/<id>/print`): the
+ *     page's stored content as Markdown (decision 365) or sanitised HTML,
+ *     each audited `PAGE_EXPORTED` (the format; never the text). A canvas
+ *     exports its title and its shape texts as a list (decision 384's
+ *     companion; nothing is stored for a canvas until 4.2b).
+ *
+ * References follow 4.1c's rule 8: item keys and people's names only for a
+ * reader of work items; anything else reads "No access" or "Unknown person".
+ *
+ * Written fresh for Islestone.
+ */
+import { logEvent } from '../events/audit';
+import { formatKey } from '../domain/work-item-key';
+import { appLink } from '../notifications/app-link';
+import { mayEditPages, assertCanEditPages, assertCanReadPages } from '../policies/page.policies';
+import { visibleProjects, type ProjectVisibility } from '../policies/project-visibility';
+import { assertActingAsPerson } from '../policies/person-only.policies';
+import { mayReadWorkItems } from '../policies/work-item.policies';
+import { MembershipRepository } from '../repositories/MembershipRepository';
+import { PageContentRepository } from '../repositories/PageContentRepository';
+import { PageRepository, type PageRow } from '../repositories/PageRepository';
+import { PageVersionRepository, PAGE_VERSIONS_TAKE } from '../repositories/PageVersionRepository';
+import { WorkItemRepository } from '../repositories/WorkItemRepository';
+import type { RequestContext } from '../types';
+import { loadReadablePage, toPageDto } from './page';
+import { EMPTY_PAGE_CONTENT_JSON } from '../domain/page-version';
+import { applyPageChange, CollaborationRefusedError } from '@/lib/collab/internal';
+import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
+import { ConflictError, ValidationError, notFound } from '@/lib/errors/types';
+import { escapeMarkdownText, pageToMarkdown, referenceIdsOf, type PageJsonNode, type PageReferenceResolver } from '@/lib/pages/markdown';
+import { pageToHtml } from '@/lib/pages/page-html';
+import { pagePath } from '@/lib/pages/paths';
+import { pageTextLabels } from '@/lib/pages/text-labels';
+import type { PageScope } from '@/lib/pages/types';
+import {
+    CURRENT_VERSION_ID,
+    PAGE_VERSION_NAME_MAX,
+    type PageVersionContentData,
+    type PageVersionsData,
+    type PageVersionWriteData,
+} from '@/lib/pages/versions';
+import { sanitizePlainText } from '@/lib/security/sanitize';
+
+/** At most this many references of each kind are resolved for one content (the projection's own bound). */
+const REFERENCES_MAX = 500;
+/** At most this many people are named in a version list. */
+const PEOPLE_MAX = 500;
+
+function versionNotFound(): never {
+    throw notFound('Version not found', { reason: 'PAGE_VERSION_NOT_FOUND' });
+}
+
+function canvasNotYet(): ConflictError {
+    return new ConflictError('A canvas has no versions yet.', { reason: 'CANVAS_NOT_EDITABLE_YET' });
+}
+
+function archived(scope: PageScope): boolean {
+    return scope.kind === 'project' && scope.archived;
+}
+
+/** May the caller save or restore here: a person who edits pages, on a text page in a writable tree. */
+function mayWriteVersions(ctx: RequestContext, page: PageRow, scope: PageScope): boolean {
+    return mayEditPages(ctx) && page.kind === 'TEXT' && !archived(scope) && !ctx.apiKeyId;
+}
+
+function parseContent(raw: string | null): PageJsonNode {
+    if (!raw) return JSON.parse(EMPTY_PAGE_CONTENT_JSON) as PageJsonNode;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        return parsed && typeof parsed === 'object' ? (parsed as PageJsonNode) : (JSON.parse(EMPTY_PAGE_CONTENT_JSON) as PageJsonNode);
+    } catch {
+        return JSON.parse(EMPTY_PAGE_CONTENT_JSON) as PageJsonNode;
+    }
+}
+
+/**
+ * What a content's references read for this caller, under their visibility:
+ * items and people only for a reader of work items (4.1c rule 8). `absolute`
+ * links (the export, a file read outside the app) go through `appLink`.
+ */
+async function resolveReferences(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, doc: PageJsonNode, absolute: boolean): Promise<PageReferenceResolver> {
+    const ids = referenceIdsOf(doc);
+    const slug = ctx.tenantSlug ?? '';
+    const link = (path: string) => (absolute ? appLink(path) : path);
+    const readsWork = mayReadWorkItems(ctx);
+    const [items, pages, people] = await Promise.all([
+        readsWork ? WorkItemRepository.refsByIds(db, ctx, v, ids.workItems.slice(0, REFERENCES_MAX)) : Promise.resolve([]),
+        PageRepository.refsByIds(db, ctx, v, ids.pages.slice(0, REFERENCES_MAX)),
+        readsWork ? MembershipRepository.partiesOf(db, ctx, ids.people.slice(0, REFERENCES_MAX)) : Promise.resolve([]),
+    ]);
+    const itemById = new Map(items.map((r) => [r.id, formatKey(r.project.keyPrefix, r.number)]));
+    const pageById = new Map(pages.map((p) => [p.id, p.title]));
+    const nameById = new Map(people.filter((p) => p.name).map((p) => [p.userId, p.name as string]));
+    return {
+        item: (id) => {
+            const key = itemById.get(id);
+            return key ? { key, href: link(`/t/${slug}/work-items/${encodeURIComponent(key)}`) } : null;
+        },
+        page: (id) => {
+            const title = pageById.get(id);
+            return title !== undefined ? { title, href: link(`/t/${slug}${pagePath(id)}`) } : null;
+        },
+        person: (id) => nameById.get(id) ?? null,
+    };
+}
+
+/** A canvas's export: its title and its shape texts as a list (nothing is stored for one until 4.2b). */
+function canvasMarkdown(title: string, plainText: string | null): string {
+    const lines = (plainText ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    return `${[`# ${escapeMarkdownText(title)}`, ...(lines.length > 0 ? ['', ...lines.map((l) => `- ${escapeMarkdownText(l)}`)] : [])].join('\n')}\n`;
+}
+
+function canvasDoc(plainText: string | null): PageJsonNode {
+    const lines = (plainText ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    return lines.length === 0
+        ? { type: 'doc', content: [] }
+        : { type: 'doc', content: [{ type: 'bulletList', content: lines.map((text) => ({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })) }] };
+}
+
+// ─── Reads ────────────────────────────────────────────────────────────────
+
+export async function listPageVersions(ctx: RequestContext, pageId: string): Promise<PageVersionsData> {
+    assertCanReadPages(ctx);
+    return runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { page, scope } = await loadReadablePage(db, ctx, v, pageId);
+        const rows = await PageVersionRepository.list(db, ctx, page.id, PAGE_VERSIONS_TAKE + 1);
+        const shown = rows.slice(0, PAGE_VERSIONS_TAKE);
+        const named = new Set<string>();
+        for (const r of shown) {
+            if (r.createdByUserId) named.add(r.createdByUserId);
+            for (const id of r.contributorIds) named.add(id);
+        }
+        const parties = mayReadWorkItems(ctx) ? await MembershipRepository.partiesOf(db, ctx, [...named].slice(0, PEOPLE_MAX)) : [];
+        const write = mayWriteVersions(ctx, page, scope);
+        return {
+            page: toPageDto(page),
+            currentAt: page.contentUpdatedAt ? page.contentUpdatedAt.toISOString() : null,
+            versions: shown.map((r) => ({
+                id: r.id,
+                number: r.number,
+                origin: r.origin,
+                name: r.name,
+                createdAt: r.createdAt.toISOString(),
+                createdByUserId: r.createdByUserId,
+                contributorIds: r.contributorIds,
+            })),
+            truncated: rows.length > PAGE_VERSIONS_TAKE,
+            people: Object.fromEntries(parties.filter((p) => p.name).map((p) => [p.userId, p.name as string])),
+            affordances: { save: write, restore: write },
+        };
+    });
+}
+
+export async function getPageVersionContent(ctx: RequestContext, pageId: string, versionId: string): Promise<PageVersionContentData> {
+    assertCanReadPages(ctx);
+    const labels = pageTextLabels();
+    return runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { page } = await loadReadablePage(db, ctx, v, pageId);
+        if (versionId === CURRENT_VERSION_ID) {
+            const stored = await PageContentRepository.readProjection(db, ctx, page.id);
+            if (page.kind === 'CANVAS') {
+                const doc = canvasDoc(stored?.plainText ?? null);
+                const refs = await resolveReferences(db, ctx, v, doc, false);
+                return { id: CURRENT_VERSION_ID, number: null, markdown: pageToMarkdown(doc, refs, labels), html: pageToHtml(doc, refs, labels) };
+            }
+            const doc = parseContent(stored?.contentJson ?? null);
+            const refs = await resolveReferences(db, ctx, v, doc, false);
+            return { id: CURRENT_VERSION_ID, number: null, markdown: pageToMarkdown(doc, refs, labels), html: pageToHtml(doc, refs, labels) };
+        }
+        const version = await PageVersionRepository.get(db, ctx, page.id, versionId);
+        if (!version) versionNotFound();
+        const doc = parseContent(version.contentJson);
+        const refs = await resolveReferences(db, ctx, v, doc, false);
+        return { id: version.id, number: version.number, markdown: pageToMarkdown(doc, refs, labels), html: pageToHtml(doc, refs, labels) };
+    });
+}
+
+// ─── Writes (through the collaboration server) ────────────────────────────
+
+/** The page a save or restore may change, read and checked as the caller. */
+async function loadVersionablePage(ctx: RequestContext, pageId: string, versionId?: string): Promise<{ page: PageRow; version: { id: string; number: number } | null }> {
+    return runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { page, scope } = await loadReadablePage(db, ctx, v, pageId);
+        if (page.kind === 'CANVAS') throw canvasNotYet();
+        if (archived(scope)) throw new ConflictError('The project is archived; unarchive it to change its pages.', { reason: 'PROJECT_ARCHIVED' });
+        if (versionId === undefined) return { page, version: null };
+        const version = await PageVersionRepository.get(db, ctx, page.id, versionId);
+        if (!version) versionNotFound();
+        return { page, version: { id: version.id, number: version.number } };
+    });
+}
+
+export async function savePageVersion(ctx: RequestContext, pageId: string, input: { name?: string | null }): Promise<PageVersionWriteData> {
+    assertCanEditPages(ctx);
+    assertActingAsPerson(ctx, 'Saving a version');
+    const name = input.name ? sanitizePlainText(input.name).replace(/\s+/g, ' ').trim() : '';
+    if (name.length > PAGE_VERSION_NAME_MAX) {
+        throw new ValidationError(`A version's name is at most ${PAGE_VERSION_NAME_MAX} characters.`, { reason: 'VERSION_NAME_TOO_LONG' });
+    }
+    const { page } = await loadVersionablePage(ctx, pageId);
+    const answer = await applyPageChange({
+        tenantId: ctx.tenantId,
+        pageId: page.id,
+        actorUserId: ctx.userId,
+        change: { kind: 'saveVersion', name: name.length > 0 ? name : null },
+    }).catch(refusedAsNotFound);
+    return { version: answer.version ?? null };
+}
+
+export async function restorePageVersion(ctx: RequestContext, pageId: string, versionId: string): Promise<PageVersionWriteData> {
+    assertCanEditPages(ctx);
+    assertActingAsPerson(ctx, 'Restoring a version');
+    const { page, version } = await loadVersionablePage(ctx, pageId, versionId);
+    const answer = await applyPageChange({
+        tenantId: ctx.tenantId,
+        pageId: page.id,
+        actorUserId: ctx.userId,
+        change: { kind: 'restoreVersion', versionId: version!.id },
+    }).catch(refusedAsNotFound);
+    return { version: answer.version ?? version, beforeRestoreVersion: answer.beforeRestoreVersion ?? null };
+}
+
+/** The collaboration server found no such version (deleted by a cascade meanwhile): a 404. */
+function refusedAsNotFound(err: unknown): never {
+    if (err instanceof CollaborationRefusedError && err.refusal === 'not_found') versionNotFound();
+    throw err;
+}
+
+// ─── Export and print ─────────────────────────────────────────────────────
+
+async function auditExport(ctx: RequestContext, page: PageRow, format: 'md' | 'print'): Promise<void> {
+    await runInTenantContext(ctx, (db) =>
+        logEvent(db, ctx, {
+            action: 'PAGE_EXPORTED',
+            entityType: 'Page',
+            entityId: page.id,
+            details: format === 'md' ? 'Exported the page as Markdown' : 'Opened the page to print',
+            detailsJson: { category: 'data_lifecycle', operation: 'exported', recordCount: 1, model: 'Page', reason: format },
+            metadata: { format },
+        }),
+    );
+}
+
+/** The page as a Markdown file: its title, then its content (decision 365). */
+export async function exportPageMarkdown(ctx: RequestContext, pageId: string): Promise<{ filename: string; body: string }> {
+    assertCanReadPages(ctx);
+    const labels = pageTextLabels();
+    const { page, body } = await runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { page } = await loadReadablePage(db, ctx, v, pageId);
+        const stored = await PageContentRepository.readProjection(db, ctx, page.id);
+        if (page.kind === 'CANVAS') return { page, body: canvasMarkdown(page.title, stored?.plainText ?? null) };
+        const doc = parseContent(stored?.contentJson ?? null);
+        const refs = await resolveReferences(db, ctx, v, doc, true);
+        return { page, body: pageToMarkdown(doc, refs, labels, page.title) };
+    });
+    await auditExport(ctx, page, 'md');
+    return { filename: markdownFilename(page.title), body };
+}
+
+/** The print view's data: the title and the sanitised HTML of the stored content. */
+export async function printPage(ctx: RequestContext, pageId: string): Promise<{ title: string; html: string; contentUpdatedAt: string | null }> {
+    assertCanReadPages(ctx);
+    const labels = pageTextLabels();
+    const out = await runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { page } = await loadReadablePage(db, ctx, v, pageId);
+        const stored = await PageContentRepository.readProjection(db, ctx, page.id);
+        const doc = page.kind === 'CANVAS' ? canvasDoc(stored?.plainText ?? null) : parseContent(stored?.contentJson ?? null);
+        const refs = await resolveReferences(db, ctx, v, doc, false);
+        return { page, html: pageToHtml(doc, refs, labels) };
+    });
+    await auditExport(ctx, out.page, 'print');
+    return { title: out.page.title, html: out.html, contentUpdatedAt: out.page.contentUpdatedAt ? out.page.contentUpdatedAt.toISOString() : null };
+}
+
+/** A safe file name from a title: letters, digits, spaces and dashes, at most 80, `.md`. */
+export function markdownFilename(title: string): string {
+    const base = title
+        .normalize('NFKD')
+        .replace(/[^\p{L}\p{N} _-]+/gu, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80)
+        .trim();
+    return `${base.length > 0 ? base : 'page'}.md`;
+}
