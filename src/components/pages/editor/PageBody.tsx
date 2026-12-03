@@ -23,6 +23,7 @@ import { Component, type ReactNode } from 'react';
 
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 
+import type { CommentBridgeSlot } from '../comments/comment-bridge';
 import type { PageEditorWork } from './PageEditorWithReferences';
 import { usePageCollaboration } from './use-page-collaboration';
 
@@ -41,7 +42,7 @@ class EditorBoundary extends Component<{ fallback: ReactNode; children: ReactNod
     }
 }
 
-export function PageBody({ pageId, work }: { pageId: string; work: PageEditorWork | null }) {
+export function PageBody({ pageId, work, comments = null }: { pageId: string; work: PageEditorWork | null; comments?: CommentBridgeSlot | null }) {
     const t = useTranslations('pages.editor');
     const { doc, provider, status, access } = usePageCollaboration(pageId);
     const editable = access === 'write' && (status === 'connected' || status === 'offline');
@@ -66,7 +67,7 @@ export function PageBody({ pageId, work }: { pageId: string; work: PageEditorWor
             )}
             {status !== 'forbidden' && doc && provider ? (
                 <EditorBoundary fallback={<p className="rounded-md border border-dashed border-border-subtle p-6 text-sm text-content-muted">{t('failedToLoad')}</p>}>
-                    <PageEditor doc={doc} provider={provider} editable={editable} pageId={pageId} work={work} />
+                    <PageEditor doc={doc} provider={provider} editable={editable} pageId={pageId} work={work} comments={comments} />
                 </EditorBoundary>
             ) : status === 'forbidden' ? null : (
                 <Skeleton className="h-64 w-full" />

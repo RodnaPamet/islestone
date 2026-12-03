@@ -49,11 +49,14 @@ import { useToast } from '@/components/ui/hooks';
 import { PAGE_FRAGMENT, PageLink, PersonMention, TableOfContentsBlock, WorkItemEmbed, WorkItemMention, pageSchemaExtensions } from '@/lib/pages/schema';
 
 import { EditorToolbar } from './EditorToolbar';
+import { findPeople } from './find-people';
 import { PersonSuggestion, WorkItemKeyChips, type PersonOption, type PersonPickState } from './reference-extensions';
 import { ReferenceDialogs, type ReferenceRequest } from './ReferenceDialogs';
 import { PageLinkView, PersonMentionView, ReferenceProvider, WorkItemEmbedView, WorkItemMentionView } from './references';
 import { SlashMenu, workItemFromSelection, type SlashActions, type SlashMenuState } from './slash-menu';
 import { TableOfContentsView } from './TableOfContentsView';
+import { CommentAnchors, commentEditorHandle } from './comment-anchors';
+import { bridgeOf, type CommentBridgeSlot } from '../comments/comment-bridge';
 import './page-editor.css';
 
 export interface PageEditorProps {
@@ -63,6 +66,8 @@ export interface PageEditorProps {
     editable: boolean;
     /** What the reference inputs read (4.1c); absent, the views draw and nothing is read. */
     references?: PageEditorReferences;
+    /** The page's comment bridge (4.1d): anchors from the selection, highlights from the comments. */
+    comments?: CommentBridgeSlot | null;
 }
 
 /** The workspace's answers the reference inputs need (4.1c). */
@@ -79,20 +84,7 @@ export interface PageEditorReferences {
     resolveKey: (key: string) => Promise<string | null>;
 }
 
-/** At most this many people the `@` popup lists. */
-const PEOPLE_SHOWN = 8;
-
-/** The people whose name starts a word with `query`, case-insensitively. */
-export function findPeople(people: readonly PersonOption[], query: string): PersonOption[] {
-    const q = query.trim().toLowerCase();
-    const out: PersonOption[] = [];
-    for (const p of people) {
-        const label = p.label.toLowerCase();
-        if (!q || label.startsWith(q) || label.includes(` ${q}`) || label.includes(`@${q}`) || label.includes(`.${q}`)) out.push(p);
-        if (out.length >= PEOPLE_SHOWN) break;
-    }
-    return out;
-}
+export { findPeople } from './find-people';
 
 const REFERENCE_VIEWS = new Map<string, Parameters<typeof ReactNodeViewRenderer>[0]>([
     [PersonMention.name, PersonMentionView],
@@ -112,7 +104,7 @@ class ReferenceBox {
     }
 }
 
-export default function PageEditor({ doc, provider, editable, references }: PageEditorProps) {
+export default function PageEditor({ doc, provider, editable, references, comments: slot = null }: PageEditorProps) {
     const t = useTranslations('pages.editor');
     const [slash, setSlash] = useState<SlashMenuState | null>(null);
     const [people, setPeople] = useState<PersonPickState | null>(null);
@@ -120,6 +112,7 @@ export default function PageEditor({ doc, provider, editable, references }: Page
     const toast = useToast();
     // The extensions are built once per document; what they read changes, so they read it through a box.
     const refs = useMemo(() => new ReferenceBox(), []);
+    const comments = useMemo(() => bridgeOf(slot), [slot]);
     useEffect(() => refs.set(references), [refs, references]);
 
     const extensions = useMemo(() => {
@@ -145,6 +138,7 @@ export default function PageEditor({ doc, provider, editable, references }: Page
             SlashMenu.configure({ labelOf: (id: string) => t(`slash.${id}`), actions, onState: setSlash }),
             PersonSuggestion.configure({ find: (q: string) => findPeople(refs.get()?.people ?? [], q), onState: setPeople }),
             WorkItemKeyChips.configure({ resolve: async (key: string) => (refs.get()?.resolveKey(key) ?? null) }),
+            CommentAnchors.configure({ bridge: comments }),
         ];
     },
         // The document and provider identify the editor; the copy does not change while it is open.
@@ -173,6 +167,13 @@ export default function PageEditor({ doc, provider, editable, references }: Page
     useEffect(() => {
         if (editor && editor.isEditable !== editable) editor.setEditable(editable);
     }, [editor, editable]);
+
+    // The comments panel reaches the editor through the page's bridge (4.1d).
+    useEffect(() => {
+        if (!editor || !comments) return undefined;
+        comments.setEditor(commentEditorHandle(editor));
+        return () => comments.setEditor(null);
+    }, [comments, editor]);
 
     const content: ReactNode = <EditorContent editor={editor} />;
     return (

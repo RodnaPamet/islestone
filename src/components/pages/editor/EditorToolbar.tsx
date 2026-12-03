@@ -14,7 +14,9 @@
  * does; a labelled `toolbar` role. The buttons keep inflect's
  * `aria-pressed` and `aria-label`. Since 4.1c (decision 446), "Create work
  * item from selection", only when the editor passes `onCreateWorkItem`
- * (the reader edits the page and may create work items).
+ * (the reader edits the page and may create work items). Since 4.1d,
+ * `mode="item-text"` (a comment's editor, `ItemTextEditor.tsx`) offers only
+ * the item-text set's formats: no table, toggle or callout.
  */
 import { useTranslations } from 'next-intl';
 import type { Editor } from '@tiptap/react';
@@ -40,10 +42,11 @@ import {
 
 import { CALLOUT_TONES, isAllowedPageUri, normaliseCalloutTone } from '@/lib/pages/schema';
 
-export function EditorToolbar({ editor, onCreateWorkItem }: { editor: Editor; onCreateWorkItem?: () => void }) {
+export function EditorToolbar({ editor, onCreateWorkItem, mode = 'page' }: { editor: Editor; onCreateWorkItem?: () => void; mode?: 'page' | 'item-text' }) {
     const t = useTranslations('pages.editor');
     const chain = () => editor.chain().focus();
-    const inCallout = editor.isActive('callout');
+    const page = mode === 'page';
+    const inCallout = page && editor.isActive('callout');
     return (
         <div role="toolbar" aria-label={t('toolbarLabel')} className="flex flex-wrap items-center gap-1 border-b border-border-default px-2 py-1.5">
             <FormatButton action={() => chain().toggleBold().run()} active={editor.isActive('bold')} icon={<Bold size={12} />} label={t('bold')} />
@@ -61,14 +64,18 @@ export function EditorToolbar({ editor, onCreateWorkItem }: { editor: Editor; on
             <FormatButton action={() => chain().toggleCodeBlock().run()} active={editor.isActive('codeBlock')} icon={<SquareCode size={12} />} label={t('codeBlock')} />
             <Divider />
             <FormatButton action={() => chain().setHorizontalRule().run()} active={false} icon={<SeparatorHorizontal size={12} />} label={t('divider')} />
-            <FormatButton action={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={editor.isActive('table')} icon={<TableIcon size={12} />} label={t('table')} />
-            <FormatButton action={() => chain().setDetails().run()} active={editor.isActive('details')} icon={<ListCollapse size={12} />} label={t('toggle')} />
-            <FormatButton
-                action={() => (inCallout ? chain().lift('callout').run() : chain().wrapIn('callout', { tone: 'info' }).run())}
-                active={inCallout}
-                icon={<MessageSquareWarning size={12} />}
-                label={t('callout')}
-            />
+            {page && (
+                <>
+                    <FormatButton action={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={editor.isActive('table')} icon={<TableIcon size={12} />} label={t('table')} />
+                    <FormatButton action={() => chain().setDetails().run()} active={editor.isActive('details')} icon={<ListCollapse size={12} />} label={t('toggle')} />
+                    <FormatButton
+                        action={() => (inCallout ? chain().lift('callout').run() : chain().wrapIn('callout', { tone: 'info' }).run())}
+                        active={inCallout}
+                        icon={<MessageSquareWarning size={12} />}
+                        label={t('callout')}
+                    />
+                </>
+            )}
             {inCallout && (
                 <label className="inline-flex items-center gap-1 text-[11px] text-content-muted">
                     <span>{t('calloutTone')}</span>

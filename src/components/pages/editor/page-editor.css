@@ -57,3 +57,7 @@
 .page-editor .ProseMirror .page-embed a { text-decoration: none; color: var(--content-emphasis, inherit); }
 .page-editor .ProseMirror .ProseMirror-selectednode .page-ref,
 .page-editor .ProseMirror .page-embed.ProseMirror-selectednode { outline: 2px solid var(--border-emphasis, currentColor); }
+
+/* Comment anchors (4.1d): decorations drawn from the comment rows, never marks in the document. */
+.page-editor .ProseMirror .page-comment-anchor { background: color-mix(in srgb, var(--bg-warning, #fde68a) 55%, transparent); border-bottom: 2px solid var(--border-warning, #f59e0b); cursor: pointer; }
+.page-editor .ProseMirror .page-comment-anchor-active { background: color-mix(in srgb, var(--bg-warning, #fde68a) 90%, transparent); }
