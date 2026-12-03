@@ -44,12 +44,25 @@ test.describe('canvas', () => {
         // From here on, record every request the canvas page makes.
         const outside: string[] = [];
         const scripts: string[] = [];
+        // Requests still open for the editor's assets. The app's own API reads and
+        // long-lived streams are left out: a polling read never lets the network go
+        // idle, which is why `networkidle` timed out here in CI.
+        const pending = new Set<unknown>();
+        let lastSettled = Date.now();
+        const assetRequest = (url: string, type: string) =>
+            type !== 'eventsource' && type !== 'websocket' && !new URL(url).pathname.startsWith('/api/');
         page.on('request', (request) => {
             const url = request.url();
             if (url.startsWith('data:') || url.startsWith('blob:')) return;
             if (new URL(url).origin !== appOrigin) outside.push(url);
             if (request.resourceType() === 'script') scripts.push(url);
+            if (assetRequest(url, request.resourceType())) pending.add(request);
         });
+        const settle = (request: unknown) => {
+            if (pending.delete(request)) lastSettled = Date.now();
+        };
+        page.on('requestfinished', settle);
+        page.on('requestfailed', settle);
         await page.reload();
         await expect(page.getByRole('heading', { level: 1, name: 'Planning board' })).toBeVisible();
 
@@ -67,7 +80,10 @@ test.describe('canvas', () => {
         await expect(region.locator('.tl-shape')).toHaveCount(0);
         // Its assets are the app's own copies.
         await expect.poll(() => scripts.length).toBeGreaterThan(0);
-        await page.waitForLoadState('networkidle');
+        // Every asset request has finished, and none has started for a second.
+        await expect
+            .poll(() => pending.size === 0 && Date.now() - lastSettled >= 1_000, { timeout: 20_000 })
+            .toBe(true);
         expect(outside).toEqual([]);
 
         // The tracking URL is the one the CSP sink counts, and the page's CSP refuses it.
