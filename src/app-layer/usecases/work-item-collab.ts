@@ -42,9 +42,12 @@ import {
     assertCanReadWorkItems,
 } from '../policies/work-item.policies';
 import { visibleProjects } from '../policies/project-visibility';
+import { mayReadPages } from '../policies/page.policies';
+import { PageRepository } from '../repositories/PageRepository';
 import { assertLabelsUsable } from './work-item';
 import { assertFieldWrite } from './field-set';
 import { recordMentionsInTx } from './mention';
+import { loadReadablePage } from './page';
 import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem } from './work-item-shared';
 import type { RequestContext } from '../types';
 import { appendAuditEntryOrQueue } from '@/lib/audit';
@@ -52,6 +55,7 @@ import { runInTenantContext } from '@/lib/db-context';
 import { badRequest, ConflictError, forbidden, notFound } from '@/lib/errors/types';
 import { clampLimit, computeKeysetPage, decodeCursor, InvalidCursorError, type KeysetOrder } from '@/lib/pagination';
 import { sanitizePlainText, sanitizeUrlText } from '@/lib/security/sanitize';
+import { isRefId } from '@/lib/pages/ref-id';
 
 /**
  * 409 `ANSWER_LOCKED`: the comment is its item's marked answer (2.4b-c,
@@ -64,10 +68,10 @@ function answerLocked(verb: 'edit' | 'delete'): ConflictError {
 const COMMENT_ORDER: KeysetOrder = { column: 'createdAt', direction: 'desc', kind: 'date' };
 
 /**
- * The link types (ADR 0006 "Link"). PAGE takes a page's id once 4.1c builds
- * it; a canvas is a page and is linked as one (decision 376: the `CANVAS`
- * type was retired, and migration `20270103120100_page_kind` checked no
- * stored link held it).
+ * The link types (ADR 0006 "Link"). PAGE takes a page's id (4.1c); a canvas
+ * is a page and is linked as one (decision 376: the `CANVAS` type was
+ * retired, and migration `20270103120100_page_kind` checked no stored link
+ * held it).
  */
 export const WORK_ITEM_LINK_TYPES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE'] as const;
 export type WorkItemLinkType = (typeof WORK_ITEM_LINK_TYPES)[number];
@@ -304,11 +308,25 @@ export async function removeWatcher(ctx: RequestContext, workItemId: string, use
 
 // ─── Links ────────────────────────────────────────────────────────────────
 
+/**
+ * An item's links. A page link (4.1c, decision 353) carries the page's
+ * current title and `access`, read under the page's visibility: a page the
+ * caller may not read (or one deleted, or a caller without `pages.view`)
+ * reads `access: 'none'` with no title.
+ */
 export async function listWorkItemLinks(ctx: RequestContext, workItemId: string) {
     assertCanReadWorkItems(ctx);
     return runInTenantContext(ctx, async (db) => {
-        await loadVisibleItem(db, ctx, await visibleProjects(ctx, db), workItemId);
-        return WorkItemLinkRepository.listByWorkItem(db, ctx, workItemId);
+        const v = await visibleProjects(ctx, db);
+        await loadVisibleItem(db, ctx, v, workItemId);
+        const links = await WorkItemLinkRepository.listByWorkItem(db, ctx, workItemId);
+        const pageIds = links.filter((l) => l.type === 'PAGE').map((l) => l.location);
+        const pages = pageIds.length > 0 && mayReadPages(ctx) ? new Map((await PageRepository.refsByIds(db, ctx, v, pageIds)).map((p) => [p.id, p])) : new Map<string, { title: string }>();
+        return links.map((l) => {
+            if (l.type !== 'PAGE') return l;
+            const page = pages.get(l.location);
+            return page ? { ...l, title: page.title, access: 'read' as const } : { ...l, title: null, access: 'none' as const };
+        });
     });
 }
 
@@ -318,8 +336,9 @@ export async function addWorkItemLink(
     input: { type: WorkItemLinkType; location: string; title?: string | null },
 ) {
     assertCanEditWorkItems(ctx);
+    if (input.type === 'PAGE') return addPageLink(ctx, workItemId, input.location);
     if (!URL_LINK_TYPES.has(input.type)) {
-        throw badRequest('Links to pages arrive with sub-phase 4.1c.');
+        throw badRequest('Unknown link type.');
     }
     // A URL is percent-encoded rather than run through `sanitizePlainText`,
     // which would decode `&region=` into `®ion=` (see `sanitizeUrlText`).
@@ -345,6 +364,43 @@ export async function addWorkItemLink(
             },
         });
         return link;
+    });
+}
+
+/**
+ * "Link a page" (4.1c, decision 353): a `PAGE` link whose location is the
+ * page's id, shown with the page's current title. The caller must read the
+ * page (`pages.view`, the page's visibility): one they cannot read is a 404,
+ * as if absent. No title is stored; a page linked twice is one link.
+ */
+async function addPageLink(ctx: RequestContext, workItemId: string, rawPageId: string) {
+    const pageId = rawPageId.trim();
+    if (!isRefId(pageId)) throw badRequest('A page link names a page.', { reason: 'PAGE_ID' });
+    if (!mayReadPages(ctx)) throw notFound('Page not found', { reason: 'PAGE_NOT_FOUND' });
+    return runInTenantContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const item = await loadWritableItem(db, ctx, v, workItemId);
+        const { page } = await loadReadablePage(db, ctx, v, pageId);
+        const existing = (await WorkItemLinkRepository.listByWorkItem(db, ctx, workItemId)).find((l) => l.type === 'PAGE' && l.location === page.id);
+        if (existing) return { ...existing, title: page.title, access: 'read' as const };
+        const link = await WorkItemLinkRepository.link(db, ctx, workItemId, { type: 'PAGE', location: page.id, title: null });
+        await logEvent(db, ctx, {
+            action: 'WORK_ITEM_LINKED',
+            entityType: 'WorkItem',
+            entityId: workItemId,
+            details: `Linked ${keyOf(item)} to a page`,
+            detailsJson: {
+                category: 'relationship',
+                operation: 'linked',
+                sourceEntity: 'WorkItem',
+                sourceId: workItemId,
+                targetEntity: 'WorkItemLink',
+                targetId: link.id,
+                relation: 'PAGE',
+            },
+            metadata: { pageId: page.id },
+        });
+        return { ...link, title: page.title, access: 'read' as const };
     });
 }
 

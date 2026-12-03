@@ -1,6 +1,6 @@
 # 0007 — Third-party licence exceptions
 
-Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03)
+Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03; E14, `combine-errors` 3.0.4, with owner decisions 448 to 465, 2026-12-03; the amendment of E12 for the checklist walkthrough's PDF, owner decision 474, 2026-12-03)
 
 ## Context
 
@@ -184,7 +184,7 @@ Options were: A, one exemption entry for that package at that version; B, add CC
 
 **Decision: A.** Owner decision 380, 2026-12-03 (relayed as "one licence exemption entry for tldraw", read as the 4.2 map's option A, the one entry its question was about). Sub-phase 4.2a adds one entry to `scripts/licence-exemptions.json` for `fractional-indexing-jittered`, `"licence": "CC0-1.0"`, `"version": "1.1.0"`, citing this ADR, with the evidence above as its `reason`. `ALLOWED_LICENCES` is not widened: another CC0-1.0 package, or another version of this one, needs its own entry or an amendment.
 
-### E12 — One OFL-1.1 font with Cyrillic, for 4.6's server-rendered PDF (sub-phase 4.6g)
+### E12 — One OFL-1.1 font with Cyrillic, for 4.6's server-rendered PDF (sub-phase 4.6g; widened for 4.5c by decision 474)
 
 Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner decision 408, `docs/porting/maps/4.6.md`). A PDF embeds its font, and Islestone's users write Bulgarian, so the font must cover Cyrillic. The usable fonts are licensed under the SIL Open Font License 1.1 (OFL-1.1), which is not on `ALLOWED_LICENCES`; decision 365 (sub-phase 4.1e) declined a server-side PDF for pages for that reason.
 
@@ -195,6 +195,13 @@ Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner
 - The font is used only by the PDF rendered in the worker with an MIT-licensed PDF library, with no browser on the server. The web app ships no font file under this entry (the 4.2 map's decision 382 stands).
 - It reopens decision 365 only for 4.6's PDF: 4.1e's page export (Markdown and a print view) is unchanged.
 
+**Amended for the checklist walkthrough's PDF (sub-phase 4.5c).** Owner decision 474, 2026-12-03 (relayed; `docs/porting/maps/4.5.md`, open question 9; ADR 0018 §7):
+
+- **Two files of one family.** E12's "one pinned font" is one font family: its regular file and its bold file, both OFL-1.1, both covering Cyrillic, pinned together (package and version, or a file record with each file's sha256). No other weight, style or family passes; a third file is an amendment to E12.
+- **A second user.** The same font serves the checklist walkthrough's PDF of sub-phase 4.5 (rendered once in the worker when a walkthrough completes, ADR 0018), as well as 4.6's PDF. Decision 365 is reopened for that PDF too (ADR 0015 §11 amended); 4.1e's page export is unchanged.
+- **The library is PDFKit** (MIT, 0.21.0 when 4.5c or 4.6g installs it; its eleven dependencies MIT, on the allowlist, no entry needed). Rendering stays in the worker with no browser on the server, and the web app ships no font file under E12. PDFKit 0.20.2 is not taken: its `png-js` 2.0.0 declares no licence and would need an entry of its own.
+- **Who installs it.** Whichever of 4.5c and 4.6g lands first adds PDFKit, the font, the `scripts/licence-exemptions.json` entry citing this ADR, `NOTICE` and `PROVENANCE.md` in its pull request; the other reuses them.
+
 ### E13 — `argparse` 3.0.4, PSF-2.0, through tldraw's Markdown parser (sub-phase 4.2a)
 
 Sub-phase 4.2a installed tldraw 3.15.6 (ADR 0001 D3, ADR 0016). **Verified** on 2026-12-03 from the installed tree (`npm ls argparse`) and the package's own files: `tldraw` 3.15.6 depends on `@tiptap/pm` 2.27.3, whose `prosemirror-markdown` 1.14.0 depends on `markdown-it` 15.0.3, which depends on `argparse` ^3.0.3, installed at 3.0.4. `argparse` 3.0.4 declares `PSF-2.0` (its `LICENSE` is the Python Software Foundation License Version 2, sha256 `ab745c5061d1dea43a3885e5b4b6befc7e983954954775c5736debeefcdfd89b`); PSF-2.0 is not on `ALLOWED_LICENCES`. `markdown-it` loads it only from its command-line entry, `bin/markdown-it.mjs`, which nothing in Islestone runs: the browser bundle and the server never load it. Before tldraw it was in the tree only as a development dependency (through `js-yaml`), outside the gate.
@@ -202,6 +209,29 @@ Sub-phase 4.2a installed tldraw 3.15.6 (ADR 0001 D3, ADR 0016). **Verified** on 
 Options were: A, one exemption entry for that package at that version; B, add PSF-2.0 to `ALLOWED_LICENCES`; C, an `overrides` entry, which cannot help: `markdown-it` 14 depends on `argparse` 2.0.1, declared `Python-2.0`, also not allowed, and `markdown-it` 15 needs 3.x.
 
 **Decision: A.** Owner decision 443, 2026-12-03 (relayed). One entry in `scripts/licence-exemptions.json` for `argparse`, `"licence": "PSF-2.0"`, `"version": "3.0.4"`, citing this ADR, with the evidence above as its `reason`. `ALLOWED_LICENCES` is not widened: another PSF-2.0 or Python-2.0 package, or another version of this one, needs its own entry or an amendment. The package is used unmodified and keeps its own `LICENSE` file in the images' `node_modules`; `NOTICE` names it.
+
+### E14 — `combine-errors` 3.0.4, no declared licence, MIT text (sub-phase 4.4b)
+
+E14 follows E11 to E13. The 4.4 map (`docs/porting/maps/4.4.md`, decisions 448 to 465) takes Uppy's tus plugin for resumable uploads (decision 449's upload path, ADR 0017). `@uppy/tus` 6.0.1 depends on `tus-js-client` ^4.3.1, which depends on `combine-errors` ^3.0.3. The resolved version is 3.0.4.
+
+**Verified** on 2026-12-03 (`npm pack combine-errors@3.0.4`, read in the session's scratchpad, never installed or run):
+
+- Its `package.json` has no `license` field, so the licence gate refuses it as "no licence".
+- The tarball ships `License.md`: "MIT License, Copyright (c) 2016 Matthew Mueller", with MIT's full permission text. Its sha256 is `6ff58ad508cf3a7fe1b469cfbf47e21d4757a33f8578833cd3b36c34c08b2ede`.
+- Its dependencies are `custom-error-instance` 2.1.1 (ISC) and `lodash.uniqby` 4.5.0 (MIT), both on `ALLOWED_LICENCES`.
+
+**Decision: exempt it, pinned.** Recorded with owner decisions 448 to 465, 2026-12-03 (the map's licence finding; ADR 0017):
+
+- One `scripts/licence-exemptions.json` entry, written by 4.4b when the package enters the tree: `"licence": "MIT"`, `"version": "3.0.4"` (required: the declaration is missing), the `License.md` hash above as its evidence, citing this ADR.
+- `ALLOWED_LICENCES` is not widened. A new version of `combine-errors` fails the gate until a person reads its licence again and moves the pin.
+- `NOTICE` carries its copyright line, since MIT asks for the notice to travel with copies.
+
+**Also recorded for 4.4b (no exemption change).** Decision 458 takes `sharp` as a direct dependency of the worker for thumbnails. Its libvips binaries are LGPL-3.0-or-later, which is not on `ALLOWED_LICENCES`. E1 exempts them at 1.3.4 with reasons that say "reached through next > sharp".
+
+- `sharp` is pinned at 0.35.5, the version `next` already resolves, so E1's version pins hold.
+- 4.4b re-reads the fourteen entries and adds the worker's direct use to their reasons, as E1a asks of each `sharp` change.
+- The worker image carries the LGPL notice and a replaceable shared library, as the app image already does.
+- The allowlist is not widened.
 
 ## Consequences
 
@@ -211,8 +241,9 @@ Options were: A, one exemption entry for that package at that version; B, add PS
 - The `caniuse-lite` entry is bound to its declared licence. A licence change fails the gate; a version change does not.
 - Sub-phase 1.8 inherits the EPL-2.0 notice for `elkjs` (E7) and two obligations from E1a: the LGPL notice in the image, with a `NOTICE` entry in the same change, and a replaceable library.
 - E10 admits one data file set, bgOffice's Bulgarian dictionary used under MPL-2.0, outside the npm gate; a guard and the Postgres image's build hold its hashes and this record together.
-- E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font for 4.6g's PDF, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
+- E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font family (its regular and bold files) for 4.6g's and 4.5c's PDFs, rendered with PDFKit, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
 - E13 admits one PSF-2.0 package at one version, `argparse` 3.0.4, reached only by `markdown-it`'s command line under tldraw; it does not widen `ALLOWED_LICENCES`.
+- E14 admits one package with no declared licence, `combine-errors` 3.0.4, on the MIT text its tarball ships; its entry is written when 4.4b installs it. `sharp`'s direct use in 4.4b stays inside E1's pins.
 - Widening `ALLOWED_LICENCES` stays an amendment to this ADR, never a change made to get a build through.
 
 ## What would change this decision

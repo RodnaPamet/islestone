@@ -288,6 +288,8 @@ describe('the schema speaks ADR 0006', () => {
             'Organization',
             'Page',
             'PageContent',
+            'PageItemMention',
+            'PageWatcher',
             'PasswordResetToken',
             'Project',
             'ProjectIntake',

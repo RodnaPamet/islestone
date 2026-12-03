@@ -108,3 +108,20 @@ export interface PageTreeOption {
     key: PageTreeKey;
     label: string;
 }
+
+/** At most this many ids in one page refs read (`GET /pages/refs?ids=`, 4.1c). */
+export const PAGE_REFS_MAX = 100;
+
+/** A page link's chip (4.1c): the page's current title, or "No access" (missing, deleted or unreadable alike). */
+export type PageRefData = { id: string; access: 'read'; title: string; projectId: string | null } | { id: string; access: 'none' };
+
+/** The people a page's body has recorded as mentioned (4.1c, decision 354): the person chips' authority. */
+export interface PageMentionsData {
+    mentions: string[];
+}
+
+/** Whether the caller watches a page (4.1c, decision 364). */
+export interface PageWatchData {
+    watching: boolean;
+    watchers: number;
+}

@@ -22,6 +22,7 @@
  * page (lines 1586–1678) and `PanelActivityFeed.tsx` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e; written fresh here.
  */
+import NextLink from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 
@@ -31,10 +32,12 @@ import { commentAffordances } from '@/app-layer/policies/comment.policies';
 import { Input } from '@/components/ui/input';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
-import { useCurrentUserId, usePermissions, useTenantContext } from '@/lib/tenant-context-provider';
+import { pagePath } from '@/lib/pages/paths';
+import { useCurrentUserId, usePermissions, useTenantContext, useTenantHref } from '@/lib/tenant-context-provider';
 import type { ActivityEntryRow, RelationRow } from '@/lib/work-items/types';
 
 import { memberLabel, useMembers, useWorkConfig } from '../data/use-work-config';
+import { LazyPageLinkPicker } from './lazy-page-panels';
 import {
     itemPaths,
     useWorkItemCollab,
@@ -297,6 +300,9 @@ export function RelationsPanel({ workItemId, canEdit }: { workItemId: string; ca
 
 export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdit: boolean }) {
     const tLinks = useTranslations('workItems');
+    const tenantHref = useTenantHref();
+    const perms = usePermissions();
+    const readsPages = perms.pages?.view === true;
     const { data } = useWorkItemLinks(workItemId);
     const collab = useWorkItemCollab(workItemId);
     const [location, setLocation] = useState('');
@@ -318,15 +324,25 @@ export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdi
             <ul className="space-y-tight" aria-label={tLinks('detail.links')}>
                 {(data ?? []).map((l) => (
                     <li key={l.id} className="flex items-center justify-between gap-2 text-sm">
-                        <a href={l.location} target="_blank" rel="noopener noreferrer nofollow" className="text-content-info underline">
-                            {l.title || l.location}
-                        </a>
+                        {l.type === 'PAGE' ? (
+                            l.access === 'read' && l.title !== null ? (
+                                <NextLink href={tenantHref(pagePath(l.location))} className="text-content-info underline">
+                                    {l.title}
+                                </NextLink>
+                            ) : (
+                                <span className="text-content-muted">{tLinks('detail.pageNoAccess')}</span>
+                            )
+                        ) : (
+                            <a href={l.location} target="_blank" rel="noopener noreferrer nofollow" className="text-content-info underline">
+                                {l.title || l.location}
+                            </a>
+                        )}
                         {canEdit && (
                             <Button
                                 variant="ghost"
                                 size="sm"
                                 text={tLinks('detail.remove')}
-                                aria-label={tLinks('detail.removeLink', { name: l.title || l.location })}
+                                aria-label={tLinks('detail.removeLink', { name: l.type === 'PAGE' ? (l.title ?? tLinks('detail.pageNoAccess')) : l.title || l.location })}
                                 onClick={() => collab.removeLink(l.id)}
                             />
                         )}
@@ -339,6 +355,7 @@ export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdi
                     <Input aria-label={tLinks('detail.linkUrl')} placeholder={tLinks('detail.linkUrlPlaceholder')} value={location} onChange={(e) => setLocation(e.target.value)} />
                     <Input aria-label={tLinks('detail.linkTitle')} value={title} onChange={(e) => setTitle(e.target.value)} />
                     <Button variant="secondary" text={tLinks('detail.addLink')} disabled={!location.trim()} onClick={add} />
+                    {readsPages && <LazyPageLinkPicker workItemId={workItemId} />}
                 </div>
             )}
         </section>

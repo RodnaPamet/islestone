@@ -17,6 +17,8 @@
  *     its anchor ids, a callout's closed tone, a numbered list's start, a
  *     table cell's spans and widths, a code block's language dropped (plain
  *     code blocks only, decision 351);
+ *   - a reference node (a person or work-item mention, a work-item embed, a
+ *     page link; 4.1c) without a well-formed `id` is dropped;
  *   - nesting past `MAX_DEPTH` is dropped.
  *
  * What was dropped is COUNTED (`ProjectionDrops`) and the counts go in the
@@ -36,7 +38,7 @@ import { getSchema, type JSONContent } from '@tiptap/react';
 import type { Node as PMNode, Schema } from '@tiptap/pm/model';
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProsemirrorJSON } from '@tiptap/y-tiptap';
 
-import { HEADING_ID, PAGE_FRAGMENT, isAllowedPageUri, normaliseCalloutTone, pageSchemaExtensions } from './schema';
+import { HEADING_ID, PAGE_FRAGMENT, isAllowedPageUri, isRefId, isReferenceNode, normaliseCalloutTone, pageSchemaExtensions } from './schema';
 
 /** Deeper nesting than this is dropped: no page needs it, and it bounds the walk. */
 export const MAX_DEPTH = 48;
@@ -110,6 +112,11 @@ function checkNodeAttr(type: string, name: string, value: string | number | bool
             return intIn(value, 0, 100_000);
         case 'orderedList.type':
             return typeof value === 'string' && /^[1aAiI]$/.test(value) ? value : undefined;
+        case 'personMention.id':
+        case 'workItemMention.id':
+        case 'workItemEmbed.id':
+        case 'pageLink.id':
+            return isRefId(value) ? value : undefined;
         case 'codeBlock.language':
             return undefined; // plain code blocks only (decision 351)
         case 'tableCell.colspan':
@@ -185,6 +192,11 @@ function walkNode(schema: Schema, raw: unknown, depth: number, drops: Projection
     } else if (attrs) {
         out.attrs = attrs;
     }
+    // A reference names its target by id or is nothing (4.1c, ADR 0005 §6.3).
+    if (isReferenceNode(type) && !isRefId(out.attrs?.id)) {
+        drops.nodes += 1;
+        return null;
+    }
     if (Array.isArray(node.content)) {
         const content = walkChildren(schema, node.content, depth + 1, drops);
         if (content.length > 0) out.content = content;
@@ -259,4 +271,37 @@ export function replaceDocContent(doc: Y.Doc, contentJson: unknown): boolean {
     // carets and comment anchors on it).
     prosemirrorJSONToYXmlFragment(pageSchema(), projected.contentJson, doc.getXmlFragment(PAGE_FRAGMENT));
     return true;
+}
+
+/** At most this many of each kind of reference are read from one page (a bound on the store's writes). */
+export const MAX_REFERENCES_PER_KIND = 500;
+
+/** What a projection's content names, by kind, each id once, in document order. */
+export interface PageReferences {
+    people: string[];
+    workItems: string[];
+    pages: string[];
+}
+
+/**
+ * The people, work items and pages a validated `contentJson` names (4.1c):
+ * the store's `PageItemMention` rows come from `workItems`. Bounded per kind.
+ */
+export function pageReferences(contentJson: JSONContent): PageReferences {
+    const people = new Set<string>();
+    const workItems = new Set<string>();
+    const pages = new Set<string>();
+    const add = (set: Set<string>, id: unknown) => {
+        if (isRefId(id) && set.size < MAX_REFERENCES_PER_KIND) set.add(id);
+    };
+    const visit = (node: JSONContent, depth: number) => {
+        if (depth > MAX_DEPTH) return;
+        const id = node.attrs?.id;
+        if (node.type === 'personMention') add(people, id);
+        else if (node.type === 'workItemMention' || node.type === 'workItemEmbed') add(workItems, id);
+        else if (node.type === 'pageLink') add(pages, id);
+        for (const child of node.content ?? []) visit(child, depth + 1);
+    };
+    visit(contentJson, 0);
+    return { people: [...people], workItems: [...workItems], pages: [...pages] };
 }

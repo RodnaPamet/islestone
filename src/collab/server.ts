@@ -42,6 +42,7 @@ import * as Y from 'yjs';
 import { COLLAB_LIMITS, AuditWindow, ConnectionRate, ConnectionRegistry, WindowCounter } from './limits';
 import { logger } from '@/lib/observability/logger';
 import { recordCollabRefusal, recordCollabStore } from '@/lib/observability/metrics';
+import { ClientClaims, mentionDelta, mentionNodesOf } from './attribution';
 import { parsePageDocumentName, verifyCollabToken, type CollabAccess, type CollabTokenClaims } from '@/lib/collab/token';
 import type { ChangeNotice } from '@/lib/collab/notices';
 import {
@@ -107,6 +108,10 @@ interface DocState {
     contributors: Set<string>;
     lastVector: Uint8Array | null;
     overCap: boolean;
+    /** Which person each Yjs client id belongs to (4.1c, `attribution.ts`). */
+    claims: ClientClaims;
+    /** The person mention nodes the last store (or the load) saw. */
+    seenMentions: Set<string>;
 }
 
 function connectionKey(socketId: string, documentName: string): string {
@@ -169,7 +174,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
     const docState = (name: string): DocState => {
         let s = docs.get(name);
         if (!s) {
-            s = { contributors: new Set(), lastVector: null, overCap: false };
+            s = { contributors: new Set(), lastVector: null, overCap: false, claims: new ClientClaims(), seenMentions: new Set() };
             docs.set(name, s);
         }
         return s;
@@ -283,7 +288,12 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                 throw deny('state_too_large');
             }
             if (state) Y.applyUpdate(document, state);
-            docState(documentName).lastVector = Y.encodeStateVector(document);
+            const s = docState(documentName);
+            s.lastVector = Y.encodeStateVector(document);
+            // The server's own document writes for nobody (the direct connection, decision 361);
+            // the mentions already stored were recorded when they were written.
+            s.claims.reserve(document.clientID);
+            s.seenMentions = new Set(mentionNodesOf(document).map((n) => n.key));
             return document;
         },
 
@@ -297,11 +307,24 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             }
         },
 
-        async beforeSync({ connection, type, documentName }) {
+        async beforeSync({ connection, type, documentName, document, payload }) {
+            if (type !== 1 && type !== 2) return;
+            // A read-only connection's content is never applied, so it claims nothing.
+            if (connection.readOnly) return;
+            const s = docState(documentName);
             // Sync step 2 and updates carry content; refuse them once the page is past the cap.
-            if ((type === 1 || type === 2) && !connection.readOnly && docState(documentName).overCap) {
+            if (s.overCap) {
                 recordCollabRefusal('state_too_large');
                 throw { ...CLOSE.tooLarge };
+            }
+            // Nobody writes as someone else (decision 129, 4.1c): the structs this update adds
+            // must come from client ids that are unclaimed or the connection's person's.
+            const context = connection.context;
+            if (!isPage(context)) return;
+            const outcome = s.claims.admit(document, payload, context.userId);
+            if (!outcome.ok) {
+                recordCollabRefusal('client_claimed');
+                throw { ...CLOSE.forbidden };
             }
         },
 
@@ -355,8 +378,16 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             const contributors = [...s.contributors];
             const due = auditWindow.takeDue(named.pageId, contributors, now());
             try {
-                const outcome = await storePageContent({ tenantId: named.tenantId, pageId: named.pageId, state, auditFor: due });
+                const delta = mentionDelta(document, s.seenMentions, s.claims);
+                const outcome = await storePageContent({
+                    tenantId: named.tenantId,
+                    pageId: named.pageId,
+                    state,
+                    auditFor: due,
+                    mentions: { named: delta.named, added: delta.added },
+                });
                 s.lastVector = vector;
+                s.seenMentions = delta.seen;
                 for (const c of contributors) s.contributors.delete(c);
                 recordCollabStore({ outcome: outcome.stored ? 'stored' : 'refused', durationMs: now() - started, stateBytes: state.byteLength });
                 const dropped = outcome.drops.nodes + outcome.drops.marks + outcome.drops.attributes + outcome.drops.links;

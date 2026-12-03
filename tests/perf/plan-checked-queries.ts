@@ -353,6 +353,11 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     // ── 4.1b collaboration ──
     'PageRepository.idsInProject': "one project's live page ids after its archive, delete or restore (the collaboration server's scope notices, 4.1b), on Page_live_project_tree, at most NOTICE_BATCH_MAX",
     // ── end of the 4.1b exemptions ──
+    // ── 4.1c mentions, embeds and links ──
+    'WorkItemRepository.refsByIds': "at most 100 given ids by primary key (a page's work-item chips, the refs read, decision 353); decision 447 keeps it exempt until issue #137 seeds page references and adds the check",
+    'PageRepository.refsByIds': "at most 100 given ids by primary key (page links' chips, and an item's page links); decision 447 keeps it exempt until issue #137 seeds page references and adds the check",
+    'PageRepository.liveForDigest': 'the given ids by primary key (the daily digest re-checks its page rows, 4.1c); decision 447 keeps it exempt until issue #137 seeds page references and adds the check',
+    // ── end of the 4.1c exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

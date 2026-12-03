@@ -171,7 +171,7 @@ describe('a canvas (4.2a)', () => {
             affordances: ALL,
         };
         installFetch({ 'GET /pages/pg-8': { body: canvas } });
-        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} />);
+        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} work={null} />);
         expect(screen.queryByTestId('page-body')).toBeNull();
         expect(screen.getByTestId('canvas-body')).toHaveAttribute('data-page-id', 'pg-8');
         expect(screen.getByRole('region', { name: 'Canvas' })).toBeInTheDocument();
@@ -197,7 +197,7 @@ describe('a page', () => {
 
     it('shows its breadcrumb, header actions and its body, and renames with its version', async () => {
         const { calls } = installFetch({ 'GET /pages/pg-3': { body: DETAIL }, 'PATCH /pages/pg-3': { body: { ...DETAIL.page, title: 'Aims', version: 5 } } });
-        const { container } = renderWorkspace(<PageView initialDetail={DETAIL} trees={TREES} />);
+        const { container } = renderWorkspace(<PageView initialDetail={DETAIL} trees={TREES} work={null} />);
         expect(screen.getByRole('link', { name: 'Islestone pages' })).toHaveAttribute('href', '/t/acme/projects/ISL/pages');
         expect(screen.getByRole('link', { name: 'Spec' })).toHaveAttribute('href', '/t/acme/pages/pg-1');
         expect(screen.getByTestId('page-body')).toHaveAttribute('data-page-id', 'pg-3');
@@ -214,14 +214,32 @@ describe('a page', () => {
         expect(await axe(container)).toHaveNoViolations();
     });
 
+    it('says whether the reader watches the page, and watches or stops (4.1c, decision 364)', async () => {
+        const { calls } = installFetch({
+            'GET /pages/pg-3': { body: DETAIL },
+            'GET /pages/pg-3/watch': { body: { watching: false, watchers: 1 } },
+            'PUT /pages/pg-3/watch': { body: { watching: true, watchers: 2 } },
+            'DELETE /pages/pg-3/watch': { body: { watching: false, watchers: 1 } },
+        });
+        renderWorkspace(<PageView initialDetail={{ ...DETAIL, affordances: READ }} trees={TREES} work={null} />, { role: 'VIEWER' });
+        const watch = await screen.findByRole('button', { name: 'Watch' });
+        expect(watch).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(watch);
+        const stop = await screen.findByRole('button', { name: 'Stop watching' });
+        expect(calls.some((c) => c.method === 'PUT' && c.path.endsWith('/pages/pg-3/watch'))).toBe(true);
+        fireEvent.click(stop);
+        await screen.findByRole('button', { name: 'Watch' });
+        expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/pages/pg-3/watch'))).toBe(true);
+    });
+
     it('offers nothing to change to a reader, and no subpage past ten levels', () => {
         installFetch({ 'GET /pages/pg-3': { body: { ...DETAIL, affordances: READ } } });
-        const { unmount } = renderWorkspace(<PageView initialDetail={{ ...DETAIL, affordances: READ }} trees={TREES} />, { role: 'VIEWER' });
+        const { unmount } = renderWorkspace(<PageView initialDetail={{ ...DETAIL, affordances: READ }} trees={TREES} work={null} />, { role: 'VIEWER' });
         expect(screen.queryByRole('button', { name: /^(Rename|Move…|Delete|New subpage)$/ })).toBeNull();
         unmount();
         const deep = { ...DETAIL, level: 10, subpageFits: false };
         installFetch({ 'GET /pages/pg-3': { body: deep } });
-        renderWorkspace(<PageView initialDetail={deep} trees={TREES} />);
+        renderWorkspace(<PageView initialDetail={deep} trees={TREES} work={null} />);
         expect(screen.queryByRole('button', { name: 'New subpage' })).toBeNull();
         expect(screen.getByRole('button', { name: 'Rename' })).toBeInTheDocument();
     });

@@ -12,7 +12,9 @@
  * break" renamed "Divider"; the copy keys moved to `pages.editor.*`; the
  * link prompt refuses a URL outside the page schema's schemes before Tiptap
  * does; a labelled `toolbar` role. The buttons keep inflect's
- * `aria-pressed` and `aria-label`.
+ * `aria-pressed` and `aria-label`. Since 4.1c (decision 446), "Create work
+ * item from selection", only when the editor passes `onCreateWorkItem`
+ * (the reader edits the page and may create work items).
  */
 import { useTranslations } from 'next-intl';
 import type { Editor } from '@tiptap/react';
@@ -31,13 +33,14 @@ import {
     Quote,
     SeparatorHorizontal,
     SquareCode,
+    SquarePlus,
     Strikethrough,
     Table as TableIcon,
 } from 'lucide-react';
 
 import { CALLOUT_TONES, isAllowedPageUri, normaliseCalloutTone } from '@/lib/pages/schema';
 
-export function EditorToolbar({ editor }: { editor: Editor }) {
+export function EditorToolbar({ editor, onCreateWorkItem }: { editor: Editor; onCreateWorkItem?: () => void }) {
     const t = useTranslations('pages.editor');
     const chain = () => editor.chain().focus();
     const inCallout = editor.isActive('callout');
@@ -100,6 +103,20 @@ export function EditorToolbar({ editor }: { editor: Editor }) {
             >
                 <LinkIcon size={12} />
             </button>
+            {onCreateWorkItem && (
+                <>
+                    <Divider />
+                    <button
+                        type="button"
+                        onClick={onCreateWorkItem}
+                        className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-content-muted hover:bg-bg-muted hover:text-content-emphasis"
+                        title={t('createFromSelection')}
+                    >
+                        <SquarePlus size={12} aria-hidden />
+                        <span>{t('createFromSelection')}</span>
+                    </button>
+                </>
+            )}
         </div>
     );
 }

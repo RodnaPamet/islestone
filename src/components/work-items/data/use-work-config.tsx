@@ -95,9 +95,9 @@ export function useWorkConfig(): WorkConfigIndex {
     return useMemo(() => ctx ?? indexConfig(EMPTY), [ctx]);
 }
 
-/** The active members a picker offers (`GET /users/assignable`). */
-export function useMembers() {
-    const { data, error, isLoading } = useTenantSWR<Member[]>('/users/assignable');
+/** The active members a picker offers (`GET /users/assignable`); `enabled` false reads nothing. */
+export function useMembers(enabled = true) {
+    const { data, error, isLoading } = useTenantSWR<Member[]>(enabled ? '/users/assignable' : null);
     const members = useMemo(() => data ?? [], [data]);
     const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
     return { members, byId, error, isLoading };

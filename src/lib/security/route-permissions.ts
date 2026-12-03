@@ -268,6 +268,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Key lookup (current prefix, retired prefix, alias).',
     },
     {
+        path: new RegExp(`^${T}\\/work-items\\/refs$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "A page's work-item chips (4.1c, decision 353): at most 100 ids in one statement, an invisible, deleted or missing item alike 'No access'.",
+    },
+    {
         path: new RegExp(`^${T}\\/search$`),
         methods: ['GET'],
         permission: 'projects.view',
@@ -815,6 +821,24 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "A tree's children, or pages by title (decision 342: a page is readable exactly when its tree is).",
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/refs$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "Page links' chips (4.1c): at most 100 ids, a page the caller may not read 'No access'.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/watch$`),
+        methods: ['GET', 'PUT', 'DELETE'],
+        permission: 'pages.view',
+        note: 'Watch a page or stop watching it: anyone who may read it (4.1c, decision 364).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/mentions$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The people a page's body has recorded as mentioned: the person chips' authority (4.1c, decision 354).",
+    },
+    {
         path: new RegExp(`^${T}\\/pages$`),
         methods: ['POST'],
         permission: 'pages.create',
@@ -1129,6 +1153,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         methods: ['GET'],
         permission: 'work_items.view',
         note: "An item's parents, project, initiative and goals in one statement (decision 220).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/pages$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: '"Mentioned in pages" (4.1c, decision 353): the pages the caller may read that name the item, at most 50; none without pages.view.',
     },
 
     // ── Waiting on (sub-phase 2.4b; owner decision 104) ─────────────

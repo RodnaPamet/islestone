@@ -323,6 +323,8 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'NotificationPreference',
             'Page',
             'PageContent',
+            'PageItemMention',
+            'PageWatcher',
             'Project',
             'ProjectIntake',
             'ProjectKeyPrefix',

@@ -886,7 +886,12 @@
             "remove": "Remove",
             "addRecipientList": "Add recipient list",
             "searchRecipientLists": "Search recipient lists…",
-            "workspaceList": "{name} (workspace)"
+            "workspaceList": "{name} (workspace)",
+            "linkPage": "Link a page",
+            "searchPages": "Search pages…",
+            "pageNoAccess": "No access",
+            "mentionedInPages": "Mentioned in pages",
+            "pagePanelFailed": "The page links could not load. Reload the page to try again."
         },
         "relation": {
             "blocks": "Blocks",
@@ -2697,7 +2702,8 @@
             "TIMESHEET_RETURNED": "Your timesheet returned",
             "TIMESHEET_APPROVED": "Your timesheet approved",
             "TIMESHEET_REMINDER": "Timesheet reminders",
-            "TIME_OFF_CHANGED_BY_OTHER": "Time off recorded for you"
+            "TIME_OFF_CHANGED_BY_OTHER": "Time off recorded for you",
+            "PAGE_MENTIONED": "Mentions on pages"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",
@@ -4016,7 +4022,46 @@
                 "table": "Table",
                 "toggle": "Toggle",
                 "callout": "Callout",
-                "tableOfContents": "Table of contents"
+                "tableOfContents": "Table of contents",
+                "workItem": "Work item",
+                "mentionWorkItem": "Mention work item",
+                "linkPage": "Link to page",
+                "mentionPerson": "Mention person",
+                "createWorkItem": "Create work item"
+            },
+            "people": {
+                "label": "People"
+            },
+            "refs": {
+                "unknownPerson": "Unknown person",
+                "noAccess": "No access",
+                "noAccessItem": "No access to this work item",
+                "loading": "Loading…",
+                "state": "State",
+                "assignee": "Assignee",
+                "unassigned": "Unassigned",
+                "due": "Due",
+                "review": "Review",
+                "reviewState": {
+                    "planned": "Planned",
+                    "open": "Open",
+                    "signedOff": "Signed off",
+                    "returned": "Returned",
+                    "withdrawn": "Withdrawn"
+                },
+                "embedTitle": "Embed a work item",
+                "mentionTitle": "Mention a work item",
+                "insert": "Insert",
+                "pickItem": "Choose a work item.",
+                "item": "Work item",
+                "pageTitle": "Link to a page",
+                "pickPage": "Choose a page.",
+                "page": "Page"
+            },
+            "createFromSelection": "Create work item from selection",
+            "createFromSelectionRefused": {
+                "empty": "Select some text to turn it into a work item.",
+                "blocks": "A work item is made from text in one block: select text within a single paragraph, heading or list item."
             }
         },
         "canvas": {
@@ -4024,6 +4069,13 @@
             "readOnly": "Read only: a canvas cannot be edited yet.",
             "smallScreen": "Read only. Open on a larger screen to edit.",
             "failedToLoad": "The canvas could not load. Reload the page to try again."
+        },
+        "watch": {
+            "start": "Watch",
+            "stop": "Stop watching",
+            "started": "You are watching this page.",
+            "stopped": "You no longer watch this page.",
+            "failed": "Watching could not be changed."
         }
     }
 }

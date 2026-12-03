@@ -116,6 +116,30 @@ function revalidateWorkloads(): void {
     for (const workload of workloads) workload.revalidate();
 }
 
+/**
+ * A mounted refs read (4.1c, `useWorkItemRefs`: a page's chips and embeds):
+ * a write of an item it names re-reads it, so a chip shows the current key,
+ * title, state and dates in this tab (other tabs on focus, until 4.3).
+ */
+export interface RegisteredRefs {
+    holds: (id: string) => boolean;
+    revalidate: () => void;
+}
+
+const refReads = new Set<RegisteredRefs>();
+
+/** Register a mounted refs read; returns the unregister function. */
+export function registerWorkItemRefs(refs: RegisteredRefs): () => void {
+    refReads.add(refs);
+    return () => {
+        refReads.delete(refs);
+    };
+}
+
+function revalidateRefsOf(id: string): void {
+    for (const refs of refReads) if (refs.holds(id)) refs.revalidate();
+}
+
 /** Register a mounted list; returns the unregister function. */
 export function registerWorkItemList(list: RegisteredList): () => void {
     lists.add(list);
@@ -212,6 +236,7 @@ export function useWorkItemCache(): WorkItemCache {
                 for (const timeline of timelines) timeline.update((current) => placeRowInTimeline(current, row));
                 for (const calendar of calendars) calendar.update((current) => placeRowInCalendar(current, row, rowBelongs(calendar.filters, row)));
                 revalidateWorkloads();
+                revalidateRefsOf(row.id);
                 // Only a detail that is loaded: SWR drops an in-flight fetch's
                 // answer when its key is mutated after the fetch began, so a
                 // write landing while a sheet was still loading left it
@@ -227,6 +252,7 @@ export function useWorkItemCache(): WorkItemCache {
                 for (const timeline of timelines) timeline.update((current) => removeRowFromTimeline(current, id));
                 for (const calendar of calendars) calendar.update((current) => removeRowFromCalendar(current, id) ?? current);
                 revalidateWorkloads();
+                revalidateRefsOf(id);
             },
             revalidateLists(match) {
                 for (const list of lists) if (!match || match(list.filters)) list.revalidate();

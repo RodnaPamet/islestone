@@ -19,7 +19,7 @@ import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
-import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey } from '@/lib/pages/types';
+import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey, PageWatchData } from '@/lib/pages/types';
 
 export type { PageTreeKey };
 
@@ -34,7 +34,24 @@ export const PAGE_PATHS = {
     restore: (id: string) => `/pages/${encodeURIComponent(id)}/restore`,
     deleted: (tree: PageTreeKey) => `/pages/deleted?${treeQuery(tree)}`,
     search: (q: string, tree?: PageTreeKey) => `/pages/search?q=${encodeURIComponent(q)}${tree ? `&${treeQuery(tree)}` : ''}`,
+    /** 4.1c: watching a page (the chips' reads are `editor/use-page-references.ts`, loaded with the editor). */
+    watch: (id: string) => `/pages/${encodeURIComponent(id)}/watch`,
 } as const;
+
+/** Whether the caller watches a page, and watching or stopping (4.1c, decision 364). */
+export function usePageWatch(pageId: string) {
+    const apiUrl = useTenantApiUrl();
+    const { data, mutate, isLoading } = useTenantSWR<PageWatchData>(PAGE_PATHS.watch(pageId));
+    const toggle = useCallback(
+        async (watch: boolean) => {
+            const next = await apiSend<PageWatchData>(watch ? 'PUT' : 'DELETE', apiUrl(PAGE_PATHS.watch(pageId)));
+            await mutate(next, { revalidate: false });
+            return next;
+        },
+        [apiUrl, mutate, pageId],
+    );
+    return { data, isLoading, toggle };
+}
 
 export const usePageChildren = (tree: PageTreeKey, parentId: string | null, opts: { fallback?: PageChildren; after?: string | null } = {}) =>
     useTenantSWR<PageChildren>(PAGE_PATHS.children(tree, parentId, opts.after), opts.fallback ? { fallbackData: opts.fallback } : {});

@@ -30,7 +30,10 @@
  *     unvalidated one). Then one `PAGE_EDITED` entry per person the server's
  *     ten-minute window says is due (ADR 0005 §6.11), written as that person
  *     when they still resolve, else by the system user naming them by id;
- *     never what they wrote.
+ *     never what they wrote. From 4.1c the same transaction writes what the
+ *     validated content names: `PageItemMention` (the work items, decision
+ *     353) and the person mentions the server attributed (decision 354,
+ *     `page-mention.ts`), whose bells ring after the commit.
  *
  * Written fresh for Islestone.
  */
@@ -38,10 +41,13 @@ import { logEvent } from '../events/audit';
 import { buildTenantSystemJobContext, resolveInitiatorContext, resolveMemberContext } from '../context-system';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { PageContentRepository } from '../repositories/PageContentRepository';
+import { PageItemMentionRepository } from '../repositories/PageItemMentionRepository';
+import { PageRepository } from '../repositories/PageRepository';
 import { visibleProjects } from '../policies/project-visibility';
 import { assertCanReadPages, mayEditPages, mayReadPages } from '../policies/page.policies';
 import { assertActingAsPerson } from '../policies/person-only.policies';
 import { loadReadablePage } from './page';
+import { emitPageMentionBells, recordPageMentionsInTx, type PageMentionInput, type PageMentionNotice, type PageRef } from './page-mention';
 import type { RequestContext } from '../types';
 import { runInTenantContext, runInTenantReadContext } from '@/lib/db-context';
 import { ConflictError, unauthorized } from '@/lib/errors/types';
@@ -191,13 +197,16 @@ export async function storePageContent(input: {
     pageId: string;
     state: Uint8Array;
     auditFor: readonly string[];
+    /** The page's person mentions as the server attributed them (4.1c); absent: left as stored. */
+    mentions?: PageMentionInput;
     now?: Date;
 }): Promise<StoreOutcome> {
     // Loaded here, not at the top: the token route shares this module, and the
     // editor's schema (Tiptap) belongs to the collaboration server, not the app's routes.
-    const { projectState } = await import('@/lib/pages/projection');
+    const { pageReferences, projectState } = await import('@/lib/pages/projection');
     const { PAGE_SCHEMA_REVISION } = await import('@/lib/pages/schema');
     const projection = projectState(input.state);
+    const references = projection.ok ? pageReferences(projection.contentJson) : null;
     const at = input.now ?? new Date();
     const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
     const editors = await Promise.all(
@@ -206,6 +215,15 @@ export async function storePageContent(input: {
             ctx: await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }),
         })),
     );
+    const mentionAuthors = new Map<string, RequestContext | null>();
+    if (references && input.mentions) {
+        for (const authorUserId of new Set(input.mentions.added.map((a) => a.authorUserId))) {
+            // guardrail-allow: n+1 — one resolve per person who typed a mention since the last store.
+            mentionAuthors.set(authorUserId, await resolveMemberContext({ tenantId: input.tenantId, userId: authorUserId, job: 'collab-store', discriminator: input.pageId }));
+        }
+    }
+    let notices: PageMentionNotice[] = [];
+    let pageRef: PageRef | null = null;
     const stored = await runInTenantContext(sys, async (db) => {
         const ok = await PageContentRepository.store(db, sys, input.pageId, {
             state: Buffer.from(input.state).toString('base64'),
@@ -216,6 +234,24 @@ export async function storePageContent(input: {
             at,
         });
         if (!ok) return false;
+        // The projections the validated content names (4.1c): the items behind
+        // "Mentioned in pages", and the person mentions. A content that did not
+        // validate leaves both as stored; a deleted page keeps them for a restore.
+        const page = references ? await PageRepository.getAny(db, sys, input.pageId) : null;
+        if (references && page && !page.deletedAt) {
+            pageRef = { id: page.id, projectId: page.projectId, title: page.title };
+            await PageItemMentionRepository.replaceForPage(db, sys, page.id, references.workItems);
+            if (input.mentions) {
+                const people = new Set(references.people);
+                notices = await recordPageMentionsInTx(
+                    db,
+                    sys,
+                    pageRef,
+                    { named: input.mentions.named.filter((id) => people.has(id)), added: input.mentions.added.filter((a) => people.has(a.userId)) },
+                    mentionAuthors,
+                );
+            }
+        }
         for (const editor of editors) {
             await logEvent(db, editor.ctx ?? sys, {
                 action: 'PAGE_EDITED',
@@ -230,5 +266,8 @@ export async function storePageContent(input: {
         }
         return true;
     });
+    // After the commit: the bells and emails of the new mentions (decision 364).
+    const ref = pageRef as PageRef | null;
+    if (stored && ref) for (const notice of notices) await emitPageMentionBells(ref, notice);
     return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops };
 }

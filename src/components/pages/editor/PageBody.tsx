@@ -10,6 +10,11 @@
  * status line says what the connection is doing in the server's words: read
  * only, offline, no longer allowed, or past its size.
  *
+ * Since 4.1c the loaded module is `PageEditorWithReferences`, which reads
+ * what the editor's references need (the view configuration, the roster `@`
+ * offers and the key resolver) for a reader of work items (`work`, asked on
+ * the server): none of it ships in a page's first load (decision 481).
+ *
  * Written fresh for Islestone.
  */
 import dynamic from 'next/dynamic';
@@ -18,9 +23,10 @@ import { Component, type ReactNode } from 'react';
 
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 
+import type { PageEditorWork } from './PageEditorWithReferences';
 import { usePageCollaboration } from './use-page-collaboration';
 
-const PageEditor = dynamic(() => import('./PageEditor'), {
+const PageEditor = dynamic(() => import('./PageEditorWithReferences'), {
     ssr: false,
     loading: () => <Skeleton className="h-64 w-full" />,
 });
@@ -35,7 +41,7 @@ class EditorBoundary extends Component<{ fallback: ReactNode; children: ReactNod
     }
 }
 
-export function PageBody({ pageId }: { pageId: string }) {
+export function PageBody({ pageId, work }: { pageId: string; work: PageEditorWork | null }) {
     const t = useTranslations('pages.editor');
     const { doc, provider, status, access } = usePageCollaboration(pageId);
     const editable = access === 'write' && (status === 'connected' || status === 'offline');
@@ -60,7 +66,7 @@ export function PageBody({ pageId }: { pageId: string }) {
             )}
             {status !== 'forbidden' && doc && provider ? (
                 <EditorBoundary fallback={<p className="rounded-md border border-dashed border-border-subtle p-6 text-sm text-content-muted">{t('failedToLoad')}</p>}>
-                    <PageEditor doc={doc} provider={provider} editable={editable} />
+                    <PageEditor doc={doc} provider={provider} editable={editable} pageId={pageId} work={work} />
                 </EditorBoundary>
             ) : status === 'forbidden' ? null : (
                 <Skeleton className="h-64 w-full" />

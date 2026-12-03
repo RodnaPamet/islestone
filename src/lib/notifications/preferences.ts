@@ -51,6 +51,7 @@ export const PREFERENCE_TYPES = [
     'TIMESHEET_APPROVED',
     'TIMESHEET_REMINDER',
     'TIME_OFF_CHANGED_BY_OTHER',
+    'PAGE_MENTIONED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -62,9 +63,10 @@ export function isPreferenceType(type: string): type is PreferenceType {
 /**
  * The types immediate email is offered for (decision 132: assigned, mentioned
  * and waiting on; mentions since 2.7d; review requested and returned since
- * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276). The
+ * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276; a page
+ * mention since 4.1c, decision 364). The
  * CHECK `NotificationPreference_immediate_types` (migration
- * `20261222120500_timesheets`) holds the same list.
+ * `20270104120200_page_mentions_and_watchers`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -73,6 +75,7 @@ export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_REVIEW_REQUESTED',
     'WORK_ITEM_REVIEW_RETURNED',
     'TIMESHEET_RETURNED',
+    'PAGE_MENTIONED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersImmediateEmail(type: NotificationType): boolean {
@@ -146,6 +149,8 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     TIMESHEET_APPROVED: { inApp: true, email: 'OFF' },
     TIMESHEET_REMINDER: { inApp: true, email: 'OFF' },
     TIME_OFF_CHANGED_BY_OTHER: { inApp: true, email: 'OFF' },
+    // Sub-phase 4.1c (decision 364): a page mention at once, as an item's.
+    PAGE_MENTIONED: { inApp: true, email: 'IMMEDIATE' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

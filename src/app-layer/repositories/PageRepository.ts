@@ -401,4 +401,28 @@ export class PageRepository {
             select: { id: true, title: true, projectId: true },
         });
     }
+
+    /**
+     * The chips' fields of the live pages among `ids` the caller may read (4.1c,
+     * page links): a workspace page, or a page of a live, visible project
+     * (archived included: readable), by id. Absent ids read "No access".
+     */
+    static async refsByIds(db: PrismaTx, ctx: Ctx, v: ProjectVisibility, ids: readonly string[]): Promise<Array<{ id: string; title: string; projectId: string | null }>> {
+        if (ids.length === 0) return [];
+        return db.page.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, OR: [{ projectId: null }, { project: projectRowVisibilityWhere(v, { includeArchived: true }) }] },
+            take: ids.length,
+            select: { id: true, title: true, projectId: true },
+        });
+    }
+
+    /** The live pages among `ids` with their project (the daily digest re-checks a page row's visibility, 4.1c). */
+    static async liveForDigest(db: PrismaTx, tenantId: string, ids: readonly string[]): Promise<Array<{ id: string; projectId: string | null }>> {
+        if (ids.length === 0) return [];
+        return db.page.findMany({
+            where: { tenantId, id: { in: [...ids] }, deletedAt: null, OR: [{ projectId: null }, { project: { deletedAt: null } }] },
+            take: ids.length,
+            select: { id: true, projectId: true },
+        });
+    }
 }

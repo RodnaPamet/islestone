@@ -49,11 +49,18 @@ model Page {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?     @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  parent   Page?        @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  children Page[]       @relation("PageTree")
-  content  PageContent?
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?          @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  parent        Page?             @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  children      Page[]            @relation("PageTree")
+  content       PageContent?
+  /// The people its body mentions (4.1c, decision 354).
+  mentions      Mention[]
+  /// Who watches it (4.1c, decision 364).
+  watchers      PageWatcher[]
+  /// The work items its body names (4.1c, decision 353).
+  itemMentions  PageItemMention[]
+  notifications Notification[]
 
   @@unique([id, tenantId])
   /// Target for comments and mentions that must match a page's tree (4.1c, 4.1d).
@@ -97,4 +104,45 @@ model PageContent {
   /// The one-to-one key Prisma asks of the composite relation.
   @@unique([pageId, tenantId])
   @@index([tenantId])
+}
+
+/// A member watching a page (sub-phase 4.1c; ADR 0006 "Page watcher"; ADR
+/// 0015 §11; owner decision 364). The creator watches from the create, a
+/// mentioned person from the store that records the mention (and, from 4.1d,
+/// every commenter); anyone who may read the page may watch or stop
+/// watching. The page and the membership cascade.
+model PageWatcher {
+  tenantId  String
+  pageId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page   Page             @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  member TenantMembership @relation("PageWatcherMember", fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@id([tenantId, pageId, userId])
+  /// A person's watched pages (and the membership key).
+  @@index([tenantId, userId])
+}
+
+/// A work item a page's body names, by a chip or an embed (sub-phase 4.1c;
+/// ADR 0006 "Item mention"; ADR 0015 §6; owner decision 353): the projection
+/// behind "Mentioned in pages". Written only by the collaboration server's
+/// store path from the validated content (the ids the page names, those it
+/// dropped removed); `firstSeenAt` is when the page first named the item.
+/// The page and the item cascade. Never a notification (decision 353).
+model PageItemMention {
+  tenantId    String
+  pageId      String
+  workItemId  String
+  firstSeenAt DateTime @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page     Page     @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  workItem WorkItem @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([tenantId, pageId, workItemId])
+  /// "Mentioned in pages": an item's pages (and the item key).
+  @@index([tenantId, workItemId])
 }

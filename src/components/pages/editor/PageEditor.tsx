@@ -20,12 +20,23 @@
  * contents' view; `prose-invert` replaced by token styles (`page-editor.css`);
  * the copy is `pages.editor.*`.
  *
+ * References (sub-phase 4.1c; decisions 352 to 354): the four reference
+ * nodes draw through their views (`references.tsx`), fed by
+ * `ReferenceProvider`; `@` picks a person (`PersonSuggestion`), a known key
+ * typed before a space becomes a chip (`WorkItemKeyChips`), and the slash
+ * menu's "Work item", "Mention work item", "Link to page" and "Create work
+ * item" open their dialogs (`ReferenceDialogs.tsx`); the toolbar's "Create
+ * work item from selection" (decision 446) opens the same dialog over the
+ * selected text of one block, offered only with `createItems` in an editable
+ * editor, and refuses any other selection with a sentence. Given no `references`
+ * (a caller outside a workspace), the views draw and nothing is read.
+ *
  * Carets and selections carry each person's name as the collaboration
  * server read it (decision 363; ADR 0005 §5): the server rewrites every
  * awareness state's user, so this browser sends none of its own.
  */
 import { useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
@@ -34,10 +45,14 @@ import type { HocuspocusProvider } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 
 import { Card } from '@inflect/ui/components/ui/card';
-import { PAGE_FRAGMENT, TableOfContentsBlock, pageSchemaExtensions } from '@/lib/pages/schema';
+import { useToast } from '@/components/ui/hooks';
+import { PAGE_FRAGMENT, PageLink, PersonMention, TableOfContentsBlock, WorkItemEmbed, WorkItemMention, pageSchemaExtensions } from '@/lib/pages/schema';
 
 import { EditorToolbar } from './EditorToolbar';
-import { SlashMenu, type SlashMenuState } from './slash-menu';
+import { PersonSuggestion, WorkItemKeyChips, type PersonOption, type PersonPickState } from './reference-extensions';
+import { ReferenceDialogs, type ReferenceRequest } from './ReferenceDialogs';
+import { PageLinkView, PersonMentionView, ReferenceProvider, WorkItemEmbedView, WorkItemMentionView } from './references';
+import { SlashMenu, workItemFromSelection, type SlashActions, type SlashMenuState } from './slash-menu';
 import { TableOfContentsView } from './TableOfContentsView';
 import './page-editor.css';
 
@@ -46,23 +61,92 @@ export interface PageEditorProps {
     provider: HocuspocusProvider;
     /** The server's answer: a `read` connection is shown, never edited. */
     editable: boolean;
+    /** What the reference inputs read (4.1c); absent, the views draw and nothing is read. */
+    references?: PageEditorReferences;
 }
 
-export default function PageEditor({ doc, provider, editable }: PageEditorProps) {
+/** The workspace's answers the reference inputs need (4.1c). */
+export interface PageEditorReferences {
+    /** The page, whose recorded mentions decide the person chips. */
+    pageId: string;
+    /** Whether the reader reads work items (and the roster): otherwise nothing of them is read. */
+    readsItems: boolean;
+    /** Whether "Create work item" is offered (asked on the server). */
+    createItems: boolean;
+    /** The people `@` may name (the pickers' roster). */
+    people: readonly PersonOption[];
+    /** The item a typed key names for the reader, or `null`. */
+    resolveKey: (key: string) => Promise<string | null>;
+}
+
+/** At most this many people the `@` popup lists. */
+const PEOPLE_SHOWN = 8;
+
+/** The people whose name starts a word with `query`, case-insensitively. */
+export function findPeople(people: readonly PersonOption[], query: string): PersonOption[] {
+    const q = query.trim().toLowerCase();
+    const out: PersonOption[] = [];
+    for (const p of people) {
+        const label = p.label.toLowerCase();
+        if (!q || label.startsWith(q) || label.includes(` ${q}`) || label.includes(`@${q}`) || label.includes(`.${q}`)) out.push(p);
+        if (out.length >= PEOPLE_SHOWN) break;
+    }
+    return out;
+}
+
+const REFERENCE_VIEWS = new Map<string, Parameters<typeof ReactNodeViewRenderer>[0]>([
+    [PersonMention.name, PersonMentionView],
+    [WorkItemMention.name, WorkItemMentionView],
+    [WorkItemEmbed.name, WorkItemEmbedView],
+    [PageLink.name, PageLinkView],
+]);
+
+/** What the extensions read when they run (never during a render): the latest `references`. */
+class ReferenceBox {
+    private value: PageEditorReferences | undefined;
+    get(): PageEditorReferences | undefined {
+        return this.value;
+    }
+    set(value: PageEditorReferences | undefined): void {
+        this.value = value;
+    }
+}
+
+export default function PageEditor({ doc, provider, editable, references }: PageEditorProps) {
     const t = useTranslations('pages.editor');
     const [slash, setSlash] = useState<SlashMenuState | null>(null);
+    const [people, setPeople] = useState<PersonPickState | null>(null);
+    const [request, setRequest] = useState<ReferenceRequest | null>(null);
+    const toast = useToast();
+    // The extensions are built once per document; what they read changes, so they read it through a box.
+    const refs = useMemo(() => new ReferenceBox(), []);
+    useEffect(() => refs.set(references), [refs, references]);
 
-    const extensions = useMemo(
-        () => [
-            ...pageSchemaExtensions().map((ext) =>
-                ext.name === TableOfContentsBlock.name ? TableOfContentsBlock.extend({ addNodeView: () => ReactNodeViewRenderer(TableOfContentsView) }) : ext,
-            ),
+    const extensions = useMemo(() => {
+        const actions: SlashActions = {
+            reference: (r) => (refs.get() ? setRequest(r) : undefined),
+            get readsItems() {
+                return refs.get()?.readsItems ?? false;
+            },
+            get createItems() {
+                return refs.get()?.createItems ?? false;
+            },
+        };
+        return [
+            ...pageSchemaExtensions().map((ext) => {
+                if (ext.name === TableOfContentsBlock.name) return TableOfContentsBlock.extend({ addNodeView: () => ReactNodeViewRenderer(TableOfContentsView) });
+                const view = REFERENCE_VIEWS.get(ext.name);
+                return view ? ext.extend({ addNodeView: () => ReactNodeViewRenderer(view) }) : ext;
+            }),
             Collaboration.configure({ document: doc, field: PAGE_FRAGMENT }),
             // The user is set by the server from the connection (its name and colour); nothing a browser sends is shown.
             CollaborationCaret.configure({ provider, user: {} }),
             Placeholder.configure({ placeholder: t('placeholder') }),
-            SlashMenu.configure({ labelOf: (id: string) => t(`slash.${id}`), onState: setSlash }),
-        ],
+            SlashMenu.configure({ labelOf: (id: string) => t(`slash.${id}`), actions, onState: setSlash }),
+            PersonSuggestion.configure({ find: (q: string) => findPeople(refs.get()?.people ?? [], q), onState: setPeople }),
+            WorkItemKeyChips.configure({ resolve: async (key: string) => (refs.get()?.resolveKey(key) ?? null) }),
+        ];
+    },
         // The document and provider identify the editor; the copy does not change while it is open.
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [doc, provider],
@@ -90,10 +174,51 @@ export default function PageEditor({ doc, provider, editable }: PageEditorProps)
         if (editor && editor.isEditable !== editable) editor.setEditable(editable);
     }, [editor, editable]);
 
+    const content: ReactNode = <EditorContent editor={editor} />;
     return (
         <Card elevation="inset" density="none" data-testid="page-editor" data-editable={editable ? 'true' : 'false'} className="page-editor relative">
-            {editor && editable && <EditorToolbar editor={editor} />}
-            <EditorContent editor={editor} />
+            {editor && editable && (
+                <EditorToolbar
+                    editor={editor}
+                    onCreateWorkItem={
+                        references?.createItems
+                            ? () => {
+                                  const asked = workItemFromSelection(editor.state);
+                                  if (asked.kind === 'refused') toast.error(t(`createFromSelectionRefused.${asked.reason}`));
+                                  else setRequest(asked);
+                              }
+                            : undefined
+                    }
+                />
+            )}
+            {references ? <ReferenceProvider editor={editor} pageId={references.pageId} readsItems={references.readsItems}>
+                    {content}
+                </ReferenceProvider> : content}
+            {references && editor && editable && <ReferenceDialogs editor={editor} request={request} onClose={() => setRequest(null)} />}
+            {people && people.items.length > 0 && people.rect && (
+                <ul
+                    role="listbox"
+                    aria-label={t('people.label')}
+                    className="fixed z-50 max-h-72 w-64 overflow-y-auto rounded-md border border-border-default bg-bg-elevated p-1 text-sm shadow-lg"
+                    style={{ left: people.rect.left, top: people.rect.bottom + 4 }}
+                    data-testid="page-editor-people"
+                >
+                    {people.items.map((person, i) => (
+                        <li
+                            key={person.id}
+                            role="option"
+                            aria-selected={i === people.selected}
+                            className={`cursor-pointer rounded px-2 py-1 ${i === people.selected ? 'bg-bg-muted text-content-emphasis' : 'text-content-default'}`}
+                            onMouseDown={(e) => {
+                                e.preventDefault();
+                                people.choose(i);
+                            }}
+                        >
+                            {person.label}
+                        </li>
+                    ))}
+                </ul>
+            )}
             {slash && slash.items.length > 0 && slash.rect && (
                 <ul
                     role="listbox"
