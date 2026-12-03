@@ -1,6 +1,6 @@
 # Collaboration
 
-Sub-phase 4.1b (`docs/porting/maps/4.1.md`, "Collaboration (4.1b)" and "Rules no decision names (4.1b, as built)"; ADR 0005 §4 to §6; ADR 0015 §2 and §9; owner decisions 345, 346 and 357 to 363). This page describes what is built: the collaboration server, its token, how losing access reaches an open editor, the store path, the caps, the server-side write path and how the server runs. The editor itself is in [`docs/pages.md`](pages.md), "The editor".
+Sub-phase 4.1b (`docs/porting/maps/4.1.md`, "Collaboration (4.1b)" and "Rules no decision names (4.1b, as built)"; ADR 0005 §4 to §6; ADR 0015 §2 and §9; owner decisions 345, 346 and 357 to 363), with 4.1c's client ids and attribution (decision 354; "Rules no decision names (4.1c, as built)"). This page describes what is built: the collaboration server, its token, how losing access reaches an open editor, the store path, who wrote what, the caps, the server-side write path and how the server runs. The editor itself is in [`docs/pages.md`](pages.md), "The editor".
 
 A page's body is a Yjs document. Its stored state is the source of truth (ADR 0005 §6.4); the collaboration server is the only writer of that state and its projections (§6.6); every connection carries a signed 60-second token and is re-checked on every refresh (§6.2); agents never connect (§6.12).
 
@@ -70,7 +70,20 @@ The server subscribes to every workspace's channel (`src/collab/notice-subscribe
 - `Page.contentUpdatedAt`;
 - one `PAGE_EDITED` entry for each person the ten-minute window says is due (ADR 0005 §6.11), written as that person, or by the system user naming them by id when they no longer resolve; never what was written.
 
+- from 4.1c, what the validated content names (`pageReferences`): the page's `PageItemMention` rows replaced (the work items behind "Mentioned in pages"), and the person mentions the server attributed recorded as their authors' writes (`recordPageMentionsInTx`, below); a content that did not validate, or a deleted page, leaves both as stored. The mention bells and emails ring after the commit.
+
 A store whose state vector did not change and that has no new contributor writes nothing. `PageContentRepository.store` is the only writer of the row's state and projections, called only from `storePageContent`, which only the server calls (`tests/guards/page-content-write-seam.test.ts`); a page's create writes the row empty and the purge's cascade deletes it.
+
+## Client ids and attribution (4.1c; decision 354)
+
+A CRDT has no author per write: the server sees merged updates from several connections. Every Yjs item carries the client id of the document that made it, so the server keeps, per loaded page, which person each client id belongs to (`ClientClaims` in `src/collab/attribution.ts`):
+
+- **A client id is claimed** by the first person whose connection sends a sync step 2 or an update holding structs of it that the server's document does not hold yet (`beforeSync`, `Y.parseUpdateMeta` against the document's state vector).
+- **An update holding new structs of a client id another person claimed is refused** and its connection closed (`forbidden`; metric reason `client_claimed`), so nobody writes as someone else. Content another client made, which a client relays back because the server already holds it, claims nothing; a read-only connection sends no updates and claims nothing.
+- **The server's own document's client id is reserved** at load (the direct connection of the server-side write path, decision 361): no person claims it, and what it writes is attributed to nobody.
+- **On each store** the server walks the page's person mention nodes (at most 2,000; `mentionNodesOf`), keyed by their Yjs item id, and hands `storePageContent` everybody they name now and, for each node new since the last store (or the load), the person whose client inserted it (`mentionDelta`). A node whose client id nobody claimed while the page was loaded (written before the server started, or by the server-side path) is attributed to nobody and records nothing. The seen set moves forward only after the store commits.
+
+The claims live in memory with the loaded document, one instance (decision 359): unloading a page forgets them, which only means older nodes are never attributed again.
 
 ## Server-side writes (decision 361)
 
