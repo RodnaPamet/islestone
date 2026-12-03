@@ -60,6 +60,7 @@ import {
     type PageCrumb,
     type PageData,
     type PageDetail,
+    type PageKind,
     type PageNode,
     type PageScope,
 } from '@/lib/pages/types';
@@ -71,6 +72,7 @@ export function toPageDto(row: PageRow): PageData {
         id: row.id,
         projectId: row.projectId,
         parentId: row.parentId,
+        kind: row.kind,
         title: row.title,
         version: row.version,
         createdByUserId: row.createdByUserId,
@@ -316,6 +318,8 @@ export interface CreatePageInput {
     projectId: string | null;
     parentId?: string | null;
     title?: string;
+    /** A text page (the default) or a canvas (4.2a, decision 376). */
+    kind?: PageKind;
     afterId?: string | null;
     beforeId?: string | null;
 }
@@ -323,7 +327,9 @@ export interface CreatePageInput {
 /**
  * Create a page in a tree, under an optional parent (it must fit: decision
  * 341), at a place among its siblings (last by default), with its empty
- * content row, audited `PAGE_CREATED`.
+ * content row, audited `PAGE_CREATED`. A canvas is created the same way,
+ * with `kind: 'CANVAS'` (decision 376): it opens empty, and its kind never
+ * changes.
  */
 export async function createPage(ctx: RequestContext, input: CreatePageInput): Promise<PageData> {
     assertCanCreatePages(ctx);
@@ -341,14 +347,15 @@ export async function createPage(ctx: RequestContext, input: CreatePageInput): P
                 if (!subpageFits(chain.length)) tooDeep(chain.length + 1);
             }
             const sortKey = await placementKey(db, ctx, { projectId, parentId }, input);
-            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey });
+            const kind = input.kind ?? 'TEXT';
+            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey, kind });
             await logEvent(db, ctx, {
                 action: 'PAGE_CREATED',
                 entityType: 'Page',
                 entityId: page.id,
-                details: `Created page ${title}`,
+                details: kind === 'CANVAS' ? `Created canvas ${title}` : `Created page ${title}`,
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'created', summary: 'PAGE_CREATED' },
-                metadata: { projectId, parentId },
+                metadata: { projectId, parentId, kind },
             });
             return toPageDto(page);
         }),

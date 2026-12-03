@@ -677,7 +677,7 @@ describe('listCustomRoles — grantsJson normalisation', () => {
         const full = getPermissionsForRole('MEMBER') as unknown as Record<string, unknown>;
         const partial: Record<string, unknown> = { ...full };
         delete partial.pages;
-        delete partial.canvas;
+        delete partial.analytics;
         delete partial.automations;
         return partial;
     }
@@ -730,11 +730,11 @@ describe('listCustomRoles — grantsJson normalisation', () => {
         const roles = await listCustomRoles(makeCtx('ADMIN'));
         const perms = roles[0].grantsJson;
 
-        // MEMBER grants every pages key, canvas view/edit and
+        // MEMBER grants every pages key, analytics view/share and
         // automations view only, so each line tells a fill from an invented
         // `false`.
         expect(perms.pages).toEqual(getPermissionsForRole('MEMBER').pages);
-        expect(perms.canvas).toEqual(getPermissionsForRole('MEMBER').canvas);
+        expect(perms.analytics).toEqual(getPermissionsForRole('MEMBER').analytics);
         expect(perms.automations).toEqual(getPermissionsForRole('MEMBER').automations);
     });
 

@@ -23,7 +23,8 @@ import { badRequest } from '@/lib/errors/types';
 
 export const WORK_ITEM_PRIORITIES = ['NONE', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'] as const;
 export const WORK_ITEM_RELATION_TYPES = ['BLOCKS', 'RELATES', 'DUPLICATES'] as const;
-export const WORK_ITEM_LINK_TYPE_VALUES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE', 'CANVAS'] as const;
+/** A canvas is a page (sub-phase 4.2, decision 376): linked as `PAGE`, never a type of its own. */
+export const WORK_ITEM_LINK_TYPE_VALUES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE'] as const;
 
 /** Most ids in one bulk action. */
 export const BULK_MAX = 100;

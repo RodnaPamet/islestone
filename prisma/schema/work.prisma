@@ -575,9 +575,9 @@ model WorkItemWatcher {
 }
 
 /// A reference from a work item to something that is not a work item: a URL,
-/// pull request, commit, page or canvas (ADR 0006 "Link"). `type` is one of
-/// `WORK_ITEM_LINK_TYPES`, validated in the usecase; `location` is the URL
-/// (or, from 4.1/4.2, the page or canvas id). ADR 0002's sketch names them
+/// pull request, commit or page (ADR 0006 "Link"; a canvas is a page and is
+/// linked as one, decision 376). `type` is one of `WORK_ITEM_LINK_TYPES`,
+/// validated in the usecase; `location` is the URL (or, from 4.1c, the page id). ADR 0002's sketch names them
 /// `kind` and `target`, two words ADR 0006 bans in the schema ("Kind" for a
 /// type, "Target" for a goal); the sketch is illustrative.
 model WorkItemLink {

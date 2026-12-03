@@ -16,6 +16,14 @@ export const PAGE_MAX_DEPTH = 10;
 /** Children one tree read returns at once; the next page through `after`. */
 export const PAGE_CHILDREN_PAGE = 200;
 
+/**
+ * What a page's body is (sub-phase 4.2a; ADR 0016 §1; decision 376): a text
+ * page or a canvas. Chosen at create and never changed (the trigger
+ * `page_kind_immutable`).
+ */
+export const PAGE_KINDS = ['TEXT', 'CANVAS'] as const;
+export type PageKind = (typeof PAGE_KINDS)[number];
+
 /** Which tree a page is in: a project's, or the workspace's (decision 341). */
 export type PageScope = { kind: 'workspace' } | { kind: 'project'; projectId: string; keyPrefix: string; name: string; archived: boolean };
 
@@ -25,6 +33,8 @@ export interface PageData {
     /** NULL: a workspace page. */
     projectId: string | null;
     parentId: string | null;
+    /** A text page or a canvas; never changes. */
+    kind: PageKind;
     title: string;
     /** The row's title and placement; a rename names it (`If-Match`). */
     version: number;

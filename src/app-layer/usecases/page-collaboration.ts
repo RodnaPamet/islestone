@@ -15,6 +15,12 @@
  *     in a tree the person may read), and answers the access the person has
  *     NOW, never more than the token's: a refresh or a notice may downgrade
  *     `write` to `read`, never the reverse.
+ *   - A canvas (sub-phase 4.2a; decision 376) is a page whose body the text
+ *     editor must never write: until 4.2b's binding and the store path's
+ *     canvas branch, no collaboration reaches one. The mint is a 409
+ *     `CANVAS_NOT_EDITABLE_YET`, `authorizeCollaboration` refuses it as
+ *     `PAGE` and `authorizeServerWrite` answers `null`, so neither a client
+ *     nor the private port can store a text document in a canvas.
  *   - `loadPageContentState` and `storePageContent`: the store path, the one
  *     writer of `PageContent` (ADR 0005 §6.6), as the workspace's system
  *     user. A store writes the state (base64, encrypted by the manifest,
@@ -38,7 +44,7 @@ import { assertActingAsPerson } from '../policies/person-only.policies';
 import { loadReadablePage } from './page';
 import type { RequestContext } from '../types';
 import { runInTenantContext, runInTenantReadContext } from '@/lib/db-context';
-import { unauthorized } from '@/lib/errors/types';
+import { ConflictError, unauthorized } from '@/lib/errors/types';
 import {
     COLLAB_TOKEN_REFRESH_MS,
     COLLAB_TOKEN_TTL_MS,
@@ -73,7 +79,8 @@ export async function mintCollaborationToken(
     if (!session) throw unauthorized('Sign in again to open this page in the editor.');
     const access = await runInTenantReadContext(ctx, async (db) => {
         const v = await visibleProjects(ctx, db);
-        const { scope } = await loadReadablePage(db, ctx, v, pageId);
+        const { page, scope } = await loadReadablePage(db, ctx, v, pageId);
+        if (page.kind === 'CANVAS') throw canvasNotEditableYet();
         const archived = scope.kind === 'project' && scope.archived;
         return mayEditPages(ctx) && !archived ? ('write' as const) : ('read' as const);
     });
@@ -92,6 +99,11 @@ export async function mintCollaborationToken(
         expiresInMs: COLLAB_TOKEN_TTL_MS,
         refreshInMs: COLLAB_TOKEN_REFRESH_MS,
     };
+}
+
+/** A canvas takes no collaboration until 4.2b (see the header). */
+function canvasNotEditableYet(): ConflictError {
+    return new ConflictError('This canvas cannot be edited yet.', { reason: 'CANVAS_NOT_EDITABLE_YET' });
 }
 
 export type CollaborationRefusal = 'SESSION' | 'MEMBERSHIP' | 'PAGE';
@@ -115,7 +127,8 @@ export async function authorizeCollaboration(claims: CollabTokenClaims): Promise
     try {
         return await runInTenantReadContext(ctx, async (db): Promise<CollaborationAuthorization> => {
             const v = await visibleProjects(ctx, db);
-            const { scope } = await loadReadablePage(db, ctx, v, claims.pageId);
+            const { page, scope } = await loadReadablePage(db, ctx, v, claims.pageId);
+            if (page.kind === 'CANVAS') return { ok: false as const, reason: 'PAGE' as const };
             const archived = scope.kind === 'project' && scope.archived;
             const writable = claims.access === 'write' && mayEditPages(ctx) && !archived;
             // The name carets show is read here, from the person's id, never
@@ -142,7 +155,8 @@ export async function authorizeServerWrite(input: { tenantId: string; userId: st
     try {
         return await runInTenantReadContext(ctx, async (db) => {
             const v = await visibleProjects(ctx, db);
-            const { scope } = await loadReadablePage(db, ctx, v, input.pageId);
+            const { page, scope } = await loadReadablePage(db, ctx, v, input.pageId);
+            if (page.kind === 'CANVAS') return null;
             return scope.kind === 'project' && scope.archived ? null : ctx;
         });
     } catch {

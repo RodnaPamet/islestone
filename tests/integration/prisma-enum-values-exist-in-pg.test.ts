@@ -190,6 +190,7 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'NotificationType',
             'OrgAuditAction',
             'OrgRole',
+            'PageKind',
             'RecurrenceFrequency',
             'RecurrenceHold',
             'ReviewOutcome',

@@ -10,7 +10,9 @@
 /// INITIALLY DEFERRED (a subtree move or purge is one transaction), the
 /// deferred constraint trigger `page_same_scope` (a page's parent is in its
 /// own tree), the length and deletion-group CHECKs, the two partial tree
-/// indexes, the title search indexes and `search_page_titles`.
+/// indexes, the title search indexes and `search_page_titles`. Migration
+/// `20270103120100_page_kind` (4.2a) adds `kind` and its write-once trigger
+/// `page_kind_immutable`.
 
 /// A page (ADR 0006 "Page"; never Doc, Document, Wiki, Note or Article).
 /// Nested at most ten levels (decision 341), held by the usecases under the
@@ -29,6 +31,9 @@ model Page {
   /// Plaintext (the tree, the breadcrumb, notifications, search), sanitised;
   /// 1..200 characters (CHECK, decision 343).
   title            String
+  /// A text page or a canvas (sub-phase 4.2a, decision 376); write-once by
+  /// the trigger `page_kind_immutable`. Every page made before 4.2 is TEXT.
+  kind             PageKind  @default(TEXT)
   /// The row's title and placement, not the body: a rename names it (`If-Match`).
   version          Int       @default(1)
   /// An actor stamp, like an audit row's user id: a plain column, no FK.

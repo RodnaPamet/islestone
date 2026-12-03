@@ -71,10 +71,13 @@ export type PermissionSet = {
      * moves, versions), comment on them (4.1d), delete and restore them. The
      * key uses the page's word: it replaced the unused `docs` domain ("Doc" is
      * banned for a page, ADR 0006), and stored custom roles' `docs` grants were
-     * rewritten by migration `20261230120100_pages_permission_domain`.
+     * rewritten by migration `20261230120100_pages_permission_domain`. A
+     * canvas is a page (sub-phase 4.2, owner decision 376) and follows these
+     * keys: the unused `canvas` domain was removed (decision 377), and stored
+     * custom roles' `canvas` grants dropped by migration
+     * `20270103120200_canvas_permission_domain`.
      */
     pages: { view: boolean; create: boolean; edit: boolean; comment: boolean; delete: boolean };
-    canvas: { view: boolean; edit: boolean };
     automations: { view: boolean; manage: boolean };
     integrations: { view: boolean; manage: boolean };
     /** Consumed from Phase 6 (ADR 0003): read, delegate work to, manage agents. */
@@ -115,7 +118,6 @@ export const PERMISSION_SCHEMA = {
     workload: ['view', 'time_off', 'manage'],
     analytics: ['view', 'share', 'people'],
     pages: ['view', 'create', 'edit', 'comment', 'delete'],
-    canvas: ['view', 'edit'],
     automations: ['view', 'manage'],
     integrations: ['view', 'manage'],
     agents: ['view', 'delegate', 'manage'],
@@ -159,8 +161,8 @@ const ALL_DOMAINS: Grants = Object.fromEntries(
  *           view/create/edit/assign/comment, views view/create/edit/share,
  *           cycles, intake view/triage (decision 92), goals view/manage
  *           (decision 213), time view/track (decision 265), workload view/time_off
- *           (decision 298), analytics view/share (decision 329), pages (all, decision 339),
- *           canvas view/edit, automations and
+ *           (decision 298), analytics view/share (decision 329), pages (all, decision 339;
+ *           canvases too, decision 377), automations and
  *           integrations view, agents view/delegate, workspace view.
  *   VIEWER  reads every project (`view` on the work domains, goals, time, pages and agents),
  *           records its own time off (`workload.view` and `workload.time_off`,
@@ -210,7 +212,6 @@ export function getPermissionsForRole(role: Role): PermissionSet {
                 workload: ['view', 'time_off'],
                 analytics: ['view', 'share'],
                 pages: 'all',
-                canvas: ['view', 'edit'],
                 automations: ['view'],
                 integrations: ['view'],
                 agents: ['view', 'delegate'],
@@ -255,7 +256,6 @@ function viewerPermissions(): PermissionSet {
         workload: ['view', 'time_off'],
         analytics: ['view'],
         pages: ['view'],
-        canvas: ['view'],
         agents: ['view'],
     });
 }
