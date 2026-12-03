@@ -32,11 +32,10 @@ import { PageTitleDialog, type PageTitleDialogTarget } from './PageTitleDialog';
 import { PageTreeList } from './PageTree';
 import { treeKeyOf } from './PageTreeView';
 import { pageRefusal, usePage, usePageWatch, usePageWrites } from './use-pages';
+import type { PageEditorWork } from './editor/PageEditorWithReferences';
 
-/** What the page offers with work items (4.1c); `null` for a reader of none. */
-export interface PageViewWork {
-    createItems: boolean;
-}
+/** What the page offers with work items (4.1c); `null` for a reader of none. Read by the editor's own chunk. */
+export type PageViewWork = PageEditorWork;
 
 function WatchButton({ pageId }: { pageId: string }) {
     const tWatch = useTranslations('pages.watch');

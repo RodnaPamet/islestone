@@ -12,14 +12,14 @@
  * Written fresh for Islestone.
  */
 import { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
-import { PAGE_REFS_MAX, type DeletedPageData, type PageChildren, type PageData, type PageDetail, type PageKind, type PageMentionsData, type PageRefData, type PageTreeKey, type PageWatchData } from '@/lib/pages/types';
+import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey, PageWatchData } from '@/lib/pages/types';
 
 export type { PageTreeKey };
 
@@ -34,38 +34,9 @@ export const PAGE_PATHS = {
     restore: (id: string) => `/pages/${encodeURIComponent(id)}/restore`,
     deleted: (tree: PageTreeKey) => `/pages/deleted?${treeQuery(tree)}`,
     search: (q: string, tree?: PageTreeKey) => `/pages/search?q=${encodeURIComponent(q)}${tree ? `&${treeQuery(tree)}` : ''}`,
-    /** 4.1c: page links' chips, and watching a page. */
-    refs: (ids: readonly string[]) => `/pages/refs?ids=${ids.map(encodeURIComponent).join(',')}`,
+    /** 4.1c: watching a page (the chips' reads are `editor/use-page-references.ts`, loaded with the editor). */
     watch: (id: string) => `/pages/${encodeURIComponent(id)}/watch`,
-    mentions: (id: string) => `/pages/${encodeURIComponent(id)}/mentions`,
 } as const;
-
-/**
- * The people a page's body has recorded (4.1c, decision 354): a person chip
- * is drawn only for them. A store follows an edit by two to ten seconds, so a
- * mention just typed is read again after each (`expect`): it becomes a chip
- * once the server has recorded it, and stays plain text when it never does.
- */
-export function usePageMentions(pageId: string | null, named: readonly string[]): Set<string> {
-    const { data, mutate } = useTenantSWR<PageMentionsData>(pageId ? PAGE_PATHS.mentions(pageId) : null, { keepPreviousData: true });
-    const recorded = useMemo(() => new Set(data?.mentions ?? []), [data]);
-    const pending = named.some((id) => !recorded.has(id));
-    const namedKey = named.join(',');
-    useEffect(() => {
-        if (!pageId || !pending) return undefined;
-        const timers = [3_000, 11_000].map((ms) => setTimeout(() => void mutate(), ms));
-        return () => timers.forEach(clearTimeout);
-        // A new set of named people schedules the re-reads again.
-    }, [mutate, namedKey, pageId, pending]);
-    return recorded;
-}
-
-/** Page links' chips (4.1c): each id's current title, or `access: 'none'`; the first 100 ids a page names. */
-export function usePageRefs(ids: readonly string[]): Map<string, PageRefData> {
-    const sorted = useMemo(() => [...new Set(ids)].sort().slice(0, PAGE_REFS_MAX), [ids]);
-    const { data } = useTenantSWR<{ refs: PageRefData[] }>(sorted.length > 0 ? PAGE_PATHS.refs(sorted) : null, { keepPreviousData: true });
-    return useMemo(() => new Map((data?.refs ?? []).map((r) => [r.id, r])), [data]);
-}
 
 /** Whether the caller watches a page, and watching or stopping (4.1c, decision 364). */
 export function usePageWatch(pageId: string) {

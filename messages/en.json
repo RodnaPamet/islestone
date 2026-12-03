@@ -890,7 +890,8 @@
             "linkPage": "Link a page",
             "searchPages": "Search pages…",
             "pageNoAccess": "No access",
-            "mentionedInPages": "Mentioned in pages"
+            "mentionedInPages": "Mentioned in pages",
+            "pagePanelFailed": "The page links could not load. Reload the page to try again."
         },
         "relation": {
             "blocks": "Blocks",

@@ -37,7 +37,7 @@ import { useCurrentUserId, usePermissions, useTenantContext, useTenantHref } fro
 import type { ActivityEntryRow, RelationRow } from '@/lib/work-items/types';
 
 import { memberLabel, useMembers, useWorkConfig } from '../data/use-work-config';
-import { useMentioningPages, usePageLinkOptions } from '../data/use-work-item-refs';
+import { LazyPageLinkPicker } from './lazy-page-panels';
 import {
     itemPaths,
     useWorkItemCollab,
@@ -298,29 +298,6 @@ export function RelationsPanel({ workItemId, canEdit }: { workItemId: string; ca
 
 // ─── Links ────────────────────────────────────────────────────────────────
 
-/** "Link a page" (4.1c, decision 353): a page by title the caller may read. */
-function PageLinkPicker({ workItemId }: { workItemId: string }) {
-    const tPageLink = useTranslations('workItems');
-    const collab = useWorkItemCollab(workItemId);
-    const [search, setSearch] = useState('');
-    const { data, isLoading } = usePageLinkOptions(search);
-    const options = useMemo<ComboboxOption[]>(() => (data?.pages ?? []).map((p) => ({ value: p.id, label: p.title })), [data]);
-    return (
-        <Combobox
-            id={`links-page-${workItemId}`}
-            selected={null}
-            setSelected={(o) => o && void collab.addPageLink(o.value)}
-            options={search.trim() && !isLoading ? options : undefined}
-            onSearchChange={setSearch}
-            shouldFilter={false}
-            caret
-            placeholder={tPageLink('detail.linkPage')}
-            searchPlaceholder={tPageLink('detail.searchPages')}
-            buttonProps={{ 'aria-label': tPageLink('detail.linkPage') }}
-        />
-    );
-}
-
 export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdit: boolean }) {
     const tLinks = useTranslations('workItems');
     const tenantHref = useTenantHref();
@@ -378,33 +355,9 @@ export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdi
                     <Input aria-label={tLinks('detail.linkUrl')} placeholder={tLinks('detail.linkUrlPlaceholder')} value={location} onChange={(e) => setLocation(e.target.value)} />
                     <Input aria-label={tLinks('detail.linkTitle')} value={title} onChange={(e) => setTitle(e.target.value)} />
                     <Button variant="secondary" text={tLinks('detail.addLink')} disabled={!location.trim()} onClick={add} />
-                    {readsPages && <PageLinkPicker workItemId={workItemId} />}
+                    {readsPages && <LazyPageLinkPicker workItemId={workItemId} />}
                 </div>
             )}
-        </section>
-    );
-}
-
-/** "Mentioned in pages" (4.1c, decision 353): the pages the reader may read whose text names this item. */
-export function MentionedInPagesPanel({ workItemId }: { workItemId: string }) {
-    const tMentioned = useTranslations('workItems');
-    const tenantHref = useTenantHref();
-    const { data } = useMentioningPages(workItemId);
-    if (!data || !data.readsPages || data.pages.length === 0) return null;
-    return (
-        <section aria-labelledby={`mentioned-in-pages-${workItemId}`} className="space-y-tight" data-testid="mentioned-in-pages">
-            <h2 id={`mentioned-in-pages-${workItemId}`} className="text-sm font-semibold text-content-emphasis">
-                {tMentioned('detail.mentionedInPages')}
-            </h2>
-            <ul className="space-y-tight" aria-label={tMentioned('detail.mentionedInPages')}>
-                {data.pages.map((p) => (
-                    <li key={p.id} className="text-sm">
-                        <NextLink href={tenantHref(pagePath(p.id))} className="text-content-info underline">
-                            {p.title}
-                        </NextLink>
-                    </li>
-                ))}
-            </ul>
         </section>
     );
 }

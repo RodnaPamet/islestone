@@ -34,7 +34,7 @@ import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { WorkItemRef } from '@/lib/work-items/refs';
 import { workItemPath } from '@/lib/work-item-paths';
 
-import { usePageMentions, usePageRefs } from '../use-pages';
+import { usePageMentions, usePageRefs } from './use-page-references';
 
 interface ReferenceData {
     /** False for a reader of no work items: every work-item reference reads "No access". */

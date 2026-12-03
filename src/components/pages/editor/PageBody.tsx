@@ -10,25 +10,23 @@
  * status line says what the connection is doing in the server's words: read
  * only, offline, no longer allowed, or past its size.
  *
- * Since 4.1c it hands the editor what its references read (`references`):
- * the roster `@` offers and the key resolver, for a reader of work items
- * (`work`, asked on the server); for anyone else the references read nothing
- * of work items and "Create work item" is not offered.
+ * Since 4.1c the loaded module is `PageEditorWithReferences`, which reads
+ * what the editor's references need (the view configuration, the roster `@`
+ * offers and the key resolver) for a reader of work items (`work`, asked on
+ * the server): none of it ships in a page's first load (decision 481).
  *
  * Written fresh for Islestone.
  */
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
-import { Component, useMemo, type ReactNode } from 'react';
+import { Component, type ReactNode } from 'react';
 
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
-import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
-import { useResolveWorkItemKey } from '@/components/work-items/data/use-work-item-refs';
 
-import type { PageEditorReferences } from './PageEditor';
+import type { PageEditorWork } from './PageEditorWithReferences';
 import { usePageCollaboration } from './use-page-collaboration';
 
-const PageEditor = dynamic(() => import('./PageEditor'), {
+const PageEditor = dynamic(() => import('./PageEditorWithReferences'), {
     ssr: false,
     loading: () => <Skeleton className="h-64 w-full" />,
 });
@@ -43,25 +41,8 @@ class EditorBoundary extends Component<{ fallback: ReactNode; children: ReactNod
     }
 }
 
-const noKey = async () => null;
-
-/** What the editor's references read: the roster and the key resolver for a reader of work items. */
-function useReferences(pageId: string, work: { createItems: boolean } | null): PageEditorReferences {
-    const { members } = useMembers(work !== null);
-    const resolve = useResolveWorkItemKey();
-    return useMemo(() => {
-        if (!work) return { pageId, readsItems: false, createItems: false, people: [], resolveKey: noKey };
-        const people = members.flatMap((m) => {
-            const label = memberLabel(m);
-            return label ? [{ id: m.id, label }] : [];
-        });
-        return { pageId, readsItems: true, createItems: work.createItems, people, resolveKey: resolve };
-    }, [members, pageId, resolve, work]);
-}
-
-export function PageBody({ pageId, work }: { pageId: string; work: { createItems: boolean } | null }) {
+export function PageBody({ pageId, work }: { pageId: string; work: PageEditorWork | null }) {
     const t = useTranslations('pages.editor');
-    const references = useReferences(pageId, work);
     const { doc, provider, status, access } = usePageCollaboration(pageId);
     const editable = access === 'write' && (status === 'connected' || status === 'offline');
     const note =
@@ -85,7 +66,7 @@ export function PageBody({ pageId, work }: { pageId: string; work: { createItems
             )}
             {status !== 'forbidden' && doc && provider ? (
                 <EditorBoundary fallback={<p className="rounded-md border border-dashed border-border-subtle p-6 text-sm text-content-muted">{t('failedToLoad')}</p>}>
-                    <PageEditor doc={doc} provider={provider} editable={editable} references={references} />
+                    <PageEditor doc={doc} provider={provider} editable={editable} pageId={pageId} work={work} />
                 </EditorBoundary>
             ) : status === 'forbidden' ? null : (
                 <Skeleton className="h-64 w-full" />
