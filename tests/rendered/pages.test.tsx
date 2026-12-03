@@ -171,7 +171,7 @@ describe('a canvas (4.2a)', () => {
             affordances: ALL,
         };
         installFetch({ 'GET /pages/pg-8': { body: canvas } });
-        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} />);
+        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} work={null} />);
         expect(screen.queryByTestId('page-body')).toBeNull();
         expect(screen.getByTestId('canvas-body')).toHaveAttribute('data-page-id', 'pg-8');
         expect(screen.getByRole('region', { name: 'Canvas' })).toBeInTheDocument();
