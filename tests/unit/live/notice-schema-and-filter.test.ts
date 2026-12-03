@@ -45,6 +45,12 @@ describe('the change-notice schema', () => {
         expect(ChangeNoticeSchema.safeParse({ ...ONE_OF_EACH.workItemPart, part: 'description' }).success).toBe(false);
     });
 
+    it("a page notice's ops are 4.1b's three and `comments` (decision 487), and nothing else", () => {
+        for (const op of ['delete', 'move', 'scope', 'comments']) expect(ChangeNoticeSchema.safeParse({ kind: 'page', op, pageId: 'pg1' }).success).toBe(true);
+        expect(ChangeNoticeSchema.safeParse({ kind: 'page', op: 'edit', pageId: 'pg1' }).success).toBe(false);
+        expect(ChangeNoticeSchema.safeParse({ kind: 'page', op: 'comments', pageId: 'pg1', commentId: 'c1' }).success).toBe(false);
+    });
+
     it('parses at most NOTICE_MAX_LENGTH characters, and nothing malformed', () => {
         expect(parseChangeNotice(JSON.stringify(ONE_OF_EACH.workItem))).toEqual(ONE_OF_EACH.workItem);
         expect(parseChangeNotice(`${JSON.stringify(ONE_OF_EACH.notification)}${' '.repeat(NOTICE_MAX_LENGTH)}`)).toBeNull();
@@ -110,6 +116,8 @@ describe('the per-subscriber filter', () => {
         expect(noticeReaches(ONE_OF_EACH.cycle, without('cycles', 'view'))).toBe(false);
         expect(noticeReaches(ONE_OF_EACH.savedView, without('views', 'view'))).toBe(false);
         expect(noticeReaches(ONE_OF_EACH.page, without('pages', 'view'))).toBe(false);
+        expect(noticeReaches({ kind: 'page', op: 'comments', pageId: 'pg1' }, without('pages', 'view'))).toBe(false);
+        expect(noticeReaches({ kind: 'page', op: 'comments', pageId: 'pg1' }, viewer('MEMBER'))).toBe(true);
         expect(noticeReaches(ONE_OF_EACH.pageTree, without('pages', 'view'))).toBe(false);
     });
 

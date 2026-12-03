@@ -6,11 +6,15 @@
  * level, by trigger). The text is `bodyJson`, the item-text document, and
  * `body`, its plain-text projection, both encrypted by the manifest and
  * written together. Every query filters by `tenantId` and `pageId`; the
- * caller has already read the page as readable.
+ * caller has already read the page as readable. Every write records a
+ * content-free `page` notice of op `comments` for the page (sub-phase 4.3a;
+ * owner decision 487, amending 428), published after the commit.
  *
  * Written fresh for Islestone.
  */
+import { pageNotices } from '@/lib/collab/notices';
 import type { PrismaTx } from '@/lib/db-context';
+import { recordNotice } from '@/lib/live/collector';
 import type { RequestContext } from '../types';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
@@ -95,7 +99,7 @@ export class PageCommentRepository {
     }
 
     static async create(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId' | 'userId'>, input: NewPageComment): Promise<PageCommentRow> {
-        return db.comment.create({
+        const row = await db.comment.create({
             data: {
                 tenantId: ctx.tenantId,
                 pageId: input.pageId,
@@ -108,6 +112,8 @@ export class PageCommentRepository {
             },
             select: COMMENT_SELECT,
         });
+        recordNotice(db, ctx.tenantId, ...pageNotices('comments', [input.pageId]));
+        return row;
     }
 
     /** Replace a comment's text (its author's edit); both columns together. */
@@ -116,6 +122,7 @@ export class PageCommentRepository {
             where: { id, pageId, tenantId: ctx.tenantId, deletedAt: null },
             data: { body: text.body, bodyJson: text.bodyJson, editedAt: new Date() },
         });
+        if (count > 0) recordNotice(db, ctx.tenantId, ...pageNotices('comments', [pageId]));
         return count;
     }
 
@@ -137,6 +144,7 @@ export class PageCommentRepository {
             where: { tenantId: ctx.tenantId, pageId, id: { in: [...ids] }, deletedAt: null },
             data: { deletedAt: new Date() },
         });
+        if (count > 0) recordNotice(db, ctx.tenantId, ...pageNotices('comments', [pageId]));
         return count;
     }
 
@@ -146,6 +154,7 @@ export class PageCommentRepository {
             where: { tenantId: ctx.tenantId, pageId, id, parentCommentId: null, deletedAt: null, resolvedAt: resolved ? null : { not: null } },
             data: resolved ? { resolvedAt: new Date(), resolvedByUserId: ctx.userId } : { resolvedAt: null, resolvedByUserId: null },
         });
+        if (count > 0) recordNotice(db, ctx.tenantId, ...pageNotices('comments', [pageId]));
         return count > 0;
     }
 }

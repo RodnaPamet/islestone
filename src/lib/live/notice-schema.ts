@@ -19,9 +19,14 @@ const UpsertOrDelete = z.enum(['upsert', 'delete']);
 export const WORK_ITEM_PARTS = ['comments', 'activity', 'watchers', 'links', 'relations', 'labels', 'review', 'fields', 'subItems'] as const;
 export type WorkItemPart = (typeof WORK_ITEM_PARTS)[number];
 
+/** A `page` notice's operations: 4.1b's three that touch access, and 4.3a's `comments` (decision 487). */
+export const PAGE_NOTICE_OPS = ['delete', 'move', 'scope', 'comments'] as const;
+export type PageNoticeOp = (typeof PAGE_NOTICE_OPS)[number];
+
 export const ChangeNoticeSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('access'), userId: Id }).strict(),
-    z.object({ kind: z.literal('page'), op: z.enum(['delete', 'move', 'scope']), pageId: Id }).strict(),
+    // `comments`: the page's comments changed (decision 487, amending 428); nothing about access.
+    z.object({ kind: z.literal('page'), op: z.enum(PAGE_NOTICE_OPS), pageId: Id }).strict(),
     z.object({ kind: z.literal('workItem'), op: UpsertOrDelete, id: Id, projectId: Id, fromProjectId: Id.optional(), version: Version }).strict(),
     z.object({ kind: z.literal('workItemOrder'), id: Id, projectId: Id }).strict(),
     z.object({ kind: z.literal('workItemPart'), id: Id, projectId: Id, part: z.enum(WORK_ITEM_PARTS) }).strict(),

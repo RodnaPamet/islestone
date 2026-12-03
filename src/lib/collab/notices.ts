@@ -6,6 +6,7 @@
  *
  *   { kind: 'access'; userId }                              this person's access changed
  *   { kind: 'page'; op: 'delete'|'move'|'scope'; pageId }   this page went, moved, or its tree changed
+ *   { kind: 'page'; op: 'comments'; pageId }                 this page's comments changed (decision 487)
  *   { kind: 'workItem'; op: 'upsert'|'delete'; id; projectId; fromProjectId?; version }
  *   { kind: 'workItemOrder'; id; projectId }                its `sortKey` moved (outside the version)
  *   { kind: 'workItemPart'; id; projectId; part }           a sub-resource changed (no version moves)
@@ -36,7 +37,7 @@
  * (the browser parses the stream with it); this module is server-only.
  * Written fresh for Islestone.
  */
-import { ChangeNoticeSchema, NoticeId, type ChangeNotice } from '@/lib/live/notice-schema';
+import { ChangeNoticeSchema, NoticeId, type ChangeNotice, type PageNoticeOp } from '@/lib/live/notice-schema';
 import { getRedis } from '@/lib/redis';
 import { logger } from '@/lib/observability/logger';
 
@@ -104,7 +105,7 @@ export function accessNotices(userIds: readonly string[]): ChangeNotice[] {
 }
 
 /** `publishChangeNotices` for one page operation over several pages. */
-export function pageNotices(op: 'delete' | 'move' | 'scope', pageIds: readonly string[]): ChangeNotice[] {
+export function pageNotices(op: PageNoticeOp, pageIds: readonly string[]): ChangeNotice[] {
     return [...new Set(pageIds)].map((pageId) => ({ kind: 'page' as const, op, pageId }));
 }
 
