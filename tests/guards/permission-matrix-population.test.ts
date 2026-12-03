@@ -173,7 +173,7 @@ describe('the guest tripwire (decisions 176 and 204)', () => {
         expect([...new Set(answered)].sort()).toEqual([
             'GET notification-preferences/route.ts',
             'GET notifications/route.ts',
-            'GET notifications/stream/route.ts',
+            'GET change-notices/route.ts',
             'GET security/mfa/enroll/route.ts',
             'GET security/mfa/policy/route.ts',
             'PATCH notifications/[id]/route.ts',

@@ -237,7 +237,6 @@ describe('Observability Guard: Route handler coverage', () => {
         'src/app/api/telemetry/vitals/route.ts': 'public beacon sink: always 204, never an error body',
         'src/app/api/security/csp-report/route.ts': 'public browser report sink: always 204, rate-limited itself',
         'src/app/api/csp-report/route.ts': 'legacy alias of the CSP report sink',
-        'src/app/api/t/[tenantSlug]/notifications/stream/route.ts': 'a long-lived SSE stream, not a JSON response',
     };
     const rel = (f: string) => path.relative(REPO_ROOT, f).replace(/\\/g, '/');
 

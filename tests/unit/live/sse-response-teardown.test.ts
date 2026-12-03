@@ -1,29 +1,19 @@
 /**
- * #5624 — the SSE stream's teardown, driven rather than scanned.
+ * inflect #5624 — the SSE writer's teardown, driven rather than scanned
+ * (copied with the writer in 1.6; adapted in 4.3a to `sseResponse`, whose
+ * caller supplies its own teardown in place of the retired notification bus).
  *
- * The leak was invisible to the existing wiring guard because that guard
- * asserts `signal.addEventListener('abort'` is PRESENT, and a handler that
- * returns immediately satisfies it. One flag carried two meanings: a failed
- * enqueue set `closed`, and `cleanup` read `closed` as "already torn down" and
- * returned before `clearInterval` or `unsubscribe`. So the 25s heartbeat ran
- * for the life of the process and the subscriber stayed in the bus's
- * module-level Set, which every publish iterates.
+ * One flag used to carry two meanings: a failed enqueue set `closed`, and
+ * `cleanup` read `closed` as "already torn down" and returned before
+ * `clearInterval` or the subscription's release. So the 25 s heartbeat ran for
+ * the life of the process and the subscriber stayed registered.
  *
  * These drive the real function with a real `ReadableStream`, through a
  * subclass that captures the controller so `enqueue` can be made to throw the
  * way a cancelled controller does. The assertions are the two things that
- * leaked: `getNotificationSubscriberCount()` and `jest.getTimerCount()`.
+ * leaked: the caller's registrations (`live`) and `jest.getTimerCount()`.
  */
-import {
-    __resetNotificationBusForTests,
-    getNotificationSubscriberCount,
-    publishNotificationEvent,
-} from '@/lib/notifications/notification-bus';
-// Imported STATICALLY and never through jest.resetModules(): a fresh module
-// registry gives the stream its own copy of the bus, so every count this file
-// reads would be 0 and every `toBe(0)` assertion would pass vacuously. The
-// `toBe(1)` and `toBe(2)` cases below exist to catch exactly that, and did.
-import { notificationStreamResponse } from '@/lib/notifications/notification-sse';
+import { sseResponse, type SseChannel } from '@/lib/live/sse-response';
 
 const RealReadableStream = globalThis.ReadableStream;
 
@@ -61,20 +51,31 @@ class CapturingReadableStream<T> extends RealReadableStream<T> {
     }
 }
 
-const SUB = { tenantId: 't1', userId: 'u1' };
-const EVENT = {
-    id: 'n1', type: 'WORK_ITEM_ASSIGNED', title: 'T', body: 'M',
-    read: false, linkUrl: null, createdAt: '2026-11-14T00:00:00.000Z',
-};
+/** The registrations the caller's `open` made and its teardown has not released. */
+let live = 0;
+let channels: SseChannel[] = [];
+const getSubscriberCount = () => live;
 
-const open = (signal: AbortSignal) => notificationStreamResponse(SUB, signal);
+const open = (signal: AbortSignal) =>
+    sseResponse({
+        signal,
+        retryMs: 1_000,
+        open(channel) {
+            live += 1;
+            channels.push(channel);
+            return () => {
+                live -= 1;
+            };
+        },
+    });
 
 beforeEach(() => {
     jest.useFakeTimers();
-    __resetNotificationBusForTests();
+    live = 0;
+    channels = [];
     cap = { enqueueCalls: 0, failEnqueue: false };
     // Substituted per test rather than at import: the module reads the global
-    // at CALL time, inside notificationStreamResponse.
+    // at CALL time, inside sseResponse.
     (globalThis as { ReadableStream: unknown }).ReadableStream = CapturingReadableStream;
 });
 
@@ -84,10 +85,35 @@ afterEach(() => {
 });
 
 describe('#5624 — a failed enqueue must not disable the teardown', () => {
+    it('writes the retry delay and the first comment before anything else', async () => {
+        jest.useRealTimers();
+        const ac = new AbortController();
+        const res = open(ac.signal);
+        const reader = res.body!.getReader();
+        const first = new TextDecoder().decode((await reader.read()).value);
+        expect(first).toBe('retry: 1000\n: connected\n\n');
+        expect(res.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+        expect(res.headers.get('cache-control')).toBe('no-cache, no-transform');
+        ac.abort();
+    });
+
+    it('close sends its last event, then releases once', () => {
+        const ac = new AbortController();
+        open(ac.signal);
+        const before = cap.enqueueCalls;
+        channels[0]!.close({ event: 'end', data: '{"reason":"access"}' });
+        expect(cap.enqueueCalls).toBe(before + 1);
+        expect(getSubscriberCount()).toBe(0);
+        expect(channels[0]!.closed).toBe(true);
+        channels[0]!.close({ event: 'end', data: '{}' });
+        expect(cap.enqueueCalls).toBe(before + 1);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
     it('subscribes and arms exactly one heartbeat on connect', () => {
         const ac = new AbortController();
         open(ac.signal);
-        expect(getNotificationSubscriberCount()).toBe(1);
+        expect(getSubscriberCount()).toBe(1);
         expect(jest.getTimerCount()).toBe(1);
     });
 
@@ -97,7 +123,7 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
         const ac = new AbortController();
         open(ac.signal);
         ac.abort();
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
     });
 
@@ -114,7 +140,7 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
 
         // Before #5624 both of these were 1: the interval ran for the life of
         // the process and the subscriber stayed in the bus's Set.
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
     });
 
@@ -126,22 +152,21 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
         cap.failEnqueue = true;
         jest.advanceTimersByTime(25_000);
 
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
         void ac;
     });
 
-    it('a failed PUBLISH also tears down, not just a failed heartbeat', () => {
-        // The other writer into safeEnqueue. publishNotificationEvent removes a
-        // subscriber whose send() throws, but safeEnqueue swallows the throw,
-        // so the bus's own poison-pill removal never fired either.
+    it('a failed SEND also tears down, not just a failed heartbeat', () => {
+        // The other writer into safeEnqueue: a notice written to a stream
+        // whose client has gone.
         const ac = new AbortController();
         open(ac.signal);
         cap.failEnqueue = true;
 
-        publishNotificationEvent('t1', 'u1', EVENT);
+        channels[0]!.send('notice', '{"kind":"notification","userId":"u1"}');
 
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
         void ac;
     });
@@ -164,18 +189,18 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
         const ac = new AbortController();
         ac.abort();
         open(ac.signal);
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
     });
 
     it('cancelling the stream tears down without the signal aborting', () => {
         const ac = new AbortController();
         open(ac.signal);
-        expect(getNotificationSubscriberCount()).toBe(1);
+        expect(getSubscriberCount()).toBe(1);
 
         cap.cancel?.();
 
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
         void ac;
     });
@@ -188,7 +213,7 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
         ac.abort();
         cap.cancel?.();
         ac.abort();
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
         expect(jest.getTimerCount()).toBe(0);
     });
 
@@ -197,14 +222,14 @@ describe('#5624 — a failed enqueue must not disable the teardown', () => {
         const b = new AbortController();
         open(a.signal);
         open(b.signal);
-        expect(getNotificationSubscriberCount()).toBe(2);
+        expect(getSubscriberCount()).toBe(2);
         expect(jest.getTimerCount()).toBe(2);
 
         a.abort();
 
-        expect(getNotificationSubscriberCount()).toBe(1);
+        expect(getSubscriberCount()).toBe(1);
         expect(jest.getTimerCount()).toBe(1);
         b.abort();
-        expect(getNotificationSubscriberCount()).toBe(0);
+        expect(getSubscriberCount()).toBe(0);
     });
 });

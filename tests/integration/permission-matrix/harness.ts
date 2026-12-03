@@ -685,7 +685,7 @@ export async function callAs(row: MatrixRow, role: MatrixRole, w: World, prisma:
 
     let text = '';
     if (res.headers.get('content-type')?.includes('text/event-stream')) {
-        // The notification stream: a 200 that stays open; close it.
+        // The change-notice stream: a 200 that stays open; close it.
         abort.abort();
         await res.body?.cancel().catch(() => undefined);
     } else {

@@ -24,7 +24,13 @@ www.islestone.cloud {
 }
 
 islestone.cloud {
-	encode zstd gzip
+	# Compress everything but the change-notice stream (sub-phase 4.3a,
+	# docs/live-updates.md): an encoder holds bytes back until it has enough
+	# to compress, and a notice must leave as soon as it is written. The app
+	# sends the stream with `Cache-Control: no-cache, no-transform` too; the
+	# matcher does not depend on the encoder honouring it.
+	@compressible not path_regexp changeNotices ^/api/t/[^/]+/change-notices$
+	encode @compressible zstd gzip
 
 	# No upload feature exists yet; the largest body the app takes is a JSON
 	# request, and the CSP report sink caps its own at 16 KB. Raise this with

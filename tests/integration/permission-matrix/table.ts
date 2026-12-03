@@ -690,7 +690,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // Another member's row is never the caller's: absent from the bell, and a change to it changes nothing (the repository's user predicate).
         { route: 'notifications/route.ts', method: 'GET', key: null, subject: "another member's notification, in the caller's bell", fixture: 'othersNotification', reveals: (s) => s.id, expect: c('empty', 'empty', 'empty', 'empty', g('empty'), 'empty', 'empty') },
         { route: 'notifications/route.ts', method: 'GET', key: null, subject: "the caller's Inbox", fixture: 'ownNotification', query: () => ({ view: 'all' }), reveals: (s) => s.id, expect: SELF },
-        { route: 'notifications/stream/route.ts', method: 'GET', key: null, subject: "the caller's stream", expect: SELF },
+        // The change-notice stream (4.3a, decision 424): no key, a guest's included; each notice is filtered by its record's key.
+        { route: 'change-notices/route.ts', method: 'GET', key: null, subject: "the caller's change-notice stream", expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PUT', key: null, subject: "the caller's own notification", fixture: 'ownNotification', body: () => ({}), expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PATCH', key: null, subject: "the caller's own notification", fixture: 'ownNotification', body: () => ({ read: true, done: true }), reveals: () => '"updated":1', expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PATCH', key: null, subject: "another member's notification", fixture: 'othersNotification', body: () => ({ read: true, done: true }), reveals: () => '"updated":1', expect: c('empty', 'empty', 'empty', 'empty', g('empty'), 'empty', 'empty') },
