@@ -43,6 +43,25 @@ updates:
         versions: ['>=14']
       - dependency-name: react-resizable
         versions: ['>=4']
+      # tldraw stays on 3.x with its watermark visible (ADR 0001 D3), pinned
+      # exactly at 3.15.6 for all five packages that carry its licence
+      # (decision 379): any upgrade, even a patch, is a hand-made pull request
+      # that re-reads the licence and the trademark policy, bumps the canvas
+      # schema and runs its transform (docs/canvas.md). Nothing is proposed
+      # here, so no grouped bump can move it without that reading.
+      - dependency-name: tldraw
+      - dependency-name: '@tldraw/*'
+      # The security-update route the entries above cannot reach (ADR 0001's
+      # note for 4.1; inflect-compliance learnt it from three closed pull
+      # requests): an advisory against the @tiptap/core 2.x nested under
+      # tldraw makes Dependabot move tldraw itself, two majors into the range
+      # its licence forbids, under the advisory's title. Holding @tiptap/core
+      # below 3.0.0 closes that route; Islestone declares no @tiptap/core of
+      # its own (4.1's Tiptap 3 arrives through @tiptap/react), so nothing else
+      # is held. tests/guards/tiptap-proto-merge-is-fixed.test.ts holds the
+      # nested copy at the 2.27.3 fix.
+      - dependency-name: '@tiptap/core'
+        versions: ['>=3.0.0']
   - package-ecosystem: github-actions
     directory: /
     schedule:

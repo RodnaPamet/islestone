@@ -89,6 +89,30 @@
     "reason": "The byte-for-byte mirror of inflect-compliance's packages/ui at 5528464fc54a8681956f3b9ce23ca9c075f0420e (packages/ui/UPSTREAM.json), copied in sub-phase 1.2. Its package.json declares BUSL-1.1, licensor Inflect Ltd., the same licence and licensor as Islestone; copying it is owner decision D1 of ADR 0001, and the Dub and Nucleo material inside it is taken as is under D4. The gate checks a mirrored workspace like any dependency, so it needs this entry. Pinned to the mirrored version. Verified 2026-11-19.",
     "adr": "docs/adr/0001-code-provenance-and-licences.md"
   },
+  "@tldraw/assets": {
+    "licence": "LicenseRef-tldraw-3",
+    "version": "3.15.6",
+    "reason": "@tldraw/assets 3.15.6 declares SEE LICENSE IN LICENSE.md: the tldraw licence of tag v3.15.6 (LICENSE.md, sha256 a051565874fd424cc9c19049d425ead719b9b7cf214546f31a368b4a3822755d; the package's own LICENSE.md is a 104-byte pointer to it), a verbatim copy served at /licences/tldraw/LICENSE.md and named in NOTICE. Production use allowed on its conditions: the watermark is never disabled, hidden, removed or altered, the key validation is not interfered with (no licence key is used; the browser's tracking request is refused by connect-src, decision 383), notices kept, the trademark policy (TRADEMARKS.md, sha256 aa4f4188dec01eb40c0f6a91cfa2a64dc79d7020baadec789ae50d547b4bc12a) followed. Reached through @tldraw/assets (a direct dependency: the self-hosted icons and translations, served under /canvas-assets/3.15.6/). Pinned exactly at 3.15.6 (decision 379); any upgrade re-reads the licence. Owner decisions of 2026-11-18 (ADR 0001 D3, option 3a) and 379 (2026-12-03). Verified 2026-12-03 in the installed tree, the lockfile's integrity matching npm ci.",
+    "adr": "docs/adr/0001-code-provenance-and-licences.md"
+  },
+  "@tldraw/editor": {
+    "licence": "LicenseRef-tldraw-3",
+    "version": "3.15.6",
+    "reason": "@tldraw/editor 3.15.6 declares SEE LICENSE IN LICENSE.md: the tldraw licence of tag v3.15.6 (LICENSE.md, sha256 a051565874fd424cc9c19049d425ead719b9b7cf214546f31a368b4a3822755d; the package's own LICENSE.md is a 104-byte pointer to it), a verbatim copy served at /licences/tldraw/LICENSE.md and named in NOTICE. Production use allowed on its conditions: the watermark is never disabled, hidden, removed or altered, the key validation is not interfered with (no licence key is used; the browser's tracking request is refused by connect-src, decision 383), notices kept, the trademark policy (TRADEMARKS.md, sha256 aa4f4188dec01eb40c0f6a91cfa2a64dc79d7020baadec789ae50d547b4bc12a) followed. Reached through tldraw > @tldraw/editor. Pinned exactly at 3.15.6 (decision 379); any upgrade re-reads the licence. Owner decisions of 2026-11-18 (ADR 0001 D3, option 3a) and 379 (2026-12-03). Verified 2026-12-03 in the installed tree, the lockfile's integrity matching npm ci.",
+    "adr": "docs/adr/0001-code-provenance-and-licences.md"
+  },
+  "@tldraw/utils": {
+    "licence": "MIT",
+    "version": "3.15.6",
+    "reason": "@tldraw/utils 3.15.6 declares SEE LICENSE IN LICENSE.md; its LICENSE.md is the MIT licence, \"Copyright (c) 2024 tldraw Inc.\" (sha256 b4b75652dab891849d2198756eeae23120a8999bdd3740b3ab819a5c28c902c1, the same file as @tldraw/state, store and tlschema, which declare MIT). Recorded as MIT with the version pinned, because the declaration is not SPDX; ADR 0001's note for 4.2 lists it among the five packages pinned at 3.15.6 (decision 379). Reached through tldraw > @tldraw/utils. Verified 2026-12-03 in the installed tree.",
+    "adr": "docs/adr/0001-code-provenance-and-licences.md"
+  },
+  "@tldraw/validate": {
+    "licence": "MIT",
+    "version": "3.15.6",
+    "reason": "@tldraw/validate 3.15.6 declares SEE LICENSE IN LICENSE.md; its LICENSE.md is the MIT licence, \"Copyright (c) 2024 tldraw Inc.\" (sha256 b4b75652dab891849d2198756eeae23120a8999bdd3740b3ab819a5c28c902c1, the same file as @tldraw/state, store and tlschema, which declare MIT). Recorded as MIT with the version pinned, because the declaration is not SPDX; ADR 0001's note for 4.2 lists it among the five packages pinned at 3.15.6 (decision 379). Reached through tldraw > @tldraw/editor > @tldraw/validate. Verified 2026-12-03 in the installed tree.",
+    "adr": "docs/adr/0001-code-provenance-and-licences.md"
+  },
   "@visx/vendor": {
     "licence": "MIT AND ISC",
     "version": [
@@ -108,5 +132,17 @@
     "version": "0.11.1",
     "reason": "Reached through prisma > @prisma/studio-core (Prisma Studio's graph layout); the prisma CLI is an optional peer of @prisma/client, so npm installs its tree in production. Its LICENSE.md is the Eclipse Public License 2.0, a file-level copyleft: used unmodified and never imported by Islestone, it imposes nothing on Islestone's code; an image that contains it carries the EPL-2.0 notice (sub-phase 1.8). Pinned to the version read. Verified 2026-11-19.",
     "adr": "docs/adr/0007-third-party-licence-exceptions.md"
+  },
+  "fractional-indexing-jittered": {
+    "licence": "CC0-1.0",
+    "version": "1.1.0",
+    "reason": "fractional-indexing-jittered 1.1.0 declares CC0-1.0, a public-domain dedication with no conditions; reached through tldraw > @tldraw/utils > fractional-indexing-jittered. CC0-1.0 is not on ALLOWED_LICENCES and is not added (ADR 0007 E4); this one package at this one version passes under E11 (owner decision 380, 2026-12-03). Verified 2026-12-03 from the npm registry and the installed tree.",
+    "adr": "docs/adr/0007-third-party-licence-exceptions.md"
+  },
+  "tldraw": {
+    "licence": "LicenseRef-tldraw-3",
+    "version": "3.15.6",
+    "reason": "tldraw 3.15.6 declares SEE LICENSE IN LICENSE.md: the tldraw licence of tag v3.15.6 (LICENSE.md, sha256 a051565874fd424cc9c19049d425ead719b9b7cf214546f31a368b4a3822755d; the package's own LICENSE.md is a 104-byte pointer to it), a verbatim copy served at /licences/tldraw/LICENSE.md and named in NOTICE. Production use allowed on its conditions: the watermark is never disabled, hidden, removed or altered, the key validation is not interfered with (no licence key is used; the browser's tracking request is refused by connect-src, decision 383), notices kept, the trademark policy (TRADEMARKS.md, sha256 aa4f4188dec01eb40c0f6a91cfa2a64dc79d7020baadec789ae50d547b4bc12a) followed. Reached through tldraw (a direct dependency, imported only by src/components/canvas/CanvasEditor.tsx). Pinned exactly at 3.15.6 (decision 379); any upgrade re-reads the licence. Owner decisions of 2026-11-18 (ADR 0001 D3, option 3a) and 379 (2026-12-03). Verified 2026-12-03 in the installed tree, the lockfile's integrity matching npm ci.",
+    "adr": "docs/adr/0001-code-provenance-and-licences.md"
   }
 }

@@ -45,4 +45,13 @@ describe('isPublicPath — dynamic public API routes (H1)', () => {
         // The workspace picker is behind the gate.
         expect(isPublicPath('/tenants')).toBe(false);
     });
+
+    it("serves the canvas's self-hosted assets and tldraw's licence without a session (4.2a)", () => {
+        expect(isPublicPath('/licences/tldraw/LICENSE.md')).toBe(true);
+        expect(isPublicPath('/licences/tldraw/TRADEMARKS.md')).toBe(true);
+        expect(isPublicPath('/canvas-assets/3.15.6/icons/icon/0_merged.svg')).toBe(true);
+        expect(isPublicPath('/canvas-assets/3.15.6/translations/en.json')).toBe(true);
+        // A prefix with its slash: nothing beside it opens.
+        expect(isPublicPath('/licencesx')).toBe(false);
+    });
 });
