@@ -43,7 +43,7 @@ import { fieldSetGaps, isClosedCategory, isFieldEmpty, requirementOf, type Field
 import { memberLabel, useMembers, useWorkConfig } from './data/use-work-config';
 import { useWorkItem, useWorkItemCollab } from './data/use-work-item-collab';
 import { toRow, useWorkItemMutations } from './data/use-work-item-mutations';
-import { ActivityPanel, CommentsPanel, LinksPanel, RelationsPanel, WatchersPanel } from './detail/collab-panels';
+import { ActivityPanel, CommentsPanel, LinksPanel, MentionedInPagesPanel, RelationsPanel, WatchersPanel } from './detail/collab-panels';
 import { SubItemsPanel } from './detail/SubItemsPanel';
 import { MentionText } from './mentions/MentionText';
 import { MentionTextarea } from './mentions/MentionTextarea';
@@ -447,6 +447,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                     <div className="space-y-section">
                         <RelationsPanel workItemId={item.id} canEdit={perms.edit} />
                         <LinksPanel workItemId={item.id} canEdit={perms.edit} />
+                        <MentionedInPagesPanel workItemId={item.id} />
                     </div>
                 );
             case 'comments':

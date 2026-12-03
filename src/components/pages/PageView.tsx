@@ -6,7 +6,11 @@
  * "New subpage", "Rename", "Move…" and "Delete" (through the undo toast),
  * the body area (4.1b: the live document in the collaborative editor,
  * `editor/PageBody.tsx`; 4.2a: a canvas's editor, `CanvasBody.tsx`, chosen by
- * the page's kind) and the page's subpages.
+ * the page's kind) and the page's subpages. Since 4.1c the header also
+ * says whether the reader watches the page, with "Watch" or "Stop watching"
+ * (decision 364; a plain toggle, nothing is lost by it), and the body's
+ * references read work items only for a reader of them (`work`, asked on the
+ * server).
  *
  * Written fresh for Islestone.
  */
@@ -15,6 +19,7 @@ import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
+import { useToast } from '@/components/ui/hooks';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { PageData, PageDetail } from '@/lib/pages/types';
@@ -26,9 +31,42 @@ import { MovePageDialog, type PageTreeOption } from './MovePageDialog';
 import { PageTitleDialog, type PageTitleDialogTarget } from './PageTitleDialog';
 import { PageTreeList } from './PageTree';
 import { treeKeyOf } from './PageTreeView';
-import { usePage, usePageWrites } from './use-pages';
+import { pageRefusal, usePage, usePageWatch, usePageWrites } from './use-pages';
 
-export function PageView({ initialDetail, trees }: { initialDetail: PageDetail; trees: readonly PageTreeOption[] }) {
+/** What the page offers with work items (4.1c); `null` for a reader of none. */
+export interface PageViewWork {
+    createItems: boolean;
+}
+
+function WatchButton({ pageId }: { pageId: string }) {
+    const tWatch = useTranslations('pages.watch');
+    const toast = useToast();
+    const { data, toggle } = usePageWatch(pageId);
+    const [busy, setBusy] = useState(false);
+    if (!data) return null;
+    return (
+        <Button
+            variant="secondary"
+            text={data.watching ? tWatch('stop') : tWatch('start')}
+            loading={busy}
+            data-testid="page-watch"
+            aria-pressed={data.watching}
+            onClick={async () => {
+                setBusy(true);
+                try {
+                    const next = await toggle(!data.watching);
+                    toast.success(next.watching ? tWatch('started') : tWatch('stopped'));
+                } catch (err) {
+                    toast.error(pageRefusal(err, tWatch('failed')));
+                } finally {
+                    setBusy(false);
+                }
+            }}
+        />
+    );
+}
+
+export function PageView({ initialDetail, trees, work }: { initialDetail: PageDetail; trees: readonly PageTreeOption[]; work: PageViewWork | null }) {
     const t = useTranslations('pages');
     const router = useRouter();
     const tenantHref = useTenantHref();
@@ -58,6 +96,7 @@ export function PageView({ initialDetail, trees }: { initialDetail: PageDetail; 
             meta={scope.kind === 'project' && scope.archived ? <span className="text-xs text-content-muted">{t('archived')}</span> : undefined}
             actions={
                 <span className="flex flex-wrap gap-tight">
+                    <WatchButton pageId={page.id} />
                     {affordances.create && detail.subpageFits && (
                         <Button variant="secondary" text={t('tree.newSubpage')} onClick={() => setTitleTarget({ mode: 'create', tree, parentId: page.id })} />
                     )}
@@ -75,7 +114,7 @@ export function PageView({ initialDetail, trees }: { initialDetail: PageDetail; 
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} />}
+                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">

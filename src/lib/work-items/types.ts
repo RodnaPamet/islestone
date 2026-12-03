@@ -301,8 +301,12 @@ export interface RelationRow {
 export interface LinkRow {
     id: string;
     type: string;
+    /** A URL, or (type `PAGE`, 4.1c) the page's id. */
     location: string;
+    /** A URL's stored title, or a page's current title (`null` when the reader may not read it). */
     title: string | null;
+    /** A page link only: whether the reader may read the page (decision 353). */
+    access?: 'read' | 'none';
     createdByUserId: string;
     createdAt: string;
 }

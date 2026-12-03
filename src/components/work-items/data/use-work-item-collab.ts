@@ -268,6 +268,14 @@ export function useWorkItemCollab(id: string) {
                     () => apiSend('POST', apiUrl(paths.links), { type: 'URL', location, title }),
                 );
             },
+            /** "Link a page" (4.1c): the page's id is the location; the server answers its title. */
+            addPageLink(pageId: string) {
+                return optimistic<LinkRow[]>(
+                    paths.links,
+                    (l) => l,
+                    () => apiSend('POST', apiUrl(paths.links), { type: 'PAGE', location: pageId }),
+                );
+            },
             removeLink(linkId: string) {
                 removeWithUndo<LinkRow[]>(
                     paths.links,

@@ -55,6 +55,8 @@ export interface NewWorkItemInitial {
     milestoneId?: string;
     /** Shown above the form when a parent is preset. */
     parentKey?: string;
+    /** A title to start from (a page's "Create work item", 4.1c). */
+    title?: string;
 }
 
 interface FormState {
@@ -112,7 +114,7 @@ export function NewWorkItemModal({
         const states = config.statesOfTeam(teamId);
         const stateId = initial?.stateId ?? (states.find((s) => s.isDefault) ?? states[0])?.id ?? '';
         return {
-            title: '',
+            title: initial?.title?.slice(0, 500) ?? '',
             description: '',
             projectId,
             typeId: config.types[0]?.id ?? '',

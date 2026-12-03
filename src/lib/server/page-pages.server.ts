@@ -4,7 +4,10 @@
  * level and the writes it offers (`pageAffordances`, the predicates the
  * usecases assert), or a page with its breadcrumb, and the trees a page may
  * move to (the workspace's and every live, unarchived project the caller
- * sees). A caller without `pages.view`, an unknown or invisible project and
+ * sees). Since 4.1c a page also reads, for a caller who reads work items, the
+ * view configuration "Create work item" opens the create dialog with and
+ * whether it is offered (`mayCreateWorkItems`, the predicate the create
+ * asserts). A caller without `pages.view`, an unknown or invisible project and
  * an unknown, deleted or invisible page are a 404.
  *
  * Written fresh for Islestone.
@@ -13,12 +16,16 @@ import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
 import { mayReadPages } from '@/app-layer/policies/page.policies';
+import { mayCreateWorkItems } from '@/app-layer/policies/recurrence.policies';
+import { mayReadWorkItems } from '@/app-layer/policies/work-item.policies';
 import { mayReadWorkConfig } from '@/app-layer/policies/work-config.policies';
 import type { RequestContext } from '@/app-layer/types';
 import { getPage, getPageTree } from '@/app-layer/usecases/page';
 import { listProjects } from '@/app-layer/usecases/project';
+import { getWorkItemViewConfig } from '@/app-layer/usecases/work-item-views';
 import { isAppError } from '@/lib/errors/types';
 import type { PageAffordances, PageChildren, PageDetail, PageScope, PageTreeOption } from '@/lib/pages/types';
+import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 async function or404<T>(read: () => Promise<T>): Promise<T> {
     try {
@@ -62,11 +69,23 @@ export async function pageTreePageContext(tenantSlug: string, keyPrefix: string 
     });
 }
 
-export async function pagePageContext(tenantSlug: string, pageId: string, workspaceLabel: string): Promise<{ detail: PageDetail; trees: PageTreeOption[] }> {
+/** What a page's references read of work items (4.1c): nothing for a caller who reads none. */
+export interface PageWorkContext {
+    config: WorkItemViewConfig;
+    /** "Create work item" is offered. */
+    createItems: boolean;
+}
+
+export async function pagePageContext(
+    tenantSlug: string,
+    pageId: string,
+    workspaceLabel: string,
+): Promise<{ detail: PageDetail; trees: PageTreeOption[]; work: PageWorkContext | null }> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
         const detail = await getPage(ctx, pageId);
-        return { detail, trees: await moveTrees(ctx, workspaceLabel) };
+        const work = mayReadWorkItems(ctx) ? { config: await getWorkItemViewConfig(ctx), createItems: mayCreateWorkItems(ctx) } : null;
+        return { detail, trees: await moveTrees(ctx, workspaceLabel), work };
     });
 }
