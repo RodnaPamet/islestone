@@ -179,7 +179,7 @@ export function useNavSections(): NavSectionDef[] {
                     visible: readsIntake,
                     ...(pending > 0 ? { badge: pending, badgeLabel: t('intakeBadge', { count: pending }) } : {}),
                 },
-                // Sub-phase 4.1a (decision 339: `pages.view`): Workspace pages; held back until 4.1b.
+                // Sub-phase 4.1a (decision 339: `pages.view`): Workspace pages, shown since 4.1b.
                 {
                     key: 'pages',
                     href: tenantHref(NAV_PATHS.pages),

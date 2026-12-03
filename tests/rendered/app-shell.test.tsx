@@ -139,6 +139,8 @@ describe('the application shell', () => {
             ['Analytics', '/t/acme/analytics'],
             // Sub-phase 2.6a: Intake (an OWNER reads intake) and Forms.
             ['Intake', '/t/acme/intake'],
+            // Sub-phase 4.1b: Pages, held back since 4.1a.
+            ['Pages', '/t/acme/pages'],
             ['Forms', '/t/acme/forms'],
             ['Views', '/t/acme/views'],
         ]);

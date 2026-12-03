@@ -29,8 +29,17 @@ import messages from '../../../messages/en.json';
 // TipTap (ProseMirror) calls `document.elementFromPoint` while mounting the
 // editor view; jsdom has no layout engine and lacks it. Stubbed for THIS file
 // only (inflect's note: a global stub trips axe-core's obscured-element checks).
+// `focus()` scrolls the selection into view on the next animation frame, which
+// asks a Range or a Text node for its client rects; jsdom has neither method.
+// Under load that frame can land inside a test, so both are stubbed here too.
 beforeAll(() => {
     Document.prototype.elementFromPoint = () => null;
+    const noRects = () => [] as unknown as DOMRectList;
+    const zeroRect = () => new DOMRect(0, 0, 0, 0);
+    for (const proto of [Range.prototype, Text.prototype] as unknown as Array<Record<string, unknown>>) {
+        if (!('getClientRects' in proto)) proto.getClientRects = noRects;
+        if (!('getBoundingClientRect' in proto)) proto.getBoundingClientRect = zeroRect;
+    }
 });
 
 function mount(editable = true) {
