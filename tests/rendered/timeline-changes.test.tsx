@@ -32,6 +32,7 @@ import { ChangeDatesDialog } from '@/components/work-items/timeline/ChangeDatesD
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
 import { fromEpochDay, toEpochDay } from '@/app-layer/domain/schedule/calendar';
 import { scheduleTimeline, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import { encodeTimeline } from '@/lib/work-items/timeline-wire';
 
 import { detail, installFetch, PROJECT, renderWorkspace, row as listRow, TEAM } from '../helpers/work-items-harness';
 
@@ -113,7 +114,7 @@ async function openChangeDates(key: string) {
 describe('changing dates from the schedule table', () => {
     it('previews the change, offers the items it pushes later unticked, and sends the PATCH with If-Match', async () => {
         const saved = detail(listRow(1, { id: 'w1', startDate: '2026-03-02', dueDate: '2026-03-06', version: 5 }));
-        const { calls } = installFetch({ [ROUTE]: { body: RESPONSE }, 'PATCH /work-items/w1': { body: saved } });
+        const { calls } = installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) }, 'PATCH /work-items/w1': { body: saved } });
         renderWorkspace(<Harness />);
         const dialog = await openChangeDates('ISL-1');
         expect(screen.getAllByRole('heading', { name: 'Change dates for ISL-1' }).length).toBeGreaterThan(0);
@@ -141,7 +142,7 @@ describe('changing dates from the schedule table', () => {
         jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
         try {
             const { calls } = installFetch({
-                [ROUTE]: { body: RESPONSE },
+                [ROUTE]: { body: encodeTimeline(RESPONSE) },
                 'POST /work-items/bulk/dates': {
                     body: { rescheduleId: 'r1', items: [{ id: 'w1', version: 5, startDate: '2026-03-02', dueDate: '2026-03-06' }, { id: 'w2', version: 8, startDate: '2026-03-09', dueDate: '2026-03-10' }] },
                 },
@@ -171,7 +172,7 @@ describe('changing dates from the schedule table', () => {
     });
 
     it('Undo sends nothing and puts the dates back', async () => {
-        const { calls } = installFetch({ [ROUTE]: { body: RESPONSE } });
+        const { calls } = installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness />);
         const dialog = await openChangeDates('ISL-1');
         await pickDay('change-dates-due', /^Friday, March 6th, 2026/);
@@ -211,7 +212,7 @@ describe('changing dates from the schedule table', () => {
     });
 
     it('offers no change to a caller who does not edit work items, nor on a done item', async () => {
-        installFetch({ [ROUTE]: { body: RESPONSE } });
+        installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) } });
         const { unmount } = renderWorkspace(<Harness />);
         const table = await screen.findByTestId('timeline-schedule-table');
         await within(table).findByText('Item 3');
@@ -227,7 +228,7 @@ describe('changing dates from the schedule table', () => {
 describe('dependencies from the schedule table', () => {
     it('lists them, removes one through the undo toast and adds one through the relation route', async () => {
         const { calls } = installFetch({
-            [ROUTE]: { body: RESPONSE },
+            [ROUTE]: { body: encodeTimeline(RESPONSE) },
             'POST /work-items/w2/relations': { status: 201, body: { id: 'rel2', type: 'BLOCKS', fromId: 'w2', toId: 'w3' } },
         });
         renderWorkspace(<Harness />);
@@ -259,7 +260,7 @@ describe('dependencies from the schedule table', () => {
 
     it('shows the relation route\'s refusal of a cycle', async () => {
         installFetch({
-            [ROUTE]: { body: RESPONSE },
+            [ROUTE]: { body: encodeTimeline(RESPONSE) },
             'POST /work-items/w3/relations': { status: 409, body: { error: { code: 'CONFLICT', message: 'That relation would create a dependency cycle.', details: { reason: 'RELATION_WOULD_CYCLE' } } } },
         });
         renderWorkspace(<Harness />);

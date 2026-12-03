@@ -9,7 +9,8 @@
  * cycle among the rows is refused with the same cycle named whatever the
  * order. Since decision 418 the read carries no engine result: the schedule
  * the browser computes from the answer equals the one the server used to
- * send with it.
+ * send with it. Since decision 419 the answer is compact: decoded, it is
+ * the plain read, and the schedule over it unchanged.
  */
 import fc from 'fast-check';
 
@@ -25,6 +26,7 @@ import {
     type TimelineEdge,
     type TimelineRow,
 } from '@/lib/work-items/timeline';
+import { decodeTimeline, encodeTimeline, TIMELINE_ROW_COLUMNS, type TimelineWire } from '@/lib/work-items/timeline-wire';
 import { buildTimelineModel } from '@/components/work-items/timeline/timeline-model';
 import { fromEpochDay } from '@/app-layer/domain/schedule/calendar';
 
@@ -216,6 +218,140 @@ describe("the browser's schedule is the server's (decision 418)", () => {
         const stale = { ...data!, schedule: { ok: false as const, error: 'TOO_LARGE' as const, items: 0, limit: 0 } };
         expect(scheduleTimeline(stale).schedule).toEqual(computeTimelineSchedule(data!));
         expect(Object.keys(scheduleTimeline(stale)).sort()).toEqual([...Object.keys(data!), 'schedule'].sort());
+    });
+});
+
+/** What the browser holds after the compact answer crossed the wire as JSON and was decoded. */
+const overTheWire = (data: TimelineData): TimelineData => decodeTimeline(JSON.parse(JSON.stringify(encodeTimeline(data))) as TimelineWire);
+/** The plain answer as the browser parsed it before decision 419. */
+const plainParsed = (data: TimelineData): TimelineData => JSON.parse(JSON.stringify(data)) as TimelineData;
+
+/**
+ * Reads the compact form must still say exactly: references outside the
+ * answer's own lists, keys that are not their project's prefix and number,
+ * dates that are no day, an assignee, a duplicated relation end.
+ */
+const awkwardArb: fc.Arbitrary<TimelineData> = fc
+    .tuple(
+        dataArb,
+        fc.array(
+            fc.record({
+                row: fc.nat(),
+                what: fc.constantFrom('key', 'parent', 'milestone', 'calendar', 'date', 'assignee', 'project', 'title', 'version'),
+                text: fc.string({ maxLength: 12 }),
+                n: fc.integer({ min: -5, max: 1_000_000 }),
+            }),
+            { maxLength: 12 },
+        ),
+        fc.array(fc.record({ edge: fc.nat(), end: fc.constantFrom('fromId', 'toId'), text: fc.string({ minLength: 1, maxLength: 8 }) }), { maxLength: 4 }),
+    )
+    .map(([{ data }, rowChanges, edgeChanges]) => {
+        const rows = data.rows.map((r) => ({ ...r }));
+        for (const c of rowChanges) {
+            const r = rows[c.row % rows.length]!;
+            switch (c.what) {
+                case 'key':
+                    r.key = c.n % 2 === 0 ? `${c.text}-${c.n}` : `${r.key.split('-')[0]}-0${Math.abs(c.n)}`;
+                    break;
+                case 'parent':
+                    r.parentId = `outside-${c.text}`;
+                    break;
+                case 'milestone':
+                    r.milestoneId = `gone-${c.text}`;
+                    break;
+                case 'calendar':
+                    r.calendarId = `cal-${c.text}`;
+                    break;
+                case 'date':
+                    r.dueDate = c.n % 3 === 0 ? '2026-02-30' : c.n % 3 === 1 ? c.text : '0001-01-01';
+                    break;
+                case 'assignee':
+                    r.assigneeId = c.text;
+                    break;
+                case 'project':
+                    r.projectId = `elsewhere-${c.text}`;
+                    break;
+                case 'title':
+                    r.title = c.text;
+                    break;
+                case 'version':
+                    r.version = c.n;
+                    break;
+            }
+        }
+        const edges = data.edges.map((e) => ({ ...e }));
+        for (const c of edgeChanges) {
+            if (edges.length === 0) break;
+            edges[c.edge % edges.length]![c.end] = `hidden-${c.text}`;
+        }
+        return { ...data, rows, edges, hiddenDependencies: rowChanges.length, omittedContextRows: edgeChanges.length };
+    });
+
+describe('the compact answer decodes to the plain one (decision 419)', () => {
+    it('compact, over the wire, then decoded: exactly the plain read as the browser parsed it', () => {
+        fc.assert(
+            fc.property(dataArb, ({ data }) => {
+                expect(overTheWire(data)).toStrictEqual(plainParsed(data));
+            }),
+            { numRuns: 300 },
+        );
+    });
+
+    it('exact for awkward reads too: references outside the answer, keys and dates it cannot shorten', () => {
+        fc.assert(
+            fc.property(awkwardArb, (data) => {
+                expect(overTheWire(data)).toStrictEqual(plainParsed(data));
+            }),
+            { numRuns: 300 },
+        );
+    });
+
+    it('the schedule and everything drawn from it are unchanged', () => {
+        fc.assert(
+            fc.property(dataArb, fc.boolean(), ({ data }, showCriticalPath) => {
+                const decoded = scheduleTimeline(overTheWire(data));
+                expect(decoded.schedule).toEqual(computeTimelineSchedule(data));
+                expect(buildTimelineModel(decoded, { showCriticalPath })).toEqual(buildTimelineModel(scheduleTimeline(plainParsed(data)), { showCriticalPath }));
+            }),
+            { numRuns: 200 },
+        );
+    });
+
+    it('sends each row\'s id once, a parent and a relation\'s ends as row positions, and the columns once', () => {
+        const [{ data }] = fc.sample(dataArb.filter(({ data: d }) => d.edges.length > 0 && d.rows.some((r) => r.parentId !== null)), { numRuns: 1, seed: 419 });
+        const wire = encodeTimeline(data!);
+        expect(wire.columns.rows).toEqual([...TIMELINE_ROW_COLUMNS]);
+        const text = JSON.stringify(wire);
+        for (const r of data!.rows) expect(text.split(`"${r.id}"`).length - 1).toBe(1);
+        const at = (name: (typeof TIMELINE_ROW_COLUMNS)[number]) => wire.columns.rows.indexOf(name);
+        for (const cells of wire.rows) {
+            expect(cells).toHaveLength(TIMELINE_ROW_COLUMNS.length);
+            const parent = cells[at('parent')];
+            expect(parent === null || typeof parent === 'number').toBe(true);
+            expect(typeof cells[at('key')]).toBe('number');
+        }
+        for (const [, from, to] of wire.edges) {
+            expect(typeof from).toBe('number');
+            expect(typeof to).toBe('number');
+        }
+    });
+
+    it('reads its columns by name, so a reordered declaration decodes the same', () => {
+        const [{ data }] = fc.sample(dataArb, { numRuns: 1, seed: 4190 });
+        const wire = encodeTimeline(data!);
+        const order = [...wire.columns.rows.keys()].reverse();
+        const reordered: TimelineWire = { ...wire, columns: { ...wire.columns, rows: order.map((i) => wire.columns.rows[i]!) }, rows: wire.rows.map((cells) => order.map((i) => cells[i]!)) };
+        expect(decodeTimeline(reordered)).toStrictEqual(decodeTimeline(wire));
+    });
+
+    it('refuses an answer it cannot read rather than guessing', () => {
+        const [{ data }] = fc.sample(dataArb, { numRuns: 1, seed: 4191 });
+        const wire = encodeTimeline(data!);
+        expect(() => decodeTimeline({ ...wire, format: 'timeline/plain' } as unknown as TimelineWire)).toThrow(/unknown format/);
+        expect(() => decodeTimeline(data as unknown as TimelineWire)).toThrow(/unknown format/);
+        expect(() => decodeTimeline({ ...wire, columns: { ...wire.columns, rows: wire.columns.rows.filter((c) => c !== 'due') } })).toThrow(/"due" missing/);
+        const at = wire.columns.rows.indexOf('calendar');
+        expect(() => decodeTimeline({ ...wire, rows: wire.rows.map((cells) => cells.map((c, i) => (i === at ? 99 : c))) })).toThrow(/out of range/);
     });
 });
 

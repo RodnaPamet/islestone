@@ -46,6 +46,7 @@ import { AppError } from '@/lib/errors/types';
 import { getPermissionsForRole } from '@/lib/permissions';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 import { computeTimelineSchedule, scheduleTimeline, TIMELINE_ITEM_LIMIT, type TimelineData } from '@/lib/work-items/timeline';
+import { decodeTimeline, encodeTimeline, TIMELINE_WIRE_FORMAT, type TimelineWire } from '@/lib/work-items/timeline-wire';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
 import { makeRequestContext } from '../helpers/make-context';
@@ -217,7 +218,9 @@ describeFn('the timeline read (3.1b)', () => {
             const mod = (await import('../../src/app/api/t/[tenantSlug]/work-items/timeline/route')) as unknown as Record<string, Handler>;
             const req = new NextRequest(`http://localhost/api/t/${TAG}/work-items/timeline?projectId=${projectId}`, { headers: { 'x-forwarded-for': '10.0.0.7' } });
             const res = await mod.GET!(req, { params: Promise.resolve({ tenantSlug: TAG }) });
-            return { status: res.status, body: (await res.json()) as TimelineData & { error?: { code: string } } };
+            const wire = (await res.json()) as TimelineWire & { error?: { code: string } };
+            // The compact answer (decision 419), decoded as `useWorkItemTimeline` decodes it.
+            return { status: res.status, wire, body: res.status === 200 ? decodeTimeline(wire) : (wire as unknown as TimelineData) };
         };
 
         it.each(ROLES.filter((r) => r !== 'GUEST'))('admits %s (work_items.view)', async (role) => {
@@ -229,6 +232,7 @@ describeFn('the timeline read (3.1b)', () => {
         it('answers no engine result; the schedule the browser computes from the answer is the one the server sent before decision 418', async () => {
             const res = await call(ctxs.MEMBER);
             expect(res.status).toBe(200);
+            expect(res.wire).not.toHaveProperty('schedule');
             expect(res.body).not.toHaveProperty('schedule');
             const browser = scheduleTimeline(res.body).schedule;
             // The same as a server caller computing it over the usecase's own answer.
@@ -272,6 +276,22 @@ describeFn('the timeline read (3.1b)', () => {
                 ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
             };
             expect(browser).toEqual(before);
+        });
+
+        it('answers the compact form (decision 419): it decodes to the usecase\'s own read, each id sent once, relation ends as row positions', async () => {
+            const res = await call(ctxs.MEMBER);
+            expect(res.status).toBe(200);
+            const read = await getWorkItemTimeline(ctxs.MEMBER, { projectId });
+            expect(res.wire.format).toBe(TIMELINE_WIRE_FORMAT);
+            expect(res.wire).toEqual(JSON.parse(JSON.stringify(encodeTimeline(read))));
+            expect(res.body).toStrictEqual(JSON.parse(JSON.stringify(read)));
+            const text = JSON.stringify(res.wire);
+            for (const r of read.rows) expect(text.split(`"${r.id}"`).length - 1).toBe(1);
+            expect(res.wire.edges.length).toBeGreaterThan(0);
+            for (const [, from, to] of res.wire.edges) {
+                expect(typeof from).toBe('number');
+                expect(typeof to).toBe('number');
+            }
         });
 
         it('refuses a GUEST, who holds no key until 8.4 (decision 204), with a 403 and an AUTHZ_DENIED row naming the key', async () => {

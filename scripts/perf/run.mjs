@@ -36,7 +36,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { Agent, request } from 'undici';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, verdictOf } from './lib.mjs';
+import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
  * The seed's password for its two accounts that sign in (the owner and the
@@ -324,10 +324,10 @@ function scenarioRunners(w) {
             'GET',
             api(`/work-items/timeline?${w.timeline.query}`, w.timeline.slug),
             (b, r) => {
-                if (!Array.isArray(b?.rows)) return 'the timeline answered no rows';
-                // Decision 418: the browser computes the schedule; the read never carries it.
-                if (b && 'schedule' in b) return 'the timeline answered an engine result (decision 418: the browser computes it)';
-                timelineExtra = { rows: b.rows.filter((row) => !row.context).length, contextRows: b.rows.filter((row) => row.context).length, edges: b.edges?.length ?? 0, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };
+                // Decisions 418 and 419: the compact form, and no engine result (the browser computes it).
+                const counts = timelineAnswerCounts(b);
+                if (counts.problem) return counts.problem;
+                timelineExtra = { rows: counts.rows, contextRows: counts.contextRows, edges: counts.edges, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };
                 return null;
             },
         ),

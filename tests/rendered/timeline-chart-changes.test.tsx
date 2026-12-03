@@ -54,6 +54,7 @@ jest.mock('@svar-ui/react-grid/style.css', () => ({}), { virtual: true });
 
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
 import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
+import { encodeTimeline } from '@/lib/work-items/timeline-wire';
 
 import { installFetch, PROJECT, renderWorkspace, TEAM } from '../helpers/work-items-harness';
 
@@ -133,7 +134,7 @@ async function mounted() {
 
 describe('the chart, for a caller who edits work items', () => {
     it('refuses a dropped bar, draws it again where it was and opens "Change dates" with the proposed dates', async () => {
-        installFetch({ 'GET /work-items/timeline': { body: RESPONSE } });
+        installFetch({ 'GET /work-items/timeline': { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness canEdit />);
         const exec = await mounted();
         expect(widget.renders.at(-1)!.readonly).toBe(false);
@@ -150,7 +151,7 @@ describe('the chart, for a caller who edits work items', () => {
     });
 
     it('a done bar cannot be dragged, and its drop opens nothing', async () => {
-        installFetch({ 'GET /work-items/timeline': { body: RESPONSE } });
+        installFetch({ 'GET /work-items/timeline': { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness canEdit />);
         const exec = await mounted();
         expect(exec('drag-task', { id: 'w3', left: 10, inProgress: true })).toBe(false);
@@ -162,7 +163,7 @@ describe('the chart, for a caller who edits work items', () => {
     });
 
     it('asks before adding a drawn end-to-start dependency, refuses another type, and removes one through the undo toast', async () => {
-        const { calls } = installFetch({ 'GET /work-items/timeline': { body: RESPONSE } });
+        const { calls } = installFetch({ 'GET /work-items/timeline': { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness canEdit />);
         const exec = await mounted();
         expect(exec('add-link', { link: { source: 'w2', target: 'w1', type: 's2s' } })).toBe(false);
@@ -180,7 +181,7 @@ describe('the chart, for a caller who edits work items', () => {
 
 describe('the chart, for a caller who does not edit work items', () => {
     it('is read-only and opens nothing', async () => {
-        installFetch({ 'GET /work-items/timeline': { body: RESPONSE } });
+        installFetch({ 'GET /work-items/timeline': { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness canEdit={false} />);
         const exec = await mounted();
         expect(widget.renders.at(-1)!.readonly).toBe(true);

@@ -112,3 +112,5 @@ export declare function judgeRatios(
 ): RatioResult[];
 export declare function verdictOf(input: { scenarios: Record<string, ScenarioResult>; ratios?: RatioResult[]; enforce: boolean }): RunVerdict;
 export declare function renderMarkdown(summary: Record<string, unknown>): string;
+export declare const TIMELINE_WIRE_FORMAT: string;
+export declare function timelineAnswerCounts(answer: unknown): { problem: string } | { problem: null; rows: number; contextRows: number; edges: number };

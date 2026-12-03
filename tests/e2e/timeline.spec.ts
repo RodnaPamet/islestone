@@ -18,6 +18,7 @@
 import type { APIRequestContext, Request } from '@playwright/test';
 
 import type { TimelineData, TimelineRow } from '../../src/lib/work-items/timeline';
+import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '../../src/lib/work-items/timeline-wire';
 
 import { e2eToday, plannedDay as day } from './e2e-utils';
 import { expect, test } from './fixtures';
@@ -77,7 +78,11 @@ test.describe('the timeline', () => {
         const read = await timelineRead;
         expect(read.status()).toBe(200);
         // Decision 418: the read carries no engine result; the critical path below is the browser's.
-        expect(await read.json()).not.toHaveProperty('schedule');
+        // Decision 419: the answer is the compact form, rows and relations as arrays.
+        const answer = (await read.json()) as Record<string, unknown>;
+        expect(answer).not.toHaveProperty('schedule');
+        expect(answer.format).toBe(TIMELINE_WIRE_FORMAT);
+        expect((answer.rows as unknown[]).every((r) => Array.isArray(r))).toBe(true);
         const chart = main.getByRole('region', { name: 'Timeline chart' });
         await expect(chart.locator('.isl-timeline-bar').first()).toBeVisible();
         await expect.poll(() => scripts.some((s) => s.includes('wx-willow-theme'))).toBe(true);
@@ -151,8 +156,8 @@ test.describe('the timeline', () => {
             hiddenDependencies: 0,
             omittedContextRows: 0,
         };
-        // The route's answer: the read alone; the browser computes the schedule (decision 418).
-        const body = JSON.stringify(data);
+        // The route's answer: the read alone, in its compact form (decisions 418 and 419); the browser decodes it and computes the schedule.
+        const body = JSON.stringify(encodeTimeline(data));
         await page.route('**/work-items/timeline**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body }));
 
         await page.goto(`/t/${slug}/projects/BRG`);

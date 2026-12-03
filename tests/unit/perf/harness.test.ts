@@ -11,7 +11,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import type { TimelineData } from '@/lib/work-items/timeline';
+import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '@/lib/work-items/timeline-wire';
 import { functionBodyOf } from '../../helpers/source-blocks';
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -233,6 +235,57 @@ describe('the ratio rules', () => {
         expect(r).toMatchObject({ judged: false, within: false });
         expect(verdictOf({ scenarios: {}, ratios: [r!], enforce: true }).failed).toBe(true);
         expect(verdictOf({ scenarios: {}, ratios: [r!], enforce: false }).failed).toBe(false);
+    });
+});
+
+describe("the timeline scenario's answer check (decisions 418 and 419)", () => {
+    const row = (id: string, context: boolean): TimelineData['rows'][number] => ({
+        id,
+        key: `AA-${id.slice(1)}`,
+        title: id,
+        projectId: 'p',
+        teamId: 't',
+        typeId: 'ty',
+        stateCategory: 'UNSTARTED',
+        assigneeId: null,
+        parentId: null,
+        sortKey: id,
+        startDate: '2026-03-02',
+        dueDate: '2026-03-04',
+        actualStart: null,
+        actualFinish: null,
+        milestoneId: null,
+        calendarId: 'c',
+        version: 1,
+        context,
+    });
+    const data: TimelineData = {
+        asOf: '2026-03-02',
+        rows: [row('w1', false), row('w2', false), row('w3', true)],
+        edges: [{ id: 'e1', fromId: 'w1', toId: 'w3' }],
+        calendars: [{ id: 'c', teamId: null, timeZone: 'Europe/Sofia', workingWeekdays: [1, 2, 3, 4, 5], holidays: [] }],
+        milestones: [],
+        projects: [{ id: 'p', name: 'P', keyPrefix: 'AA', dueDate: null, archived: false }],
+        hiddenDependencies: 0,
+        omittedContextRows: 0,
+    };
+    const wire = () => JSON.parse(JSON.stringify(encodeTimeline(data))) as Record<string, unknown>;
+
+    it("names the route's own format", () => {
+        expect(HARNESS_WIRE_FORMAT).toBe(TIMELINE_WIRE_FORMAT);
+    });
+
+    it('counts the rows, the context rows and the relations of the compact answer', () => {
+        expect(timelineAnswerCounts(wire())).toEqual({ problem: null, rows: 2, contextRows: 1, edges: 1 });
+    });
+
+    it('refuses the plain answer, an engine result, and rows that are not their declared columns', () => {
+        expect(timelineAnswerCounts(JSON.parse(JSON.stringify(data))).problem).toMatch(/decision 419/);
+        expect(timelineAnswerCounts({ ...wire(), schedule: { ok: true } }).problem).toMatch(/engine result/);
+        const short = wire();
+        short.rows = (short.rows as unknown[][]).map((r) => r.slice(1));
+        expect(timelineAnswerCounts(short).problem).toMatch(/declared columns/);
+        expect(timelineAnswerCounts(null).problem).toMatch(/nothing/);
     });
 });
 

@@ -4,8 +4,11 @@
  * The timeline's read (roadmap 3.1b): `GET /work-items/timeline` with the
  * list's filters, in the one SWR cache. It reads the whole scope at once (at
  * most 5,000 items, decision 196), so it does not page through
- * `useWorkItemList`. The cache holds the read as the route answers it, with
- * no engine result (decision 418); this hook answers it scheduled, the
+ * `useWorkItemList`. The route answers the compact form (decision 419:
+ * rows and relations as arrays, `timeline-wire.ts`); the fetch decodes it
+ * once (`decodeTimeline`), so the cache holds the plain `TimelineData`
+ * every consumer and placement reads, with no engine result (decision
+ * 418); this hook answers it scheduled, the
  * engine run once per answer (`scheduleTimeline`, memoised on the answer, so
  * every view on the same read shares the run). Its refusals (`CYCLE`,
  * `TOO_LARGE`) are in `schedule`, as they were when the server sent it. It
@@ -23,6 +26,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { ApiClientError } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { scheduleTimeline, TIMELINE_TOO_LARGE, type ScheduledTimeline, type TimelineData, type TimelineTooLargeDetails } from '@/lib/work-items/timeline';
+import { decodeTimeline, type TimelineWire } from '@/lib/work-items/timeline-wire';
 
 import { listQueryString, normaliseFilters, type WorkItemListFilters } from './list-filters';
 import { registerWorkItemTimeline } from './work-item-cache';
@@ -56,12 +60,16 @@ function tooLargeOf(error: unknown): TimelineTooLargeDetails | null {
 export function useWorkItemTimeline(filters: WorkItemListFilters, options: { enabled?: boolean } = {}): WorkItemTimelineResult {
     const { enabled = true } = options;
     const path = useMemo(() => timelinePath(filters), [filters]);
-    const { data: read, error, isLoading, mutate } = useTenantSWR<TimelineData>(enabled ? path : null, {
-        // A new filter's failure must never show the previous filter's rows.
-        keepPreviousData: false,
-        // A refusal for size is an answer, not a blip.
-        shouldRetryOnError: (err: unknown) => tooLargeOf(err) === null,
-    });
+    const { data: read, error, isLoading, mutate } = useTenantSWR<TimelineData, TimelineWire>(
+        enabled ? path : null,
+        {
+            // A new filter's failure must never show the previous filter's rows.
+            keepPreviousData: false,
+            // A refusal for size is an answer, not a blip.
+            shouldRetryOnError: (err: unknown) => tooLargeOf(err) === null,
+        },
+        decodeTimeline,
+    );
 
     const mutateRef = useRef(mutate);
     useEffect(() => {

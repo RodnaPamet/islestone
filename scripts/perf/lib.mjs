@@ -252,3 +252,23 @@ export function renderMarkdown(summary) {
     lines.push('');
     return lines.join('\n');
 }
+
+/**
+ * The timeline scenario's check of an answer (H3; decisions 418 and 419): the compact form
+ * (`src/lib/work-items/timeline-wire.ts`, `TIMELINE_WIRE_FORMAT`), its columns declared, every row an array
+ * of them, and no engine result. Answers `{ problem }` or the counts the report prints.
+ */
+export const TIMELINE_WIRE_FORMAT = 'timeline/compact-1';
+
+export function timelineAnswerCounts(b) {
+    if (!b || typeof b !== 'object') return { problem: 'the timeline answered nothing' };
+    if ('schedule' in b) return { problem: 'the timeline answered an engine result (decision 418: the browser computes it)' };
+    if (b.format !== TIMELINE_WIRE_FORMAT) return { problem: `the timeline answered ${b.format ? `format ${b.format}` : 'no format'}, not ${TIMELINE_WIRE_FORMAT} (decision 419)` };
+    const columns = b.columns?.rows;
+    if (!Array.isArray(columns) || !Array.isArray(b.rows) || !Array.isArray(b.edges)) return { problem: 'the timeline answered no rows' };
+    const context = columns.indexOf('context');
+    if (context < 0) return { problem: 'the timeline declared no context column' };
+    if (!b.rows.every((row) => Array.isArray(row) && row.length === columns.length)) return { problem: 'a timeline row is not an array of its declared columns' };
+    const contextRows = b.rows.filter((row) => row[context] === 1).length;
+    return { problem: null, rows: b.rows.length - contextRows, contextRows, edges: b.edges.length };
+}

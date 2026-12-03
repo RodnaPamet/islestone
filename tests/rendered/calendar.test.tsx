@@ -38,6 +38,7 @@ import { CalendarView, DEFAULT_CALENDAR_SETTINGS, type CalendarSettings } from '
 import { itemsByDay } from '@/components/work-items/calendar/calendar-model';
 import type { CalendarItem, CalendarResponse } from '@/lib/work-items/calendar';
 import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
+import { encodeTimeline } from '@/lib/work-items/timeline-wire';
 
 import { detail, installFetch, PROJECT, renderWorkspace, row as listRow, TEAM } from '../helpers/work-items-harness';
 
@@ -306,7 +307,7 @@ describe('the calendar view', () => {
         const saved = detail(listRow(1, { id: 'w1', startDate: '2026-03-09', dueDate: '2026-03-10', version: 5 }));
         const { calls } = installFetch({
             'GET /work-items/calendar': { body: CALENDAR },
-            'GET /work-items/timeline': { body: TIMELINE },
+            'GET /work-items/timeline': { body: encodeTimeline(TIMELINE) },
             'PATCH /work-items/w1': { body: saved },
         });
         const { container } = renderWorkspace(<Harness />);
@@ -336,7 +337,7 @@ describe('the calendar view', () => {
 
     it('refuses a parent whose dates follow its sub-items with a sentence, offering the item', async () => {
         const data: TimelineData = { ...TIMELINE_DATA, rows: [...TIMELINE_DATA.rows, tlRow('w9', 9, { parentId: 'w1', startDate: '2026-03-02', dueDate: '2026-03-03' })] };
-        installFetch({ 'GET /work-items/calendar': { body: CALENDAR }, 'GET /work-items/timeline': { body: data } });
+        installFetch({ 'GET /work-items/calendar': { body: CALENDAR }, 'GET /work-items/timeline': { body: encodeTimeline(data) } });
         const { container } = renderWorkspace(<Harness />);
         await screen.findByRole('button', { name: /ISL-1 Item 1/ });
         // The keyboard path from the day panel: Enter on the day, then "Move to date…" in its row.
