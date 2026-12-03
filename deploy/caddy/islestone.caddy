@@ -49,6 +49,29 @@ islestone.cloud {
 	@nextStatic path /_next/static/*
 	header @nextStatic Cache-Control "public, max-age=31536000, immutable"
 
+	# The collaboration server (sub-phase 4.1b, owner decision 358): WebSocket
+	# upgrades under /collab go straight to its public port, before the app;
+	# anything else there is a 404. The Next middleware never sees them: the
+	# collaboration token, the server's Origin check and its per-address upgrade
+	# limit stand in for the edge's checks. The request body limit does not
+	# reach WebSocket frames; the server caps them itself.
+	@collabUpgrade {
+		path /collab /collab/*
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @collabUpgrade {
+		reverse_proxy islestone-collab:1234 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+	handle /collab* {
+		respond 404
+	}
+
 	reverse_proxy islestone-app:3000 {
 		# Ride out a container swap: Watchtower stops the old app before the
 		# new one listens, and the new one waits for its migrations first.

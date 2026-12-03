@@ -31,7 +31,8 @@ test.describe('pages', () => {
         expect((await created).status()).toBe(201);
         await expect(page).toHaveURL(new RegExp(`/t/${slug}/pages/[^/]+$`));
         await expect(page.getByRole('heading', { level: 1, name: 'Onboarding' })).toBeVisible();
-        await expect(page.getByTestId('page-body')).toHaveText('This page has no content yet.');
+        // 4.1b: the body is the editor, connected to the collaboration server.
+        await expect(page.getByTestId('page-editor-content')).toBeVisible({ timeout: 30_000 });
 
         // A subpage from the header, then renamed from its own page.
         await page.getByRole('button', { name: 'New subpage', exact: true }).click();

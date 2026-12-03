@@ -24,6 +24,9 @@ const DEFAULTS: Readonly<Record<string, string>> = {
     // Schema defaults of the work-item variables (sub-phase 2.2).
     NOTIFICATIONS_TZ: 'Europe/London',
     WORK_ITEM_PURGE_DAYS: '30',
+    // Schema defaults of the collaboration server's ports (sub-phase 4.1b).
+    COLLAB_PORT: '1234',
+    COLLAB_INTERNAL_PORT: '1235',
 };
 
 export const env: Readonly<Record<string, string | undefined>> = new Proxy(

@@ -8,7 +8,10 @@
 #                                                 server and nothing else.
 #   worker  ghcr.io/rodnapamet/islestone-worker   the BullMQ worker, the
 #                                                 scheduler, the worker health
-#                                                 probe and the Prisma CLI that
+#                                                 probe, the collaboration
+#                                                 server (`dist/collab.mjs`, the
+#                                                 `collab` service, sub-phase
+#                                                 4.1b) and the Prisma CLI that
 #                                                 the one-shot `migrate` service
 #                                                 runs.
 #
@@ -88,6 +91,21 @@ ENV NODE_ENV=production \
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /root/.npm \
     && ! command -v npm && ! command -v npx
+# Alpine packages with fixed HIGH vulnerabilities in the base image (Trivy
+# 0.70.0, 2026-12-03: busybox CVE-2026-140044, OpenSSL CVE-2026-107494 and
+# CVE-2026-124709; the newest node:24 alpine3.23 image still carries them).
+# Only these are upgraded, then the build refuses an install older than the
+# fixed version, so a stale mirror fails here rather than shipping the
+# vulnerable package, as the Postgres image does (owner decision 247). Drop a
+# pair once the pinned base carries it; add one when Trivy reports another.
+RUN set -eu; \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client libssl3 libcrypto3; \
+    for pair in busybox=1.37.0-r31 busybox-binsh=1.37.0-r31 ssl_client=1.37.0-r31 \
+                libssl3=3.5.10-r0 libcrypto3=3.5.10-r0; do \
+        pkg="${pair%%=*}"; fixed="${pair#*=}"; \
+        installed="$(apk info -v "$pkg" 2>/dev/null | sed "s/^$pkg-//")"; \
+        [ "$(apk version -t "$installed" "$fixed")" != "<" ] || { echo "$pkg $installed is older than $fixed" >&2; exit 1; }; \
+    done
 # The licence and the third-party notices travel with the binaries
 # (ADR 0007: libvips is LGPL-3.0-or-later and loaded as a separate, replaceable
 # shared library; elkjs is EPL-2.0).

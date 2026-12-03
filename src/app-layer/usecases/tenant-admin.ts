@@ -29,6 +29,7 @@ import {
 import { logEvent } from '../events/audit';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import { ReviewRepository } from '../repositories/ReviewRepository';
+import { accessNotices, publishChangeNotices } from '@/lib/collab/notices';
 import { runInTenantContext, type PrismaTx } from '@/lib/db-context';
 import { notFound, badRequest, forbidden, ConflictError } from '@/lib/errors/types';
 import type { Role } from '@prisma/client';
@@ -210,7 +211,7 @@ export async function updateTenantMemberRole(
 ) {
     assertRoleChangeRequested(ctx, input.role);
 
-    return runInTenantContext(ctx, async (db) => {
+    const out = await runInTenantContext(ctx, async (db) => {
         // First, before the membership is read and the owners counted (#5388).
         await lockTenantOwners(db, ctx.tenantId);
         const membership = await findActiveMembership(db, ctx, input.membershipId);
@@ -236,6 +237,9 @@ export async function updateTenantMemberRole(
         await logRoleChange(db, ctx, membership, input.role, updated.id);
         return updated;
     });
+    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
+    return out;
 }
 
 /**
@@ -262,7 +266,7 @@ export async function updateTenantMemberRoleAndCustomRole(
     assertRoleChangeRequested(ctx, input.role);
     assertCanManageMembers(ctx);
 
-    return runInTenantContext(ctx, async (db) => {
+    const out = await runInTenantContext(ctx, async (db) => {
         // First, before the membership is read and the owners counted (#5388).
         await lockTenantOwners(db, ctx.tenantId);
         const membership = await findActiveMembership(db, ctx, input.membershipId);
@@ -294,6 +298,9 @@ export async function updateTenantMemberRoleAndCustomRole(
         });
         return updated;
     });
+    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
+    return out;
 }
 
 /** The role change's checks that need no database: the caller and the role asked for. */
@@ -458,7 +465,7 @@ export async function deactivateTenantMember(
 ) {
     assertCanManageMembers(ctx);
 
-    return runInTenantContext(ctx, async (db) => {
+    const out = await runInTenantContext(ctx, async (db) => {
         // First, before the membership is read and the owners counted (#5388).
         await lockTenantOwners(db, ctx.tenantId);
         const membership = await findActiveMembership(db, ctx, input.membershipId);
@@ -512,6 +519,9 @@ export async function deactivateTenantMember(
 
         return deactivated;
     });
+    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
+    return out;
 }
 
 /**
@@ -767,6 +777,8 @@ export async function removeTenantMember(
     // After the commit: the review steps the removal decided, or left with nobody.
     await emitReviewNotices(ctx, removed.reviewNotices);
     await enqueueTeardowns(ctx.tenantId, removed.calendarConnections);
+    // Their open page connections close at once (4.1b, decision 360; H4).
+    await publishChangeNotices(ctx.tenantId, accessNotices([removed.userId]));
     return { id: removed.id, userId: removed.userId };
 }
 

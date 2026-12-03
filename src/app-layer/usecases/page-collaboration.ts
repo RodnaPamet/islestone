@@ -1,0 +1,220 @@
+/**
+ * Collaboration on a page's body (sub-phase 4.1b; docs/collaboration.md;
+ * docs/porting/maps/4.1.md, "Collaboration (4.1b)"; ADR 0005 §6; ADR 0015 §2
+ * and §9; owner decisions 345, 346, 357 to 363).
+ *
+ *   - `mintCollaborationToken`: the token route's usecase. A person who may
+ *     read the page gets a 60-second token naming their sign-in session and
+ *     its version, the page and the access level: `write` when they hold
+ *     `pages.edit` and the page's tree takes writes (not an archived
+ *     project's), else `read`. A page they cannot read is a 404.
+ *   - `authorizeCollaboration`: what the collaboration server asks on every
+ *     authentication, every token refresh and every change notice. It
+ *     re-reads the session (live, its version current), the membership
+ *     (ACTIVE in a live workspace, holding `pages.view`), and the page (live,
+ *     in a tree the person may read), and answers the access the person has
+ *     NOW, never more than the token's: a refresh or a notice may downgrade
+ *     `write` to `read`, never the reverse.
+ *   - `loadPageContentState` and `storePageContent`: the store path, the one
+ *     writer of `PageContent` (ADR 0005 §6.6), as the workspace's system
+ *     user. A store writes the state (base64, encrypted by the manifest,
+ *     decision 346), its size and, when the state projects over the shared
+ *     schema, `contentJson` and `plainText` at `PAGE_SCHEMA_REVISION`; a
+ *     state that does not project keeps the stored projections (never an
+ *     unvalidated one). Then one `PAGE_EDITED` entry per person the server's
+ *     ten-minute window says is due (ADR 0005 §6.11), written as that person
+ *     when they still resolve, else by the system user naming them by id;
+ *     never what they wrote.
+ *
+ * Written fresh for Islestone.
+ */
+import { logEvent } from '../events/audit';
+import { buildTenantSystemJobContext, resolveInitiatorContext, resolveMemberContext } from '../context-system';
+import { MembershipRepository } from '../repositories/MembershipRepository';
+import { PageContentRepository } from '../repositories/PageContentRepository';
+import { visibleProjects } from '../policies/project-visibility';
+import { assertCanReadPages, mayEditPages, mayReadPages } from '../policies/page.policies';
+import { assertActingAsPerson } from '../policies/person-only.policies';
+import { loadReadablePage } from './page';
+import type { RequestContext } from '../types';
+import { runInTenantContext, runInTenantReadContext } from '@/lib/db-context';
+import { unauthorized } from '@/lib/errors/types';
+import {
+    COLLAB_TOKEN_REFRESH_MS,
+    COLLAB_TOKEN_TTL_MS,
+    issueCollabToken,
+    pageDocumentName,
+    type CollabAccess,
+    type CollabTokenClaims,
+} from '@/lib/collab/token';
+import type { ProjectionDrops } from '@/lib/pages/projection';
+import { sessionIsLive } from '@/lib/security/session-liveness';
+
+export interface CollaborationToken {
+    token: string;
+    documentName: string;
+    access: CollabAccess;
+    expiresInMs: number;
+    refreshInMs: number;
+}
+
+/**
+ * Mint a collaboration token for a page the caller may read. `session` is
+ * the sign-in session the request's JWT names; without one there is nothing
+ * to bind, so the mint is refused (401).
+ */
+export async function mintCollaborationToken(
+    ctx: RequestContext,
+    pageId: string,
+    session: { userSessionId: string; sessionVersion: number } | null,
+): Promise<CollaborationToken> {
+    assertCanReadPages(ctx);
+    assertActingAsPerson(ctx, 'Opening a page in the editor');
+    if (!session) throw unauthorized('Sign in again to open this page in the editor.');
+    const access = await runInTenantReadContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        const { scope } = await loadReadablePage(db, ctx, v, pageId);
+        const archived = scope.kind === 'project' && scope.archived;
+        return mayEditPages(ctx) && !archived ? ('write' as const) : ('read' as const);
+    });
+    const token = issueCollabToken({
+        tenantId: ctx.tenantId,
+        pageId,
+        userId: ctx.userId,
+        userSessionId: session.userSessionId,
+        sessionVersion: session.sessionVersion,
+        access,
+    });
+    return {
+        token,
+        documentName: pageDocumentName(ctx.tenantId, pageId),
+        access,
+        expiresInMs: COLLAB_TOKEN_TTL_MS,
+        refreshInMs: COLLAB_TOKEN_REFRESH_MS,
+    };
+}
+
+export type CollaborationRefusal = 'SESSION' | 'MEMBERSHIP' | 'PAGE';
+export type CollaborationAuthorization =
+    | { ok: true; access: CollabAccess; ctx: RequestContext; displayName: string }
+    | { ok: false; reason: CollaborationRefusal };
+
+/**
+ * May the person the claims name still hold a connection to this page, and
+ * with which access? Never more than the claims' access. Never throws for a
+ * refusal: the server closes the connection with a generic reason.
+ */
+export async function authorizeCollaboration(claims: CollabTokenClaims): Promise<CollaborationAuthorization> {
+    if (!(await sessionIsLive(claims))) return { ok: false, reason: 'SESSION' };
+    const ctx = await resolveInitiatorContext({
+        tenantId: claims.tenantId,
+        userId: claims.userId,
+        requestId: `collab-${claims.pageId}`,
+    });
+    if (!ctx || !mayReadPages(ctx)) return { ok: false, reason: 'MEMBERSHIP' };
+    try {
+        return await runInTenantReadContext(ctx, async (db): Promise<CollaborationAuthorization> => {
+            const v = await visibleProjects(ctx, db);
+            const { scope } = await loadReadablePage(db, ctx, v, claims.pageId);
+            const archived = scope.kind === 'project' && scope.archived;
+            const writable = claims.access === 'write' && mayEditPages(ctx) && !archived;
+            // The name carets show is read here, from the person's id, never
+            // taken from what a client puts in its awareness state (ADR 0005 §5).
+            const [party] = await MembershipRepository.partiesOf(db, ctx, [claims.userId]);
+            return { ok: true as const, access: writable ? ('write' as const) : ('read' as const), ctx, displayName: party?.name ?? '' };
+        });
+    } catch {
+        // A deleted or invisible page (or one in an invisible project) reads as absent.
+        return { ok: false, reason: 'PAGE' };
+    }
+}
+
+/**
+ * May this person change the page's content through the server-side write
+ * path (decision 361: a restore now, an approved proposal from 6.2)? They
+ * must be an ACTIVE member holding `pages.edit` and the page must be live in
+ * a tree they may write. Their context, or `null` (a refusal: never a
+ * fallback to the system user).
+ */
+export async function authorizeServerWrite(input: { tenantId: string; userId: string; pageId: string }): Promise<RequestContext | null> {
+    const ctx = await resolveInitiatorContext({ tenantId: input.tenantId, userId: input.userId, requestId: `collab-apply-${input.pageId}` });
+    if (!ctx || !mayEditPages(ctx)) return null;
+    try {
+        return await runInTenantReadContext(ctx, async (db) => {
+            const v = await visibleProjects(ctx, db);
+            const { scope } = await loadReadablePage(db, ctx, v, input.pageId);
+            return scope.kind === 'project' && scope.archived ? null : ctx;
+        });
+    } catch {
+        return null;
+    }
+}
+
+/** The stored Yjs state of a page, decoded from base64, or `null` while it was never stored. */
+export async function loadPageContentState(tenantId: string, pageId: string): Promise<{ state: Uint8Array | null; stateBytes: number }> {
+    const ctx = await buildTenantSystemJobContext({ tenantId, job: 'collab-load' });
+    const row = await runInTenantReadContext(ctx, (db) => PageContentRepository.read(db, ctx, pageId));
+    if (!row?.state) return { state: null, stateBytes: 0 };
+    return { state: new Uint8Array(Buffer.from(row.state, 'base64')), stateBytes: row.stateBytes };
+}
+
+export interface StoreOutcome {
+    /** False when the page was gone (purged) and nothing was written. */
+    stored: boolean;
+    /** False when the state did not project and the stored projections were kept. */
+    projected: boolean;
+    stateBytes: number;
+    drops: ProjectionDrops;
+}
+
+/**
+ * The store path (ADR 0005 §6.6): write `state` and its projections, then the
+ * `PAGE_EDITED` entries for the people in `auditFor`. The caller (the
+ * collaboration server) has already refused a state past the cap.
+ */
+export async function storePageContent(input: {
+    tenantId: string;
+    pageId: string;
+    state: Uint8Array;
+    auditFor: readonly string[];
+    now?: Date;
+}): Promise<StoreOutcome> {
+    // Loaded here, not at the top: the token route shares this module, and the
+    // editor's schema (Tiptap) belongs to the collaboration server, not the app's routes.
+    const { projectState } = await import('@/lib/pages/projection');
+    const { PAGE_SCHEMA_REVISION } = await import('@/lib/pages/schema');
+    const projection = projectState(input.state);
+    const at = input.now ?? new Date();
+    const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
+    const editors = await Promise.all(
+        [...new Set(input.auditFor)].map(async (userId) => ({
+            userId,
+            ctx: await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }),
+        })),
+    );
+    const stored = await runInTenantContext(sys, async (db) => {
+        const ok = await PageContentRepository.store(db, sys, input.pageId, {
+            state: Buffer.from(input.state).toString('base64'),
+            stateBytes: input.state.byteLength,
+            projections: projection.ok
+                ? { contentJson: JSON.stringify(projection.contentJson), plainText: projection.plainText, schemaRevision: PAGE_SCHEMA_REVISION }
+                : null,
+            at,
+        });
+        if (!ok) return false;
+        for (const editor of editors) {
+            await logEvent(db, editor.ctx ?? sys, {
+                action: 'PAGE_EDITED',
+                entityType: 'Page',
+                entityId: input.pageId,
+                details: 'Edited the page',
+                detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
+                // A contributor who no longer resolves is named by id in the
+                // system user's entry, never made the actor (decision 129's spirit).
+                metadata: editor.ctx ? undefined : { editorUserId: editor.userId },
+            });
+        }
+        return true;
+    });
+    return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops };
+}

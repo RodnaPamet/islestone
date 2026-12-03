@@ -92,7 +92,7 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
     CalendarConnection:
         'tokenEncrypted is a calendar provider\'s OAuth token pair (3.3b, decision 238): a secret from the provider, never rendered, never markup.',
     PageContent:
-        'state is the encoded Yjs state (base64) and contentJson and plainText its projections, built by the collaboration server\'s store path through the shared page schema, which drops what it does not know (4.1b, decision 345); HTML is rendered at use through sanitizeRichTextHtml (ADR 0015 §2). Nothing writes them before 4.1b.',
+        'state is the encoded Yjs state (base64) and contentJson and plainText its projections, built by the collaboration server\'s store path through the shared page schema, which drops what it does not know (4.1b, decision 345); HTML is rendered at use through sanitizeRichTextHtml (ADR 0015 §2); src/lib/pages/projection.ts drops every link outside the sanitiser\'s schemes.',
     TimeOff:
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
 };

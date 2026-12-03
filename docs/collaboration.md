@@ -1,0 +1,105 @@
+# Collaboration
+
+Sub-phase 4.1b (`docs/porting/maps/4.1.md`, "Collaboration (4.1b)" and "Rules no decision names (4.1b, as built)"; ADR 0005 §4 to §6; ADR 0015 §2 and §9; owner decisions 345, 346 and 357 to 363). This page describes what is built: the collaboration server, its token, how losing access reaches an open editor, the store path, the caps, the server-side write path and how the server runs. The editor itself is in [`docs/pages.md`](pages.md), "The editor".
+
+A page's body is a Yjs document. Its stored state is the source of truth (ADR 0005 §6.4); the collaboration server is the only writer of that state and its projections (§6.6); every connection carries a signed 60-second token and is re-checked on every refresh (§6.2); agents never connect (§6.12).
+
+## The server (decisions 357 and 359)
+
+`scripts/collab.ts` starts Hocuspocus 4 (`src/collab/server.ts`) as its own process. In production it is the `collab` service, built into the worker image as `dist/collab.mjs` (`scripts/build-worker.mjs`; no third image), named `islestone-collab`, 384 MB with a 256 MB heap, half a CPU, rolled by Watchtower like the worker and started through `scripts/wait-for-migrations.mjs`. Locally, `npm run collab` (with `COLLAB_PORT`, `COLLAB_INTERNAL_PORT`, `NEXT_PUBLIC_COLLAB_URL` and `COLLAB_INTERNAL_URL` from `.env.example`); the Playwright server starts it beside the app.
+
+**One instance** (decision 359): documents live in its memory, there is no `@hocuspocus/extension-redis` (whose dependency `@sesamecare-oss/redlock` 1.4.0 declares `UNLICENSED`), so no page update crosses Redis, and the caps are counted exactly in memory. A second instance is a later decision.
+
+Two listeners:
+
+| Port | What | Reached by |
+|---|---|---|
+| `COLLAB_PORT` (1234) | The public WebSocket listener | Caddy, `wss://islestone.cloud/collab/…` (decision 358) |
+| `COLLAB_INTERNAL_PORT` (1235) | `GET /healthz` and the app's signed `POST /internal/pages/:pageId/apply` | The app (`COLLAB_INTERNAL_URL`) and the container's healthcheck; never Caddy |
+
+## The route through the edge (decision 358)
+
+The same origin: `deploy/caddy/islestone.caddy` routes a request under `/collab` that carries `Connection: Upgrade` and `Upgrade: websocket` to `islestone-collab:1234`, before the app, setting `X-Forwarded-For` from the connection; anything else under `/collab` is a 404. The Next middleware never sees these requests: the token, the server's `Origin` check and its per-address upgrade limit stand in for the edge's checks. Caddy's request-body limit does not reach WebSocket frames; the server caps them itself. The `collab` service joins the shared Caddy network (`agrent_internal`) beside `app`, because Caddy runs there; its private port is reached only by name and is never routed.
+
+The browser's address is `NEXT_PUBLIC_COLLAB_URL`, or by default the app's own origin under `/collab` with the WebSocket scheme (`src/lib/collab/url.ts`). The CSP's `connect-src` names that origin explicitly (`src/lib/security/csp.ts`).
+
+## The collaboration token
+
+`POST /api/t/:slug/pages/:pageId/collaboration-token` (`requirePermission('pages.view')`, through `getTenantCtx`, so the workspace MFA gate applies; `mintCollaborationToken` in `src/app-layer/usecases/page-collaboration.ts`) answers `{ token, documentName, access, expiresInMs, refreshInMs }`:
+
+```
+v1.<tenantId>.<pageId>.<userId>.<userSessionId>.<sessionVersion>.<access>.<issuedAtMs>.<nonce>.<mac>
+mac = HMAC-SHA256(deriveSubkey('islestone-collaboration-token-v1'), everything before `.<mac>`)
+```
+
+- The sign-in session and its version are read from the request's own session JWT (`currentSessionClaimsOf`), never from the body; a request that names no session is a 401, and an API key cannot mint (a person opens a page in the editor).
+- `access` is `write` when the caller holds `pages.edit` and the page's tree takes writes (not an archived project's), else `read`. A page the caller cannot read is a 404.
+- It lives 60 seconds and has one spelling of every part (`src/lib/collab/token.ts`, the lesson of `form-token.ts`): a re-spelled MAC, version or time is malformed.
+- The document name is `<tenantId>/page/<pageId>`; a name alone grants nothing.
+
+## Authentication and staying authorised
+
+On upgrade the server refuses an `Origin` other than the app's own (403) and more than 30 upgrades a minute from one address (429), before the socket opens. Then each page connection authenticates (`onAuthenticate`):
+
+1. the token's MAC and age;
+2. the document name equal to the token's workspace and page;
+3. the connection caps (below);
+4. `authorizeCollaboration`, which re-reads the sign-in session (its row live, not revoked or expired, the person's `sessionVersion` unchanged: `src/lib/security/session-liveness.ts`), the membership (ACTIVE in a live workspace, holding `pages.view`) and the page (live, in a tree the person may read, through `loadReadablePage`), and answers the access the person has now, never more than the token's.
+
+A `read` connection is read-only: Hocuspocus applies none of its updates. Any refusal is a generic `permission-denied`; the reason is a metric, never told to the client.
+
+**Refresh.** The editor fetches a fresh token every 45 seconds and sends it over the open connection (`onTokenSync`); each refresh re-runs every check, binds the same person, workspace and page, and may downgrade `write` to `read` or, with a new `write` token, back. A connection whose token was not refreshed within its 60 seconds is closed by the server's sweep (`token-expired`).
+
+**Losing access at once (decision 360).** After their commits, the usecases that take access away publish content-free change notices on the workspace's Redis channel through the one guarded publish function, `publishChangeNotices` (`src/lib/collab/notices.ts`, a strict Zod schema: a notice carries a kind, an operation and ids, never a title or a value):
+
+| Act | Notice |
+|---|---|
+| A member removed or deactivated; a role or custom role changed or assigned (`tenant-admin.ts`, `custom-roles.ts`) | `{ kind: 'access', userId }` for each person affected |
+| A session revoked, "sign out other sessions", "revoke all" (`session-security.ts`, `session-tracker.ts`) | `access`, in every workspace the person is an ACTIVE member of (a session is the person's) |
+| A page deleted or moved (`page.ts`) | `{ kind: 'page', op: 'delete' \| 'move', pageId }` for every page of the subtree |
+| A project archived, deleted or restored (`project.ts`) | `{ kind: 'page', op: 'scope', pageId }` for each of its live pages (at most 2,000) |
+
+The server subscribes to every workspace's channel (`src/collab/notice-subscriber.ts`) and re-checks the connections a notice names with `authorizeCollaboration`: closed (`forbidden`) when the person may no longer read the page, downgraded to read-only (a stateless `{ type: 'access', access: 'read' }` the editor follows) when they may no longer write. Delivery is at most once; a lost notice is caught by the refresh within a minute. 4.3 builds its SSE stream and the other notice kinds on the same function and channel.
+
+## The store path
+
+`onLoadDocument` reads `PageContent.state` (decrypted by the encryption extension, base64-decoded) into the document, and refuses a stored state past the cap. `onStoreDocument` (debounced 2 seconds, at most 10) encodes the state and calls `storePageContent` as the workspace's system user, in one transaction:
+
+- the state as base64 text (decision 346), encrypted by the manifest like `contentJson` and `plainText`, and its size;
+- the projections, when the state projects over the shared schema (`src/lib/pages/projection.ts`): every node, mark and attribute the schema does not know dropped, every link outside the sanitiser's schemes dropped, the result built and checked over the schema; a state that does not project keeps the stored projections (never an unvalidated one) and the store's log line says what was dropped, by count, never the content;
+- `Page.contentUpdatedAt`;
+- one `PAGE_EDITED` entry for each person the ten-minute window says is due (ADR 0005 §6.11), written as that person, or by the system user naming them by id when they no longer resolve; never what was written.
+
+A store whose state vector did not change and that has no new contributor writes nothing. `PageContentRepository.store` is the only writer of the row's state and projections, called only from `storePageContent`, which only the server calls (`tests/guards/page-content-write-seam.test.ts`); a page's create writes the row empty and the purge's cascade deletes it.
+
+## Server-side writes (decision 361)
+
+The app never writes `PageContent`. `applyPageChange` (`src/lib/collab/internal.ts`) posts `{ tenantId, pageId, actorUserId, change: { kind: 'replace', contentJson } }` to the private port, signed with an HMAC under `deriveSubkey('islestone-collab-internal-v1')` over `<timestamp>.<body>` (one spelling, refused after 30 seconds). The server checks the signature, the body and that the acting person may still edit the page (`authorizeServerWrite`: ACTIVE, `pages.edit`, a live page in a writable tree), then applies the change through a direct connection in one Yjs transaction (`replaceDocContent`: the content validated, the fragment diffed towards it, so unchanged blocks keep their identity) and stores it before answering. Live editors see it at once; the next store keeps it. Content that does not project is a 400; when the server cannot be reached the app answers 503 (`COLLABORATION_UNAVAILABLE`) and nothing changes. 4.1e's restore is its first caller; 6.2's approved proposals use it too.
+
+## Caps and rate limits (decision 362; H4 sets the final values)
+
+`src/collab/limits.ts`:
+
+| Cap | Value | When passed |
+|---|---|---|
+| A page's state | 4 MB | Not loaded; on store, not stored, every connection closed (`page-too-large`) and later changes refused while it is loaded |
+| One message | 1 MB | Refused by the socket server before authentication (`maxPayload`) |
+| Messages per connection | 60 a second, bursts to 120 | The connection is closed (`rate-limited`) |
+| Bytes per connection | 4 MB a minute | The same |
+| Awareness | 2 KB a state, 20 updates a second | The state dropped, or the update refused |
+| Connections | 10 per person per workspace, 300 per workspace | The authentication is refused |
+| Upgrades | 30 a minute per address | 429 before the socket opens |
+
+Every refusal is a metric (`collab.refusals`, by reason, never a workspace, page or person); stores are `collab.store.duration` and `collab.store.state_bytes`.
+
+## Presence (decision 363)
+
+Carets and selections, named, inside the editor (Tiptap's collaboration caret over Yjs awareness). The server rewrites every awareness state's user to the connection's person, named as it read them from the membership and coloured from their id (ADR 0005 §5): a client cannot appear as someone else, and a connection's awareness is limited to the one Yjs client it first used. "Who is here" elsewhere is 4.3's.
+
+## Shutdown
+
+On SIGTERM the server stops taking upgrades, stores every loaded page with pending changes and closes its connections within `SHUTDOWN_COLLAB_STORE_MS` (12 seconds), then drains its audit stream and telemetry, inside the service's 20-second grace period. Editors reconnect to the next container and resend what was not acknowledged.
+
+## Logs
+
+Connection ids, page ids, sizes, counts and reasons; never an update, a projection, a name or a token.

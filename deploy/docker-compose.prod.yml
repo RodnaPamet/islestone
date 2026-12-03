@@ -12,7 +12,7 @@
 # It reaches the VM at /opt/islestone/docker-compose.prod.yml through
 # `deploy/apply.sh` (preflight by default, CONFIRM=1 applies), never by
 # hand-editing the host copy; `deploy/check-drift.sh` reports divergence.
-# Watchtower moves the app, worker and migrate IMAGES; it never rewrites this
+# Watchtower moves the app, worker, collab and migrate IMAGES; it never rewrites this
 # file. The pattern, and the reason for it, is inflect-compliance's #2849.
 #
 # ── SECRETS ARE NEVER INLINED HERE ────────────────────────────────────
@@ -27,10 +27,11 @@
 #
 # ── NETWORKS AND NAMES ───────────────────────────────────────────────
 # Every service is on `islestone_internal`, a plain bridge with no published
-# port (it keeps outbound access: the worker sends mail). Only `app` also
-# joins `agrent_internal`, the external network of the shared Caddy
-# (`agrent-caddy`), which proxies islestone.cloud to `islestone-app:3000`
-# (deploy/caddy/islestone.caddy). Every container has an `islestone-` name and
+# port (it keeps outbound access: the worker sends mail). Only `app` and
+# `collab` also join `agrent_internal`, the external network of the shared
+# Caddy (`agrent-caddy`), which proxies islestone.cloud to `islestone-app:3000`
+# and its WebSocket upgrades under /collab to `islestone-collab:1234`
+# (deploy/caddy/islestone.caddy, owner decision 358). Every container has an `islestone-` name and
 # the app reaches its dependencies by those names, never by a bare service
 # name: on `agrent_internal` a bare `redis` or `postgres` could resolve to
 # another product's container.
@@ -57,8 +58,9 @@
 # ── RESOURCES ────────────────────────────────────────────────────────
 # The VM has 16 GB and about 11 GB free beside Agrent and Playerz. Every
 # service states `mem_limit` and `cpus`; the long-running services sum to
-# 4 GB (`tests/unit/deploy/compose-prod.test.ts` holds the ceiling), so this
-# stack can never take more than a quarter of the host. Node's heap ceiling is
+# 4.5 GB (`tests/unit/deploy/compose-prod.test.ts` holds the ceiling; raised
+# from 4 GB for the 384 MB collaboration server, owner decision 357), so this
+# stack never takes much more than a quarter of the host. Node's heap ceiling is
 # stated beside each Node service's limit, below it, because Node sizes its
 # default heap from the cgroup limit and a heap abort (exit 134) is recorded
 # nowhere an OOM kill would be.
@@ -94,6 +96,9 @@ x-runtime-env: &runtime-env
   NEXTAUTH_URL: https://islestone.cloud
   APP_URL: https://islestone.cloud
   NEXT_PUBLIC_APP_URL: https://islestone.cloud
+  # The collaboration server's browser address (4.1b, decision 358): the app's
+  # own origin under /collab, which is also the client's default when unset.
+  NEXT_PUBLIC_COLLAB_URL: wss://islestone.cloud/collab
   AUTH_PUBLIC_SIGNUP: "${AUTH_PUBLIC_SIGNUP:-}"
   INTAKE_PUBLIC_FORMS: "${INTAKE_PUBLIC_FORMS:-}"
   INTAKE_EMAIL: "${INTAKE_EMAIL:-}"
@@ -123,6 +128,11 @@ x-runtime-env: &runtime-env
   GOAL_PURGE_DAYS: "${GOAL_PURGE_DAYS:-}"
   # Days a deleted page group stays restorable (4.1a, decision 344); empty is 30.
   PAGE_PURGE_DAYS: "${PAGE_PURGE_DAYS:-}"
+  # The collaboration server's ports, and where the app reaches its private
+  # port for server-side writes (4.1b, decisions 358 and 361).
+  COLLAB_PORT: "1234"
+  COLLAB_INTERNAL_PORT: "1235"
+  COLLAB_INTERNAL_URL: http://islestone-collab:1235
 
 # Watchtower follows the images that carry both labels; no other Watchtower
 # on the host may touch them (each product runs its own, scoped).
@@ -374,6 +384,52 @@ services:
     cap_drop:
       - ALL
 
+  # ── collab (the collaboration server, Hocuspocus) ────────────────────
+  # Sub-phase 4.1b (owner decisions 357 to 362, ADR 0015 §9): one instance,
+  # from the worker image (dist/collab.mjs), page documents in its memory.
+  # Its public WebSocket port (1234) is reached only through the shared Caddy
+  # on agrent_internal (/collab/*, before the app); its private port (1235:
+  # the app's HMAC-signed server-side writes, the healthcheck) is never routed.
+  # On SIGTERM it stores every page with pending changes and closes its
+  # connections inside the 20-second grace period (SHUTDOWN_COLLAB_STORE_MS).
+  collab:
+    image: "ghcr.io/rodnapamet/islestone-worker:${ISLESTONE_IMAGE_TAG:-latest}"
+    container_name: islestone-collab
+    pull_policy: always
+    restart: unless-stopped
+    init: true
+    logging: *default-logging
+    mem_limit: 384m
+    cpus: 0.5
+    stop_grace_period: 20s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      pgbouncer:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["/bin/sh", "-c", "node scripts/wait-for-migrations.mjs && exec node dist/collab.mjs"]
+    environment:
+      <<: *runtime-env
+      NODE_OPTIONS: "--max-old-space-size=256"
+    networks:
+      - islestone_internal
+      - agrent_internal
+    labels:
+      <<: *watched
+      com.centurylinklabs.watchtower.depends-on: islestone-migrate
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:1235/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
   # ── Watchtower (scoped to this project) ───────────────────────────────
   watchtower:
     image: containrrr/watchtower:1.7.1
@@ -411,6 +467,6 @@ volumes:
 networks:
   islestone_internal:
     name: islestone_internal
-  # Owned by Agrent's stack; this project only joins it (app only).
+  # Owned by Agrent's stack; this project only joins it (app and collab).
   agrent_internal:
     external: true

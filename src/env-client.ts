@@ -25,6 +25,13 @@ export const env = createEnv({
          * (`/api/t/:slug/notifications/stream`); unset, it polls.
          */
         NEXT_PUBLIC_NOTIFICATIONS_SSE: z.enum(['0', '1']).optional(),
+        /**
+         * The collaboration server's WebSocket address (sub-phase 4.1b,
+         * decision 358). Unset, it is the app's own origin under `/collab`
+         * (`wss://<app host>/collab`), which Caddy routes to the server;
+         * set it where the server listens elsewhere (development, E2E).
+         */
+        NEXT_PUBLIC_COLLAB_URL: z.url({ protocol: /^wss?$/ }).optional(),
     },
 
     // Next.js only inlines `process.env.NEXT_PUBLIC_*` reads it can see
@@ -33,6 +40,7 @@ export const env = createEnv({
         NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
         NEXT_PUBLIC_TEST_MODE: process.env.NEXT_PUBLIC_TEST_MODE,
         NEXT_PUBLIC_NOTIFICATIONS_SSE: process.env.NEXT_PUBLIC_NOTIFICATIONS_SSE,
+        NEXT_PUBLIC_COLLAB_URL: process.env.NEXT_PUBLIC_COLLAB_URL,
     },
 
     skipValidation: skipEnvValidation(),

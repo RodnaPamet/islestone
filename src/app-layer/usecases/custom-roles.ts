@@ -11,10 +11,11 @@
  *
  * @module usecases/custom-roles
  */
+import { NOTICE_BATCH_MAX, accessNotices, publishChangeNotices } from '@/lib/collab/notices';
 import type { RequestContext } from '../types';
 import { assertCanManageMembers } from '../policies/admin.policies';
 import { logEvent } from '../events/audit';
-import { runInTenantContext, type PrismaTx } from '@/lib/db-context';
+import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { notFound, badRequest, forbidden, ConflictError } from '@/lib/errors/types';
 import {
     validatePermissionsJson,
@@ -261,6 +262,22 @@ export interface UpdateCustomRoleInput {
     grantsJson?: unknown;
 }
 
+/**
+ * The people who carry a custom role, for the `access` notices a change to it
+ * publishes after its commit (4.1b, decision 360). A failed read is no
+ * notice: the collaboration token's refresh re-checks within a minute.
+ */
+async function carriersOf(ctx: RequestContext, roleId: string): Promise<string[]> {
+    try {
+        const rows = await runInTenantReadContext(ctx, (db) =>
+            db.tenantMembership.findMany({ where: { tenantId: ctx.tenantId, customRoleId: roleId }, select: { userId: true }, take: NOTICE_BATCH_MAX }),
+        );
+        return rows.map((m) => m.userId);
+    } catch {
+        return [];
+    }
+}
+
 export async function updateCustomRole(
     ctx: RequestContext,
     roleId: string,
@@ -268,7 +285,7 @@ export async function updateCustomRole(
 ) {
     assertCanManageMembers(ctx);
 
-    return runInTenantContext(ctx, async (db) => {
+    const out = await runInTenantContext(ctx, async (db) => {
         // A deleted (inactive) role is gone as far as the API is concerned: it
         // is hidden from the list and cannot be edited or deleted again.
         const existing = await db.tenantCustomRole.findFirst({
@@ -394,6 +411,9 @@ export async function updateCustomRole(
 
         return updated;
     });
+    // After the commit: its carriers' open page connections re-check at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, accessNotices(await carriersOf(ctx, roleId)));
+    return out;
 }
 
 // ─── Delete (Soft-Delete) Custom Role ───
@@ -401,7 +421,9 @@ export async function updateCustomRole(
 export async function deleteCustomRole(ctx: RequestContext, roleId: string) {
     assertCanManageMembers(ctx);
 
-    return runInTenantContext(ctx, async (db) => {
+    // Its carriers, read before the delete clears them, for the notices after the commit (4.1b).
+    const carriers = await carriersOf(ctx, roleId);
+    const out = await runInTenantContext(ctx, async (db) => {
         // A deleted (inactive) role is gone as far as the API is concerned: it
         // is hidden from the list and cannot be edited or deleted again (#4581).
         const existing = await db.tenantCustomRole.findFirst({
@@ -461,6 +483,9 @@ export async function deleteCustomRole(ctx: RequestContext, roleId: string) {
 
         return { deleted, membersCleared: cleared.count };
     });
+    // After the commit: their open page connections re-check at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, accessNotices(carriers));
+    return out;
 }
 
 /**
@@ -549,7 +574,8 @@ export async function assignCustomRole(
 ) {
     assertCanManageMembers(ctx);
 
-    return runInTenantContext(ctx, async (db) => {
+    let memberUserId: string | null = null;
+    const out = await runInTenantContext(ctx, async (db) => {
         // Verify membership exists in this tenant
         const membership = await db.tenantMembership.findFirst({
             where: {
@@ -572,10 +598,14 @@ export async function assignCustomRole(
             { role: membership.role, customRoleId: membership.customRoleId },
             'assign-custom-role',
         );
+        memberUserId = membership.userId;
         const updated = await writeCustomRoleInTx(db, membership.id, customRoleId);
         await logCustomRoleChange(db, ctx, { membership, updated, customRoleId });
         return updated;
     });
+    // After the commit: their open page connections re-check at once (4.1b, decision 360).
+    if (memberUserId) await publishChangeNotices(ctx.tenantId, accessNotices([memberUserId]));
+    return out;
 }
 
 /**

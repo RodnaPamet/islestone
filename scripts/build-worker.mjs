@@ -12,7 +12,9 @@
  * `node_modules`), so every package the bundle imports MUST be a
  * production `dependency`, not a `devDependency`.
  *
- * Output: `dist/worker.mjs`, `dist/scheduler.mjs`, `dist/worker-healthcheck.mjs`.
+ * Output: `dist/worker.mjs`, `dist/scheduler.mjs`, `dist/worker-healthcheck.mjs`,
+ * `dist/collab.mjs` (the collaboration server, sub-phase 4.1b: the `collab`
+ * service runs it from the worker image, owner decision 357).
  * Run:    `node scripts/build-worker.mjs`  (npm script: `build:worker`)
  *
  * Copied from inflect-compliance `scripts/build-worker.mjs` at
@@ -88,4 +90,12 @@ await build({
     entryPoints: ['scripts/worker-healthcheck.ts'],
     outfile: 'dist/worker-healthcheck.mjs',
 });
-console.log('✓ built dist/worker.mjs + dist/scheduler.mjs + dist/worker-healthcheck.mjs');
+// The collaboration server (sub-phase 4.1b, decision 357): its own process
+// and service, from this image, so no third image. Its import graph is held
+// like the worker's (tests/guards/worker-import-graph.test.ts).
+await build({
+    ...common,
+    entryPoints: ['scripts/collab.ts'],
+    outfile: 'dist/collab.mjs',
+});
+console.log('✓ built dist/worker.mjs + dist/scheduler.mjs + dist/worker-healthcheck.mjs + dist/collab.mjs');

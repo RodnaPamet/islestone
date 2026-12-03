@@ -3,7 +3,7 @@
 # deploy/apply.sh — put the repository's production stack on the VM.
 #
 # The repository is the source of truth for the stack's STRUCTURE. Watchtower
-# moves the app, worker and migrate IMAGES; every other change (a service, a
+# moves the app, worker, collab and migrate IMAGES; every other change (a service, a
 # limit, a variable, the Caddy site) lands in the repository and reaches the
 # VM through this script. deploy/check-drift.sh reports any divergence.
 #

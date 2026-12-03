@@ -857,6 +857,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Restore a deleted page's group, through its root (decision 344).",
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/collaboration-token$`),
+        methods: ['POST'],
+        permission: 'pages.view',
+        note: "Mint a page's 60-second collaboration token: write access only with pages.edit in a writable tree (4.1b, ADR 0005 §6.2).",
+    },
+    {
         path: new RegExp(`^${T}\\/roadmap$`),
         methods: ['GET'],
         permission: 'goals.view',

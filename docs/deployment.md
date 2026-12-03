@@ -25,15 +25,18 @@ The stack (`deploy/docker-compose.prod.yml`, the canonical file):
 | `migrate` | `islestone-migrate` | `ghcr.io/rodnapamet/islestone-worker` | 512 MB | One-shot `prisma migrate deploy`, as the superuser, direct |
 | `app` | `islestone-app` | `ghcr.io/rodnapamet/islestone` | 1024 MB | The Next.js standalone server, port 3000 |
 | `worker` | `islestone-worker` | `ghcr.io/rodnapamet/islestone-worker` | 768 MB | The BullMQ worker and the scheduler |
-| `watchtower` | `islestone-watchtower` | `containrrr/watchtower:1.7.1` | 128 MB | Rolls `app`, `worker` and `migrate` onto new images |
+| `collab` | `islestone-collab` | `ghcr.io/rodnapamet/islestone-worker` | 384 MB | The collaboration server (`dist/collab.mjs`): page editing over WebSockets (sub-phase 4.1b; "The collaboration server" below) |
+| `watchtower` | `islestone-watchtower` | `containrrr/watchtower:1.7.1` | 128 MB | Rolls `app`, `worker`, `collab` and `migrate` onto new images |
 
-The long-running services sum to 4 GB of the roughly 11 GB the VM has free;
+The long-running services sum to 4.5 GB of the roughly 11 GB the VM has free
+(4 GB until sub-phase 4.1b added the collaboration server, owner decision 357);
 `tests/unit/deploy/compose-prod.test.ts` holds that ceiling, every limit, and
 Node's heap ceiling below each Node container's limit.
 
 **Networks.** Every service is on `islestone_internal`, a plain bridge that
-publishes no port. Only `app` also joins `agrent_internal`, the external
-network the shared Caddy proxies over. Every container is addressed by its
+publishes no port. Only `app` and `collab` also join `agrent_internal`, the
+external network the shared Caddy proxies over (`collab` for its public
+WebSocket port; its private port is never routed). Every container is addressed by its
 `islestone-` name, never by a bare service name: on `agrent_internal` a bare
 `redis` or `postgres` could resolve to another product's container.
 
@@ -236,8 +239,9 @@ same volume, with no migration and no dump:
   driver's message (`src/lib/health/readiness.ts`). In production an unset
   `REDIS_URL` is an error, never a skipped check.
 - **Containers.** `app` is healthy when `/api/readyz` answers 200; `worker`
-  when its heartbeat key exists (`scripts/worker-healthcheck.ts`); the stores
-  by their own probes.
+  when its heartbeat key exists (`scripts/worker-healthcheck.ts`); `collab`
+  when its private port answers `GET /healthz`; the stores by their own
+  probes.
 
 ## The shared Caddy
 
@@ -282,7 +286,9 @@ Islestone's site is `deploy/caddy/islestone.caddy`: two site blocks and
 nothing global, installed as `/opt/caddy-sites/islestone.caddy`. It redirects
 `www` to the apex, sets HSTS (the app's own two-year value), the content-type,
 frame and referrer headers, a 10 MB body limit, an immutable cache header on
-`/_next/static/*`, and proxies to `islestone-app:3000`, setting
+`/_next/static/*`, routes WebSocket upgrades under `/collab` to
+`islestone-collab:1234` (and answers 404 to anything else there; sub-phase
+4.1b, decision 358), and proxies everything else to `islestone-app:3000`, setting
 `X-Forwarded-For` and `X-Real-IP` from the connection, because the app reads
 the client's address from the first `X-Forwarded-For` entry (rate limits,
 session records). `apply.sh` validates the site on its own inside
@@ -290,13 +296,34 @@ session records). `apply.sh` validates the site on its own inside
 runs `caddy reload` (graceful: no dropped connection, no certificate
 re-issued). A site that does not validate is removed or put back as it was.
 
+## The collaboration server
+
+Sub-phase 4.1b ([`docs/collaboration.md`](collaboration.md); owner decisions
+357 to 362). The `collab` service runs `node dist/collab.mjs` from the worker
+image, after `scripts/wait-for-migrations.mjs`, as one instance (decision
+359): open page documents live in its memory. It listens on 1234 (WebSocket,
+reached only through the shared Caddy under `/collab`) and 1235 (the app's
+HMAC-signed server-side writes at `COLLAB_INTERNAL_URL`, and the healthcheck).
+It reads the same variables as the app and the worker; there is nothing new to
+put in `.env.prod`. It has a 20-second grace period: on SIGTERM it stores every
+page with pending changes and closes its connections within 12 seconds, and
+editors reconnect to the new container. When it is down, pages and their trees
+still read; the editor says it is reconnecting, and a server-side write (a
+version restore, from 4.1e) answers 503 and changes nothing.
+
+**First apply** (an operator, once, with `deploy/apply.sh`): the compose file
+adds the service and the Caddy site adds the `/collab` route, so one
+`CONFIRM=1 deploy/apply.sh` creates `islestone-collab` and reloads Caddy;
+`deploy/check-drift.sh` then expects it among the running containers. The
+stack's memory ceiling rises from 4 GB to 4.5 GB on the shared VM.
+
 ## Watchtower
 
 Each product on the VM runs its own Watchtower, scoped. Islestone's runs with
 `WATCHTOWER_SCOPE=islestone` and `WATCHTOWER_LABEL_ENABLE=true`, and touches a
 container only when it carries both `com.centurylinklabs.watchtower.scope=islestone`
-and `com.centurylinklabs.watchtower.enable=true`: `app`, `worker` and
-`migrate`. Postgres, PgBouncer, Redis and Watchtower itself carry
+and `com.centurylinklabs.watchtower.enable=true`: `app`, `worker`, `collab`
+and `migrate`. Postgres, PgBouncer, Redis and Watchtower itself carry
 `enable=false`, which every Watchtower honours.
 
 A Watchtower that runs without a scope considers every container on the host,

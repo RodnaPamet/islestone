@@ -85,14 +85,23 @@ describe('deploy/caddy/islestone.caddy', () => {
         expect(site('www.islestone.cloud').body.trim()).toBe('redir https://islestone.cloud{uri} permanent');
     });
 
-    it('proxies the apex to the app container the compose file names', () => {
-        const app = loadCompose(path.join(REPO, 'deploy/docker-compose.prod.yml')).services.app;
-        const upstream = /reverse_proxy\s+(\S+)\s*\{/.exec(site('islestone.cloud').body)?.[1];
-        expect(upstream).toBe(`${app?.container_name}:3000`);
+    it('proxies the apex to the app container the compose file names, and /collab upgrades to the collaboration server first', () => {
+        const services = loadCompose(path.join(REPO, 'deploy/docker-compose.prod.yml')).services;
+        const body = site('islestone.cloud').body;
+        const upstreams = [...body.matchAll(/reverse_proxy\s+(\S+)\s*\{/g)].map((m) => m[1]);
+        // 4.1b (decision 358): the WebSocket route comes before the app's, and only for upgrades.
+        expect(upstreams).toEqual([`${services.collab?.container_name}:1234`, `${services.app?.container_name}:3000`]);
+        expect(body).toMatch(/@collabUpgrade \{\s*path \/collab \/collab\/\*\s*header Connection \*Upgrade\*\s*header Upgrade websocket\s*\}/);
+        expect(body).toMatch(/handle @collabUpgrade \{\s*reverse_proxy islestone-collab:1234/);
+        expect(body).toMatch(/handle \/collab\* \{\s*respond 404\s*\}/);
+        // The private port (1235) is never routed.
+        expect(body).not.toContain(':1235');
     });
 
     it('sets the forwarded client address from the connection, never from the request', () => {
         const body = site('islestone.cloud').body;
+        // Both upstreams: the collaboration server's per-address upgrade limit reads it too.
+        expect(body.match(/header_up X-Forwarded-For \{remote_host\}/g)).toHaveLength(2);
         expect(body).toMatch(/header_up X-Forwarded-For \{remote_host\}/);
         expect(body).toMatch(/header_up X-Real-IP \{remote_host\}/);
         expect(body).toMatch(/header_up X-Forwarded-Proto \{scheme\}/);

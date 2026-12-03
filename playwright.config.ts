@@ -13,8 +13,16 @@ import { defineConfig, devices } from '@playwright/test';
  * --with-deps chromium`). Where a Chromium is already installed, point
  * PW_CHROMIUM_PATH at its binary, or at a directory containing one.
  */
-const PORT = 3100;
+/** The app's port: 3100, or `E2E_PORT` where another run already serves there. */
+const PORT = Number(process.env.E2E_PORT || 3100);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+/**
+ * The collaboration server (sub-phase 4.1b): its public WebSocket port and
+ * its private port, beside the app. The build must inline the same address
+ * (`NEXT_PUBLIC_COLLAB_URL=ws://127.0.0.1:3101`, as CI's Build job sets).
+ */
+const COLLAB_PORT = Number(process.env.E2E_COLLAB_PORT || PORT + 1);
+const COLLAB_INTERNAL_PORT = Number(process.env.E2E_COLLAB_INTERNAL_PORT || PORT + 2);
 const isCI = !!process.env.CI;
 
 const CHROMIUM_BINARY_NAMES = new Set(['chrome', 'chromium', 'chrome-headless-shell', 'headless_shell']);
@@ -84,54 +92,82 @@ export default defineConfig({
             },
         },
     ],
-    webServer: {
-        // AUTH_TEST_MODE=1 turns off the credential throttle and the
-        // mutation-tier rate limit, which the auth specs would trip. Every
-        // spec reaches this server from 127.0.0.1, so without it the specs
-        // would share one per-IP budget and fail by order; keep it
-        // (tests/guards/e2e-isolation.test.ts, H2g). The
-        // standalone server forces NODE_ENV=production, where src/env.ts
-        // refuses the flag unless NEXT_TEST_MODE=1, which only this server sets
-        // (tests/unit/security/auth-test-mode-prod-refusal.test.ts).
-        command: `AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 HOSTNAME=127.0.0.1 PORT=${PORT} node scripts/start-standalone.mjs`,
-        url: `${BASE_URL}/api/livez`,
-        reuseExistingServer: !isCI,
-        timeout: 120_000,
-        env: {
-            // Validated when the server first loads src/env-client.ts, so it must be real.
-            NEXT_PUBLIC_APP_URL: BASE_URL,
-            // Required by src/env.ts, which the server validates at start (src/instrumentation-node.ts). The auth
-            // specs (sub-phase 1.4) register and sign in, so it must reach a
-            // migrated database. Do not set
-            // SKIP_ENV_VALIDATION here: this is the one run that exercises
-            // the built app's env check.
-            DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://islestone:islestone_dev@127.0.0.1:6432/islestone',
-            // Sub-phase 1.4. A test value, never a real secret.
-            AUTH_SECRET: process.env.AUTH_SECRET ?? 'e2e-auth-secret-at-least-16-characters',
-            NEXTAUTH_URL: BASE_URL,
-            APP_URL: BASE_URL,
-            // `next start` is production, where public sign-up is closed by
-            // default (ADR 0006); the specs register their own workspaces.
-            AUTH_PUBLIC_SIGNUP: '1',
-            // Sub-phase 2.6b: public intake forms are closed in production
-            // by default; the intake spec sends one signed out.
-            INTAKE_PUBLIC_FORMS: '1',
-            // Sub-phase 1.5: a production start refuses to run without a
-            // real field-encryption key (src/env.ts and the startup check in
-            // src/instrumentation.ts). A throwaway test value, never a real key.
-            DATA_ENCRYPTION_KEY: process.env.DATA_ENCRYPTION_KEY ?? 'e2e-data-encryption-key-not-a-real-secret-0001', // pragma: allowlist secret
-            // In-memory counters, said explicitly: production refuses the
-            // Upstash default without Upstash credentials (issue #17).
-            RATE_LIMIT_MODE: 'memory',
-            // Sub-phase 1.6: a production start refuses to run without an
-            // authenticated REDIS_URL (src/env.ts and src/instrumentation-node.ts),
-            // and checks its eviction policy at boot. The local compose Redis
-            // by default; CI's E2E job runs a Redis service with this password.
-            REDIS_URL: process.env.REDIS_URL ?? 'redis://:islestone_dev@127.0.0.1:6379', // pragma: allowlist secret
-            NEXT_TELEMETRY_DISABLED: '1',
-            // Hardening H2g: one "today" for the whole run, honoured only
-            // because NEXT_TEST_MODE=1 (src/env.ts refuses it otherwise).
-            E2E_TODAY,
+    webServer: [
+        {
+            // AUTH_TEST_MODE=1 turns off the credential throttle and the
+            // mutation-tier rate limit, which the auth specs would trip. Every
+            // spec reaches this server from 127.0.0.1, so without it the specs
+            // would share one per-IP budget and fail by order; keep it
+            // (tests/guards/e2e-isolation.test.ts, H2g). The
+            // standalone server forces NODE_ENV=production, where src/env.ts
+            // refuses the flag unless NEXT_TEST_MODE=1, which only this server sets
+            // (tests/unit/security/auth-test-mode-prod-refusal.test.ts).
+            command: `AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 HOSTNAME=127.0.0.1 PORT=${PORT} node scripts/start-standalone.mjs`,
+            url: `${BASE_URL}/api/livez`,
+            reuseExistingServer: !isCI,
+            timeout: 120_000,
+            env: {
+                // Validated when the server first loads src/env-client.ts, so it must be real.
+                NEXT_PUBLIC_APP_URL: BASE_URL,
+                // Required by src/env.ts, which the server validates at start (src/instrumentation-node.ts). The auth
+                // specs (sub-phase 1.4) register and sign in, so it must reach a
+                // migrated database. Do not set
+                // SKIP_ENV_VALIDATION here: this is the one run that exercises
+                // the built app's env check.
+                DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://islestone:islestone_dev@127.0.0.1:6432/islestone',
+                // Sub-phase 1.4. A test value, never a real secret.
+                AUTH_SECRET: process.env.AUTH_SECRET ?? 'e2e-auth-secret-at-least-16-characters',
+                NEXTAUTH_URL: BASE_URL,
+                APP_URL: BASE_URL,
+                // `next start` is production, where public sign-up is closed by
+                // default (ADR 0006); the specs register their own workspaces.
+                AUTH_PUBLIC_SIGNUP: '1',
+                // Sub-phase 2.6b: public intake forms are closed in production
+                // by default; the intake spec sends one signed out.
+                INTAKE_PUBLIC_FORMS: '1',
+                // Sub-phase 1.5: a production start refuses to run without a
+                // real field-encryption key (src/env.ts and the startup check in
+                // src/instrumentation.ts). A throwaway test value, never a real key.
+                DATA_ENCRYPTION_KEY: process.env.DATA_ENCRYPTION_KEY ?? 'e2e-data-encryption-key-not-a-real-secret-0001', // pragma: allowlist secret
+                // In-memory counters, said explicitly: production refuses the
+                // Upstash default without Upstash credentials (issue #17).
+                RATE_LIMIT_MODE: 'memory',
+                // Sub-phase 1.6: a production start refuses to run without an
+                // authenticated REDIS_URL (src/env.ts and src/instrumentation-node.ts),
+                // and checks its eviction policy at boot. The local compose Redis
+                // by default; CI's E2E job runs a Redis service with this password.
+                REDIS_URL: process.env.REDIS_URL ?? 'redis://:islestone_dev@127.0.0.1:6379', // pragma: allowlist secret
+                NEXT_TELEMETRY_DISABLED: '1',
+                // Sub-phase 4.1b: where the app reaches the collaboration server's private port.
+                COLLAB_INTERNAL_URL: `http://127.0.0.1:${COLLAB_INTERNAL_PORT}`,
+                // Hardening H2g: one "today" for the whole run, honoured only
+                // because NEXT_TEST_MODE=1 (src/env.ts refuses it otherwise).
+                E2E_TODAY,
+            },
         },
-    },
+        {
+            // The collaboration server (4.1b), from source, on the same database,
+            // Redis and key as the app: the editor connects to it, and the app's
+            // server-side writes reach its private port.
+            command: 'npx tsx scripts/collab.ts',
+            url: `http://127.0.0.1:${COLLAB_INTERNAL_PORT}/healthz`,
+            reuseExistingServer: !isCI,
+            timeout: 120_000,
+            env: {
+                NODE_ENV: 'production',
+                APP_URL: BASE_URL,
+                NEXT_PUBLIC_APP_URL: BASE_URL,
+                COLLAB_PORT: String(COLLAB_PORT),
+                COLLAB_INTERNAL_PORT: String(COLLAB_INTERNAL_PORT),
+                DATABASE_URL: process.env.DATABASE_URL ?? 'postgresql://islestone:islestone_dev@127.0.0.1:6432/islestone',
+                AUTH_SECRET: process.env.AUTH_SECRET ?? 'e2e-auth-secret-at-least-16-characters',
+                DATA_ENCRYPTION_KEY: process.env.DATA_ENCRYPTION_KEY ?? 'e2e-data-encryption-key-not-a-real-secret-0001', // pragma: allowlist secret
+                RATE_LIMIT_MODE: 'memory',
+                REDIS_URL: process.env.REDIS_URL ?? 'redis://:islestone_dev@127.0.0.1:6379', // pragma: allowlist secret
+                // The runner's E2E_TODAY reaches every server's environment;
+                // src/env.ts admits it only beside NEXT_TEST_MODE=1.
+                NEXT_TEST_MODE: '1',
+            },
+        },
+    ],
 });

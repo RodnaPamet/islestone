@@ -60,12 +60,11 @@ export const TIME_AREA = '/time';
 export const ROADMAP_AREA = '/roadmap';
 
 /**
- * Whether the sidebar shows the Pages entry (sub-phase 4.1a). Held back until
- * 4.1b merges the editor (docs/porting/maps/4.1.md, "Split"): Workspace pages
- * and a project's Pages exist, but a page holds nothing editable yet. 4.1b
- * sets it true; the entry itself is below.
+ * Whether the sidebar shows the Pages entry (sub-phase 4.1a). Built and held
+ * back in 4.1a while a page held nothing editable; turned on by 4.1b with the
+ * editor (docs/porting/maps/4.1.md, "Split"). The entry itself is below.
  */
-export const PAGES_IN_SIDEBAR = false;
+export const PAGES_IN_SIDEBAR = true;
 
 /** The Pages entry's area: every page under it (a page's own URL is `/pages/<id>`, 4.1a). */
 export const PAGES_AREA = '/pages';
@@ -180,7 +179,7 @@ export function useNavSections(): NavSectionDef[] {
                     visible: readsIntake,
                     ...(pending > 0 ? { badge: pending, badgeLabel: t('intakeBadge', { count: pending }) } : {}),
                 },
-                // Sub-phase 4.1a (decision 339: `pages.view`): Workspace pages; held back until 4.1b.
+                // Sub-phase 4.1a (decision 339: `pages.view`): Workspace pages, shown since 4.1b.
                 {
                     key: 'pages',
                     href: tenantHref(NAV_PATHS.pages),

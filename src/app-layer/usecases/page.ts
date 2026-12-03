@@ -44,6 +44,7 @@ import { assertCanCreatePages, assertCanDeletePages, assertCanEditPages, assertC
 import { inPageTreeQueue, lockPageTree } from './page-tree-lock';
 import { preconditionRequired } from './work-item-shared';
 import type { RequestContext } from '../types';
+import { pageNotices, publishChangeNotices } from '@/lib/collab/notices';
 import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { ConflictError, ValidationError, notFound } from '@/lib/errors/types';
 import { sanitizePlainText } from '@/lib/security/sanitize';
@@ -136,8 +137,11 @@ async function resolveWritableTree(db: PrismaTx, ctx: RequestContext, v: Project
 const projectIdOf = (scope: PageScope): string | null => (scope.kind === 'project' ? scope.projectId : null);
 const refOfRow = (row: { projectId: string | null }): PageTreeRef => (row.projectId ? { kind: 'project', projectId: row.projectId } : { kind: 'workspace' });
 
-/** A live page the caller may read, with its tree; a deleted or invisible one is a 404. */
-async function loadReadablePage(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string): Promise<{ page: PageRow; scope: PageScope }> {
+/**
+ * A live page the caller may read, with its tree; a deleted or invisible one
+ * is a 404. Also the collaboration server's page check (`page-collaboration.ts`).
+ */
+export async function loadReadablePage(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string): Promise<{ page: PageRow; scope: PageScope }> {
     const page = await PageRepository.getAny(db, ctx, id);
     if (!page || page.deletedAt) pageNotFound();
     try {
@@ -406,7 +410,7 @@ export interface MovePageInput {
  */
 export async function movePage(ctx: RequestContext, id: string, input: MovePageInput, expectedVersion?: number): Promise<PageData> {
     assertCanEditPages(ctx);
-    return inPageTreeQueue(ctx.tenantId, () =>
+    const out = await inPageTreeQueue(ctx.tenantId, () =>
         runInTenantContext(ctx, async (db) => {
             await lockPageTree(db, ctx.tenantId);
             const v = await visibleProjects(ctx, db);
@@ -454,19 +458,22 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
                     ...(changesTree ? { pagesMoved: locked.length } : {}),
                 },
             });
-            return toPageDto((await PageRepository.getAny(db, ctx, page.id))!);
+            return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!), moved: locked };
         }),
     );
+    // After the commit: open connections to the moved pages re-check their access (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, pageNotices('move', out.moved));
+    return out.page;
 }
 
 /**
  * Soft-delete a page (decision 344): it and every live page below it under
- * one new `deletionId`, audited `PAGE_DELETED`. From 4.1b it also closes
- * every open connection to them.
+ * one new `deletionId`, audited `PAGE_DELETED`. After the commit, `page`
+ * notices close every open connection to them (4.1b, decision 360).
  */
 export async function deletePage(ctx: RequestContext, id: string): Promise<{ deleted: true; deletionId: string; pages: number }> {
     assertCanDeletePages(ctx);
-    return inPageTreeQueue(ctx.tenantId, () =>
+    const out = await inPageTreeQueue(ctx.tenantId, () =>
         runInTenantContext(ctx, async (db) => {
             await lockPageTree(db, ctx.tenantId);
             const v = await visibleProjects(ctx, db);
@@ -487,9 +494,12 @@ export async function deletePage(ctx: RequestContext, id: string): Promise<{ del
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'deleted', summary: 'PAGE_DELETED' },
                 metadata: { deletionId, projectId: page.projectId, pages },
             });
-            return { deleted: true as const, deletionId, pages };
+            return { deleted: true as const, deletionId, pages, lockedIds: locked };
         }),
     );
+    // After the commit: every open connection to these pages closes at once (4.1b, decision 360).
+    await publishChangeNotices(ctx.tenantId, pageNotices('delete', out.lockedIds));
+    return { deleted: out.deleted, deletionId: out.deletionId, pages: out.pages };
 }
 
 /**
@@ -545,4 +555,13 @@ export async function restorePage(ctx: RequestContext, id: string): Promise<Page
             return toPageDto((await PageRepository.getAny(db, ctx, page.id))!);
         }),
     );
+}
+
+/**
+ * The live pages of a project's tree, at most `take`: the `scope` notices a
+ * project's archive, delete and restore publish after their commits (4.1b,
+ * decision 360). No key: the caller has just changed the project.
+ */
+export async function pageIdsOfProject(ctx: RequestContext, projectId: string, take: number): Promise<string[]> {
+    return runInTenantReadContext(ctx, (db) => PageRepository.idsInProject(db, ctx, projectId, take));
 }

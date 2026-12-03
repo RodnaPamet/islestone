@@ -100,6 +100,21 @@ export class PageRepository {
         return db.page.findFirst({ where: { id, tenantId: ctx.tenantId }, select: pageSelect });
     }
 
+    /**
+     * The live pages of a project's tree, at most `take` (4.1b: the `scope`
+     * notices a project's archive, delete and restore publish to the
+     * collaboration server). Served by `Page_live_project_tree`.
+     */
+    static async idsInProject(db: PrismaTx, ctx: Ctx, projectId: string, take: number): Promise<string[]> {
+        const rows = await db.page.findMany({
+            where: { tenantId: ctx.tenantId, projectId, deletedAt: null },
+            orderBy: { id: 'asc' },
+            take,
+            select: { id: true },
+        });
+        return rows.map((r) => r.id);
+    }
+
     /** Lock pages for a write, in id order (decision 173); returns the ids locked. */
     static async lockForWrite(db: PrismaTx, ctx: Ctx, ids: readonly string[]): Promise<string[]> {
         if (ids.length === 0) return [];
