@@ -148,7 +148,7 @@
         }
       },
       "enforced": false,
-      "reportedBecause": "issue #73 (H3): on the seed's 5,000-item project the read meets 400 / 900 since decision 418 (p50 285 / p95 354 ms at 10k on the development machine), but its answer is still 3,119 KB and 569 KB gzipped against 3.1's 1.5 MB and 250 KB; enforced once #73 is closed"
+      "reportedBecause": "issue #73 (H3): on the seed's 5,000-item project the read meets 400 / 900 since decision 418, and since decision 419 (the compact form) its answer meets 1.5 MB (984 KB), but gzipped it is still 361 KB against 3.1's 250 KB; enforced once #73 is closed"
     },
     "roadmap": {
       "label": "Roadmap read, the whole workspace (GET /roadmap)",
