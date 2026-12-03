@@ -44,22 +44,33 @@ test.describe('canvas', () => {
         // From here on, record every request the canvas page makes.
         const outside: string[] = [];
         const scripts: string[] = [];
-        // Requests still open for the editor's assets. The app's own API reads and
-        // long-lived streams are left out: a polling read never lets the network go
-        // idle, which is why `networkidle` timed out here in CI.
-        const pending = new Set<unknown>();
+        // Requests still open for the editor's assets: scripts, styles, fonts,
+        // images and anything under /canvas-assets/ (icons, translations). The
+        // app's own reads, route prefetches and streams are left out: they recur
+        // while the page is open, so the network never goes idle in CI and
+        // `networkidle` (then a wait on every request) timed out.
+        const pending = new Map<unknown, string>();
+        const settledAt: { url: string; at: number }[] = [];
         let lastSettled = Date.now();
-        const assetRequest = (url: string, type: string) =>
-            type !== 'eventsource' && type !== 'websocket' && !new URL(url).pathname.startsWith('/api/');
+        const ASSET_TYPES = new Set(['script', 'stylesheet', 'font', 'image']);
+        const assetRequest = (url: string, type: string) => {
+            const parsed = new URL(url);
+            if (parsed.origin !== appOrigin || parsed.searchParams.has('_rsc')) return false;
+            return ASSET_TYPES.has(type) || parsed.pathname.startsWith('/canvas-assets/');
+        };
         page.on('request', (request) => {
             const url = request.url();
             if (url.startsWith('data:') || url.startsWith('blob:')) return;
             if (new URL(url).origin !== appOrigin) outside.push(url);
             if (request.resourceType() === 'script') scripts.push(url);
-            if (assetRequest(url, request.resourceType())) pending.add(request);
+            if (assetRequest(url, request.resourceType())) pending.set(request, url);
         });
         const settle = (request: unknown) => {
-            if (pending.delete(request)) lastSettled = Date.now();
+            const url = pending.get(request);
+            if (url === undefined) return;
+            pending.delete(request);
+            lastSettled = Date.now();
+            settledAt.push({ url, at: lastSettled });
         };
         page.on('requestfinished', settle);
         page.on('requestfailed', settle);
@@ -81,9 +92,14 @@ test.describe('canvas', () => {
         // Its assets are the app's own copies.
         await expect.poll(() => scripts.length).toBeGreaterThan(0);
         // Every asset request has finished, and none has started for a second.
-        await expect
-            .poll(() => pending.size === 0 && Date.now() - lastSettled >= 1_000, { timeout: 20_000 })
-            .toBe(true);
+        const deadline = Date.now() + 20_000;
+        while (!(pending.size === 0 && Date.now() - lastSettled >= 1_000)) {
+            if (Date.now() > deadline) {
+                const recent = settledAt.filter((s) => s.at > Date.now() - 5_000).map((s) => s.url);
+                throw new Error(`asset requests did not settle: pending ${JSON.stringify([...pending.values()])}, finished in the last 5 s ${JSON.stringify(recent)}`);
+            }
+            await page.waitForTimeout(100);
+        }
         expect(outside).toEqual([]);
 
         // The tracking URL is the one the CSP sink counts, and the page's CSP refuses it.
