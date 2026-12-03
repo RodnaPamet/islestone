@@ -63,6 +63,7 @@ import {
 } from '@/lib/pages/item-text';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import { isRefId } from '@/lib/pages/ref-id';
+import type { SanitizedHtml } from './sanitized-html';
 
 // ─── Rich-text profile ──────────────────────────────────────────────
 
@@ -129,9 +130,10 @@ const RICH_TEXT_ALLOWED_SCHEMES: string[] = ['http', 'https', 'mailto', 'tel'];
  *   - Returns `''` for `null` / `undefined` so callers can pipe an
  *     optional field through unconditionally.
  */
-export function sanitizeRichTextHtml(input: string | null | undefined): string {
-    if (input == null) return '';
-    if (typeof input !== 'string') return '';
+export function sanitizeRichTextHtml(input: string | null | undefined): SanitizedHtml {
+    if (input == null) return '' as SanitizedHtml;
+    if (typeof input !== 'string') return '' as SanitizedHtml;
+    // The one place `SanitizedHtml` is minted (decision 492).
     return sanitizeHtml(input, {
         allowedTags: RICH_TEXT_ALLOWED_TAGS,
         allowedAttributes: RICH_TEXT_ALLOWED_ATTRS,
@@ -158,7 +160,7 @@ export function sanitizeRichTextHtml(input: string | null | undefined): string {
                 return { tagName, attribs: next };
             },
         },
-    });
+    }) as SanitizedHtml;
 }
 
 // ─── Plain-text profile ─────────────────────────────────────────────

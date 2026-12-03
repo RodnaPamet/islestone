@@ -64,6 +64,7 @@ import {
     type PageVersionWriteData,
 } from '@/lib/pages/versions';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
 
 /** At most this many references of each kind are resolved for one content (the projection's own bound). */
 const REFERENCES_MAX = 500;
@@ -286,7 +287,7 @@ export async function exportPageMarkdown(ctx: RequestContext, pageId: string): P
 }
 
 /** The print view's data: the title and the sanitised HTML of the stored content. */
-export async function printPage(ctx: RequestContext, pageId: string): Promise<{ title: string; html: string; contentUpdatedAt: string | null }> {
+export async function printPage(ctx: RequestContext, pageId: string): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null }> {
     assertCanReadPages(ctx);
     const labels = pageTextLabels();
     const out = await runInTenantReadContext(ctx, async (db) => {

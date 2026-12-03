@@ -7,6 +7,8 @@
  *
  * Written fresh for Islestone.
  */
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
+
 import type { PageData } from './types';
 
 /** A saved version's name (the CHECK `PageVersion_name`). */
@@ -47,7 +49,8 @@ export interface PageVersionContentData {
     /** Null for the current content. */
     number: number | null;
     markdown: string;
-    html: string;
+    /** `sanitizeRichTextHtml`'s output (decision 492): `PageDocument` inserts it. */
+    html: SanitizedHtml;
 }
 
 /** What a save or a restore answered. */

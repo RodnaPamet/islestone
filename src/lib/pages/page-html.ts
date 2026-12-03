@@ -24,6 +24,7 @@
 import { escapeHTML, escapeHTMLAttribute, renderJSONContentToString, serializeChildrenToHTMLString } from '@tiptap/static-renderer/json/html-string';
 
 import { sanitizeRichTextHtml } from '@/lib/security/sanitize';
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
 import { headingsOf, textOfNode, type PageJsonNode, type PageReferenceResolver, type PageTextLabels } from './markdown';
 import { isAllowedPageUri } from './link-uri';
 
@@ -88,7 +89,7 @@ function contentsHtml(doc: PageJsonNode): string {
 /**
  * A page's content as sanitised HTML; `title`, when given, leads as an `h1`.
  */
-export function pageToHtml(doc: PageJsonNode, refs: PageReferenceResolver, labels: PageTextLabels, title?: string): string {
+export function pageToHtml(doc: PageJsonNode, refs: PageReferenceResolver, labels: PageTextLabels, title?: string): SanitizedHtml {
     const reference = (node: PageJsonNode): string => {
         const id = typeof node.attrs?.id === 'string' ? node.attrs.id : null;
         if (node.type === 'personMention') return escapeHTML(`@${(id ? refs.person(id) : null) ?? labels.unknownPerson}`);

@@ -13,6 +13,7 @@
  *
  * Written fresh for Islestone.
  */
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
 import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
@@ -105,7 +106,7 @@ export async function pageVersionsPageContext(tenantSlug: string, pageId: string
 }
 
 /** The print view's data (4.1e, decision 365): the sanitised HTML of the stored content; the read is audited. */
-export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<{ title: string; html: string; contentUpdatedAt: string | null }> {
+export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null }> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
