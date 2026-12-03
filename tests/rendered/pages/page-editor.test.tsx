@@ -14,7 +14,9 @@
  * page schema's schemes refused, the slash menu's filter, and no axe
  * violations; and 4.1c's references drawn from the reads (chips, "No
  * access", recorded person chips, a reader of no work items) and the `@`
- * popup's match.
+ * popup's match; and decision 446's "Create work item from selection": the
+ * selection rule, the button offered only to a creator who edits, the
+ * refusal's sentence, and the create dialog it opens with the selected text.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
@@ -26,8 +28,17 @@ import type { HocuspocusProvider } from '@hocuspocus/provider';
 
 import PageEditor, { findPeople, type PageEditorReferences } from '@/components/pages/editor/PageEditor';
 import { installFetch, renderWorkspace } from '../../helpers/work-items-harness';
-import { SLASH_ITEMS, filterSlashItems } from '@/components/pages/editor/slash-menu';
+import { SLASH_ITEMS, filterSlashItems, workItemFromSelection } from '@/components/pages/editor/slash-menu';
+import { AllSelection, EditorState, TextSelection } from '@tiptap/pm/state';
+import { pageSchema } from '@/lib/pages/projection';
 import messages from '../../../messages/en.json';
+
+jest.mock('next/navigation', () => ({
+    useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn(), refresh: jest.fn(), back: jest.fn() }),
+    usePathname: () => '/t/acme/pages/pg-1',
+    useSearchParams: () => new URLSearchParams(),
+    useParams: () => ({ tenantSlug: 'acme' }),
+}));
 
 // TipTap (ProseMirror) calls `document.elementFromPoint` while mounting the
 // editor view; jsdom has no layout engine and lacks it. Stubbed for THIS file
@@ -227,5 +238,88 @@ describe('<PageEditor>', () => {
         const { container } = mount();
         await screen.findByTestId('page-editor-content');
         expect(await axe(container)).toHaveNoViolations();
+    });
+
+    describe('"Create work item from selection" (decision 446)', () => {
+        const schema = pageSchema();
+        const doc = schema.nodeFromJSON({
+            type: 'doc',
+            content: [
+                { type: 'paragraph', content: [{ type: 'text', text: 'Before Fix the login page after' }] },
+                { type: 'paragraph', content: [{ type: 'text', text: 'Second line' }] },
+                { type: 'paragraph' },
+            ],
+        });
+        const at = (from: number, to: number) => EditorState.create({ doc, selection: TextSelection.create(doc, from, to) });
+
+        it('takes the selected text of one block, trimmed, and where it stands', () => {
+            // The first paragraph's text starts at position 1, so "Fix the login page" (characters 7 to 25) is 8 to 26.
+            expect(workItemFromSelection(at(8, 26))).toEqual({ kind: 'create', title: 'Fix the login page', from: 8, to: 26 });
+            expect(workItemFromSelection(at(7, 27))).toEqual({ kind: 'create', title: 'Fix the login page', from: 7, to: 27 });
+        });
+
+        it('refuses a selection holding no text, and one across blocks', () => {
+            expect(workItemFromSelection(at(3, 3))).toEqual({ kind: 'refused', reason: 'empty' });
+            // The third paragraph is empty: a cursor in it (position 47) and a selection of spaces hold no text.
+            expect(workItemFromSelection(at(47, 47))).toEqual({ kind: 'refused', reason: 'empty' });
+            expect(workItemFromSelection(at(7, 8))).toEqual({ kind: 'refused', reason: 'empty' });
+            expect(workItemFromSelection(at(26, 40))).toEqual({ kind: 'refused', reason: 'blocks' });
+            expect(workItemFromSelection(EditorState.create({ doc, selection: new AllSelection(doc) }))).toEqual({ kind: 'refused', reason: 'blocks' });
+        });
+
+        const creator: PageEditorReferences = { pageId: 'pg-1', readsItems: true, createItems: true, people: [], resolveKey: async () => null };
+
+        function mountWith(references: PageEditorReferences, editable = true) {
+            installFetch({ 'GET /pages/refs': { body: { refs: [] } }, 'GET /pages/pg-1/mentions': { body: { mentions: [] } }, 'GET /users/assignable': { body: [] } });
+            const ydoc = new Y.Doc();
+            const provider = { awareness: new Awareness(ydoc) } as unknown as HocuspocusProvider;
+            renderWorkspace(<PageEditor doc={ydoc} provider={provider} editable={editable} references={references} />);
+            return ydoc;
+        }
+
+        it('is offered only to a reader who edits the page and may create work items', async () => {
+            mountWith(creator);
+            await screen.findByTestId('page-editor-content');
+            expect(within(screen.getByRole('toolbar', { name: 'Formatting' })).getByRole('button', { name: 'Create work item from selection' })).toBeInTheDocument();
+        });
+
+        it('is not offered to a reader who may not create work items', async () => {
+            mountWith({ ...creator, createItems: false });
+            await screen.findByTestId('page-editor-content');
+            expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Create work item from selection' })).toBeNull();
+        });
+
+        it('is not offered in a read-only editor, whatever the reader may create', async () => {
+            mountWith(creator, false);
+            await screen.findByTestId('page-editor-content');
+            expect(screen.queryByRole('toolbar')).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Create work item from selection' })).toBeNull();
+        });
+
+        it('refuses a selection with no text with a sentence, and opens nothing', async () => {
+            mountWith(creator);
+            await screen.findByTestId('page-editor-content');
+            fireEvent.click(screen.getByRole('button', { name: 'Create work item from selection' }));
+            expect(await screen.findByText('Select some text to turn it into a work item.')).toBeInTheDocument();
+            expect(screen.queryByRole('dialog')).toBeNull();
+        });
+
+        it('opens the create dialog with the selected text as the title', async () => {
+            const ydoc = mountWith(creator);
+            const content = await screen.findByTestId('page-editor-content');
+            act(() => writeParagraph(ydoc, 'Before Fix the login page after'));
+            await waitFor(() => expect(content).toHaveTextContent('Fix the login page'));
+            // Select "Fix the login page" in the DOM; ProseMirror reads it on `selectionchange`.
+            const text = within(content).getByText('Before Fix the login page after').firstChild as Text;
+            act(() => {
+                content.focus();
+                window.getSelection()!.setBaseAndExtent(text, 7, text, 25);
+                document.dispatchEvent(new Event('selectionchange'));
+            });
+            fireEvent.click(screen.getByRole('button', { name: 'Create work item from selection' }));
+            const dialog = await screen.findByRole('dialog');
+            await waitFor(() => expect(within(dialog).getByRole('textbox', { name: /title/i })).toHaveValue('Fix the login page'));
+        });
     });
 });

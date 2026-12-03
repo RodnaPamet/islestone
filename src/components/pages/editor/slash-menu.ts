@@ -12,6 +12,11 @@
  * types the `@` that opens the people. There is no checkbox-list entry:
  * tracked work is a work item (decision 352).
  *
+ * "Create work item" has a second door since decision 446: the toolbar's
+ * "Create work item from selection" (`workItemFromSelection`), which turns
+ * the selected text of one block into the same request, so both open the
+ * same dialog and leave the same chip.
+ *
  * The keys are the editor's own (`onKeyDown` from the suggestion plugin),
  * never a window listener. The popup is drawn by React from the state this
  * extension hands to `onState`, so the extension stays free of React.
@@ -20,7 +25,7 @@
  */
 import { Extension, type Editor, type Range } from '@tiptap/react';
 import Suggestion from '@tiptap/suggestion';
-import { PluginKey } from '@tiptap/pm/state';
+import { PluginKey, type EditorState } from '@tiptap/pm/state';
 
 /** A reference the editor picks in a dialog (4.1c). `create` names the text it turns into a work item. */
 export type SlashReference = { kind: 'embed' } | { kind: 'mention' } | { kind: 'page' } | { kind: 'create'; title: string; from: number; to: number };
@@ -52,6 +57,24 @@ function createFromLine(editor: Editor, range: Range, actions: SlashActions): vo
     const from = $from.start();
     const to = $from.end();
     actions.reference({ kind: 'create', title: $from.parent.textContent.trim(), from, to });
+}
+
+/** Why a selection cannot become a work item (decision 446). */
+export type SelectionRefusal = 'empty' | 'blocks';
+
+/**
+ * The toolbar's "Create work item from selection" (decision 446): the selected
+ * text of ONE text block, trimmed, and where it stands, as the slash menu's
+ * `create` request; a selection across blocks (a table's cells, the whole
+ * document included) or holding no text is refused.
+ */
+export function workItemFromSelection(state: EditorState): Extract<SlashReference, { kind: 'create' }> | { kind: 'refused'; reason: SelectionRefusal } {
+    const { $from, $to, from, to } = state.selection;
+    const title = state.doc.textBetween(from, to, ' ').trim();
+    if (title === '') return { kind: 'refused', reason: 'empty' };
+    // Text outside one text block (two paragraphs, table cells, the whole document) is several blocks.
+    if (!$from.sameParent($to) || !$from.parent.isTextblock) return { kind: 'refused', reason: 'blocks' };
+    return { kind: 'create', title, from, to };
 }
 
 export const SLASH_ITEMS: readonly SlashItem[] = [

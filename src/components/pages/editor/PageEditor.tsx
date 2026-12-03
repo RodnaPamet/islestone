@@ -25,7 +25,10 @@
  * `ReferenceProvider`; `@` picks a person (`PersonSuggestion`), a known key
  * typed before a space becomes a chip (`WorkItemKeyChips`), and the slash
  * menu's "Work item", "Mention work item", "Link to page" and "Create work
- * item" open their dialogs (`ReferenceDialogs.tsx`). Given no `references`
+ * item" open their dialogs (`ReferenceDialogs.tsx`); the toolbar's "Create
+ * work item from selection" (decision 446) opens the same dialog over the
+ * selected text of one block, offered only with `createItems` in an editable
+ * editor, and refuses any other selection with a sentence. Given no `references`
  * (a caller outside a workspace), the views draw and nothing is read.
  *
  * Carets and selections carry each person's name as the collaboration
@@ -42,13 +45,14 @@ import type { HocuspocusProvider } from '@hocuspocus/provider';
 import type * as Y from 'yjs';
 
 import { Card } from '@inflect/ui/components/ui/card';
+import { useToast } from '@/components/ui/hooks';
 import { PAGE_FRAGMENT, PageLink, PersonMention, TableOfContentsBlock, WorkItemEmbed, WorkItemMention, pageSchemaExtensions } from '@/lib/pages/schema';
 
 import { EditorToolbar } from './EditorToolbar';
 import { PersonSuggestion, WorkItemKeyChips, type PersonOption, type PersonPickState } from './reference-extensions';
 import { ReferenceDialogs, type ReferenceRequest } from './ReferenceDialogs';
 import { PageLinkView, PersonMentionView, ReferenceProvider, WorkItemEmbedView, WorkItemMentionView } from './references';
-import { SlashMenu, type SlashActions, type SlashMenuState } from './slash-menu';
+import { SlashMenu, workItemFromSelection, type SlashActions, type SlashMenuState } from './slash-menu';
 import { TableOfContentsView } from './TableOfContentsView';
 import './page-editor.css';
 
@@ -113,6 +117,7 @@ export default function PageEditor({ doc, provider, editable, references }: Page
     const [slash, setSlash] = useState<SlashMenuState | null>(null);
     const [people, setPeople] = useState<PersonPickState | null>(null);
     const [request, setRequest] = useState<ReferenceRequest | null>(null);
+    const toast = useToast();
     // The extensions are built once per document; what they read changes, so they read it through a box.
     const refs = useMemo(() => new ReferenceBox(), []);
     useEffect(() => refs.set(references), [refs, references]);
@@ -172,7 +177,20 @@ export default function PageEditor({ doc, provider, editable, references }: Page
     const content: ReactNode = <EditorContent editor={editor} />;
     return (
         <Card elevation="inset" density="none" data-testid="page-editor" data-editable={editable ? 'true' : 'false'} className="page-editor relative">
-            {editor && editable && <EditorToolbar editor={editor} />}
+            {editor && editable && (
+                <EditorToolbar
+                    editor={editor}
+                    onCreateWorkItem={
+                        references?.createItems
+                            ? () => {
+                                  const asked = workItemFromSelection(editor.state);
+                                  if (asked.kind === 'refused') toast.error(t(`createFromSelectionRefused.${asked.reason}`));
+                                  else setRequest(asked);
+                              }
+                            : undefined
+                    }
+                />
+            )}
             {references ? <ReferenceProvider editor={editor} pageId={references.pageId} readsItems={references.readsItems}>
                     {content}
                 </ReferenceProvider> : content}

@@ -4056,6 +4056,11 @@
                 "pageTitle": "Link to a page",
                 "pickPage": "Choose a page.",
                 "page": "Page"
+            },
+            "createFromSelection": "Create work item from selection",
+            "createFromSelectionRefused": {
+                "empty": "Select some text to turn it into a work item.",
+                "blocks": "A work item is made from text in one block: select text within a single paragraph, heading or list item."
             }
         },
         "canvas": {

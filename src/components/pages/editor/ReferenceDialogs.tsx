@@ -5,8 +5,9 @@
  * 353): "Work item" (an embed) and "Mention work item" pick an item by key
  * or title (`WorkItemPicker`, the list's own `q`); "Link to page" picks a
  * page by title (`GET /pages/search`); "Create work item" opens the normal
- * create dialog prefilled with the line's text as the title and puts the new
- * item's chip in the text's place. Each inserts a node holding the id alone.
+ * create dialog prefilled with the line's text (or, from the toolbar's
+ * "Create work item from selection", the selected text; decision 446) as
+ * the title and puts the new item's chip in the text's place. Each inserts a node holding the id alone.
  *
  * Written fresh for Islestone.
  */
