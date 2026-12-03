@@ -32,7 +32,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { Agent, request } from 'undici';
 
@@ -327,7 +327,10 @@ function scenarioRunners(w) {
                 // Decisions 418 and 419: the compact form, and no engine result (the browser computes it).
                 const counts = timelineAnswerCounts(b);
                 if (counts.problem) return counts.problem;
-                timelineExtra = { rows: counts.rows, contextRows: counts.contextRows, edges: counts.edges, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };
+                // Decision 420: the answer's size is budgeted, raw and gzipped. An answer the server sent
+                // uncompressed is gzipped here, so the gzipped budget is never left unjudged.
+                const plain = r.gzipped ? gunzipSync(r.raw) : r.raw;
+                timelineExtra = { rows: counts.rows, contextRows: counts.contextRows, edges: counts.edges, served: r.gzipped ? 'gzip' : 'identity', gzipBytes: r.gzipped ? r.raw.length : gzipSync(plain).length, bytes: plain.length };
                 return null;
             },
         ),
@@ -420,11 +423,14 @@ async function runApi(world, writes) {
         const attempts = [];
         for (let attempt = 0; attempt <= budgets.reruns; attempt++) {
             const m = await measure(id, runner, scenario);
-            const verdict = m.summary.count > 0 ? judge(m.summary, scenario, shape, budgets.tolerance) : null;
+            // The answer's size (decision 420), judged beside the latency; a size budget with no size measured is refused.
+            const size = id === 'timeline' ? runners._timelineExtra() : null;
+            if (scenario.answerKB && !size) m.problems = [...(m.problems ?? []), "the answer's size was not measured"];
+            const verdict = m.summary.count > 0 ? judge(m.summary, scenario, shape, budgets.tolerance, size) : null;
             const a = { ...m, verdict };
             if (id === 'timeline') {
-                const t = runners._timelineExtra();
-                if (t) a.extra = `(${world.timeline.label}: ${t.rows} items and ${t.contextRows} context rows, ${t.edges} relations, ${Math.round(t.bytes / 1024)} KB, ${t.gzipBytes === null ? 'not compressed' : `${Math.round(t.gzipBytes / 1024)} KB gzip`})`;
+                const t = size;
+                if (t) a.extra = `(${world.timeline.label}: ${t.rows} items and ${t.contextRows} context rows, ${t.edges} relations, ${Math.round(t.bytes / 1024)} KB, ${Math.round(t.gzipBytes / 1024)} KB gzip${t.served === 'gzip' ? '' : ', gzipped by the harness: the server sent it uncompressed'})`;
                 a.size = t;
             }
             if (id === 'roadmap') {
@@ -433,7 +439,8 @@ async function runApi(world, writes) {
                 a.size = t;
             }
             attempts.push(a);
-            process.stderr.write(`perf: ${id} attempt ${attempt + 1}: n=${m.summary.count} p50=${m.summary.p50} p95=${m.summary.p95} ms${verdict?.missed ? ' (missed)' : ''}\n`);
+            const sizeNote = size && scenario.answerKB ? ` answer=${Math.round(size.bytes / 1024)}/${scenario.answerKB.raw} KB gzip=${Math.round(size.gzipBytes / 1024)}/${scenario.answerKB.gzip} KB` : '';
+            process.stderr.write(`perf: ${id} attempt ${attempt + 1}: n=${m.summary.count} p50=${m.summary.p50} p95=${m.summary.p95} ms${sizeNote}${verdict?.missed ? ' (missed)' : ''}\n`);
             // One automatic re-run, only for a budget miss on the run that enforces budgets (decision 168).
             if (!(args.enforce && verdict?.missed && verdict.blocking)) break;
         }

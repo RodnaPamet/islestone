@@ -68,6 +68,13 @@ export function budgetProblems(budgets) {
             if (s[key] !== undefined && !(Number.isInteger(s[key]) && s[key] > 0)) problems.push(`${id}: ${key} must be a positive integer`);
         }
         if (s.enforced === false && (typeof s.reportedBecause !== 'string' || s.reportedBecause.length === 0)) problems.push(`${id}: a scenario that is not enforced says why (reportedBecause)`);
+        if (s.answerKB !== undefined) {
+            const a = s.answerKB;
+            const positive = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+            if (!(a && positive(a.raw) && positive(a.gzip) && a.gzip <= a.raw && typeof a.why === 'string' && a.why.length >= 20)) {
+                problems.push(`${id}: an answer size budget names its raw and gzipped KB (gzip at most raw) and why`);
+            }
+        }
         if (s.knownFinding !== undefined) {
             const f = s.knownFinding;
             if (!(typeof f.id === 'string' && f.id.length > 0 && Array.isArray(f.shapes) && f.shapes.length > 0 && f.shapes.every((x) => SHAPES.includes(x)) && typeof f.why === 'string' && f.why.length >= 20)) {
@@ -124,8 +131,14 @@ export function knownFindingAt(scenario, shape) {
  * later gate (`enforced: false`), or whose miss is a known finding at this
  * shape, is judged and reported, never a miss that fails the run
  * (`blocking: false`).
+ *
+ * A scenario with an answer size budget (`answerKB`: the timeline's, 3.1's
+ * 1.5 MB raw and decision 420's 400 KB gzipped) is also judged on `size`, the
+ * answer's `bytes` and `gzipBytes`, in KB of 1,024 bytes. A size does not
+ * vary between samples, so it takes no tolerance: its limit is its budget,
+ * and an unmeasured size is a miss.
  */
-export function judge(summary, scenario, shape, tolerance) {
+export function judge(summary, scenario, shape, tolerance, size = null) {
     const budget = scenario.budgets[shape];
     const checks = [];
     for (const metric of ['p50', 'p95']) {
@@ -133,6 +146,14 @@ export function judge(summary, scenario, shape, tolerance) {
         const measured = summary[metric];
         const limit = round2(budget[metric] * (1 + tolerance));
         checks.push({ metric, measured, budget: budget[metric], limit, within: measured !== null && measured <= limit, withinBudget: measured !== null && measured <= budget[metric] });
+    }
+    if (scenario.answerKB) {
+        for (const [metric, key, budgetKB] of [['answerKB.raw', 'bytes', scenario.answerKB.raw], ['answerKB.gzip', 'gzipBytes', scenario.answerKB.gzip]]) {
+            const bytes = size?.[key];
+            const measured = typeof bytes === 'number' ? round2(bytes / 1024) : null;
+            const within = measured !== null && measured <= budgetKB;
+            checks.push({ metric, measured, budget: budgetKB, limit: budgetKB, within, withinBudget: within });
+        }
     }
     const missed = checks.filter((c) => !c.within);
     return { checks, missed: missed.length > 0, blocking: scenario.enforced !== false && !knownFindingAt(scenario, shape) };
@@ -211,7 +232,9 @@ export function renderMarkdown(summary) {
         else if (a.verdict.blocking) verdict = '**missed**';
         else verdict = s.knownFinding ? `missed (known finding ${s.knownFinding.id})` : `missed (reported: ${s.reportedBecause ?? 'not enforced'})`;
         if (s.attempts.length > 1) verdict += ` (attempt ${s.attempts.length}; first p95 ${fmt(s.attempts[0].summary?.p95)})`;
-        const extra = a.extra ? ` ${a.extra}` : '';
+        const sizes = (a.verdict?.checks ?? []).filter((c) => c.metric.startsWith('answerKB.'));
+        const sizeText = sizes.length ? ` (answer ${sizes.map((c) => `${c.metric === 'answerKB.gzip' ? 'gzipped ' : ''}${fmt(c.measured)} KB of ${c.budget}${c.within ? '' : ', **over**'}`).join(', ')})` : '';
+        const extra = `${a.extra ? ` ${a.extra}` : ''}${sizeText}`;
         lines.push(`| ${s.label}${extra} | ${a.summary?.count ?? 0} | ${fmt(a.summary?.p50)} | ${fmt(p50?.budget)} | ${fmt(a.summary?.p95)} | ${fmt(p95?.budget)} | ${verdict} |`);
     }
     if (summary.ratios?.length) {

@@ -147,8 +147,11 @@
           "p95": 900
         }
       },
-      "enforced": false,
-      "reportedBecause": "issue #73 (H3): on the seed's 5,000-item project the read meets 400 / 900 since decision 418, and since decision 419 (the compact form) its answer meets 1.5 MB (984 KB), but gzipped it is still 361 KB against 3.1's 250 KB; enforced once #73 is closed"
+      "answerKB": {
+        "raw": 1536,
+        "gzip": 400,
+        "why": "3.1's size budget for 5,000 items (docs/porting/maps/3.1.md, 'Performance'): 1.5 MB uncompressed, and gzipped 400 KB by decision 420, which raised 3.1's 250 KB when it closed issue #73 (the compact answer measured 984 KB, 361 KB gzipped); the one size budget the owner raised rather than meet"
+      }
     },
     "roadmap": {
       "label": "Roadmap read, the whole workspace (GET /roadmap)",

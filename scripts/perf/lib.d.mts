@@ -26,6 +26,19 @@ export interface ScenarioBudget {
     reportedBecause?: string;
     write?: boolean;
     knownFinding?: KnownFinding;
+    answerKB?: AnswerSizeBudget;
+}
+
+/** An answer size budget in KB of 1,024 bytes (the timeline's: 3.1's raw, decision 420's gzipped). */
+export interface AnswerSizeBudget {
+    raw: number;
+    gzip: number;
+    why: string;
+}
+
+export interface AnswerSize {
+    bytes: number;
+    gzipBytes: number | null;
 }
 
 export interface KnownFinding {
@@ -45,7 +58,7 @@ export interface Budgets {
 }
 
 export interface Check {
-    metric: 'p50' | 'p95';
+    metric: 'p50' | 'p95' | 'answerKB.raw' | 'answerKB.gzip';
     measured: number | null;
     budget: number;
     limit: number;
@@ -68,6 +81,7 @@ export interface Attempt {
     summary: Summary;
     verdict: Verdict | null;
     extra?: string;
+    size?: AnswerSize | null;
 }
 
 export interface ScenarioResult {
@@ -103,7 +117,7 @@ export declare function summarise(samples: number[]): Summary;
 export declare function budgetProblems(budgets: unknown): string[];
 export declare function refusalsOf(result: Pick<Attempt, 'ok' | 'samples' | 'statuses' | 'summary' | 'problems'>): string[];
 export declare function knownFindingAt(scenario: ScenarioBudget, shape: string): KnownFinding | null;
-export declare function judge(summary: Summary, scenario: ScenarioBudget, shape: string, tolerance: number): Verdict;
+export declare function judge(summary: Summary, scenario: ScenarioBudget, shape: string, tolerance: number, size?: AnswerSize | null): Verdict;
 export declare function judgeRatios(
     current: Record<string, { summary?: Summary }>,
     baseline: Record<string, { summary?: Summary }>,
