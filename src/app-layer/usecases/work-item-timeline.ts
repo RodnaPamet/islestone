@@ -1,9 +1,11 @@
 /**
  * The timeline read (roadmap 3.1b; ADR 0010; owner decisions 184 to 198):
  * the items the list's filters select, the blocks relations that touch them,
- * the working calendars they count on and their deadlines, and the engine's
- * answer over all of it, computed here on every read (decision 197) and
- * never stored (decision 184).
+ * the working calendars they count on and their deadlines: the engine's
+ * whole input, and nothing of its result. The browser computes the schedule
+ * from it with the same module (`computeTimelineSchedule`, decision 418,
+ * amending decision 197's computation here on every read); it is never
+ * stored (decision 184).
  *
  *   - **At most 5,000 items** (decision 196). A larger scope is a 422
  *     `TIMELINE_TOO_LARGE` carrying the count; never a cut-off list. So is a
@@ -41,12 +43,10 @@ import {
     TIMELINE_EDGE_LIMIT,
     TIMELINE_ITEM_LIMIT,
     TIMELINE_TOO_LARGE,
-    computeTimelineSchedule,
     type TimelineData,
     type TimelineEdge,
     type TimelineMilestone,
     type TimelineProject,
-    type TimelineResponse,
     type TimelineRow,
     type TimelineTooLargeDetails,
 } from '@/lib/work-items/timeline';
@@ -90,7 +90,7 @@ function rowOf(r: WorkItemTimelineRow, calendars: WorkingCalendarSet, context: b
     };
 }
 
-export async function getWorkItemTimeline(ctx: RequestContext, query: TimelineQuery = {}): Promise<TimelineResponse> {
+export async function getWorkItemTimeline(ctx: RequestContext, query: TimelineQuery = {}): Promise<TimelineData> {
     assertCanReadWorkItems(ctx);
     return runInTenantContext(ctx, async (db) => {
         const v = await visibleProjects(ctx, db);
@@ -159,6 +159,7 @@ export async function getWorkItemTimeline(ctx: RequestContext, query: TimelineQu
             hiddenDependencies,
             omittedContextRows: visibleOutside.size - context.length,
         };
-        return { ...data, schedule: computeTimelineSchedule(data) };
+        // The read alone (decision 418): the browser runs the engine over it.
+        return data;
     });
 }

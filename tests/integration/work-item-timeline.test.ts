@@ -5,8 +5,10 @@
  *   - a project's timeline holds its items, a visible item outside the scope
  *     that a blocks relation reaches as a read-only context row, a relation
  *     to a deleted item counted and never named, a cancelled item shown but
- *     not scheduled, and the engine's answer computed on the server: the
- *     chain is the critical path and the project's due date is missed;
+ *     not scheduled, and no engine result (decision 418): the browser's
+ *     computation over the answer makes the chain the critical path and the
+ *     project's due date missed, and equals, value for value, what the
+ *     server sent before decision 418;
  *   - the list's filters apply through the list's own `where`: the timeline
  *     and the list with the same filters hold the same items;
  *   - an item counts on its team's working calendar;
@@ -31,7 +33,7 @@ jest.mock('@/app-layer/context', () => ({
     getTenantCtx: (params: unknown, req: unknown) => getTenantCtxMock(params, req),
 }));
 
-import { fromEpochDay, isoWeekday, todayIn } from '@/app-layer/domain/schedule/calendar';
+import { fromEpochDay, isoWeekday, toEpochDay, todayIn } from '@/app-layer/domain/schedule/calendar';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
 import { createWorkItem, deleteWorkItem, listWorkItems, setWorkItemState } from '@/app-layer/usecases/work-item';
@@ -43,7 +45,8 @@ import { verifyAuditChain } from '@/lib/audit';
 import { AppError } from '@/lib/errors/types';
 import { getPermissionsForRole } from '@/lib/permissions';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
-import { TIMELINE_ITEM_LIMIT, type TimelineResponse } from '@/lib/work-items/timeline';
+import { computeTimelineSchedule, scheduleTimeline, TIMELINE_ITEM_LIMIT, type TimelineData } from '@/lib/work-items/timeline';
+import { decodeTimeline, encodeTimeline, TIMELINE_WIRE_FORMAT, type TimelineWire } from '@/lib/work-items/timeline-wire';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
 import { makeRequestContext } from '../helpers/make-context';
@@ -125,7 +128,7 @@ describeFn('the timeline read (3.1b)', () => {
         await resetDatabase(prisma);
     });
 
-    const byTitle = (t: TimelineResponse, title: string) => t.rows.find((r) => r.title === title);
+    const byTitle = (t: TimelineData, title: string) => t.rows.find((r) => r.title === title);
 
     it("a project's timeline: its items, a context row, a hidden relation counted, a cancelled item unscheduled, the critical path", async () => {
         const auditBefore = await prisma.auditLog.count({ where: { tenantId } });
@@ -149,16 +152,18 @@ describeFn('the timeline read (3.1b)', () => {
         expect(t.projects.find((p) => p.id === projectId)?.dueDate).toBe(day(10));
         expect(t.asOf).toBe(fromEpochDay(todayIn('UTC', new Date())));
 
-        // The engine ran on the server: A → B → C is critical and misses the project's due date.
-        if (!t.schedule.ok) throw new Error('expected a schedule');
-        const s = new Map(t.schedule.items.map((i) => [i.id, i]));
+        // No engine result in the read (decision 418); the browser's run over it: A → B → C is critical and misses the project's due date.
+        expect(t).not.toHaveProperty('schedule');
+        const schedule = computeTimelineSchedule(t);
+        if (!schedule.ok) throw new Error('expected a schedule');
+        const s = new Map(schedule.items.map((i) => [i.id, i]));
         expect(s.has(ids.Dropped!)).toBe(false);
         expect([ids.A, ids.B, ids.C].map((id) => s.get(id!)!.critical)).toEqual([true, true, true]);
         expect(s.get(ids.Free!)!.critical).toBe(false);
         expect(s.get(ids.C!)!.conflicts).toContain('MISSES_PROJECT_DUE_DATE');
         expect(s.get(ids.C!)!.lateDays).toBe(1);
         expect(s.get(ids.Undated!)!.unscheduled).toBe(true);
-        expect(t.schedule.criticalEdges).toEqual(expect.arrayContaining([{ from: ids.A, to: ids.B }]));
+        expect(schedule.criticalEdges).toEqual(expect.arrayContaining([{ from: ids.A, to: ids.B }]));
         // A read writes nothing.
         expect(await prisma.auditLog.count({ where: { tenantId } })).toBe(auditBefore);
     });
@@ -213,13 +218,80 @@ describeFn('the timeline read (3.1b)', () => {
             const mod = (await import('../../src/app/api/t/[tenantSlug]/work-items/timeline/route')) as unknown as Record<string, Handler>;
             const req = new NextRequest(`http://localhost/api/t/${TAG}/work-items/timeline?projectId=${projectId}`, { headers: { 'x-forwarded-for': '10.0.0.7' } });
             const res = await mod.GET!(req, { params: Promise.resolve({ tenantSlug: TAG }) });
-            return { status: res.status, body: (await res.json()) as TimelineResponse & { error?: { code: string } } };
+            const wire = (await res.json()) as TimelineWire & { error?: { code: string } };
+            // The compact answer (decision 419), decoded as `useWorkItemTimeline` decodes it.
+            return { status: res.status, wire, body: res.status === 200 ? decodeTimeline(wire) : (wire as unknown as TimelineData) };
         };
 
         it.each(ROLES.filter((r) => r !== 'GUEST'))('admits %s (work_items.view)', async (role) => {
             const res = await call(ctxs[role]);
             expect(res.status).toBe(200);
             expect(res.body.rows.filter((r) => !r.context)).toHaveLength(6);
+        });
+
+        it('answers no engine result; the schedule the browser computes from the answer is the one the server sent before decision 418', async () => {
+            const res = await call(ctxs.MEMBER);
+            expect(res.status).toBe(200);
+            expect(res.wire).not.toHaveProperty('schedule');
+            expect(res.body).not.toHaveProperty('schedule');
+            const browser = scheduleTimeline(res.body).schedule;
+            // The same as a server caller computing it over the usecase's own answer.
+            expect(browser).toEqual(computeTimelineSchedule(await getWorkItemTimeline(ctxs.MEMBER, { projectId })));
+            // The vector the route answered before decision 418, recorded from it on this fixture (dates as days from
+            // the base Monday; "today" is the read's asOf, the undated item's every date).
+            const base = baseMonday();
+            const asOf = toEpochDay(res.body.asOf);
+            const D = (offset: number) => base + offset;
+            const item = (title: string, v: { durationDays: number; unscheduled?: boolean; es: number; ef: number; ls: number; lf: number; total: number; free: number; late: number; critical: boolean; conflicts?: string[] }) => ({
+                id: ids[title]!,
+                durationDays: v.durationDays,
+                unscheduled: v.unscheduled ?? false,
+                summary: false,
+                earliestStart: v.es,
+                earliestFinish: v.ef,
+                latestStart: v.ls,
+                latestFinish: v.lf,
+                totalFloat: v.total,
+                freeFloat: v.free,
+                lateDays: v.late,
+                critical: v.critical,
+                conflicts: v.conflicts ?? [],
+            });
+            const before = {
+                ok: true,
+                asOf,
+                finish: D(11),
+                criticalEdges: [
+                    { from: ids.A!, to: ids.B! },
+                    { from: ids.B!, to: ids.C! },
+                ].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)),
+                warnings: [],
+                items: [
+                    item('A', { durationDays: 2, es: D(0), ef: D(1), ls: D(-3), lf: D(0), total: -1, free: 0, late: 1, critical: true }),
+                    item('B', { durationDays: 3, es: D(2), ef: D(4), ls: D(1), lf: D(3), total: -1, free: 0, late: 1, critical: true }),
+                    item('C', { durationDays: 5, es: D(7), ef: D(11), ls: D(4), lf: D(10), total: -1, free: 0, late: 1, critical: true, conflicts: ['MISSES_PROJECT_DUE_DATE'] }),
+                    item('Free', { durationDays: 1, es: D(0), ef: D(0), ls: D(10), lf: D(10), total: 8, free: 8, late: 0, critical: false }),
+                    item('Undated', { durationDays: 0, unscheduled: true, es: asOf, ef: asOf, ls: asOf, lf: asOf, total: 0, free: 0, late: 0, critical: false }),
+                    item('X', { durationDays: 1, es: D(-7), ef: D(-7), ls: D(-4), lf: D(-4), total: 3, free: 3, late: 0, critical: false }),
+                ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+            };
+            expect(browser).toEqual(before);
+        });
+
+        it('answers the compact form (decision 419): it decodes to the usecase\'s own read, each id sent once, relation ends as row positions', async () => {
+            const res = await call(ctxs.MEMBER);
+            expect(res.status).toBe(200);
+            const read = await getWorkItemTimeline(ctxs.MEMBER, { projectId });
+            expect(res.wire.format).toBe(TIMELINE_WIRE_FORMAT);
+            expect(res.wire).toEqual(JSON.parse(JSON.stringify(encodeTimeline(read))));
+            expect(res.body).toStrictEqual(JSON.parse(JSON.stringify(read)));
+            const text = JSON.stringify(res.wire);
+            for (const r of read.rows) expect(text.split(`"${r.id}"`).length - 1).toBe(1);
+            expect(res.wire.edges.length).toBeGreaterThan(0);
+            for (const [, from, to] of res.wire.edges) {
+                expect(typeof from).toBe('number');
+                expect(typeof to).toBe('number');
+            }
         });
 
         it('refuses a GUEST, who holds no key until 8.4 (decision 204), with a 403 and an AUTHZ_DENIED row naming the key', async () => {

@@ -31,7 +31,7 @@ import { useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
 import type { WorkItemDetailData, WorkItemPage, WorkItemRow } from '@/lib/work-items/types';
-import { placeRowInTimeline, removeRowFromTimeline, withRowDates, type TimelineDateChange, type TimelineResponse } from '@/lib/work-items/timeline';
+import { placeRowInTimeline, removeRowFromTimeline, withRowDates, type TimelineData, type TimelineDateChange } from '@/lib/work-items/timeline';
 import { placeRowInCalendar, removeRowFromCalendar, withCalendarDates, type CalendarResponse } from '@/lib/work-items/calendar';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
@@ -49,13 +49,13 @@ const lists = new Set<RegisteredList>();
 
 /**
  * A mounted timeline (3.1b, `useWorkItemTimeline`). A write places the row in
- * its cached copy and re-runs the scheduling engine there (the same module
- * the server runs, decision 197); a row the timeline does not hold, or a bulk
- * change, re-reads it.
+ * its cached read, and the hook re-runs the scheduling engine over the new
+ * answer (decision 418: the read carries no engine result); a row the
+ * timeline does not hold, or a bulk change, re-reads it.
  */
 export interface RegisteredTimeline {
     /** Apply a change to the cached timeline; `fn` answers `null` when it cannot place the change. */
-    update: (fn: (current: TimelineResponse) => TimelineResponse | null) => void;
+    update: (fn: (current: TimelineData) => TimelineData | null) => void;
     revalidate: () => void;
 }
 
@@ -189,7 +189,7 @@ export interface WorkItemCache {
     /** Write a tenant-relative key directly (the detail's sub-resources). */
     setPath: <T>(path: string, fn: (current: T | undefined) => T | undefined) => Promise<unknown>;
     /** Change every mounted timeline's cached copy (3.1c: a change of dates or a relation's removal, before it is sent). */
-    updateTimelines: (fn: (current: TimelineResponse) => TimelineResponse | null) => void;
+    updateTimelines: (fn: (current: TimelineData) => TimelineData | null) => void;
     /** Re-read every mounted timeline (after a refusal, or a change the client cannot place). */
     revalidateTimelines: () => void;
     /**

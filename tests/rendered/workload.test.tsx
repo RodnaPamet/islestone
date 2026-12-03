@@ -32,7 +32,8 @@ import { WorkloadSettings } from '@/components/workload/WorkloadSettings';
 import { MyWorkloadLine } from '@/components/workload/MyWorkloadLine';
 import { WorkloadView } from '@/components/workload/WorkloadView';
 import type { TimeOffDayData, WorkloadCellData, WorkloadData, WorkloadMembersData, WorkloadPersonRow, WorkloadRebalance } from '@/lib/workload/types';
-import { computeTimelineSchedule, type TimelineData } from '@/lib/work-items/timeline';
+import type { TimelineData } from '@/lib/work-items/timeline';
+import { encodeTimeline } from '@/lib/work-items/timeline-wire';
 
 import { MEMBERS, PROJECT, TEAM, detail, installFetch, renderWorkspace, row } from '../helpers/work-items-harness';
 
@@ -298,7 +299,7 @@ describe('the Workload page', () => {
             'GET /workload/cell': { body: { ...cellOfAda, rebalance } },
             'GET /time-off': timeOffAnswer([]),
             'GET /members/u-ada/capacity': capacity,
-            'GET /work-items/timeline': { body: { ...tl, schedule: computeTimelineSchedule(tl) } },
+            'GET /work-items/timeline': { body: encodeTimeline(tl) },
             'PATCH /work-items/w-1': { body: saved },
         });
         renderWorkspace(<WorkloadView affordances={ALL} userId="u-ada" today="2026-11-27" options={{ projects: [], teams: [], recipientLists: [], readsItems: true }} />);

@@ -22,7 +22,7 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { FormField } from '@/components/ui/form-field';
 import { Modal } from '@/components/ui/modal';
-import type { TimelineEdge, TimelineResponse, TimelineRow } from '@/lib/work-items/timeline';
+import type { ScheduledTimeline, TimelineEdge, TimelineRow } from '@/lib/work-items/timeline';
 
 const label = (r: Pick<TimelineRow, 'key' | 'title'>) => `${r.key} ${r.title}`;
 
@@ -93,7 +93,7 @@ export function DependenciesDialog({
     onRemove,
     onClose,
 }: {
-    data: TimelineResponse;
+    data: ScheduledTimeline;
     row: TimelineRow;
     /** The items a dependency may join (`editableRows().dependencies`). */
     linkable: ReadonlySet<string>;

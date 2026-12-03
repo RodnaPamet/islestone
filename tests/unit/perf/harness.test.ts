@@ -11,7 +11,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import type { TimelineData } from '@/lib/work-items/timeline';
+import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '@/lib/work-items/timeline-wire';
 import { functionBodyOf } from '../../helpers/source-blocks';
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -66,6 +68,14 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     'dashboard-widgets-set': { '10k': { p95: 400 }, '100k': { p95: 400 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
+/**
+ * The answer size budgets, in KB of 1,024 bytes: the timeline's 5,000 items
+ * (docs/porting/maps/3.1.md, "Performance"), 1.5 MB uncompressed and, by
+ * decision 420, 400 KB gzipped. Decision 420 raised 3.1's 250 KB when it
+ * closed issue #73, the one size budget the owner raised rather than meet; a
+ * size budget, like the others, only goes down from here.
+ */
+const DECIDED_ANSWER_KB: Record<string, { raw: number; gzip: number }> = { timeline: { raw: 1536, gzip: 400 } };
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 const summaryOf = (p50: number, p95: number) => ({ count: 200, p50, p95, p99: p95, min: 1, max: p95, mean: p50 });
@@ -90,6 +100,12 @@ describe('budgets.json', () => {
         }
         expect(above).toEqual([]);
         for (const [id, target] of Object.entries(DECIDED_BROWSER)) expect({ id, within: budgets.browser.scenarios[id]!.p95 <= target }).toEqual({ id, within: true });
+        // Every decided answer size is budgeted, at or below its ceiling, and nothing else carries one.
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.answerKB).map(([id]) => id).sort()).toEqual(Object.keys(DECIDED_ANSWER_KB).sort());
+        for (const [id, d] of Object.entries(DECIDED_ANSWER_KB)) {
+            const a = budgets.scenarios[id]!.answerKB!;
+            expect({ id, raw: a.raw <= d.raw, gzip: a.gzip <= d.gzip }).toEqual({ id, raw: true, gzip: true });
+        }
         expect(budgets.tolerance).toBeLessThanOrEqual(0.25);
         expect(budgets.reruns).toBeLessThanOrEqual(1);
         expect(budgets.samples).toBeGreaterThanOrEqual(200);
@@ -109,6 +125,17 @@ describe('budgets.json', () => {
         expect(budgetProblems({ ...budgets, scenarios: { a: scenario({ p50: 20, p95: 10 }) } })).toContain('a 10k: p50 must be positive and at most p95');
         expect(budgetProblems({ ...budgets, scenarios: { a: scenario({ p95: 10 }, { enforced: false }) } })).toContain('a: a scenario that is not enforced says why (reportedBecause)');
         expect(budgetProblems({ ...budgets, ratios: [{ scenario: 'nope', metric: 'p95', max: 1.2 }] })).toContain('ratio: unknown scenario nope');
+        const sizeProblem = 'a: an answer size budget names its raw and gzipped KB (gzip at most raw) and why';
+        expect(budgetProblems({ ...budgets, scenarios: { a: scenario({ p95: 10 }, { answerKB: { raw: 100, gzip: 200, why: 'gzipped above raw, for this test' } }) } })).toContain(sizeProblem);
+        expect(budgetProblems({ ...budgets, scenarios: { a: scenario({ p95: 10 }, { answerKB: { raw: 100, gzip: 50, why: 'x' } }) } })).toContain(sizeProblem);
+        expect(budgetProblems({ ...budgets, scenarios: { a: scenario({ p95: 10 }, { answerKB: { raw: 100, why: 'no gzipped budget, for this test' } }) } })).toContain(sizeProblem);
+    });
+
+    it('enforces the timeline read, issue #73 being closed by decision 420', () => {
+        const t = budgets.scenarios.timeline!;
+        expect(t.enforced).not.toBe(false);
+        expect(t.reportedBecause).toBeUndefined();
+        expect(t.knownFinding).toBeUndefined();
     });
 
     it('run.mjs runs every scenario budgets.json names, and no other', () => {
@@ -197,6 +224,41 @@ describe('budgets with the tolerance and one re-run', () => {
     });
 });
 
+describe('an answer size budget (decision 420)', () => {
+    const s = scenario({ p50: 40, p95: 100 }, { answerKB: { raw: 1536, gzip: 400, why: 'the size budget, for this test' } });
+
+    it('judges the raw and gzipped answer in KB, with no tolerance', () => {
+        const within = judge(summaryOf(40, 90), s, '10k', 0.25, { bytes: 984 * 1024, gzipBytes: 361 * 1024 });
+        expect(within.missed).toBe(false);
+        expect(within.checks.filter((c) => c.metric.startsWith('answerKB.')).map((c) => [c.metric, c.measured, c.limit])).toEqual([
+            ['answerKB.raw', 984, 1536],
+            ['answerKB.gzip', 361, 400],
+        ]);
+        // 401 KB gzipped is a miss though 25 % would admit it: a size does not vary between samples.
+        const over = judge(summaryOf(40, 90), s, '10k', 0.25, { bytes: 984 * 1024, gzipBytes: 401 * 1024 });
+        expect(over.checks.filter((c) => !c.within).map((c) => c.metric)).toEqual(['answerKB.gzip']);
+        expect(verdictOf({ scenarios: { t: { label: 't', attempts: [attempt({ verdict: over }), attempt({ verdict: over })] } }, enforce: true })).toMatchObject({ failed: true, missed: [{ id: 't' }] });
+    });
+
+    it('misses a size it could not measure, and judges none without a budget', () => {
+        expect(judge(summaryOf(40, 90), s, '10k', 0.25).checks.filter((c) => !c.within).map((c) => c.metric)).toEqual(['answerKB.raw', 'answerKB.gzip']);
+        expect(judge(summaryOf(40, 90), scenario({ p95: 100 }), '10k', 0.25, { bytes: 1e9, gzipBytes: 1e9 }).checks.map((c) => c.metric)).toEqual(['p95']);
+    });
+
+    it('refuses the timeline run that measured no size, and gzips an answer the server sent uncompressed', () => {
+        const body = functionBodyOf(runSource, 'runApi');
+        expect(body).toMatch(/if \(scenario\.answerKB && !size\) m\.problems = /);
+        expect(body).toMatch(/judge\(m\.summary, scenario, shape, budgets\.tolerance, size\)/);
+        expect(runSource).toMatch(/gzipBytes: r\.gzipped \? r\.raw\.length : gzipSync\(plain\)\.length/);
+    });
+
+    it('shows each size beside its budget in the report', () => {
+        const verdict = judge(summaryOf(40, 90), s, '10k', 0.25, { bytes: 984 * 1024, gzipBytes: 401 * 1024 });
+        const md = renderMarkdown({ shape: '10k', enforce: true, baseUrl: 'x', signedInAs: 'y', startedAt: 'z', tolerance: 0.25, scenarios: { t: { label: 'Timeline', attempts: [attempt({ verdict })] } }, verdict: verdictOf({ scenarios: { t: { label: 't', attempts: [attempt({ verdict })] } }, enforce: true }) });
+        expect(md).toContain('(answer 984 KB of 1536, gzipped 401 KB of 400, **over**)');
+    });
+});
+
 describe('known findings (the twin of the plan checks\' knownFinding)', () => {
     const finding = { id: 'F9', shapes: ['100k'], why: 'a reported miss that is not yet fixed, for this test' };
     const s = scenario({ p50: 40, p95: 100 }, { knownFinding: finding });
@@ -233,6 +295,57 @@ describe('the ratio rules', () => {
         expect(r).toMatchObject({ judged: false, within: false });
         expect(verdictOf({ scenarios: {}, ratios: [r!], enforce: true }).failed).toBe(true);
         expect(verdictOf({ scenarios: {}, ratios: [r!], enforce: false }).failed).toBe(false);
+    });
+});
+
+describe("the timeline scenario's answer check (decisions 418 and 419)", () => {
+    const row = (id: string, context: boolean): TimelineData['rows'][number] => ({
+        id,
+        key: `AA-${id.slice(1)}`,
+        title: id,
+        projectId: 'p',
+        teamId: 't',
+        typeId: 'ty',
+        stateCategory: 'UNSTARTED',
+        assigneeId: null,
+        parentId: null,
+        sortKey: id,
+        startDate: '2026-03-02',
+        dueDate: '2026-03-04',
+        actualStart: null,
+        actualFinish: null,
+        milestoneId: null,
+        calendarId: 'c',
+        version: 1,
+        context,
+    });
+    const data: TimelineData = {
+        asOf: '2026-03-02',
+        rows: [row('w1', false), row('w2', false), row('w3', true)],
+        edges: [{ id: 'e1', fromId: 'w1', toId: 'w3' }],
+        calendars: [{ id: 'c', teamId: null, timeZone: 'Europe/Sofia', workingWeekdays: [1, 2, 3, 4, 5], holidays: [] }],
+        milestones: [],
+        projects: [{ id: 'p', name: 'P', keyPrefix: 'AA', dueDate: null, archived: false }],
+        hiddenDependencies: 0,
+        omittedContextRows: 0,
+    };
+    const wire = () => JSON.parse(JSON.stringify(encodeTimeline(data))) as Record<string, unknown>;
+
+    it("names the route's own format", () => {
+        expect(HARNESS_WIRE_FORMAT).toBe(TIMELINE_WIRE_FORMAT);
+    });
+
+    it('counts the rows, the context rows and the relations of the compact answer', () => {
+        expect(timelineAnswerCounts(wire())).toEqual({ problem: null, rows: 2, contextRows: 1, edges: 1 });
+    });
+
+    it('refuses the plain answer, an engine result, and rows that are not their declared columns', () => {
+        expect(timelineAnswerCounts(JSON.parse(JSON.stringify(data))).problem).toMatch(/decision 419/);
+        expect(timelineAnswerCounts({ ...wire(), schedule: { ok: true } }).problem).toMatch(/engine result/);
+        const short = wire();
+        short.rows = (short.rows as unknown[][]).map((r) => r.slice(1));
+        expect(timelineAnswerCounts(short).problem).toMatch(/declared columns/);
+        expect(timelineAnswerCounts(null).problem).toMatch(/nothing/);
     });
 });
 

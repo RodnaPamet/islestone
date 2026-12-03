@@ -32,11 +32,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { Agent, request } from 'undici';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, verdictOf } from './lib.mjs';
+import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
  * The seed's password for its two accounts that sign in (the owner and the
@@ -129,10 +129,16 @@ function bodyOf(r) {
     }
 }
 
-const api = (p) => `/api/t/${slug}${p}`;
+/**
+ * The sibling workspace, whose first project (`AA`) is the 5,000-item timeline project the timeline scenarios
+ * read (Hardening H3, `scripts/seed-scale/timeline.ts`); the seed invites the heavy member to it.
+ */
+const timelineSlug = `perf-${shape}-sibling`;
+const TIMELINE_PROJECT_PREFIX = 'AA';
+const api = (p, at = slug) => `/api/t/${at}${p}`;
 
-async function getJson(p) {
-    const r = await call('GET', api(p));
+async function getJson(p, at = slug) {
+    const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
     return bodyOf(r);
 }
@@ -165,6 +171,7 @@ async function signIn() {
     const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie } })).body.json();
     if (session?.user?.email !== email) usage(`could not sign in as ${email} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
     if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${email} is not a member of ${slug}`);
+    if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: since H3 the sibling holds the timeline project)`);
     return { userId: session.user.id, jar };
 }
 
@@ -210,14 +217,12 @@ async function discover(userId) {
     const open = (await getJson(`/work-items?projectId=${project.id}&stateCategory=BACKLOG,UNSTARTED&order=manual&limit=100`)).items.filter((r) => r.id !== item.id);
     if (open.length < 60) usage(`${project.keyPrefix} has too few open items for the writes (${open.length})`);
     const types = await getJson('/work-item-types');
-    // The timeline: the largest scope the read accepts (at most 5,000 items).
-    const workspace = await getJson('/work-items/metrics');
-    const workspaceOpen = OPEN_CATEGORIES.split(',').reduce((n, c) => n + (workspace.byCategory[c] ?? 0), 0);
-    const candidates = [
-        { label: 'the workspace, open items', query: `stateCategory=${OPEN_CATEGORIES}`, count: workspaceOpen, page: `/t/${slug}/work-items?stateCategory=${OPEN_CATEGORIES}`, viewKey: 'workspace' },
-        ...sized.map((p) => ({ label: `project ${p.keyPrefix}`, query: `projectId=${p.id}`, count: p.total, page: `/t/${slug}/projects/${p.keyPrefix}`, viewKey: `project:${p.id}` })),
-    ].filter((c) => c.count <= TIMELINE_ITEM_LIMIT);
-    const timeline = candidates.sort((a, b) => b.count - a.count)[0];
+    // The timeline (H3; docs/porting/maps/3.1.md, "Performance"): the sibling's timeline project, 5,000 items.
+    const tl = (await getJson('/projects', timelineSlug)).find((p) => p.keyPrefix === TIMELINE_PROJECT_PREFIX && !p.archivedAt && !p.deletedAt);
+    if (!tl) usage(`${timelineSlug} has no timeline project ${TIMELINE_PROJECT_PREFIX}`);
+    const tlTotal = (await getJson(`/work-items/metrics?projectId=${tl.id}`, timelineSlug)).total;
+    if (tlTotal > TIMELINE_ITEM_LIMIT) usage(`${timelineSlug}'s project holds ${tlTotal} items, above the timeline's ${TIMELINE_ITEM_LIMIT}`);
+    const timeline = { label: `project ${tl.keyPrefix} of ${timelineSlug}`, slug: timelineSlug, query: `projectId=${tl.id}`, count: tlTotal, page: `/t/${timelineSlug}/projects/${tl.keyPrefix}`, viewKey: `project:${tl.id}` };
     const columns = await firstCards(big, bigStates);
     // Time (3.4d's scenarios): last week, the heavy member's full one, and its item with an entry (My time, an item's time).
     const timeWeek = mondayOf(Date.now() - 7 * DAY_MS);
@@ -317,10 +322,15 @@ function scenarioRunners(w) {
         'my-work': parallel(() => myWork),
         timeline: single(
             'GET',
-            api(`/work-items/timeline?${w.timeline.query}`),
+            api(`/work-items/timeline?${w.timeline.query}`, w.timeline.slug),
             (b, r) => {
-                if (!Array.isArray(b?.rows)) return 'the timeline answered no rows';
-                timelineExtra = { rows: b.rows.filter((row) => !row.context).length, contextRows: b.rows.filter((row) => row.context).length, edges: b.edges?.length ?? 0, gzipBytes: r.gzipped ? r.raw.length : null, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length };
+                // Decisions 418 and 419: the compact form, and no engine result (the browser computes it).
+                const counts = timelineAnswerCounts(b);
+                if (counts.problem) return counts.problem;
+                // Decision 420: the answer's size is budgeted, raw and gzipped. An answer the server sent
+                // uncompressed is gzipped here, so the gzipped budget is never left unjudged.
+                const plain = r.gzipped ? gunzipSync(r.raw) : r.raw;
+                timelineExtra = { rows: counts.rows, contextRows: counts.contextRows, edges: counts.edges, served: r.gzipped ? 'gzip' : 'identity', gzipBytes: r.gzipped ? r.raw.length : gzipSync(plain).length, bytes: plain.length };
                 return null;
             },
         ),
@@ -413,11 +423,14 @@ async function runApi(world, writes) {
         const attempts = [];
         for (let attempt = 0; attempt <= budgets.reruns; attempt++) {
             const m = await measure(id, runner, scenario);
-            const verdict = m.summary.count > 0 ? judge(m.summary, scenario, shape, budgets.tolerance) : null;
+            // The answer's size (decision 420), judged beside the latency; a size budget with no size measured is refused.
+            const size = id === 'timeline' ? runners._timelineExtra() : null;
+            if (scenario.answerKB && !size) m.problems = [...(m.problems ?? []), "the answer's size was not measured"];
+            const verdict = m.summary.count > 0 ? judge(m.summary, scenario, shape, budgets.tolerance, size) : null;
             const a = { ...m, verdict };
             if (id === 'timeline') {
-                const t = runners._timelineExtra();
-                if (t) a.extra = `(${world.timeline.label}: ${t.rows} items and ${t.contextRows} context rows, ${t.edges} relations, ${Math.round(t.bytes / 1024)} KB, ${t.gzipBytes === null ? 'not compressed' : `${Math.round(t.gzipBytes / 1024)} KB gzip`})`;
+                const t = size;
+                if (t) a.extra = `(${world.timeline.label}: ${t.rows} items and ${t.contextRows} context rows, ${t.edges} relations, ${Math.round(t.bytes / 1024)} KB, ${Math.round(t.gzipBytes / 1024)} KB gzip${t.served === 'gzip' ? '' : ', gzipped by the harness: the server sent it uncompressed'})`;
                 a.size = t;
             }
             if (id === 'roadmap') {
@@ -426,7 +439,8 @@ async function runApi(world, writes) {
                 a.size = t;
             }
             attempts.push(a);
-            process.stderr.write(`perf: ${id} attempt ${attempt + 1}: n=${m.summary.count} p50=${m.summary.p50} p95=${m.summary.p95} ms${verdict?.missed ? ' (missed)' : ''}\n`);
+            const sizeNote = size && scenario.answerKB ? ` answer=${Math.round(size.bytes / 1024)}/${scenario.answerKB.raw} KB gzip=${Math.round(size.gzipBytes / 1024)}/${scenario.answerKB.gzip} KB` : '';
+            process.stderr.write(`perf: ${id} attempt ${attempt + 1}: n=${m.summary.count} p50=${m.summary.p50} p95=${m.summary.p95} ms${sizeNote}${verdict?.missed ? ' (missed)' : ''}\n`);
             // One automatic re-run, only for a budget miss on the run that enforces budgets (decision 168).
             if (!(args.enforce && verdict?.missed && verdict.blocking)) break;
         }

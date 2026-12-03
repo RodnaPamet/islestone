@@ -12,7 +12,8 @@
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (sub-phase 2.3) and edited: the
  * module lives in `src/lib/data/` (outside the mirrored `src/lib/hooks`); the
  * dev-only Zod `schema` option is cut with the api-client's `validateIfDev`;
- * the docblocks name work items, not the compliance pages. The session-expiry
+ * the docblocks name work items, not the compliance pages; an optional
+ * `decode` maps the answer before it is cached (decision 419). The session-expiry
  * seam is reached through `apiGet`, which marks the store on a 401 (the
  * second writer `src/app/providers.tsx` names).
  */
@@ -52,11 +53,22 @@ export type UseTenantSWRResult<T> = SWRResponse<T, ApiClientError | Error>;
 /**
  * @param path Tenant-relative path (leading `/` optional); `null` skips the
  *             fetch (the SWR null-key idiom).
+ * @param decode Turns the route's answer into what the cache holds, once per
+ *             fetch (the timeline's compact answer, decision 419). A
+ *             module-level function: the fetcher is rebuilt when it changes.
+ *             Every reader of the same key must pass the same one.
  */
-export function useTenantSWR<T>(path: string | null | undefined, options: UseTenantSWROptions<T> = {}): UseTenantSWRResult<T> {
+export function useTenantSWR<T, W = T>(
+    path: string | null | undefined,
+    options: UseTenantSWROptions<T> = {},
+    decode?: (answer: W) => T,
+): UseTenantSWRResult<T> {
     const buildApiUrl = useTenantApiUrl();
     const key = path == null ? null : buildApiUrl(path);
-    const fetcher = useCallback((url: string) => apiGet<T>(url), []);
+    const fetcher = useCallback(
+        (url: string): Promise<T> => (decode ? apiGet<W>(url).then(decode) : apiGet<T>(url)),
+        [decode],
+    );
     const overridesKey = JSON.stringify(options);
     const config = useMemo<SWRConfiguration<T, ApiClientError | Error>>(
         () => ({ ...DEFAULT_SWR_CONFIG, ...options }),

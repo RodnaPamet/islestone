@@ -17,7 +17,9 @@ import { seedCapacityAndTimeOff } from './workload';
 import { seedProjectSample } from './sample';
 import { sampleCount, shapeItemCount, type Shape } from './shapes';
 import { verifySeed, type SeedReport } from './verify';
-import { existingWorkspace, seedConfiguration, type SeedEnv } from './workspace';
+import { inviteHeavyMember, siblingShape, verifyTimelineProject, type TimelineReport } from './timeline';
+import { planTimelineProject } from './timeline-plan';
+import { existingWorkspace, heavyMemberEmail, seedConfiguration, type SeedEnv } from './workspace';
 
 export const DEFAULT_SEED = 'islestone-h2';
 
@@ -33,6 +35,8 @@ export function bulkClient(url: string): PrismaClient {
 
 export interface SeedRun {
     report: SeedReport;
+    /** Hardening H3: the sibling's timeline project (`timeline.ts`), when the shape has one. */
+    timeline: TimelineReport | null;
     seededSlugs: string[];
     seconds: number;
 }
@@ -59,16 +63,22 @@ export async function seedScale(opts: {
     const slugs = workspaceSlugs(opts.shape);
     const seededSlugs: string[] = [];
     try {
-        for (const slug of slugs) {
+        const heavyEmail = heavyMemberEmail(slugs[0]);
+        for (const [w, slug] of slugs.entries()) {
             if (opts.verifyOnly || (await existingWorkspace(slug, shapeItemCount(opts.shape)))) {
                 log(`${slug}: present, not seeded again`);
                 continue;
             }
             log(`${slug}: seeding the ${opts.shape.name} shape`);
-            const ws = await seedConfiguration(env, bulk, opts.shape, slug);
-            for (const project of ws.projects) {
+            // Hardening H3: the sibling's first project is the 5,000-item timeline project, its items taken from
+            // its last projects, so both workspaces keep their size and the planner sees what it saw before.
+            const timelineHere = w === 1 && opts.shape.timeline !== undefined;
+            const ws = await seedConfiguration(env, bulk, timelineHere ? siblingShape(opts.shape) : opts.shape, slug);
+            if (timelineHere) await inviteHeavyMember(ws, heavyEmail);
+            for (const [p, project] of ws.projects.entries()) {
                 const team = ws.teams.find((t) => t.id === project.teamId)!;
-                const plans = planProject(stream(env.seed, `${slug}:items:${project.keyPrefix}`), {
+                const timeline = timelineHere && p === 0;
+                const ctx = {
                     size: project.size,
                     anchor: env.anchor,
                     assignable: ws.writers.length,
@@ -78,8 +88,11 @@ export async function seedScale(opts: {
                     pastCycles: team.cycles.filter((c) => c.past).length,
                     cycles: team.cycles.length,
                     milestones: project.milestones.length,
-                });
+                };
                 const from = project.size - sampleCount(project.size);
+                const rng = stream(env.seed, `${slug}:items:${project.keyPrefix}`);
+                // The timeline project's sample blocks nothing: it would add a 41st item in front of a chain of 40.
+                const plans = timeline ? planTimelineProject(rng, ctx).map((plan) => (plan.index >= from ? { ...plan, blocks: [] } : plan)) : planProject(rng, ctx);
                 const bulkResult = await seedProjectBulk(env, bulk, ws, project, plans, from);
                 await seedProjectSample(env, ws, project, plans, from, bulkResult);
             }
@@ -99,7 +112,8 @@ export async function seedScale(opts: {
         }
         log('verifying');
         const report = await verifySeed(bulk, opts.shape, slugs);
-        return { report, seededSlugs, seconds: (Date.now() - started) / 1000 };
+        const timeline = opts.shape.timeline ? await verifyTimelineProject(bulk, opts.shape, slugs[1], heavyEmail) : null;
+        return { report, timeline, seededSlugs, seconds: (Date.now() - started) / 1000 };
     } finally {
         await bulk.$disconnect();
     }

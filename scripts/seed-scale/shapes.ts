@@ -18,17 +18,23 @@ export interface Shape {
     members: number;
     /** Items per project, in order; the sum is the workspace's size. */
     projects: readonly number[];
+    /**
+     * Hardening H3: the items of the timeline project (`timeline-plan.ts`;
+     * docs/porting/maps/3.1.md, "Performance"), the sibling's first project,
+     * its items taken from the sibling's last projects (`siblingShape`).
+     */
+    timeline?: number;
 }
 
 const repeat = (n: number, size: number): number[] => Array.from({ length: n }, () => size);
 
 export const SHAPES = {
-    mini: { name: 'mini', teams: 1, members: 6, projects: [300, 200] },
-    '10k': { name: '10k', teams: 1, members: 40, projects: repeat(10, 1_000) },
+    mini: { name: 'mini', teams: 1, members: 6, projects: [300, 200], timeline: 300 },
+    '10k': { name: '10k', teams: 1, members: 40, projects: repeat(10, 1_000), timeline: 5_000 },
     // Decision 170: 100,000 items, one large project of 20,000 (the skew) among
     // nineteen sharing the other 80,000 (4,210 or 4,211 each). The map's "19 ×
     // 4,200" sums to 99,800; the decision's totals win.
-    '100k': { name: '100k', teams: 5, members: 200, projects: [...repeat(10, 4_211), ...repeat(9, 4_210), 20_000] },
+    '100k': { name: '100k', teams: 5, members: 200, projects: [...repeat(10, 4_211), ...repeat(9, 4_210), 20_000], timeline: 5_000 },
 } as const satisfies Record<string, Shape>;
 
 export type ShapeName = keyof typeof SHAPES;

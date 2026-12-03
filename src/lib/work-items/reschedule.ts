@@ -2,7 +2,7 @@
  * Changing dates from the timeline (roadmap 3.1c; ADR 0010 §6; owner
  * decisions 194, 197 and 201): what a drop proposes, and what the "Change
  * dates" confirmation previews, computed in the browser with the scheduling
- * engine the server runs (`computeTimelineSchedule`, no second pass).
+ * engine every timeline read runs (`scheduleTimeline`, no second pass).
  * Client-safe and pure: no clock, no zone, no request.
  *
  *   - **The proposed dates** ({@link proposeDates}). A move keeps the item's
@@ -42,7 +42,7 @@ import {
 import { movePlannedDates } from '@/app-layer/domain/schedule/move';
 import type { ItemSchedule, ScheduleConflict } from '@/app-layer/domain/schedule/types';
 
-import { withRowDates, type TimelineResponse, type TimelineRow } from './timeline';
+import { scheduleTimeline, withRowDates, type ScheduledTimeline, type TimelineRow } from './timeline';
 
 /** At most this many items change in one confirmation, the dragged one included (decision 194; `BULK_MAX`). */
 export const RESCHEDULE_MAX = 100;
@@ -105,7 +105,7 @@ export interface DatePlanEffects {
 export interface DatePlan {
     ok: true;
     /** The timeline with the change alone (the preview, and what an unticked confirmation places). */
-    after: TimelineResponse;
+    after: ScheduledTimeline;
     effects: DatePlanEffects;
     push: {
         /** The items that would move, in key order; empty when nothing is pushed. */
@@ -116,7 +116,7 @@ export interface DatePlan {
         /** More than {@link RESCHEDULE_MAX}: the option is refused, never cut. */
         overLimit: boolean;
         /** The timeline with the change and every push (what a ticked confirmation places). */
-        withPushes: TimelineResponse;
+        withPushes: ScheduledTimeline;
     };
 }
 
@@ -134,12 +134,12 @@ const MAX_ROUNDS = 1_000;
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const named = (r: TimelineRow): NamedItem => ({ id: r.id, key: r.key, title: r.title });
 
-function scheduleMap(t: TimelineResponse): Map<string, ItemSchedule> | null {
+function scheduleMap(t: ScheduledTimeline): Map<string, ItemSchedule> | null {
     return t.schedule.ok ? new Map(t.schedule.items.map((i) => [i.id, i])) : null;
 }
 
 /** Every item the changed one reaches through the timeline's blocks relations, itself excluded. */
-export function downstreamOf(data: Pick<TimelineResponse, 'edges'>, id: string): Set<string> {
+export function downstreamOf(data: Pick<ScheduledTimeline, 'edges'>, id: string): Set<string> {
     const next = new Map<string, string[]>();
     for (const e of data.edges) next.set(e.fromId, [...(next.get(e.fromId) ?? []), e.toId]);
     const seen = new Set<string>();
@@ -153,16 +153,16 @@ export function downstreamOf(data: Pick<TimelineResponse, 'edges'>, id: string):
     return seen;
 }
 
-function calendarsOf(data: TimelineResponse): Map<string, CompiledCalendar> {
+function calendarsOf(data: ScheduledTimeline): Map<string, CompiledCalendar> {
     return new Map(
         data.calendars.map((c) => [c.id, compileCalendar({ id: c.id, workingWeekdays: c.workingWeekdays, holidays: c.holidays.map((h) => toEpochDay(h)) })]),
     );
 }
 
 /** The confirmation's preview for new dates on one row: its effects and the items it would push later. */
-export function planDateChange(data: TimelineResponse, change: { id: string } & ItemDates, options: PlanOptions): DatePlanResult {
+export function planDateChange(data: ScheduledTimeline, change: { id: string } & ItemDates, options: PlanOptions): DatePlanResult {
     if (!data.schedule.ok) return { ok: false, error: data.schedule.error };
-    const after = withRowDates(data, [{ id: change.id, startDate: change.startDate, dueDate: change.dueDate }]);
+    const after = scheduleTimeline(withRowDates(data, [{ id: change.id, startDate: change.startDate, dueDate: change.dueDate }]));
     if (!after.schedule.ok) return { ok: false, error: after.schedule.error };
     const before = scheduleMap(data)!;
     const afterMap = scheduleMap(after)!;
@@ -250,7 +250,7 @@ export function planDateChange(data: TimelineResponse, change: { id: string } & 
             pushed.set(id, { ...named(original), version: original.version, from: { startDate: original.startDate, dueDate: original.dueDate }, to });
         }
         if (changes.length === 0) break;
-        current = withRowDates(current, changes);
+        current = scheduleTimeline(withRowDates(current, changes));
     }
     for (const id of pushed.keys()) notMoved.delete(id);
 

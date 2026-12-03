@@ -1,10 +1,13 @@
 /**
  * The timeline's read model (roadmap 3.1b; ADR 0010; owner decisions 184 to
- * 198). Client-safe on purpose: the server builds a `TimelineData` from its
- * reads and runs the engine through `computeTimelineSchedule`; the browser
- * runs the SAME function over its cached copy when a write changes a row
- * (decision 197: one module, no second implementation). Nothing here reads a
- * database, a clock or a time zone.
+ * 198 and 418). Client-safe on purpose: the server builds a `TimelineData`
+ * from its reads and answers it as it is; the browser runs the engine over
+ * it through `computeTimelineSchedule` (`scheduleTimeline`, once per answer),
+ * and again over its cached copy when a write changes a row. Decision 418
+ * amends decision 197, under which the server ran the engine on every read
+ * and sent its result with the rows (issue #73: the result was about a third
+ * of the 5,000-item answer); one module still, no second implementation.
+ * Nothing here reads a database, a clock or a time zone.
  *
  *   - **Scope rows** are the items the list's filters select (at most
  *     `TIMELINE_ITEM_LIMIT`, decision 196); **context rows** are visible items
@@ -89,7 +92,10 @@ export interface TimelineProject {
     archived: boolean;
 }
 
-/** What the timeline read returns before the engine runs (the engine's whole input, and the rows to draw). */
+/**
+ * `GET /work-items/timeline`'s answer: the engine's whole input and the rows
+ * to draw, never the engine's result (decision 418).
+ */
 export interface TimelineData {
     /** Today in the workspace calendar's time zone (decision 191), `YYYY-MM-DD`. */
     asOf: string;
@@ -104,8 +110,11 @@ export interface TimelineData {
     omittedContextRows: number;
 }
 
-/** `GET /work-items/timeline`: the data and the engine's answer over it. */
-export interface TimelineResponse extends TimelineData {
+/**
+ * A timeline read with the engine's answer over it, computed in the browser
+ * (decision 418) by {@link scheduleTimeline}: what every view draws.
+ */
+export interface ScheduledTimeline extends TimelineData {
     schedule: ScheduleResult;
 }
 
@@ -181,9 +190,41 @@ export function scheduleInputOf(data: TimelineData): ScheduleInput {
     return { asOf: toEpochDay(data.asOf), calendars, items, edges };
 }
 
-/** Run the engine over a timeline: what the server returns and what the browser re-runs. */
+/** Run the engine over a timeline read (decision 418: in the browser; a server caller runs the same). */
 export function computeTimelineSchedule(data: TimelineData): ScheduleResult {
     return computeSchedule(scheduleInputOf(data));
+}
+
+/** The read's own fields, without an engine result a caller may have put beside them. */
+export function timelineDataOf(t: TimelineData): TimelineData {
+    return {
+        asOf: t.asOf,
+        rows: t.rows,
+        edges: t.edges,
+        calendars: t.calendars,
+        milestones: t.milestones,
+        projects: t.projects,
+        hiddenDependencies: t.hiddenDependencies,
+        omittedContextRows: t.omittedContextRows,
+    };
+}
+
+const scheduled = new WeakMap<TimelineData, ScheduledTimeline>();
+
+/**
+ * A timeline read with the engine's answer (decision 418): computed once per
+ * answer object and remembered beside it (weakly), so every view mounted on
+ * the same cached read shares one run, and a placed change, a new object,
+ * runs it again. Never trusts a `schedule` the input already carries.
+ */
+export function scheduleTimeline(data: TimelineData): ScheduledTimeline {
+    const hit = scheduled.get(data);
+    if (hit) return hit;
+    const read = timelineDataOf(data);
+    const result: ScheduledTimeline = { ...read, schedule: computeTimelineSchedule(read) };
+    scheduled.set(data, result);
+    scheduled.set(result, result);
+    return result;
 }
 
 /** The fields of a row a write can change and the timeline draws. */
@@ -201,12 +242,12 @@ export interface TimelineRowChange {
 
 /**
  * A write placed in a cached timeline (`work-item-cache.ts`): the row's new
- * fields, then the engine re-run. `null` when the row is not on the timeline
- * (the caller re-reads it then: a row entering the scope cannot be placed
+ * fields; the engine re-runs over the new answer in `scheduleTimeline`.
+ * `null` when the row is not on the timeline (the caller re-reads it then: a row entering the scope cannot be placed
  * from here). A move into a started or done state takes today as its actual
  * date, as the server's `startedAt` / `completedAt` would.
  */
-export function placeRowInTimeline(current: TimelineResponse, change: TimelineRowChange): TimelineResponse | null {
+export function placeRowInTimeline(current: TimelineData, change: TimelineRowChange): TimelineData | null {
     const index = current.rows.findIndex((r) => r.id === change.id);
     if (index === -1) return null;
     const before = current.rows[index]!;
@@ -230,23 +271,17 @@ export function placeRowInTimeline(current: TimelineResponse, change: TimelineRo
     };
     const rows = [...current.rows];
     rows[index] = row;
-    const { schedule: _old, ...rest } = current;
-    void _old;
-    const data: TimelineData = { ...rest, rows };
-    return { ...data, schedule: computeTimelineSchedule(data) };
+    return { ...timelineDataOf(current), rows };
 }
 
-/** A row removed from a cached timeline (an optimistic delete), the engine re-run. */
-export function removeRowFromTimeline(current: TimelineResponse, id: string): TimelineResponse | null {
+/** A row removed from a cached timeline (an optimistic delete). */
+export function removeRowFromTimeline(current: TimelineData, id: string): TimelineData | null {
     if (!current.rows.some((r) => r.id === id)) return null;
-    const { schedule: _old, ...rest } = current;
-    void _old;
-    const data: TimelineData = {
-        ...rest,
+    return {
+        ...timelineDataOf(current),
         rows: current.rows.filter((r) => r.id !== id),
         edges: current.edges.filter((e) => e.fromId !== id && e.toId !== id),
     };
-    return { ...data, schedule: computeTimelineSchedule(data) };
 }
 
 /** New dates for rows of a cached timeline: what a change of dates (3.1c) previews and places. */
@@ -259,37 +294,29 @@ export interface TimelineDateChange {
 }
 
 /**
- * Rows given new dates, the engine re-run (3.1c): the browser's preview of a
- * change before it is sent (decision 197), and its optimistic placement. A
- * change naming a row the timeline does not hold is ignored.
+ * Rows given new dates (3.1c): the browser's preview of a change before it
+ * is sent (decision 197; `scheduleTimeline` over it gives the engine's
+ * answer), and its optimistic placement. A change naming a row the timeline
+ * does not hold is ignored.
  */
-export function withRowDates(current: TimelineResponse, changes: readonly TimelineDateChange[]): TimelineResponse {
+export function withRowDates(current: TimelineData, changes: readonly TimelineDateChange[]): TimelineData {
     const byId = new Map(changes.map((c) => [c.id, c]));
-    const { schedule: _old, ...rest } = current;
-    void _old;
-    const data: TimelineData = {
-        ...rest,
+    return {
+        ...timelineDataOf(current),
         rows: current.rows.map((r) => {
             const c = byId.get(r.id);
             return c ? { ...r, startDate: c.startDate, dueDate: c.dueDate, version: c.version ?? r.version } : r;
         }),
     };
-    return { ...data, schedule: computeTimelineSchedule(data) };
 }
 
-/** A relation taken out of a cached timeline (its removal behind the undo toast, 3.1c), the engine re-run. */
-export function withoutEdge(current: TimelineResponse, edgeId: string): TimelineResponse {
-    const { schedule: _old, ...rest } = current;
-    void _old;
-    const data: TimelineData = { ...rest, edges: current.edges.filter((e) => e.id !== edgeId) };
-    return { ...data, schedule: computeTimelineSchedule(data) };
+/** A relation taken out of a cached timeline (its removal behind the undo toast, 3.1c). */
+export function withoutEdge(current: TimelineData, edgeId: string): TimelineData {
+    return { ...timelineDataOf(current), edges: current.edges.filter((e) => e.id !== edgeId) };
 }
 
-/** A relation put back into a cached timeline (an undone removal), the engine re-run. */
-export function withEdge(current: TimelineResponse, edge: TimelineEdge): TimelineResponse {
+/** A relation put back into a cached timeline (an undone removal). */
+export function withEdge(current: TimelineData, edge: TimelineEdge): TimelineData {
     if (current.edges.some((e) => e.id === edge.id)) return current;
-    const { schedule: _old, ...rest } = current;
-    void _old;
-    const data: TimelineData = { ...rest, edges: [...current.edges, edge] };
-    return { ...data, schedule: computeTimelineSchedule(data) };
+    return { ...timelineDataOf(current), edges: [...current.edges, edge] };
 }

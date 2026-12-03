@@ -24,7 +24,7 @@
  * Written fresh for Islestone.
  */
 import { useTranslations } from 'next-intl';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
@@ -45,7 +45,7 @@ import { useTimelineWrites } from '../data/use-timeline-writes';
 import { useWorkConfig } from '../data/use-work-config';
 import { useWorkItemTimeline } from '../data/use-work-item-timeline';
 import { ChangeDatesDialog, type ChangeDatesConfirm } from './ChangeDatesDialog';
-import { TimelineChart } from './TimelineChart';
+import { preloadTimelineChart, TimelineChart } from './TimelineChart';
 import { AddDependencyDialog, DependenciesDialog } from './TimelineDependencies';
 import { TimelineScheduleTable, formatDay, type ScheduleTableActions } from './TimelineScheduleTable';
 import { buildTimelineModel, editableRows, type ChartTask, type ScheduleTableRow, type TimelineZoom, type WidgetDrop } from './timeline-model';
@@ -77,6 +77,8 @@ export interface TimelineViewProps {
     canEdit?: boolean;
 }
 
+const NO_ROWS: readonly ScheduleTableRow[] = [];
+
 function NoDatesPanel({
     rows,
     onOpen,
@@ -89,6 +91,9 @@ function NoDatesPanel({
     onSetDates?: (id: string) => void;
 }) {
     const tNoDates = useTranslations('workItems.timeline.noDatesPanel');
+    // The list fills in just after the chart draws (issue #73): its first render shows the count and no rows,
+    // so a long list never holds up the first bars; React renders the rows at a lower priority straight after.
+    const listed = useDeferredValue(rows, NO_ROWS);
     return (
         <aside aria-labelledby="timeline-no-dates-heading" className="flex w-full flex-col gap-compact overflow-y-auto border-border-subtle p-compact md:w-64 md:border-l" data-testid="timeline-no-dates">
             <h2 id="timeline-no-dates-heading" className="text-sm font-semibold text-content-emphasis">
@@ -99,7 +104,7 @@ function NoDatesPanel({
                 <p className="text-xs text-content-muted">{tNoDates('empty')}</p>
             ) : (
                 <ul className="space-y-tight">
-                    {rows.map((r) => (
+                    {listed.map((r) => (
                         <li key={r.id} className="flex items-center gap-tight">
                             <button type="button" className="min-w-0 flex-1 truncate rounded-sm text-left text-sm hover:underline focus-visible:outline focus-visible:outline-2" onClick={() => onOpen(r.id)}>
                                 <span className="font-mono text-xs text-content-muted">{r.key}</span> {r.title}
@@ -118,6 +123,10 @@ function NoDatesPanel({
 export function TimelineView({ filters, scopeProjectId, settings, onSettingsChange, mode, onModeChange, onOpen, highlightRange, canEdit = false }: TimelineViewProps) {
     const tView = useTranslations('workItems.timeline');
     const timeline = useWorkItemTimeline(filters);
+    // The widget's code downloads beside the read, not after it (issue #73).
+    useEffect(() => {
+        if (mode === 'chart') preloadTimelineChart();
+    }, [mode]);
     const config = useWorkConfig();
     const writes = useTimelineWrites();
     const toast = useToast();

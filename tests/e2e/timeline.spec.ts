@@ -9,14 +9,16 @@
  *     vendor's CDN;
  *   - the 5,000-item budget (H3): a timeline answer of 5,000 items (served to
  *     the built page in place of the server's) draws its first bars within
- *     the ceiling, renders a bounded window of rows (the widget and the table
- *     both virtualise), and reports the time it took. Browser timings are
+ *     the ceiling, renders a bounded window of rows from its first frame (the
+ *     widget and the table both virtualise), reports the time it took, and a
+ *     page opened on the remembered timeline reads no list. Browser timings are
  *     reported, not gated, on pull requests (decision 168); the ceiling here
  *     only catches a collapse.
  */
 import type { APIRequestContext, Request } from '@playwright/test';
 
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '../../src/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '../../src/lib/work-items/timeline';
+import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '../../src/lib/work-items/timeline-wire';
 
 import { e2eToday, plannedDay as day } from './e2e-utils';
 import { expect, test } from './fixtures';
@@ -73,7 +75,14 @@ test.describe('the timeline', () => {
 
         const timelineRead = page.waitForResponse((r) => r.url().includes('/work-items/timeline') && r.request().method() === 'GET');
         await main.getByRole('radio', { name: 'Timeline' }).click();
-        expect((await timelineRead).status()).toBe(200);
+        const read = await timelineRead;
+        expect(read.status()).toBe(200);
+        // Decision 418: the read carries no engine result; the critical path below is the browser's.
+        // Decision 419: the answer is the compact form, rows and relations as arrays.
+        const answer = (await read.json()) as Record<string, unknown>;
+        expect(answer).not.toHaveProperty('schedule');
+        expect(answer.format).toBe(TIMELINE_WIRE_FORMAT);
+        expect((answer.rows as unknown[]).every((r) => Array.isArray(r))).toBe(true);
         const chart = main.getByRole('region', { name: 'Timeline chart' });
         await expect(chart.locator('.isl-timeline-bar').first()).toBeVisible();
         await expect.poll(() => scripts.some((s) => s.includes('wx-willow-theme'))).toBe(true);
@@ -147,12 +156,21 @@ test.describe('the timeline', () => {
             hiddenDependencies: 0,
             omittedContextRows: 0,
         };
-        const body = JSON.stringify({ ...data, schedule: computeTimelineSchedule(data) });
+        // The route's answer: the read alone, in its compact form (decisions 418 and 419); the browser decodes it and computes the schedule.
+        const body = JSON.stringify(encodeTimeline(data));
         await page.route('**/work-items/timeline**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body }));
 
         await page.goto(`/t/${slug}/projects/BRG`);
         const main = page.getByRole('main');
         await expect(main.getByText('Survey the river')).toBeVisible();
+        // The most bars the chart ever holds at once (issue #73: before H3 its first frame drew all 4,500).
+        await page.evaluate(() => {
+            const w = window as unknown as { __islPeakBars: number };
+            w.__islPeakBars = 0;
+            new MutationObserver(() => {
+                w.__islPeakBars = Math.max(w.__islPeakBars, document.querySelectorAll('.wx-bar').length);
+            }).observe(document.body, { childList: true, subtree: true });
+        });
         const started = Date.now();
         await main.getByRole('radio', { name: 'Timeline' }).click();
         const chart = main.getByRole('region', { name: 'Timeline chart' });
@@ -161,8 +179,20 @@ test.describe('the timeline', () => {
         testInfo.annotations.push({ type: 'timeline-5000-bars-visible-ms', description: String(elapsed) });
         console.log(`timeline: 5,000 items, first bars visible after ${elapsed} ms (budget p95 2,000 ms, reported)`);
         expect(elapsed).toBeLessThan(10_000);
-        // A window, never every row: the widget virtualises.
+        // A window, never every row: the widget virtualises, from its first frame on (the viewport is bounded before it measures).
         expect(await chart.locator('.isl-timeline-bar').count()).toBeLessThan(400);
+        expect(await page.evaluate(() => (window as unknown as { __islPeakBars: number }).__islPeakBars)).toBeLessThan(400);
+
+        // Opened again on the remembered timeline: the page reads the timeline, never the list it does not show (issue #73).
+        const listReads: string[] = [];
+        page.on('request', (req: Request) => {
+            if (/\/api\/t\/[^/]+\/work-items\?/.test(req.url())) listReads.push(req.url());
+        });
+        const again = page.waitForResponse((r) => r.url().includes('/work-items/timeline'));
+        await page.reload();
+        await again;
+        await expect(main.getByRole('region', { name: 'Timeline chart' }).locator('.isl-timeline-bar').first()).toBeVisible({ timeout: 15_000 });
+        expect(listReads).toEqual([]);
 
         await main.getByRole('radio', { name: 'Table' }).click();
         const table = main.getByTestId('timeline-schedule-table');

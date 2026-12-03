@@ -257,6 +257,14 @@ function WorkItemsViewBody({
     const [timelineMode, setTimelineMode] = useLocalStorage<TimelineMode>(uiStorageKey('work-items', 'timeline-mode'), 'chart');
     // The calendar's settings per view (3.3a): its cycle bands and its milestone and project due-date markers.
     const [calendarSettings, setCalendarSettings] = useLocalStorage<CalendarSettings>(uiStorageKey('work-items', 'calendar', viewKey), DEFAULT_CALENDAR_SETTINGS);
+    // The remembered layout is read from storage after the first render: until then no layout reads its
+    // rows, so a page that opens on the timeline, board or calendar never asks for the list it does not
+    // show (issue #73: that read competed with the timeline's 5,000 items on the server).
+    const [layoutKnown, setLayoutKnown] = useState(false);
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- once, after the storage hooks above have hydrated in this same effect pass, so both land in one render
+        setLayoutKnown(true);
+    }, []);
     const [sheetId, setSheetId] = useState<string | null>(null);
     const [creating, setCreating] = useState<{ stateId?: string } | null>(null);
     const [showDeleted, setShowDeleted] = useState(false);
@@ -520,6 +528,7 @@ function WorkItemsViewBody({
                 }
                 return (
                     <ListLayout
+                        enabled={layoutKnown}
                         filters={filters}
                         columnVisibility={columnsGear.columnVisibility}
                         orderColumns={columnsGear.orderColumns}
@@ -574,6 +583,7 @@ function FiltersBound({
 }
 
 function ListLayout({
+    enabled,
     filters,
     columnVisibility,
     orderColumns,
@@ -587,6 +597,8 @@ function ListLayout({
     onPublish,
     children,
 }: {
+    /** False until the remembered layout is known: the list shows its loading rows and reads nothing. */
+    enabled: boolean;
     summary?: React.ReactNode;
     belowFilters?: React.ReactNode;
     filters: WorkItemListFilters;
@@ -601,7 +613,7 @@ function ListLayout({
     children: React.ReactNode;
 }) {
     const tList = useTranslations('workItems');
-    const list = useWorkItemList(filters);
+    const list = useWorkItemList(filters, { enabled });
 
     useEffect(() => {
         onPublish(list.items.map((i) => i.key));
@@ -629,7 +641,7 @@ function ListLayout({
                 data: list.items,
                 columns,
                 columnVisibility,
-                loading: list.isLoading,
+                loading: list.isLoading || !enabled,
                 error: list.error ? tList('list.loadFailed') : undefined,
                 getRowId: (r) => r.id,
                 onRowClick: (row) => onOpen(row.original),

@@ -20,7 +20,8 @@ jest.mock('next/navigation', () => ({
 }));
 
 import { DEFAULT_TIMELINE_SETTINGS, TimelineView, type TimelineMode, type TimelineSettings } from '@/components/work-items/timeline/TimelineView';
-import { computeTimelineSchedule, type TimelineData, type TimelineRow } from '@/lib/work-items/timeline';
+import type { TimelineData, TimelineRow } from '@/lib/work-items/timeline';
+import { encodeTimeline } from '@/lib/work-items/timeline-wire';
 
 import { installFetch, PROJECT, renderWorkspace, TEAM } from '../helpers/work-items-harness';
 
@@ -63,7 +64,8 @@ const DATA: TimelineData = {
     hiddenDependencies: 2,
     omittedContextRows: 0,
 };
-const RESPONSE = { ...DATA, schedule: computeTimelineSchedule(DATA) };
+// The route's answer: the read alone; the browser computes the schedule (decision 418).
+const RESPONSE = DATA;
 const ROUTE = 'GET /work-items/timeline';
 
 function Harness({ initialMode = 'table' as TimelineMode, initial = DEFAULT_TIMELINE_SETTINGS }: { initialMode?: TimelineMode; initial?: TimelineSettings }) {
@@ -87,7 +89,7 @@ beforeEach(() => onOpen.mockReset());
 
 describe('the schedule table (decision 203)', () => {
     it("shows the same rows with the engine's numbers, the critical path and conflicts, with no axe violations", async () => {
-        const { calls } = installFetch({ [ROUTE]: { body: RESPONSE } });
+        const { calls } = installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) } });
         const { container } = renderWorkspace(<Harness />);
         const table = await screen.findByTestId('timeline-schedule-table');
         await within(table).findByText('Item 2');
@@ -111,7 +113,7 @@ describe('the schedule table (decision 203)', () => {
     });
 
     it('opens the item a row names, and the critical path switched off marks nothing', async () => {
-        installFetch({ [ROUTE]: { body: RESPONSE } });
+        installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) } });
         renderWorkspace(<Harness />);
         const table = await screen.findByTestId('timeline-schedule-table');
         fireEvent.click(await within(table).findByText('Item 1'));
@@ -123,7 +125,7 @@ describe('the schedule table (decision 203)', () => {
 
     it('says "Add dates to see the critical path" rather than inventing one', async () => {
         const undated: TimelineData = { ...DATA, rows: [item('w4', 4)], edges: [], hiddenDependencies: 0, projects: [{ ...DATA.projects[0]!, dueDate: null }] };
-        installFetch({ [ROUTE]: { body: { ...undated, schedule: computeTimelineSchedule(undated) } } });
+        installFetch({ [ROUTE]: { body: encodeTimeline(undated) } });
         renderWorkspace(<Harness />);
         expect(await screen.findByText('Add dates to see the critical path.')).toBeInTheDocument();
     });
@@ -184,7 +186,7 @@ describe('the chart (the widget, read-only)', () => {
     });
 
     it('renders the widget with critical bars, one CSS rule per critical relation and the "No dates" list, and switches to the table', async () => {
-        installFetch({ [ROUTE]: { body: RESPONSE } });
+        installFetch({ [ROUTE]: { body: encodeTimeline(RESPONSE) } });
         const { container } = renderWorkspace(<Harness initialMode="chart" initial={{ ...DEFAULT_TIMELINE_SETTINGS, zoom: 'day' }} />);
         const region = await screen.findByRole('region', { name: 'Timeline chart' });
         expect(region).toHaveAccessibleDescription(/schedule table shows the same rows/);
