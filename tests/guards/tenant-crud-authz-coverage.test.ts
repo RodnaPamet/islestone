@@ -33,6 +33,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${W}/by-key/[key]/route.ts`]: { GET: 'work_items.view' },
     // 4.1c (decision 353): a page's work-item chips.
     [`${W}/refs/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.3a: the rows read (decision 430).
+    [`${W}/rows/route.ts`]: { GET: 'work_items.view' },
     [`${W}/bulk/assign/route.ts`]: { POST: 'work_items.assign' },
     [`${W}/bulk/state/route.ts`]: { POST: 'work_items.edit' },
     [`${W}/bulk/due/route.ts`]: { POST: 'work_items.edit' },

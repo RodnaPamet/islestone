@@ -141,6 +141,8 @@ import { countedEstimate, estimateColumnOf } from '@/lib/work-items/estimate';
 import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import { assertFieldWrite, checkCreate, checkTypeChange, checkWrite, loadFieldSet, loadFieldSets, ESTIMATE_UNIT_IF_RULED, type LoadedFieldSet } from './field-set';
 import { todayClock } from '@/lib/clock';
+import { parseRefIds } from '@/lib/work-items/refs';
+import { WORK_ITEM_IDS_FILTER_MAX } from '@/lib/work-items/rows';
 
 // ─── Shared helpers ───────────────────────────────────────────────────────
 
@@ -388,6 +390,12 @@ export async function resolveListFiltersInTx(
     void _dir;
     void _cursor;
     void _limit;
+    // The ids filter (4.3a, decision 430): at most 100 well-formed ids.
+    if (filters.ids !== undefined && filters.ids !== '') {
+        const ids = parseRefIds(filters.ids, WORK_ITEM_IDS_FILTER_MAX);
+        if (!ids) throw badRequest(`The ids filter names at most ${WORK_ITEM_IDS_FILTER_MAX} work items, by id.`, { reason: 'IDS_FILTER_INVALID' });
+        filters.ids = ids.join(',');
+    } else delete filters.ids;
     const keyHit = await keyHitFor(db, ctx, query.q);
     const today = todayInTz(todayClock(notificationsTz()), notificationsTz());
     const { conditions, sortField } = await resolveListCustomFields(db, ctx, rawConditions ?? {}, sortFieldId);

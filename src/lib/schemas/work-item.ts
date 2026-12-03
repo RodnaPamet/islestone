@@ -222,6 +222,8 @@ export const WorkItemQuerySchema = z.object({
     reviewerId: z.string().max(2000).optional(),
     due: z.enum(DUE_FILTERS).optional(),
     q: z.string().max(200).optional(),
+    /** Item ids (comma-joined, at most 100; 4.3a, decision 430): which of these the list holds. Checked by the usecase. */
+    ids: z.string().max(7000).optional(),
     includeArchived: z.enum(['true', 'false', '1', '0']).optional(),
     /** A named sort or `cf:<fieldId>` (2.4; checked by the usecase). */
     order: z

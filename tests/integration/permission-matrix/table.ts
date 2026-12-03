@@ -362,6 +362,7 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'work-items/by-key/[key]/route.ts', method: 'GET', key: 'work_items.view', subject: 'an item by its key', expect: READ },
         // 4.1c (decision 353): a page's work-item chips, read under visibility.
         { route: 'work-items/refs/route.ts', method: 'GET', key: 'work_items.view', subject: "an item's chip", query: (s) => ({ ids: s.workItemId }), expect: READ },
+        { route: 'work-items/rows/route.ts', method: 'GET', key: 'work_items.view', subject: "a changed item's list row", query: (s) => ({ ids: s.workItemId }), expect: READ },
         { route: 'work-items/bulk/assign/route.ts', method: 'POST', key: 'work_items.assign', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], assigneeId: s.annId }), expect: ITEM_ASSIGN },
         { route: 'work-items/bulk/state/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], stateCategory: 'STARTED' }), expect: ITEM_EDIT },
         { route: 'work-items/bulk/due/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], dueDate: '2051-01-02' }), expect: ITEM_EDIT },

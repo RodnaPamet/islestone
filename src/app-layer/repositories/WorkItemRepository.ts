@@ -56,6 +56,8 @@ import {
 } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
 import { isLocked, mintLockedWorkItemIds, type LockedWorkItemIds } from './work-item-locks';
+import { itemNotices, itemPartNotices, recordNotice } from '@/lib/live/collector';
+import { WORK_ITEM_IDS_FILTER_MAX } from '@/lib/work-items/rows';
 
 const PRIORITIES: readonly WorkItemPriority[] = ['NONE', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'];
 
@@ -137,6 +139,13 @@ export interface WorkItemFilters {
      * not resolve it), the filter keeps the `ILIKE` itself.
      */
     titleSubstringMatchIds?: readonly string[];
+    /**
+     * Item ids (comma-joined, at most 100; 4.3a, decision 430): the live-updates
+     * client asks a list which of a batch of changed items it holds. The list
+     * usecase checks the count (`resolveListFiltersInTx`); every other filter
+     * still applies.
+     */
+    ids?: string;
     /** Include archived projects' items (default: excluded). */
     includeArchived?: boolean;
     /** Custom-field conditions (2.4), each already parsed against its field's type. */
@@ -499,6 +508,11 @@ export class WorkItemRepository {
         const and: Prisma.WorkItemWhereInput[] = [projectVisibilityWhere(v, { includeArchived: filters.includeArchived })];
         const where: Prisma.WorkItemWhereInput = { tenantId: ctx.tenantId, deletedAt: null };
 
+        if (filters.ids) {
+            const ids = [...new Set(filters.ids.split(',').map((m) => m.trim()).filter(Boolean))];
+            if (ids.length > WORK_ITEM_IDS_FILTER_MAX) throw new Error(`The ids filter names at most ${WORK_ITEM_IDS_FILTER_MAX} items.`);
+            and.push({ id: { in: ids } });
+        }
         if (filters.projectId) and.push({ projectId: parseIdListFilter(filters.projectId) });
         if (filters.teamId) and.push({ teamId: parseIdListFilter(filters.teamId) });
         if (filters.typeId) and.push({ typeId: parseIdListFilter(filters.typeId) });
@@ -1124,6 +1138,22 @@ export class WorkItemRepository {
             where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
             take: ids.length,
             select: { ...workItemGateSelect, type: { select: { name: true } } },
+        });
+    }
+
+    /**
+     * The list rows of the visible live items among `ids` (4.3a, the rows
+     * read, decision 430): one statement over the primary key, `deletedAt`
+     * and visibility in its own `where` (archived projects' items included:
+     * they are readable, as on the detail). An id it does not answer reads
+     * "No access", whatever the reason.
+     */
+    static async rowsByIds(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, ids: readonly string[]) {
+        if (ids.length === 0) return [];
+        return db.workItem.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
+            take: ids.length,
+            select: workItemListSelect,
         });
     }
 

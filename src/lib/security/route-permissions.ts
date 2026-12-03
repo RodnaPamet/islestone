@@ -274,6 +274,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "A page's work-item chips (4.1c, decision 353): at most 100 ids in one statement, an invisible, deleted or missing item alike 'No access'.",
     },
     {
+        path: new RegExp(`^${T}\\/work-items\\/rows$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "The rows read (4.3a, decision 430): the list rows of at most 100 changed items in one statement, an invisible, deleted or missing item alike 'none'.",
+    },
+    {
         path: new RegExp(`^${T}\\/search$`),
         methods: ['GET'],
         permission: 'projects.view',
