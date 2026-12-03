@@ -127,7 +127,6 @@ test.describe('Invitation journey', () => {
             const page = await ctx.newPage();
             try {
                 await safeGoto(page, invitePath, { waitUntil: 'domcontentloaded' });
-                await page.waitForLoadState('networkidle').catch(() => {});
 
                 await expect(
                     page.locator('text=You have been invited'),
@@ -153,7 +152,6 @@ test.describe('Invitation journey', () => {
             const page = await ctx.newPage();
             try {
                 await safeGoto(page, invitePath, { waitUntil: 'domcontentloaded' });
-                await page.waitForLoadState('networkidle').catch(() => {});
                 await page.waitForSelector('a[href*="start-signin"]', {
                     timeout: 30_000,
                 });
@@ -238,7 +236,6 @@ test.describe('Invitation journey', () => {
             await safeGoto(page, '/invite/not-a-real-token-00000000000', {
                 waitUntil: 'domcontentloaded',
             });
-            await page.waitForLoadState('networkidle').catch(() => {});
 
             await expect(
                 page.getByText(/Invite not available/i),
