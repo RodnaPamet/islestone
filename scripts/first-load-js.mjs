@@ -52,6 +52,16 @@ function readJson(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+/** The record at `file`, or an empty one when there is none (read once: no check-then-read race). */
+function readJsonIfPresent(file) {
+    try {
+        return readJson(file);
+    } catch (error) {
+        if (error && error.code === 'ENOENT') return {};
+        throw error;
+    }
+}
+
 /** Every `page_client-reference-manifest.js` under `.next/server/app`. */
 function clientManifests(nextDir) {
     const out = [];
@@ -149,7 +159,7 @@ function main(argv) {
     const [mode, file] = argv;
     if (mode === '--write') {
         const target = path.resolve(file);
-        const record = recordOf(measured, fs.existsSync(target) ? readJson(target) : {});
+        const record = recordOf(measured, readJsonIfPresent(target));
         const routes = Object.keys(record).filter((key) => !isNote(key));
         fs.writeFileSync(target, `${JSON.stringify(record, null, 2)}\n`);
         console.log(`Recorded the first load of ${routes.length} routes in ${file}.`);

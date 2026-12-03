@@ -74,7 +74,7 @@ test.describe('canvas', () => {
         let carried = false;
         for (const src of new Set(scripts)) {
             const body = await (await page.request.get(src)).text();
-            if (body.includes('tl-watermark_SEE-LICENSE')) carried = body.includes('/watermarks/watermark-track.svg') && body.includes('https://cdn.tldraw.com');
+            if (body.includes('tl-watermark_SEE-LICENSE')) carried = body.includes('/watermarks/watermark-track.svg') && /["'`]https:\/\/cdn\.tldraw\.com["'`/]/.test(body);
         }
         expect(carried).toBe(true);
         const refused = await page.evaluate(async (url) => {
