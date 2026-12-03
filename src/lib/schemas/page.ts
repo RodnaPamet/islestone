@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 
-import { PAGE_TITLE_MAX } from '@/lib/pages/types';
+import { PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
 
 const id = z.string().min(1).max(64);
 
@@ -39,6 +39,8 @@ export const CreatePageSchema = z
         projectId: id.nullable(),
         parentId: id.nullish(),
         title: z.string().max(PAGE_TITLE_MAX * 2).optional(),
+        /** A text page (the default) or a canvas (sub-phase 4.2a, decision 376); never changed after. */
+        kind: z.enum(PAGE_KINDS).optional(),
         ...placement,
     })
     .strict();

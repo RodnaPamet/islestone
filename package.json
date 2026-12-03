@@ -11,7 +11,9 @@
     "node": ">=22.19 <25"
   },
   "scripts": {
+    "predev": "node scripts/canvas-assets.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/canvas-assets.mjs",
     "build": "next build",
     "start": "node scripts/start-standalone.mjs",
     "build:worker": "node scripts/build-worker.mjs",
@@ -88,6 +90,7 @@
     "@tiptap/starter-kit": "3.34.0",
     "@tiptap/suggestion": "3.34.0",
     "@tiptap/y-tiptap": "3.3.0",
+    "@tldraw/assets": "3.15.6",
     "@upstash/ratelimit": "2.2.1",
     "@upstash/redis": "1.41.0",
     "@visx/axis": "4.0.0",
@@ -130,6 +133,7 @@
     "sonner": "2.0.8",
     "swr": "2.5.1",
     "tailwind-merge": "3.7.1",
+    "tldraw": "3.15.6",
     "undici": "8.13.1",
     "vaul": "1.1.2",
     "write-excel-file": "4.1.1",

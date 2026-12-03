@@ -15,6 +15,9 @@
  *   api.request.duration   — Histogram (method, route, status) [ms]
  *   api.request.errors     — Counter   (method, route, errorCode)
  *
+ * ── CSP METRICS ── (`src/lib/security/csp-violations.ts`, sub-phase 4.2a)
+ *   csp.violation.count    — Counter   (csp.directive, csp.blocked: tldraw_tracking|other)
+ *
  * ── REPOSITORY METRICS (Epic OI-3) ──
  *   repo.method.duration     — Histogram (repo.method, outcome) [ms]
  *   repo.method.calls        — Counter   (repo.method, outcome)
@@ -490,6 +493,29 @@ export function recordAuditStreamDelivery(attrs: {
  */
 export function recordAuditStreamBufferOverflow(): void {
     getAuditStreamOverflow().add(1);
+}
+
+// ── CSP violations (sub-phase 4.2a) ──────────────────────────────────
+
+let _cspViolations: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+
+function getCspViolations() {
+    if (!_cspViolations) {
+        _cspViolations = getMeter().createCounter('csp.violation.count', {
+            description:
+                'CSP violation reports the sink stored, by directive and by what was blocked: `tldraw_tracking` is the canvas editor\'s watermark tracking request, refused by connect-src on every canvas opened (decision 383); counted, never alerted on.',
+            unit: '1',
+        });
+    }
+    return _cspViolations;
+}
+
+/**
+ * Count one stored CSP violation report (`csp-violations.ts`). `blocked` is a
+ * closed set, never the URI itself: the attribute's cardinality stays fixed.
+ */
+export function recordCspViolation(attrs: { directive: string; blocked: 'tldraw_tracking' | 'other' }): void {
+    getCspViolations().add(1, { 'csp.directive': attrs.directive, 'csp.blocked': attrs.blocked });
 }
 
 // ── Field decryption (Epic B) ─────────────────────────────────────────

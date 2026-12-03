@@ -3893,6 +3893,7 @@
         "projectTitle": "{project} pages",
         "projectDescription": "The pages of {project}, nested under each other and ordered by hand.",
         "new": "Page",
+        "newCanvas": "Canvas",
         "treeHeading": "Pages",
         "archived": "This project is archived: its pages can be read, not changed.",
         "deletedHeading": "Deleted pages",
@@ -3927,13 +3928,16 @@
         "form": {
             "createTitle": "New page",
             "createSubpageTitle": "New subpage",
+            "createCanvasTitle": "New canvas",
             "renameTitle": "Rename page",
             "title": "Title",
             "titleHint": "Leave it empty for “Untitled”; rename it any time.",
             "titleRequired": "A page needs a title.",
             "create": "Create page",
+            "createCanvas": "Create canvas",
             "rename": "Rename page",
             "created": "Page created",
+            "canvasCreated": "Canvas created",
             "renamed": "Page renamed",
             "failed": "That did not work. Try again."
         },
@@ -4014,6 +4018,12 @@
                 "callout": "Callout",
                 "tableOfContents": "Table of contents"
             }
+        },
+        "canvas": {
+            "label": "Canvas",
+            "readOnly": "Read only: a canvas cannot be edited yet.",
+            "smallScreen": "Read only. Open on a larger screen to edit.",
+            "failedToLoad": "The canvas could not load. Reload the page to try again."
         }
     }
 }

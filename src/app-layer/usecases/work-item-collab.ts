@@ -63,8 +63,13 @@ function answerLocked(verb: 'edit' | 'delete'): ConflictError {
 
 const COMMENT_ORDER: KeysetOrder = { column: 'createdAt', direction: 'desc', kind: 'date' };
 
-/** The link types (ADR 0006 "Link"). PAGE and CANVAS take ids once pages (4.1) and canvases (4.2) exist. */
-export const WORK_ITEM_LINK_TYPES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE', 'CANVAS'] as const;
+/**
+ * The link types (ADR 0006 "Link"). PAGE takes a page's id once 4.1c builds
+ * it; a canvas is a page and is linked as one (decision 376: the `CANVAS`
+ * type was retired, and migration `20270103120100_page_kind` checked no
+ * stored link held it).
+ */
+export const WORK_ITEM_LINK_TYPES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE'] as const;
 export type WorkItemLinkType = (typeof WORK_ITEM_LINK_TYPES)[number];
 const URL_LINK_TYPES: ReadonlySet<WorkItemLinkType> = new Set(['URL', 'PULL_REQUEST', 'COMMIT']);
 
@@ -314,7 +319,7 @@ export async function addWorkItemLink(
 ) {
     assertCanEditWorkItems(ctx);
     if (!URL_LINK_TYPES.has(input.type)) {
-        throw badRequest('Links to pages and canvases arrive with pages (4.1) and canvases (4.2).');
+        throw badRequest('Links to pages arrive with sub-phase 4.1c.');
     }
     // A URL is percent-encoded rather than run through `sanitizePlainText`,
     // which would decode `&region=` into `®ion=` (see `sanitizeUrlText`).

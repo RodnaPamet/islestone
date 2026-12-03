@@ -5,7 +5,8 @@
  * ancestors), the header with its title and, where the server offered them,
  * "New subpage", "Rename", "Move…" and "Delete" (through the undo toast),
  * the body area (4.1b: the live document in the collaborative editor,
- * `editor/PageBody.tsx`) and the page's subpages.
+ * `editor/PageBody.tsx`; 4.2a: a canvas's editor, `CanvasBody.tsx`, chosen by
+ * the page's kind) and the page's subpages.
  *
  * Written fresh for Islestone.
  */
@@ -17,6 +18,8 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { PageData, PageDetail } from '@/lib/pages/types';
+
+import { CanvasBody } from '@/components/canvas/CanvasBody';
 
 import { PageBody } from './editor/PageBody';
 import { MovePageDialog, type PageTreeOption } from './MovePageDialog';
@@ -72,7 +75,7 @@ export function PageView({ initialDetail, trees }: { initialDetail: PageDetail; 
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                <PageBody pageId={page.id} />
+                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">

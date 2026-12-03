@@ -51,9 +51,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      # Reads the lockfile only; installs nothing. Fails on a moderate or
-      # worse advisory in a production dependency.
-      - run: npm audit --omit=dev --audit-level=moderate
+      # Reads the lockfile only; installs nothing. `npm audit --omit=dev`
+      # through the gate (sub-phase 4.2a, decision 386): fails on a moderate
+      # or worse advisory in a production dependency that
+      # security/audit-allowlist.json does not record, on an expired or stale
+      # entry, and when the registry gave no report.
+      - run: node scripts/audit-gate.mjs
 
   typecheck:
     name: Typecheck
@@ -244,6 +247,11 @@ jobs:
         with:
           name: next-build
           path: .next
+      # The artifact holds .next only; the canvas's tldraw assets are copied into
+      # public/ by `npm run build`'s prebuild, so a job that downloads the build
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a).
+      - name: Copy the canvas assets into public/
+        run: node scripts/canvas-assets.mjs
       - name: Configure Redis (noeviction, password)
         run: |
           docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET maxmemory-policy noeviction
@@ -350,6 +358,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Sub-phase 4.2a: no route's first-load JavaScript grows by more than
+      # 1 KB over its record, and none carries tldraw (docs/canvas.md, "The
+      # bundle"). Growth that is meant is recorded again with --write.
+      - name: First-load JavaScript
+        run: node scripts/first-load-js.mjs --check scripts/first-load-js.json
       # The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs,
       # sub-phase 1.6), into dist/; not uploaded.
       - run: npm run build:worker
@@ -516,6 +529,11 @@ jobs:
         with:
           name: next-build
           path: .next
+      # The artifact holds .next only; the canvas's tldraw assets are copied into
+      # public/ by `npm run build`'s prebuild, so a job that downloads the build
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a).
+      - name: Copy the canvas assets into public/
+        run: node scripts/canvas-assets.mjs
       - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_e2e --pgbouncer
       # A service container takes no command line, so docker-compose.yml's

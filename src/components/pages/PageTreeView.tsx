@@ -2,9 +2,10 @@
 
 /**
  * A page tree's own view (sub-phase 4.1a; decision 341): Workspace pages, or
- * a project's Pages. Its top level, each page expandable, "New page" and the
- * row actions where the server offered them (`pageAffordances`, asked on the
- * server: never a role or a key here), and, for a holder of `pages.delete`,
+ * a project's Pages. Its top level, each page expandable, "New page" (and,
+ * since 4.2a, "New canvas") and the row actions where the server offered them
+ * (`pageAffordances`, asked on the server: never a role or a key here), and,
+ * for a holder of `pages.delete`,
  * the tree's Deleted list with "Restore" for each deleted group's root.
  *
  * Written fresh for Islestone.
@@ -54,7 +55,15 @@ export function PageTreeView({
                 title,
                 description: scope.kind === 'project' ? t('projectDescription', { project: scope.name }) : t('workspaceDescription'),
                 actions: affordances.create ? (
-                    <Button variant="primary" icon={<Plus />} text={t('new')} onClick={() => setTitleTarget({ mode: 'create', tree, parentId: null })} />
+                    <span className="flex flex-wrap gap-tight">
+                        <Button variant="primary" icon={<Plus />} text={t('new')} onClick={() => setTitleTarget({ mode: 'create', tree, parentId: null })} />
+                        <Button
+                            variant="secondary"
+                            icon={<Plus />}
+                            text={t('newCanvas')}
+                            onClick={() => setTitleTarget({ mode: 'create', tree, parentId: null, kind: 'CANVAS' })}
+                        />
+                    </span>
                 ) : undefined,
             }}
             data-testid="page-tree"

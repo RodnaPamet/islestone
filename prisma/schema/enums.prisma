@@ -494,3 +494,12 @@ enum DashboardWidgetType {
   FORECAST
   TIME_WAITING
 }
+
+/// What a page's body is (sub-phase 4.2a; ADR 0016 §1; owner decision 376):
+/// a text page, opened in the text editor (4.1b), or a canvas, opened in the
+/// canvas editor. Chosen when the page is made and never changed (the trigger
+/// `page_kind_immutable`): a text page's contents would not parse as a canvas.
+enum PageKind {
+  TEXT
+  CANVAS
+}

@@ -5,7 +5,9 @@
  * expand button reading a page's subpages, the writes offered only where the
  * server said so (a viewer and an archived project see none), the undo-toast
  * delete, the reorder by neighbour, the create dialog, the rename sending its
- * version, and a page's breadcrumb, header and body slot.
+ * version, and a page's breadcrumb, header and body slot; since 4.2a, "New
+ * canvas" sending `kind: 'CANVAS'` and a canvas page opening the canvas body
+ * read-only in place of the text editor.
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
@@ -24,6 +26,15 @@ jest.mock('@/components/pages/editor/PageBody', () => ({
     PageBody: ({ pageId }: { pageId: string }) => <div data-testid="page-body" data-page-id={pageId} />,
 }));
 
+// The canvas's editor is tldraw behind next/dynamic (4.2a); here a stand-in
+// says which props it was given. CanvasBody itself is rendered.
+jest.mock('@/components/canvas/CanvasEditor', () => ({
+    __esModule: true,
+    default: ({ theme, readOnly }: { theme: string; readOnly: boolean }) => (
+        <div data-testid="canvas-editor" data-theme-name={theme} data-read-only={String(readOnly)} />
+    ),
+}));
+
 import { PageTreeView } from '@/components/pages/PageTreeView';
 import { PageView } from '@/components/pages/PageView';
 import { __resetPendingUndoToastsForTest } from '@/components/ui/hooks/use-toast-with-undo';
@@ -37,6 +48,7 @@ const node = (id: string, title: string, childCount = 0, parentId: string | null
     projectId: null,
     parentId,
     title,
+    kind: 'TEXT',
     version: 1,
     createdByUserId: 'u-ada',
     createdAt: at,
@@ -127,6 +139,48 @@ describe('a page tree', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Create page' }));
         await waitFor(() => expect(push).toHaveBeenCalledWith('/t/acme/pages/pg-9'));
         expect(calls.find((c) => c.method === 'POST' && c.path === '/pages')?.body).toEqual({ projectId: null, parentId: null });
+    });
+});
+
+describe('a canvas (4.2a)', () => {
+    it('is created from the tree with kind CANVAS, in its own words', async () => {
+        const { calls } = installFetch({ [TREE_GET]: { body: TOP }, 'POST /pages': { status: 201, body: { ...node('pg-8', 'Board'), kind: 'CANVAS' } } });
+        renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={ALL} trees={TREES} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+        const dialog = await screen.findByRole('dialog', { name: 'New canvas' });
+        fireEvent.change(within(dialog).getByLabelText(/Title/), { target: { value: 'Board' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Create canvas' }));
+        await waitFor(() => expect(push).toHaveBeenCalledWith('/t/acme/pages/pg-8'));
+        expect(calls.find((c) => c.method === 'POST' && c.path === '/pages')?.body).toEqual({ projectId: null, parentId: null, kind: 'CANVAS', title: 'Board' });
+    });
+
+    it('offers no canvas create to a reader', () => {
+        installFetch({ [TREE_GET]: { body: TOP } });
+        renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={READ} trees={TREES} />, { role: 'VIEWER' });
+        expect(screen.queryByRole('button', { name: 'Canvas' })).toBeNull();
+    });
+
+    it('opens the canvas body read-only, not the text editor, with no axe violations', async () => {
+        const canvas: PageDetail = {
+            page: { ...node('pg-8', 'Board'), kind: 'CANVAS' },
+            scope: { kind: 'workspace' },
+            ancestors: [],
+            level: 1,
+            subpageFits: true,
+            children: { pages: [], nextAfter: null },
+            affordances: ALL,
+        };
+        installFetch({ 'GET /pages/pg-8': { body: canvas } });
+        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} />);
+        expect(screen.queryByTestId('page-body')).toBeNull();
+        expect(screen.getByTestId('canvas-body')).toHaveAttribute('data-page-id', 'pg-8');
+        expect(screen.getByRole('region', { name: 'Canvas' })).toBeInTheDocument();
+        const editor = await screen.findByTestId('canvas-editor');
+        expect(editor).toHaveAttribute('data-read-only', 'true');
+        expect(editor).toHaveAttribute('data-theme-name', 'light');
+        expect(screen.getByText('Read only: a canvas cannot be edited yet.')).toBeInTheDocument();
+        expect(screen.getByText('Read only. Open on a larger screen to edit.')).toBeInTheDocument();
+        expect(await axe(container)).toHaveNoViolations();
     });
 });
 

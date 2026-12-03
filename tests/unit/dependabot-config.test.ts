@@ -71,6 +71,15 @@ describe('Dependabot configuration', () => {
         expect(heldFrom(update('docker-compose'), 'redis')).toEqual(['>=8']);
     });
 
+    it('proposes no tldraw version at all (ADR 0001 D3, decision 379)', () => {
+        // An ignore entry with no `versions` ignores every version: a tldraw
+        // upgrade is a hand-made pull request that re-reads the licence.
+        for (const name of ['tldraw', '@tldraw/*']) {
+            const entry = update('npm').ignore?.find((i) => i['dependency-name'] === name);
+            expect({ name, entry: entry ? { ...entry } : null }).toEqual({ name, entry: { 'dependency-name': name } });
+        }
+    });
+
     it('both compose files run Redis 7.x', () => {
         for (const file of ['docker-compose.yml', 'deploy/docker-compose.prod.yml']) {
             const images = [...fs.readFileSync(path.join(REPO, file), 'utf8').matchAll(/^\s*image:\s*"?redis:([^\s"]+)/gm)];

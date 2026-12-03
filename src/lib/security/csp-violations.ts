@@ -25,13 +25,17 @@
  *   - Excess reports return 429 silently
  *
  * Copied from inflect-compliance `src/lib/security/csp-violations.ts` at
- * 5528464fc54a8681956f3b9ce23ca9c075f0420e, unchanged (sub-phase 1.6, owner
- * decision 2026-11-19).
+ * 5528464fc54a8681956f3b9ce23ca9c075f0420e (sub-phase 1.6, owner decision
+ * 2026-11-19). Islestone's one change (sub-phase 4.2a, decision 383): every
+ * stored report is also counted (`csp.violation.count`), with the canvas
+ * editor's refused tracking request told apart (`blockedKind`), so its
+ * volume is visible without an alert.
  */
 
 // ─── Types ───────────────────────────────────────────────────────────
 
 import { logger } from '@/lib/observability/logger';
+import { recordCspViolation } from '@/lib/observability/metrics';
 
 /**
  * Normalized CSP violation record.
@@ -144,6 +148,11 @@ export function storeViolation(violation: CspViolation): void {
 
     violations.push(violation);
 
+    // The directive's name only (an older browser sends the whole directive):
+    // the attribute stays a small, fixed set.
+    const directive = /^[a-z-]{1,40}/.exec(violation.violatedDirective)?.[0] ?? 'unknown';
+    recordCspViolation({ directive, blocked: blockedKind(violation.blockedUri) });
+
     // Structured log for SIEM / log aggregator ingestion
     logger.warn('CSP violation', {
         component: 'csp',
@@ -154,6 +163,23 @@ export function storeViolation(violation: CspViolation): void {
         lineNumber: violation.lineNumber,
         disposition: violation.disposition,
     });
+}
+
+/**
+ * What a report blocked, as a closed set for the metric: tldraw's watermark
+ * tracking request (`https://cdn.tldraw.com/<version>/watermarks/
+ * watermark-track.svg`, refused by `connect-src` on every canvas opened in
+ * production, decision 383), or anything else. Never the URI itself.
+ */
+export function blockedKind(blockedUri: string): 'tldraw_tracking' | 'other' {
+    try {
+        const u = new URL(blockedUri);
+        return u.protocol === 'https:' && u.hostname === 'cdn.tldraw.com' && u.pathname.endsWith('/watermarks/watermark-track.svg')
+            ? 'tldraw_tracking'
+            : 'other';
+    } catch {
+        return 'other';
+    }
 }
 
 /**

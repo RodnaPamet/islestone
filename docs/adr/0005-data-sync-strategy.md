@@ -1,6 +1,6 @@
 # 0005 — Data sync strategy
 
-Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13))
+Status: Accepted (owner decisions, 2026-11-19; amended for roadmap 4.1 by owner decisions 340, 345, 348, 359, 360 and 362, 2026-11-27, ADR 0015: HTML rendered at use (§6.4), versions as content JSON (§6.9), one collaboration instance (§6.1), the `access` and `page` notices published from 4.1 (§4), the caps' values (open question 10), and rich-text descriptions still row fields (§6.13); amended for roadmap 4.2 by owner decisions 376, 387 and 392, 2026-12-03, ADR 0016: a canvas is a page, named as one (§6.2), its item links read from `PageItemMention` instead of `CanvasNode` and `CanvasEdge` rows (§6.5), and the binding written in-house with `@tldraw/sync` read (§6.14); amended for roadmap 4.3 by owner decisions 421 to 442, 2026-12-03: SWR, as built, as the client cache (§3), the change-notice stream with its collector, notice kinds, bell, live views, catch-up, caps, single app container and budgets (§4), and presence on items, pages and canvases through one socket per tab, with the rooms' caps (§5))
 
 ## Context
 
@@ -135,6 +135,7 @@ Everything in this section is decided: owner decisions, 2026-11-19. The owner ch
 ### 3. Optimistic UI for records
 
 - **One client cache for server data: TanStack Query**, for its mutation lifecycle (cancel in-flight reads, snapshot, roll back). SWR, which inflect-compliance uses, was the alternative and was not chosen. Both are MIT. **Decision:** Owner decision, 2026-11-19 (open question 4); the owner chose "Accept all".
+  - **Amendment for roadmap 4.3 (owner decision 423, 2026-12-03).** The client cache is **SWR**, ratified as built. Every data hook since 2.3 reads through `useTenantSWR`, and `work-item-cache.ts` places a written row in every mounted list, board, detail, timeline and calendar, with optimistic writes and rollback; TanStack Query was never adopted, and moving to it would rewrite every data hook for no feature. 4.3 builds on SWR and `work-item-cache.ts`. The rest of this section holds as written, on SWR.
 - **Each mutation:** apply locally, send, then replace the local copy with the server's row and version. On failure, roll back and say why.
 - **On 409:** follow ADR 0002 section 9. If none of the fields this client changed moved underneath it, retry with the new version. Otherwise show the conflict.
 - **Writes to one item from one tab are sent in order**, through a per-item queue. Each write carries the version the previous one returned. This is the lesson of inflect-compliance's canvas client, which updates its version from each save's response. Pattern only, no code copied.
@@ -189,6 +190,18 @@ type ChangeNotice =
 
 **Amendment for roadmap 4.1 (owner decision 360, 2026-11-27; ADR 0015 §9).** The `access` notice and a new `page` notice (`{ kind: 'page'; op: 'delete' | 'move' | 'scope'; pageId }`, content-free) are published from 4.1, not 4.3: after their commits, the usecases that take access away (member removal, a role or custom-role change, session revocation and "revoke all", a page's delete and move, a project's archive, delete and restore) publish through the one guarded publish function on the per-workspace Redis channel, and the collaboration server closes or downgrades the affected connections at once. 4.3 builds the SSE stream and every other notice kind on the same function and channel. The token refresh stays the backstop.
 
+**Amendment for roadmap 4.3 (owner decisions 424 to 432, 437, 439 and 440, 2026-12-03; `docs/porting/maps/4.3.md`).** Where this amendment and the text above differ, the amendment holds.
+
+- **Transport and tabs (decisions 424 and 425).** Server-Sent Events from the app, as above: the **change-notice stream** (ADR 0006), `GET /api/t/:slug/change-notices`, never shown in the UI. One stream per tab per workspace, closed after the tab has been hidden for 5 minutes and reopened, with a revalidation, when it is shown. Presence does not travel on it (§5). The stream holds no database connection while open, and its 60-second re-check is batched: one statement per workspace with open streams.
+- **The bell (decision 426).** The bell's live updates fold into the stream as a content-free `{ kind: 'notification', userId }` notice that every bell writer records, the worker's included; the bell then refetches its list. The in-process notification bus, the `/notifications/stream` route and `NEXT_PUBLIC_NOTIFICATIONS_SSE` are retired, so no notice carries a title or a body.
+- **Publishing (decision 427).** This replaces "the publish sits in the usecase layer's after-commit step". A notice collector is bound to each transaction by `runInTenantContext` and the job and system contexts; repository write methods record into it; the wrapper publishes the coalesced notices after the commit through the one publish function, and a rolled-back transaction publishes nothing. An AST guard holds every repository writer of a noticed table to the collector, so jobs, automation and approved proposals publish without a list of usecases, and 4.1b's nine hand-written publishers move onto it.
+- **The kinds (decision 428).** The shape above is replaced by: `workItem` (`op`, `id`, `projectId`, `fromProjectId` on a move, `version`), `workItemOrder`, `workItemPart` (which sub-resource changed: comments, activity, watchers, links, relations, labels, review, fields or sub-items; no version moves), `resync` (one project), `project`, `cycle`, `milestone`, `savedView` (with the owner of a personal view), `notification` and `pageTree`, beside 4.1b's `access` and `page`. All stay content-free under the one strict schema.
+- **Live views and placement (decisions 429 and 430).** Live: lists (all, My Work, project, Deleted), boards, the detail (page and sheet), timeline, calendar, bell and Inbox, cycles and milestones, the pages tree and item chips. Roadmap, Goals, analytics, workload, time and Settings refresh on focus. A client collects changed ids for 250 ms, reads them once (`GET /work-items/rows?ids=`, at most 100, under visibility) and places each through `rowBelongs` and the list's sort; where `rowBelongs` is unknown it asks the list route with its own filters and `ids=`; an item answered "no access" is removed.
+- **Catch-up and the cue (decisions 431 and 432).** This replaces "polls slowly while its stream is down". After a reconnect that followed more than 5 seconds down, or when a hidden tab is shown, every mounted read is revalidated once, jittered 0 to 3 seconds; there is no catch-up endpoint, and the server's `retry:` spreads reconnects after a release. The bell keeps its own slow poll. After 30 seconds down a quiet "Updates paused" chip shows beside the bell, with a tooltip.
+- **Caps and rate (decision 437).** 10 streams per person per workspace, 500 per workspace and 2,000 per app process; over a cap the connect is a 429. Notices at 100 a second per workspace, bursts of 300, per process; the excess, and any transaction with more than 50 item notices for one project, are coalesced to `resync`. H4 sets the final values.
+- **One app container (decision 439).** The one app container (decision 50) holds every stream, capped at 2,000 and measured under the latency harness's concurrent pass. A second instance needs no change to this design: each instance subscribes, filters and fans out.
+- **Budgets (decision 440).** Enforced latency budgets: `notice-delivery` p50 150 / p95 500 ms; `notice-place` p50 60 / p95 150 ms at 10k and 80 / 200 ms at 100k; `stream-connect` p50 80 / p95 250 ms; `notice-fanout` with 300 streams p95 1,000 ms; enforced like every scenario (nightly at 100k, 25 % tolerance, one re-run). Section 7's reopen thresholds are reported beside them.
+
 ### 5. Presence
 
 - **Pages and canvases:** Yjs awareness, over the same connection as the content.
@@ -198,6 +211,14 @@ type ChangeNotice =
 - **A person cannot appear as someone else.** Awareness state is written by the client. `beforeHandleAwareness` refuses state whose user id is not the connection's, and clients show names fetched through the API from that id, never a name a client sent.
 - Presence state is size-bounded and throttled. inflect-compliance's doc proposes a 60 Hz cursor throttle and a 250 ms selection debounce (lines 147–150); untested, but a reasonable start.
 - Presence is never stored or audited.
+
+**Amendment for roadmap 4.3 (owner decisions 433 to 436 and 438, 2026-12-03; `docs/porting/maps/4.3.md`).**
+
+- **Where (decision 433).** "Here now" (ADR 0006) on an item's detail (page and sheet), a page and a canvas: up to five avatars, then "+N". Not on lists or boards.
+- **The item room and one socket per tab (decision 434).** R1 as built: each item's presence room is a content-free document `<tenantId>/item/<itemId>` on the collaboration server, never loaded or stored; a content update on it closes the connection. It is opened with a presence token minted under `work_items.view`, in the collaboration token's format, and every authentication and refresh re-reads the session, the membership and the item under visibility. A tab opens one shared WebSocket that carries every item, page and canvas provider, the editor's included.
+- **What a state says (decision 435).** Who, and whether they are viewing, editing the description or writing a comment; dimmed when idle (2 minutes with no input and the tab hidden). The server sets the person and their name; the client adds only what they are doing and whether they are idle, and nothing they type enters an item's awareness.
+- **No hiding (decision 436).** Anyone who may read the item, page or canvas sees everyone in it; presence cannot be hidden, and is never stored, audited or exported. Agents and the assistant never connect, so they never appear.
+- **Caps (decision 438).** Presence rooms are counted beside pages, with separate metrics; the per-person connection cap rises from 10 to 30 per workspace and the per-workspace cap from 300 to 600, and the 60-messages-a-second rate applies per document on a socket (ADR 0015 §9, amending decision 362). H4 sets the final values.
 
 ### 6. Pages and canvases: Yjs and Hocuspocus
 
@@ -210,6 +231,7 @@ type ChangeNotice =
 - The app mints a **collaboration token** through an authorised route. It is signed, lives at most 60 seconds (Owner decision, 2026-11-19, open question 10), and binds the user, the sign-in session, the workspace, the document name and the access level (read or write). Minting runs `requirePermission` for that page or canvas.
 - `onAuthenticate` verifies the token. Then it re-reads the database: the sign-in session is live, the membership is active, the page or canvas exists in that workspace (read under RLS), and the person may read it or write it. Read-only access makes the connection read-only, so its updates are not applied.
 - Document names include the workspace: `<tenantId>/page/<pageId>`, `<tenantId>/canvas/<canvasId>`. A name alone grants nothing: the token must name it.
+- **Amendment for roadmap 4.2 (owner decision 376, 2026-12-03; ADR 0016 §1).** A canvas is a page kind, so its document name is the page's, `<tenantId>/page/<pageId>`, and its token is minted by the page's token route; `<tenantId>/canvas/<canvasId>` is not used.
 - The server checks the `Origin` header on upgrade. A token fetched by same-origin script also avoids a WebSocket authenticated by cookie alone, which Zero's documentation warns can be hijacked cross-site. That warning applies to any cookie-authenticated WebSocket.
 - **Tokens are refreshed over the open connection** through `onTokenSync`. Each refresh re-runs every check. A connection whose token expires without a refresh is closed. So a revocation takes effect within one token lifetime even if its notice is lost.
 - On an `access` notice, the server closes that person's connections in that workspace at once (H4).
@@ -233,6 +255,7 @@ type ChangeNotice =
 - **C1. The stored Yjs state is the source of truth**, as for pages. `CanvasNode` and `CanvasEdge` rows are a projection written on store, used for queries such as "which canvases link this item". One write path and one persistence model for all collaborative content, and no lossy rebuild from rows at each session start. **Decision: C1.** Owner decision, 2026-11-19 (open question 2); the owner chose "Accept all".
 - **C2. Rows are the source of truth; Yjs is a transient layer.** Not chosen. The session rebuilds the Yjs document from rows and writes rows back on store. This keeps the ported serializer and row model unchanged, which is why inflect-compliance's doc recommends it for its product. Islestone has no such code yet, which weakens that reason. Costs: a full rewrite of the canvas's rows on every store, and every row write outside the session must still go through the live document.
 - Under either option, inflect-compliance's whole-graph save endpoint is not ported as a client save path. Saving is the collaboration server's job.
+- **Amendment for roadmap 4.2 (owner decision 392, 2026-12-03; ADR 0016 §4).** C1 stands; the `CanvasNode` and `CanvasEdge` projection is not built. A canvas is a page (decision 376), so its projections are the page's (`contentJson`, `plainText`), and "which canvases show this item" is read from 4.1c's `PageItemMention` rows, written on store for work item shapes. Nothing reads every shape as a row, and no shape's text is stored a further time.
 
 **6.6 One write path for content.** Any server-side change to page or canvas content goes through the collaboration server's direct connection: an approved agent proposal (ADR 0003), an automation, an import, a template, a version restore. It runs as the approving or acting person. Live editors see it at once, and the next store cannot overwrite it. No other code writes the stored Yjs state or its projections. A guard enforces this single write seam.
 
@@ -270,6 +293,7 @@ ADR 0001 D3 is decided: tldraw 3.x with the watermark, not a licensed tldraw (ow
 
 - **T1. Yjs for the canvas, whichever library is chosen.** One collaboration server and one permission model for pages and canvases. **Decision: T1.** Owner decision, 2026-11-19 (open question 3); the owner chose "Accept all". With Excalidraw, I found no maintained official binding: `y-excalidraw` was last published 2024-12-10. So the binding (shapes in a `Y.Map` keyed by shape id) is written in-house.
 - **T2. tldraw sync**, only if D3 chooses a licensed tldraw. Not chosen. It is under tldraw's own licence, adds a second realtime server, and ties canvas collaboration to the licence's renewals. Whether tldraw sync runs under 3.x was not checked.
+- **Amendment for roadmap 4.2 (owner decision 387, 2026-12-03; ADR 0016 §3).** Checked on 2026-12-03: no Yjs binding for tldraw is published, and `@tldraw/sync` 3.15.6 exists under tldraw's licence with its own server, so T2 stays not chosen. The binding is written in-house: one `Y.Map` of tldraw records keyed by record id and one of metadata holding tldraw's store schema, every record validated against Islestone's own canvas schema in the browser and in the collaboration server; a client on another tldraw schema opens read-only, and a tldraw upgrade carries a tested transform the server runs on load.
 
 ### 7. A sync engine is deferred
 
@@ -317,14 +341,14 @@ Questions 1 to 7, 10 and 11 were answered on 2026-11-19 in the working session; 
 
 1. Answered: E0 is approved, with section 7's reopen thresholds as written.
 2. Answered: canvas persistence is C1 (section 6.5).
-3. Answered: canvas transport is T1 (section 6.14). Whether tldraw sync runs under 3.x was not checked; under T1 it is not needed.
-4. Answered: the client cache is TanStack Query (section 3).
+3. Answered: canvas transport is T1 (section 6.14). Whether tldraw sync runs under 3.x was not checked; under T1 it is not needed. `@tldraw/sync` 3.15.6 exists under tldraw's licence (read 2026-12-03; section 6.14's amendment).
+4. Answered: the client cache is TanStack Query (section 3). Amended by owner decision 423 (2026-12-03): SWR, as built.
 5. Answered: item presence is R1 (section 5).
 6. Answered: stored Yjs state and snapshots are encrypted (section 6.8). Page text is searched under ADR 0002's S1 for now, so not until the search ADR chooses between S2 and S3. ADR 0008 (2026-11-20) covers work-item descriptions and comments only; page text needs an amendment to it at 4.1.
 7. Answered: one audit entry per person per page per 10 minutes (section 6.11).
 8. Open, not blocking. Does the hosting target (roadmap open decision 5) keep long-lived SSE and WebSocket connections? A serverless-only host would change sections 4 and 6. It belongs to roadmap open decision 5.
 9. Open, not blocking. Does 8.5's PWA quick capture need to work offline? If yes, condition 1 fires. It belongs to sub-phase 8.5.
-10. Answered: a 60-second token lifetime, a 60-second stream re-check, and the connection and update caps as written (sections 4 and 6.2); H4 sets the cap values. For the collaboration server the values are owner decision 362 (2026-11-27), recorded in ADR 0015 §9; H4 sets the final ones.
+10. Answered: a 60-second token lifetime, a 60-second stream re-check, and the connection and update caps as written (sections 4 and 6.2); H4 sets the cap values. For the collaboration server the values are owner decision 362 (2026-11-27), recorded in ADR 0015 §9, with its connection caps raised to 30 per person and 600 per workspace and its message rate made per document on a socket by owner decision 438 (2026-12-03); the stream's caps are owner decision 437 (section 4); H4 sets the final ones.
 11. Answered: the new words "change notice", "collaboration server", "collaboration token", "page content" (`PageContent`, a working name) and "projection" are confirmed. ADR 0006 lists them as decided rows.
 
 ## Consequences

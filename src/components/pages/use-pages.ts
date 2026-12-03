@@ -19,7 +19,7 @@ import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
-import type { DeletedPageData, PageChildren, PageData, PageDetail, PageTreeKey } from '@/lib/pages/types';
+import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey } from '@/lib/pages/types';
 
 export type { PageTreeKey };
 
@@ -90,7 +90,7 @@ export function usePageWrites() {
     return useMemo(
         () => ({
             revalidate,
-            create: async (input: { projectId: string | null; parentId?: string | null; title?: string } & PagePlacement) => {
+            create: async (input: { projectId: string | null; parentId?: string | null; title?: string; kind?: PageKind } & PagePlacement) => {
                 const created = await apiSend<PageData>('POST', root, input);
                 await revalidate();
                 return created;
