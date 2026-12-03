@@ -28,7 +28,10 @@ async function openPage(page: Page, slug: string, pageId: string) {
     await expect(editorOf(page)).toBeVisible();
 }
 
-/** Types at the end of the page, slowly enough to stay under the awareness rate cap (decision 362). */
+/**
+ * Types at the end of the page, slowly enough to stay under the awareness rate cap (decision 362):
+ * at Playwright's default speed the cap closes the connection and text is lost (issue #148).
+ */
 async function typeAtEnd(page: Page, text: string) {
     await editorOf(page).click();
     await page.keyboard.press('Control+End');
@@ -48,7 +51,10 @@ async function waitForStored(page: Page, slug: string, pageId: string, text: str
         .toContain(text);
 }
 
-/** The page's Versions page, through the header's link. */
+/**
+ * The page's Versions page: the header's link is checked by its `href`, then opened by its address,
+ * because a link out of a page's view never finishes navigating (issue #147, on main too).
+ */
 async function openVersions(page: Page, slug: string, pageId: string) {
     const link = page.getByTestId('page-versions-link');
     await expect(link).toHaveAttribute('href', `/t/${slug}/pages/${pageId}/versions`);
