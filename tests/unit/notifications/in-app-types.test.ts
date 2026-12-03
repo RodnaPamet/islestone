@@ -33,6 +33,7 @@ import { CALENDAR_CHANGE_NOTIFICATION_TITLE, CALENDAR_CHANGE_NOTIFICATION_TYPE }
 import { TIMESHEET_NOTIFICATION_COPY } from '@/app-layer/notifications/timesheet';
 import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from '@/app-layer/notifications/time-off';
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-mention';
+import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-comment';
 
 import { codeOf } from '../../helpers/source-blocks';
 
@@ -66,6 +67,8 @@ describe('the in-app type catalogue', () => {
             { type: TIME_OFF_NOTIFICATION_TYPE, title: TIME_OFF_NOTIFICATION_TITLE },
             // Sub-phase 4.1c: a person mentioned on a page (decision 354).
             { type: PAGE_MENTION_NOTIFICATION_TYPE, title: PAGE_MENTION_NOTIFICATION_TITLE },
+            // Sub-phase 4.1d: a new comment on a page a person watches (decision 364).
+            { type: PAGE_COMMENT_NOTIFICATION_TYPE, title: PAGE_COMMENT_NOTIFICATION_TITLE },
         ]);
     });
 
@@ -87,6 +90,8 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/calendar-change.ts',
             'src/app-layer/notifications/timesheet.ts',
             'src/app-layer/notifications/time-off.ts',
+            'src/app-layer/notifications/page-mention.ts',
+            'src/app-layer/notifications/page-comment.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

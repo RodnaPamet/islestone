@@ -833,6 +833,30 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Watch a page or stop watching it: anyone who may read it (4.1c, decision 364).',
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A page's comments with their recorded mentions: anyone who may read it (4.1d, decision 355).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments$`),
+        methods: ['POST'],
+        permission: 'pages.comment',
+        note: 'Comment on a page or reply to a comment; a reader who may comment need not edit (4.1d, decisions 355 and 356).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'pages.comment',
+        note: "Change a page comment (its author) or delete it (its author or an admin, decision 53); the usecase refuses anyone else with an audited 403.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments\\/[^\\/]+\\/resolution$`),
+        methods: ['PUT'],
+        permission: 'pages.comment',
+        note: 'Resolve or reopen a page conversation: anyone who may comment on the page (4.1d, decision 355).',
+    },
+    {
         path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/mentions$`),
         methods: ['GET'],
         permission: 'pages.view',

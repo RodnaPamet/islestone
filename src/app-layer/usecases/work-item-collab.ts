@@ -132,7 +132,7 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
     // After the commit: the mention bells, then the watchers (not the people just mentioned).
     await emitMentionBells(ctx, { id: workItemId, title: item.title, key: keyOf(item) }, { commentId: comment.id }, mentioned);
     await emitWatcherActivity(ctx, [{ workItemId, kind: 'commented', discriminator: comment.id, detail: 'new comment', skipUserIds: mentioned }]);
-    return { ...comment, mentions };
+    return { ...comment, workItemId, mentions };
 }
 
 /**

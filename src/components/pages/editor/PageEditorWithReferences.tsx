@@ -21,6 +21,7 @@ import { WorkConfigProvider, memberLabel, useMembers } from '@/components/work-i
 import { useResolveWorkItemKey } from '@/components/work-items/data/use-work-item-refs';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
+import type { CommentBridgeSlot } from '../comments/comment-bridge';
 import PageEditor, { type PageEditorReferences } from './PageEditor';
 
 /** What the page offers with work items: the view configuration and whether the reader may create them. */
@@ -35,6 +36,8 @@ interface Props {
     editable: boolean;
     pageId: string;
     work: PageEditorWork | null;
+    /** The page's comment bridge (4.1d). */
+    comments?: CommentBridgeSlot | null;
 }
 
 const noKey = async () => null;
@@ -53,9 +56,9 @@ function useReferences(pageId: string, work: PageEditorWork | null): PageEditorR
     }, [members, pageId, resolve, work]);
 }
 
-function EditorWithReferences({ doc, provider, editable, pageId, work }: Props) {
+function EditorWithReferences({ doc, provider, editable, pageId, work, comments }: Props) {
     const references = useReferences(pageId, work);
-    return <PageEditor doc={doc} provider={provider} editable={editable} references={references} />;
+    return <PageEditor doc={doc} provider={provider} editable={editable} references={references} comments={comments} />;
 }
 
 export default function PageEditorWithReferences(props: Props) {

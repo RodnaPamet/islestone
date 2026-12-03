@@ -70,6 +70,8 @@ export interface PageAffordances {
     create: boolean;
     /** Rename, move and reorder. */
     edit: boolean;
+    /** Comment, reply, resolve and reopen (4.1d); a reader who may comment need not edit. */
+    comment: boolean;
     /** Delete, restore and read the Deleted list. */
     delete: boolean;
 }

@@ -46,4 +46,15 @@ export class PageWatcherRepository {
         const { count } = await db.pageWatcher.deleteMany({ where: { tenantId: ctx.tenantId, pageId, userId } });
         return count > 0;
     }
+
+    /** Who watches the page (at most `PAGE_WATCHER_TAKE`): a new comment rings them (4.1d). */
+    static async listUserIds(db: PrismaTx, ctx: Ctx, pageId: string): Promise<string[]> {
+        const rows = await db.pageWatcher.findMany({
+            where: { tenantId: ctx.tenantId, pageId },
+            orderBy: { userId: 'asc' },
+            take: PAGE_WATCHER_TAKE,
+            select: { userId: true },
+        });
+        return rows.map((r) => r.userId);
+    }
 }

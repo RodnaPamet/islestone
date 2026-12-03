@@ -264,6 +264,7 @@ export class SearchVectorRepository {
                   FROM "Comment" c
                  WHERE c."tenantId" = ${ctx.tenantId}
                    AND c."deletedAt" IS NULL
+                   AND c."workItemId" IS NOT NULL
                    ${after}
                  ORDER BY c."id" ASC
                  LIMIT ${REBUILD_PAGE_SIZE}
@@ -296,11 +297,14 @@ export class SearchVectorRepository {
     /** The decrypted bodies of one rebuild page of live comments, by id. */
     static async commentTexts(db: PrismaTx, ctx: RequestContext, ids: readonly string[]): Promise<Array<{ id: string; workItemId: string; body: string }>> {
         if (ids.length === 0) return [];
-        return db.comment.findMany({
-            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null },
+        // Item comments only: a page comment (4.1d) has no item, and its
+        // words are searched from 4.1f through a page's own vectors.
+        const rows = await db.comment.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, workItemId: { not: null } },
             take: REBUILD_PAGE_SIZE,
             select: { id: true, workItemId: true, body: true },
         });
+        return rows.flatMap((r) => (r.workItemId === null ? [] : [{ id: r.id, workItemId: r.workItemId, body: r.body }]));
     }
 
     /**

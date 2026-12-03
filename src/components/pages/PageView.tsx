@@ -10,15 +10,21 @@
  * says whether the reader watches the page, with "Watch" or "Stop watching"
  * (decision 364; a plain toggle, nothing is lost by it), and the body's
  * references read work items only for a reader of them (`work`, asked on the
- * server).
+ * server). Since 4.1d the page's comments follow its subpages: the panel
+ * (`comments/PageCommentsPanel.tsx`) is loaded on demand (decision 481),
+ * and a text page's editor and the panel meet through one comment bridge
+ * (`comments/comment-bridge.ts`), held in a slot the two chunks fill; a
+ * canvas takes whole-page comments only.
  *
  * Written fresh for Islestone.
  */
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
+import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useToast } from '@/components/ui/hooks';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
@@ -26,6 +32,7 @@ import type { PageData, PageDetail } from '@/lib/pages/types';
 
 import { CanvasBody } from '@/components/canvas/CanvasBody';
 
+import type { CommentBridgeSlot } from './comments/comment-bridge';
 import { PageBody } from './editor/PageBody';
 import { MovePageDialog, type PageTreeOption } from './MovePageDialog';
 import { PageTitleDialog, type PageTitleDialogTarget } from './PageTitleDialog';
@@ -33,6 +40,11 @@ import { PageTreeList } from './PageTree';
 import { treeKeyOf } from './PageTreeView';
 import { pageRefusal, usePage, usePageWatch, usePageWrites } from './use-pages';
 import type { PageEditorWork } from './editor/PageEditorWithReferences';
+
+const PageCommentsPanel = dynamic(() => import('./comments/PageCommentsPanel'), {
+    ssr: false,
+    loading: () => <Skeleton className="h-16 w-full" />,
+});
 
 /** What the page offers with work items (4.1c); `null` for a reader of none. Read by the editor's own chunk. */
 export type PageViewWork = PageEditorWork;
@@ -75,6 +87,8 @@ export function PageView({ initialDetail, trees, work }: { initialDetail: PageDe
     const writes = usePageWrites();
     const [titleTarget, setTitleTarget] = useState<PageTitleDialogTarget | null>(null);
     const [moving, setMoving] = useState<PageData | null>(null);
+    // One bridge per page between the editor and the comments panel (4.1d); a canvas has no text to anchor to.
+    const bridge = useMemo<CommentBridgeSlot | null>(() => (page.kind === 'CANVAS' ? null : {}), [page.kind]);
     const tree = treeKeyOf(scope);
     const treeHref = scope.kind === 'project' ? tenantHref(`/projects/${encodeURIComponent(scope.keyPrefix)}/pages`) : tenantHref('/pages');
 
@@ -113,7 +127,7 @@ export function PageView({ initialDetail, trees, work }: { initialDetail: PageDe
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} />}
+                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} comments={bridge} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">
@@ -136,6 +150,12 @@ export function PageView({ initialDetail, trees, work }: { initialDetail: PageDe
                         }}
                     />
                 )}
+            </section>
+            <section aria-labelledby="page-comments-heading" className="space-y-default">
+                <h2 id="page-comments-heading" className="text-lg font-semibold text-content-emphasis">
+                    {t('comments.heading')}
+                </h2>
+                <PageCommentsPanel key={page.id} pageId={page.id} bridge={bridge} readsPeople={work !== null} />
             </section>
             <PageTitleDialog target={titleTarget} onClose={() => setTitleTarget(null)} />
             <MovePageDialog page={moving} trees={trees} onClose={() => setMoving(null)} />

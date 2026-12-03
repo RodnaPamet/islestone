@@ -302,8 +302,8 @@ describeFn('pages and the tree', () => {
     describe('visibility, archived and deleted projects, keys', () => {
         it('a viewer reads and writes nothing; a guest reads nothing (decisions 339 and 204)', async () => {
             const p = await createPage(member, { projectId: null, title: 'Readable' });
-            expect((await getPage(viewer, p.id)).affordances).toEqual({ view: true, create: false, edit: false, delete: false });
-            expect((await getPage(member, p.id)).affordances).toEqual({ view: true, create: true, edit: true, delete: true });
+            expect((await getPage(viewer, p.id)).affordances).toEqual({ view: true, create: false, edit: false, comment: false, delete: false });
+            expect((await getPage(member, p.id)).affordances).toEqual({ view: true, create: true, edit: true, comment: true, delete: true });
             expect(await statusOf(createPage(viewer, { projectId: null, title: 'No' }))).toBe(403);
             expect(await statusOf(renamePage(viewer, p.id, 'No', p.version))).toBe(403);
             expect(await statusOf(deletePage(viewer, p.id))).toBe(403);

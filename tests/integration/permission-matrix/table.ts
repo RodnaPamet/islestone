@@ -118,6 +118,8 @@ export type FixtureName =
     | 'deletedGoal'
     | 'freshPage'
     | 'deletedPage'
+    | 'ownPageComment'
+    | 'othersPageComment'
     | 'freshInitiative'
     | 'finishedInitiative'
     | 'deletedInitiative'
@@ -203,6 +205,11 @@ export interface MatrixRow {
  */
 const GUEST_DENIED = g('denied');
 /** A read under `work_items.view` / `projects.view` of something in a visible project: every workspace-wide role. */
+/** A page comment's body: one paragraph of plain text, an item-text document (4.1d, decision 356). */
+function matrixDoc(text: string) {
+    return { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+}
+
 const READ = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
 /** A list filtered by project visibility: every workspace-wide role sees the subject. */
 const LIST = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
@@ -984,6 +991,36 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/watch/route.ts', method: 'PUT', key: 'pages.view', subject: 'watching a workspace page', expect: WS_READ },
         { route: 'pages/[pageId]/watch/route.ts', method: 'DELETE', key: 'pages.view', subject: 'stopping watching a workspace page', expect: WS_READ },
         { route: 'pages/[pageId]/mentions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's recorded mentions", expect: WS_READ },
+        // 4.1d (decisions 53 and 355): a page's comments for every reader; commenting, replying, resolving and
+        // reopening take pages.comment, which the narrowed member keeps (its base is MEMBER) and the widened viewer
+        // lacks (it is granted work_items.comment, not pages.comment). An edit is the author's alone; a delete the
+        // author's or an admin's; past the key, anyone else is refused with an audited 403.
+        { route: 'pages/[pageId]/comments/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's comments", expect: WS_READ },
+        {
+            route: 'pages/[pageId]/comments/route.ts', method: 'POST', key: 'pages.comment', subject: 'a comment on a workspace page',
+            body: (s) => ({ body: matrixDoc(`matrix page comment ${s.seq}`) }),
+            expect: MEMBER_WRITE,
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'PATCH', key: 'pages.comment', subject: "the caller's own page comment", fixture: 'ownPageComment',
+            body: () => ({ body: matrixDoc('edited by its author') }),
+            expect: MEMBER_WRITE,
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'PATCH', key: 'pages.comment', subject: "another member's page comment", fixture: 'othersPageComment',
+            body: () => ({ body: matrixDoc('edited by someone else') }),
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        { route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "the caller's own page comment", fixture: 'ownPageComment', expect: MEMBER_WRITE },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "another member's page comment", fixture: 'othersPageComment',
+            expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/resolution/route.ts', method: 'PUT', key: 'pages.comment', subject: "another member's page conversation", fixture: 'othersPageComment',
+            body: () => ({ resolved: true }),
+            expect: MEMBER_WRITE,
+        },
     ],
 };
 

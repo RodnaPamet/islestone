@@ -60,6 +60,8 @@ model Page {
   watchers      PageWatcher[]
   /// The work items its body names (4.1c, decision 353).
   itemMentions  PageItemMention[]
+  /// Its comments and replies (4.1d, decision 355).
+  comments      Comment[]
   notifications Notification[]
 
   @@unique([id, tenantId])

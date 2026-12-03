@@ -26,6 +26,13 @@ jest.mock('@/components/pages/editor/PageBody', () => ({
     PageBody: ({ pageId }: { pageId: string }) => <div data-testid="page-body" data-page-id={pageId} />,
 }));
 
+// The comments panel (4.1d) is tested on its own (tests/rendered/pages/page-comments.test.tsx);
+// here a stand-in says whether the page handed it a bridge (a text page) or none (a canvas).
+jest.mock('@/components/pages/comments/PageCommentsPanel', () => ({
+    __esModule: true,
+    default: ({ pageId, bridge }: { pageId: string; bridge: unknown }) => <div data-testid="page-comments-panel" data-page-id={pageId} data-bridge={bridge ? 'yes' : 'no'} />,
+}));
+
 // The canvas's editor is tldraw behind next/dynamic (4.2a); here a stand-in
 // says which props it was given. CanvasBody itself is rendered.
 jest.mock('@/components/canvas/CanvasEditor', () => ({
@@ -60,8 +67,8 @@ const SPEC = node('pg-1', 'Spec', 2);
 const NOTES = node('pg-2', 'Meeting minutes');
 const TOP: PageChildren = { pages: [SPEC, NOTES], nextAfter: null };
 const UNDER_SPEC: PageChildren = { pages: [node('pg-3', 'Goals', 0, 'pg-1'), node('pg-4', 'Risks', 0, 'pg-1')], nextAfter: null };
-const ALL: PageAffordances = { view: true, create: true, edit: true, delete: true };
-const READ: PageAffordances = { view: true, create: false, edit: false, delete: false };
+const ALL: PageAffordances = { view: true, create: true, edit: true, comment: true, delete: true };
+const READ: PageAffordances = { view: true, create: false, edit: false, comment: false, delete: false };
 const TREES: PageTreeOption[] = [{ key: { kind: 'workspace' }, label: 'Workspace pages' }];
 const TREE_GET = 'GET /pages';
 
@@ -180,6 +187,8 @@ describe('a canvas (4.2a)', () => {
         expect(editor).toHaveAttribute('data-theme-name', 'light');
         expect(screen.getByText('Read only: a canvas cannot be edited yet.')).toBeInTheDocument();
         expect(screen.getByText('Read only. Open on a larger screen to edit.')).toBeInTheDocument();
+        // A canvas takes whole-page comments only: its panel is handed no bridge to the text (4.1d).
+        expect(await screen.findByTestId('page-comments-panel')).toHaveAttribute('data-bridge', 'no');
         expect(await axe(container)).toHaveNoViolations();
     });
 });
@@ -202,6 +211,9 @@ describe('a page', () => {
         expect(screen.getByRole('link', { name: 'Spec' })).toHaveAttribute('href', '/t/acme/pages/pg-1');
         expect(screen.getByTestId('page-body')).toHaveAttribute('data-page-id', 'pg-3');
         expect(screen.getByText('No subpages.')).toBeInTheDocument();
+        // Its comments follow, under their own heading, the panel joined to the text (4.1d).
+        expect(screen.getByRole('heading', { level: 2, name: 'Comments' })).toBeInTheDocument();
+        expect(await screen.findByTestId('page-comments-panel')).toHaveAttribute('data-bridge', 'yes');
         fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
         const dialog = await screen.findByRole('dialog');
         const input = within(dialog).getByLabelText(/Title/);

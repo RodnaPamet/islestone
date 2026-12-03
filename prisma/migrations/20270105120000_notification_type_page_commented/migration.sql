@@ -1,0 +1,11 @@
+-- Sub-phase 4.1d: comments on pages (docs/porting/maps/4.1.md, "Comments
+-- (decisions 355 and 356; 4.1d)" and "Notifications (decision 364)"; ADR
+-- 0015 §7 and §11; owner decisions 355, 356 and 364). A bare ADD VALUE,
+-- alone in its migration (tests/guards/migration-enum-isolation.test.ts).
+--
+-- A new comment or reply on a page you watch. In the bell and the daily
+-- digest only (decision 364): no email type is added, and the preference
+-- CHECK is not widened. Its writer ships in the same release; a previous
+-- image never reads a row of this type it did not write, and the bell list
+-- reads the type as a string.
+ALTER TYPE "NotificationType" ADD VALUE 'PAGE_COMMENTED';

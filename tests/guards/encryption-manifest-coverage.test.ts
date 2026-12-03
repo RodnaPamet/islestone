@@ -85,6 +85,9 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
     // ── Recipient lists (sub-phase 2.7e) ───────────────────────────────
     'RecipientList.description':
         'Workspace configuration (what a named set of people is for), shown wherever the list is offered, sanitised on write (recipient-list.ts); like a custom role\'s description, not business content.',
+    // ── Page comments (sub-phase 4.1d) ─────────────────────────────────
+    'Comment.parentCommentId':
+        'A pointer to the root comment a reply answers (a cuid, FK-checked to a comment of the same page); the text is Comment.body and Comment.bodyJson, encrypted.',
     // ── Mentions (sub-phase 2.7d) ──────────────────────────────────────
     'Mention.commentId':
         'A pointer to the comment that mentions the person (a cuid, FK-checked); the comment\'s text is Comment.body, encrypted.',

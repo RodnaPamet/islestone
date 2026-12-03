@@ -41,6 +41,7 @@ import { createLabel } from '@/app-layer/usecases/label';
 import { startMfaEnrollment, verifyMfaEnrollment } from '@/app-layer/usecases/mfa-enrollment';
 import { createMilestone } from '@/app-layer/usecases/milestone';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
+import { addPageComment } from '@/app-layer/usecases/page-comment';
 import { createProject, deleteProject, setProjectArchived } from '@/app-layer/usecases/project';
 import { saveProjectAsTemplate } from '@/app-layer/usecases/project-template';
 import { archiveRecipientList, createRecipientList } from '@/app-layer/usecases/recipient-list';
@@ -233,6 +234,11 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
 }
 
 /** A fixture context for a person: their own id, a role that may do the setup (OWNER unless named). */
+
+/** A page comment's body: one paragraph of plain text (4.1d). */
+function pageDoc(text: string) {
+    return { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+}
 function ctxAs(w: World, who: MatrixRole | (typeof HELPERS)[number], role?: Role): RequestContext {
     const r: Role = role ?? ((MATRIX_ROLES as readonly string[]).includes(who) ? (who === 'MEMBER_NO_EDIT' ? 'MEMBER' : who === 'VIEWER_PLUS_COMMENT' ? 'VIEWER' : (who as Role)) : 'MEMBER');
     return makeRequestContext(r, { tenantId: w.tenantId, tenantSlug: w.slug, userId: w.users[who], requestId: `fixture-${nextSeq()}` });
@@ -436,6 +442,17 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const p = await createPage(owner, { projectId: null, title: `P ${nextSeq()}` });
             if (name === 'deletedPage') await deletePage(owner, p.id);
             return { pageId: p.id, version: String(p.version) };
+        }
+        case 'ownPageComment': {
+            // Written while the caller could comment (a MEMBER context with their id), on a fresh workspace page.
+            const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });
+            const comment = await addPageComment(ctxAs(w, caller, 'MEMBER'), p.id, { body: pageDoc(`mine ${nextSeq()}`) });
+            return { pageId: p.id, commentId: comment.id };
+        }
+        case 'othersPageComment': {
+            const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });
+            const comment = await addPageComment(ctxAs(w, 'ANN'), p.id, { body: pageDoc(`Ann's ${nextSeq()}`) });
+            return { pageId: p.id, commentId: comment.id };
         }
         case 'freshInitiative':
         case 'finishedInitiative':

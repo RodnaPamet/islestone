@@ -53,6 +53,7 @@ import { TableKit } from '@tiptap/extension-table';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { TableOfContents } from '@tiptap/extension-table-of-contents';
 
+import { isAllowedPageUri } from './link-uri';
 import { isRefId } from './ref-id';
 
 /** The node set's revision. Bump with any change to the extensions below. */
@@ -69,27 +70,7 @@ export function normaliseCalloutTone(raw: unknown): CalloutTone {
     return typeof raw === 'string' && (CALLOUT_TONES as readonly string[]).includes(raw) ? (raw as CalloutTone) : 'info';
 }
 
-/** The link schemes `sanitizeRichTextHtml` allows (`src/lib/security/sanitize.ts`). */
-export const PAGE_LINK_SCHEMES = ['http', 'https', 'mailto', 'tel'] as const;
-const LINK_MAX = 2_048;
-
-/**
- * Whether a link's target may stand: an absolute `http`, `https`, `mailto`
- * or `tel` URL, or a same-origin path (`/…`, never `//…`). Anything else,
- * `javascript:` and `data:` included, is refused. Control characters and
- * whitespace inside the scheme are refused rather than stripped, so no
- * browser can read a scheme this check did not see.
- */
-export function isAllowedPageUri(raw: unknown): boolean {
-    if (typeof raw !== 'string') return false;
-    const url = raw.trim();
-    if (url.length === 0 || url.length > LINK_MAX) return false;
-     
-    if (/[\u0000-\u001f\u007f\s]/.test(url)) return false;
-    if (url.startsWith('/')) return !url.startsWith('//') && !url.startsWith('/\\');
-    const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url)?.[1]?.toLowerCase();
-    return scheme !== undefined && (PAGE_LINK_SCHEMES as readonly string[]).includes(scheme);
-}
+export { PAGE_LINK_SCHEMES, isAllowedPageUri } from './link-uri';
 
 /** A heading's anchor id, as the table of contents writes it: a uuid-like token. */
 export const HEADING_ID = /^[A-Za-z0-9_-]{1,64}$/;

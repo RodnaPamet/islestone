@@ -41,6 +41,18 @@ export function mayEditPages(ctx: PageViewer): boolean {
     return ctx.permissions.canWrite && mayReadPages(ctx) && granted(ctx, (p) => p.pages?.edit);
 }
 
+/**
+ * Comment on pages, reply, resolve and reopen (4.1d, decision 355). As an
+ * item's comments (`assertCanCommentOnWorkItems`): a granular role decides by
+ * `pages.comment` alone, so a reader who may comment but not edit can
+ * comment (commenting writes nothing to the page); without one, the coarse
+ * write tier. Always with `pages.view`.
+ */
+export function mayCommentOnPages(ctx: PageViewer): boolean {
+    if (!mayReadPages(ctx)) return false;
+    return ctx.appPermissions ? ctx.appPermissions.pages?.comment === true : ctx.permissions.canWrite;
+}
+
 export function mayDeletePages(ctx: PageViewer): boolean {
     return ctx.permissions.canWrite && mayReadPages(ctx) && granted(ctx, (p) => p.pages?.delete);
 }
@@ -55,6 +67,7 @@ export function pageAffordances(ctx: PageViewer, opts: { archived?: boolean } = 
         view: mayReadPages(ctx),
         create: writable && mayCreatePages(ctx),
         edit: writable && mayEditPages(ctx),
+        comment: writable && mayCommentOnPages(ctx),
         delete: writable && mayDeletePages(ctx),
     };
 }
@@ -69,6 +82,10 @@ export function assertCanCreatePages(ctx: RequestContext) {
 
 export function assertCanEditPages(ctx: RequestContext) {
     if (!mayEditPages(ctx)) throw forbidden('You do not have permission to change pages.');
+}
+
+export function assertCanCommentOnPages(ctx: RequestContext) {
+    if (!mayCommentOnPages(ctx)) throw forbidden('You do not have permission to comment on pages.');
 }
 
 export function assertCanDeletePages(ctx: RequestContext) {

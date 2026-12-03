@@ -72,8 +72,8 @@ const WORK_ITEM_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>
     'WORK_ITEM_REVIEW_RETURNED',
     'WORK_ITEM_REVIEW_COMPLETED',
 ]);
-/** The page types (4.1c), read only by a member who reads pages and the row's page. */
-const PAGE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['PAGE_MENTIONED']);
+/** The page types (4.1c, 4.1d), read only by a member who reads pages and the row's page. */
+const PAGE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['PAGE_MENTIONED', 'PAGE_COMMENTED']);
 /** The intake types, read only by a member who holds `intake.view`. */
 const INTAKE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['INTAKE_REQUEST_RECEIVED', 'INTAKE_REQUEST_WOKEN']);
 /** A submitted week (3.4c), read only by a member who still approves weeks (`time.approve`). */
