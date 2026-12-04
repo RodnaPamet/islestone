@@ -151,7 +151,7 @@ export function PageView({
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
+                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} onProvider={setProvider} /> : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">

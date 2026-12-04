@@ -7,19 +7,33 @@
  * that nothing else imports `tldraw`, `@tldraw/*` or tldraw's stylesheet, and
  * that this file is reached only through `next/dynamic` (`CanvasBody.tsx`).
  *
- * In 4.2a a canvas opens EMPTY and READ-ONLY: there is no binding to the
- * collaboration server yet (4.2b), so the editor gets a fresh in-memory store
- * and is made read-only when it mounts. What it already holds, because 4.2b
- * builds on it:
+ * Since 4.2b the editor's store is bound to the canvas's collaboration
+ * document (`bindCanvas`, `src/lib/canvas/yjs-binding.ts`) when it mounts:
+ * the person's own changes go to the document, everyone else's come back
+ * through `mergeRemoteChanges`, and the editor is read-only while the binding
+ * says so (the connection's access, another tldraw schema). It also holds:
  *
  *   - One page (`maxPages: 1`), the tools a whiteboard keeps (decision 388:
  *     select, hand, text, sticky, shapes, frame, connector, freehand, line,
  *     eraser) and no media, embed or group actions (inflect-compliance's
  *     `REMOVED_ACTIONS`). No image or video file type is accepted.
- *   - The external content and asset handlers for URLs, files, embeds and SVG
+ *   - The external content and asset handlers for files, embeds and SVG
  *     text are removed (decision 382), so nothing pasted or dropped fetches
  *     another origin (tldraw's default URL handler fetches the page to make a
- *     bookmark). 4.2b turns a URL into a text shape with a link.
+ *     bookmark). A pasted or dropped URL becomes a text shape holding it,
+ *     linked when it passes the canvas's link rule, and nothing is fetched.
+ *   - Rich text in shapes is tldraw's Tiptap restricted to what the canvas
+ *     schema holds (paragraphs, hard breaks, bold, italic, code, highlight,
+ *     links): the starter kit's headings, lists and strike are off, and the
+ *     link extension takes only 4.1's link rule (`isAllowedPageUri`).
+ *   - Presence (decision 390): this client's pointer and selection go into the
+ *     awareness (`canvas`, at most ten times a second), and every other
+ *     client's become tldraw `instance_presence` records on this client only,
+ *     put with `mergeRemoteChanges` and never written to the document.
+ *   - The `preview` variant (decision 391; inflect's `ProposedProcessMapCanvas`
+ *     at 5528464, its fit-to-content pattern): no interface, read-only, the
+ *     camera fitted to the content once it is there; the canvas page shows it
+ *     under the `md` width.
  *   - Assets are self-hosted (decision 382): icons and translations from
  *     `/canvas-assets/3.15.6/` (`scripts/canvas-assets.mjs` copies them from
  *     `@tldraw/assets` at build); no font file is shipped or fetched: the four
@@ -38,41 +52,55 @@
  *     (decision 383), not by anything in this file.
  *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
- * at 5528464, BUSL-1.1; PROVENANCE.md): the options, the tool and action
- * overrides, the toolbar and the empty accepted file types are inflect's,
- * changed to a whiteboard's tool set; the process-map seeding, shapes, drill
- * scope and palette are not taken.
+ * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
+ * the options, the tool and action overrides, the toolbar, the empty
+ * accepted file types and the preview's fit are inflect's, changed to a
+ * whiteboard's tool set; the process-map seeding, shapes, drill scope and
+ * palette are not taken.
  */
 import 'tldraw/tldraw.css';
 import './canvas-editor.css';
 
-import { useMemo } from 'react';
+import type { HocuspocusProvider } from '@hocuspocus/provider';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
     ArrowToolbarItem,
     atom,
     DefaultToolbar,
+    defaultAddFontsFromNode,
     DrawToolbarItem,
     type Editor,
     EllipseToolbarItem,
     EraserToolbarItem,
     FrameToolbarItem,
     HandToolbarItem,
+    InstancePresenceRecordType,
     LineToolbarItem,
     NoteToolbarItem,
+    react,
     RectangleToolbarItem,
     SelectToolbarItem,
     TextToolbarItem,
+    tipTapDefaultExtensions,
     type TLComponents,
+    type TLInstancePresence,
     Tldraw,
+    type TLTextOptions,
     type TLUiAssetUrlOverrides,
     type TLUiOverrides,
     type TLUserPreferences,
+    toRichText,
     useTldrawUser,
 } from 'tldraw';
+import type * as Y from 'yjs';
 
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
 
 import { CANVAS_ASSET_BASE, TLDRAW_VERSION } from '@/lib/canvas/assets';
+import { isAllowedCanvasUrl } from '@/lib/canvas/schema';
+import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
+import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
+import { isAllowedPageUri } from '@/lib/pages/link-uri';
 
 /** Module scope: a new object each render would be a new editor option on every pass. */
 const TLDRAW_OPTIONS = { maxPages: 1 } as const;
@@ -132,45 +160,213 @@ const ASSET_URLS: TLUiAssetUrlOverrides = {
 };
 
 /**
+ * tldraw's Tiptap, restricted to the canvas schema's rich text: no headings,
+ * lists or strike (the rest of the starter kit's blocks are already off in
+ * tldraw), and links only where 4.1's rule allows them. Tiptap 2's
+ * `configure` merges these options with tldraw's own.
+ */
+type Configurable = { name: string; configure(options: Record<string, unknown>): unknown };
+const TEXT_OPTIONS: TLTextOptions = {
+    addFontsFromNode: defaultAddFontsFromNode,
+    tipTapConfig: {
+        extensions: tipTapDefaultExtensions.map((extension) => {
+            const ext = extension as unknown as Configurable;
+            if (ext.name === 'starterKit') return ext.configure({ heading: false, bulletList: false, orderedList: false, listItem: false, strike: false });
+            if (ext.name === 'link') {
+                return ext.configure({ isAllowedUri: (url: string) => isAllowedPageUri(url), shouldAutoLink: (url: string) => isAllowedPageUri(url) });
+            }
+            return extension;
+        }) as typeof tipTapDefaultExtensions,
+    },
+};
+
+/**
  * Remove the handlers through which pasted or dropped content would reach
- * another origin. `null` unregisters a handler: the content is ignored.
+ * another origin (`null` unregisters a handler: the content is ignored), and
+ * make a URL a text shape that holds it, linked when the canvas's link rule
+ * allows it. Nothing is fetched.
  */
 function closeExternalContent(editor: Editor): void {
     editor.registerExternalAssetHandler('url', null);
     editor.registerExternalAssetHandler('file', null);
-    editor.registerExternalContentHandler('url', null);
     editor.registerExternalContentHandler('files', null);
     editor.registerExternalContentHandler('file-replace', null);
     editor.registerExternalContentHandler('embed', null);
     editor.registerExternalContentHandler('svg-text', null);
+    editor.registerExternalContentHandler('url', async ({ point, url }) => {
+        const at = point ?? editor.getViewportPageBounds().center;
+        const text = url.slice(0, 2_000);
+        const richText = isAllowedCanvasUrl(text)
+            ? { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text, marks: [{ type: 'link', attrs: { href: text } }] }] }] }
+            : toRichText(text);
+        editor.createShape({ type: 'text', x: at.x, y: at.y, props: { richText: richText as ReturnType<typeof toRichText> } });
+    });
+}
+
+/** Fit the content in view (the preview's camera); a container with no size yet is tried on the next frame. */
+function fitToContent(editor: Editor): void {
+    try {
+        editor.zoomToFit({ force: true });
+    } catch {
+        // Nothing to fit to yet.
+    }
+}
+
+/** This client's pointer and selection into the awareness, at most ten times a second (decision 390). */
+function shareOwnPresence(editor: Editor, provider: HocuspocusProvider): () => void {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const send = () => {
+        timer = null;
+        const point = editor.inputs.currentPagePoint;
+        provider.setAwarenessField('canvas', {
+            cursor: Number.isFinite(point.x) && Number.isFinite(point.y) ? { x: point.x, y: point.y } : null,
+            selected: editor.getSelectedShapeIds().slice(0, CANVAS_PRESENCE_SELECTED_MAX),
+        });
+    };
+    const schedule = () => {
+        timer ??= setTimeout(send, 100);
+    };
+    const onEvent = (info: { type: string }) => {
+        if (info.type === 'pointer') schedule();
+    };
+    editor.on('event', onEvent);
+    const stopSelection = react('canvas selection', () => {
+        editor.getSelectedShapeIds();
+        schedule();
+    });
+    return () => {
+        editor.off('event', onEvent);
+        stopSelection();
+        if (timer) clearTimeout(timer);
+        provider.setAwarenessField('canvas', null);
+    };
+}
+
+/** Everyone else's pointer and selection as presence records on this client only (decision 390). */
+function showPeers(editor: Editor, provider: HocuspocusProvider): () => void {
+    const awareness = provider.awareness;
+    if (!awareness) return () => undefined;
+    const shown = new Set<TLInstancePresence['id']>();
+    const lastCursor = new Map<number, { x: number; y: number }>();
+    const read = () => {
+        const peers = canvasPeers(awareness.getStates() as Map<number, Record<string, unknown>>, awareness.clientID);
+        const next: TLInstancePresence[] = [];
+        for (const peer of peers) {
+            if (peer.canvas.cursor) lastCursor.set(peer.clientId, peer.canvas.cursor);
+            const cursor = lastCursor.get(peer.clientId);
+            if (!cursor) continue;
+            next.push(
+                InstancePresenceRecordType.create({
+                    id: InstancePresenceRecordType.createId(`canvas-${peer.clientId}`),
+                    userId: peer.user.id,
+                    userName: peer.user.name,
+                    color: peer.user.color,
+                    currentPageId: editor.getCurrentPageId(),
+                    cursor: { x: cursor.x, y: cursor.y, type: 'default', rotation: 0 },
+                    selectedShapeIds: peer.canvas.selected as TLInstancePresence['selectedShapeIds'],
+                    // An idle person's cursor fades as tldraw fades an inactive one.
+                    lastActivityTimestamp: peer.idle ? 0 : Date.now(),
+                }),
+            );
+        }
+        const ids = new Set(next.map((r) => r.id));
+        const gone = [...shown].filter((id) => !ids.has(id));
+        editor.store.mergeRemoteChanges(() => {
+            if (gone.length > 0) editor.store.remove(gone);
+            if (next.length > 0) editor.store.put(next);
+        });
+        shown.clear();
+        for (const id of ids) shown.add(id);
+    };
+    awareness.on('change', read);
+    read();
+    return () => {
+        awareness.off('change', read);
+        if (shown.size > 0) editor.store.mergeRemoteChanges(() => editor.store.remove([...shown]));
+    };
 }
 
 export interface CanvasEditorProps {
     /** Islestone's theme; tldraw's colour scheme follows it. */
     theme: 'light' | 'dark';
-    /** Always true in 4.2a: there is nothing to save to until 4.2b's binding. */
-    readOnly: true;
+    /** The canvas's collaboration document, already synced (`usePageCollaboration`). */
+    doc: Y.Doc;
+    /** Its provider: the awareness carries presence. */
+    provider: HocuspocusProvider;
+    /** The person, so tldraw leaves their own other tabs out of the collaborators. */
+    userId: string;
+    /** May the person change the canvas now (their access, the connection, the width)? */
+    editable: boolean;
+    /** `editor`: the full editor; `preview`: no interface, read-only, fitted to the content (decision 391). */
+    variant: 'editor' | 'preview';
+    onStatus: (status: CanvasBindingStatus) => void;
 }
 
-export default function CanvasEditor({ theme, readOnly }: CanvasEditorProps) {
+export default function CanvasEditor({ theme, doc, provider, userId, editable, variant, onStatus }: CanvasEditorProps) {
     const preferences = useMemo(
-        () => atom<TLUserPreferences>('canvas user', { id: 'canvas-viewer', locale: 'en', colorScheme: theme }),
-        [theme],
+        () => atom<TLUserPreferences>('canvas user', { id: userId, locale: 'en', colorScheme: theme }),
+        [theme, userId],
     );
-    const user = useTldrawUser({ userPreferences: preferences, setUserPreferences: (next) => preferences.set(next) });
+    // A stable setter: `useTldrawUser` memoises on it, and a new user on every
+    // render (each binding status re-renders the body) would remount the editor.
+    const setPreferences = useCallback((next: TLUserPreferences) => preferences.set(next), [preferences]);
+    const user = useTldrawUser({ userPreferences: preferences, setUserPreferences: setPreferences });
+    const editorRef = useRef<Editor | null>(null);
+    const bindingRef = useRef<CanvasBinding | null>(null);
+    const editableRef = useRef(editable);
+    const onStatusRef = useRef(onStatus);
+    useLayoutEffect(() => {
+        editableRef.current = editable;
+        onStatusRef.current = onStatus;
+    });
+
+    // The person's access changed: the binding and the editor follow it.
+    useEffect(() => {
+        bindingRef.current?.setEditable(editable);
+        const editor = editorRef.current;
+        if (editor) editor.updateInstanceState({ isReadonly: bindingRef.current?.status().mode !== 'editing' });
+    }, [editable]);
+
     return (
-        <div className="isl-canvas h-full w-full" data-tldraw-version={TLDRAW_VERSION}>
+        <div className="isl-canvas h-full w-full" data-tldraw-version={TLDRAW_VERSION} data-variant={variant}>
             <Tldraw
                 user={user}
                 options={TLDRAW_OPTIONS}
                 overrides={TLDRAW_OVERRIDES}
                 components={TLDRAW_COMPONENTS}
                 assetUrls={ASSET_URLS}
+                textOptions={TEXT_OPTIONS}
                 acceptedImageMimeTypes={NO_FILE_TYPES}
                 acceptedVideoMimeTypes={NO_FILE_TYPES}
+                hideUi={variant === 'preview'}
                 onMount={(editor) => {
+                    editorRef.current = editor;
                     closeExternalContent(editor);
-                    if (readOnly) editor.updateInstanceState({ isReadonly: true });
+                    editor.updateInstanceState({ isReadonly: true });
+                    const binding = bindCanvas({
+                        doc,
+                        store: editor.store as unknown as CanvasStoreLike,
+                        editable: editableRef.current,
+                        onStatus: (status) => {
+                            editor.updateInstanceState({ isReadonly: status.mode !== 'editing' });
+                            onStatusRef.current(status);
+                        },
+                    });
+                    bindingRef.current = binding;
+                    editor.updateInstanceState({ isReadonly: binding.status().mode !== 'editing' });
+                    const stopOwn = variant === 'editor' ? shareOwnPresence(editor, provider) : () => undefined;
+                    const stopPeers = showPeers(editor, provider);
+                    if (variant === 'preview') {
+                        fitToContent(editor);
+                        if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => fitToContent(editor));
+                    }
+                    return () => {
+                        stopOwn();
+                        stopPeers();
+                        binding.destroy();
+                        bindingRef.current = null;
+                        editorRef.current = null;
+                    };
                 }}
             />
         </div>

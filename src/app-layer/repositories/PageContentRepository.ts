@@ -28,7 +28,7 @@
  *
  * Written fresh for Islestone.
  */
-import { Prisma } from '@prisma/client';
+import { Prisma, type PageKind } from '@prisma/client';
 
 import { projectRowVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { PrismaTx } from '@/lib/db-context';
@@ -42,6 +42,8 @@ export interface StoredPageContent {
     state: string | null;
     stateBytes: number;
     schemaRevision: number;
+    /** The page's kind (4.2b): the store path projects a canvas over the canvas schema. */
+    kind: PageKind;
 }
 
 export interface PageContentWrite {
@@ -65,15 +67,18 @@ export interface LockedPageContent {
     contributorIds: string[];
     /** When the previous store was written (`Page.contentUpdatedAt`); `null` before the first. */
     prevStoreAt: Date | null;
+    /** The page's kind (4.2b), read under the lock: never changes (`page_kind_immutable`). */
+    kind: PageKind;
 }
 
 export class PageContentRepository {
     /** The stored state of a page (deleted pages included: the server loads what was stored). */
     static async read(db: PrismaTx, ctx: Ctx, pageId: string): Promise<StoredPageContent | null> {
-        return db.pageContent.findFirst({
+        const row = await db.pageContent.findFirst({
             where: { pageId, tenantId: ctx.tenantId },
-            select: { state: true, stateBytes: true, schemaRevision: true },
+            select: { state: true, stateBytes: true, schemaRevision: true, page: { select: { kind: true } } },
         });
+        return row ? { state: row.state, stateBytes: row.stateBytes, schemaRevision: row.schemaRevision, kind: row.page.kind } : null;
     }
 
     /** The stored projections of a page (4.1e: "Current" in its versions, the export and the print view). */
@@ -96,10 +101,17 @@ export class PageContentRepository {
         if (locked.length === 0) return null;
         const row = await db.pageContent.findFirst({
             where: { pageId, tenantId: ctx.tenantId },
-            select: { contentJson: true, schemaRevision: true, editingSince: true, contributorIds: true, page: { select: { contentUpdatedAt: true } } },
+            select: { contentJson: true, schemaRevision: true, editingSince: true, contributorIds: true, page: { select: { contentUpdatedAt: true, kind: true } } },
         });
         if (!row) return null;
-        return { contentJson: row.contentJson, schemaRevision: row.schemaRevision, editingSince: row.editingSince, contributorIds: row.contributorIds, prevStoreAt: row.page.contentUpdatedAt };
+        return {
+            contentJson: row.contentJson,
+            schemaRevision: row.schemaRevision,
+            editingSince: row.editingSince,
+            contributorIds: row.contributorIds,
+            prevStoreAt: row.page.contentUpdatedAt,
+            kind: row.page.kind,
+        };
     }
 
     /**
@@ -135,11 +147,17 @@ export class PageContentRepository {
      * One page of the search rebuild's walk: the next `size` pages after
      * `afterPageId` (in id order) whose content holds a plain-text projection,
      * deleted pages included (a restore needs no rebuild), and the cursor of
-     * the next page (null when the walk is over). Ids only.
+     * the next page (null when the walk is over). Ids only. Text pages only:
+     * a canvas's text joins search with 4.2d (ADR 0016's amendment of ADR 0008).
      */
     static async storedTextPage(db: PrismaTx, ctx: Ctx, afterPageId: string | null, size: number): Promise<{ ids: string[]; next: string | null }> {
         const rows = await db.pageContent.findMany({
-            where: { tenantId: ctx.tenantId, plainText: { not: null }, ...(afterPageId === null ? {} : { pageId: { gt: afterPageId } }) },
+            where: {
+                tenantId: ctx.tenantId,
+                plainText: { not: null },
+                page: { kind: 'TEXT' },
+                ...(afterPageId === null ? {} : { pageId: { gt: afterPageId } }),
+            },
             orderBy: { pageId: 'asc' },
             take: size,
             select: { pageId: true },

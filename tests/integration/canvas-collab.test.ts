@@ -1,0 +1,385 @@
+/**
+ * Editing a canvas against a real collaboration server and a real Postgres
+ * (sub-phase 4.2b; `docs/canvas.md`, "Collaboration"; `docs/porting/maps/4.2.md`,
+ * "Collaboration (4.2b)" and "Concurrent saves (H4)"; ADR 0016 §3; owner
+ * decisions 387 to 390 and 397). The server runs in this process; each
+ * client is Hocuspocus's own provider over `ws` with the canvas binding over
+ * a headless tldraw store (`@tldraw/store` and tldraw 3.15.6's own schemas),
+ * driven as the editor's store drives it.
+ *
+ *   - two clients converge (same shapes, positions and bindings) after
+ *     interleaved edits, and after one of them was offline;
+ *   - the store writes the state and the projections encrypted: the
+ *     validated records sorted by id, the shapes' texts in reading order,
+ *     the schema revision, one `PAGE_EDITED` per person, never the text; a
+ *     forged record never reaches a projection;
+ *   - a server-side write (the private port's `canvas` change, as the acting
+ *     person) reaches a live editor and survives the next store; a refused
+ *     operation set changes nothing; a canvas takes no text change and a text
+ *     page no canvas change;
+ *   - a client on a different tldraw schema cannot write;
+ *   - a canvas past its shapes cap is not stored: its editors are told
+ *     (`canvas-full`) and closed;
+ *   - a canvas's awareness carries the person, idle, and a sanitised pointer
+ *     and selection only.
+ */
+import type { PrismaClient } from '@prisma/client';
+
+import type { RequestContext } from '@/app-layer/types';
+import { createPage } from '@/app-layer/usecases/page';
+import { mintCollaborationToken } from '@/app-layer/usecases/page-collaboration';
+import { createCollabServer, type CollabServer } from '@/collab/server';
+import { createInternalServer } from '@/collab/internal-server';
+import { verifyAuditChain } from '@/lib/audit';
+import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
+import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasRecordLike, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
+import { signInternalRequest } from '@/lib/collab/internal';
+import { pageDocumentName } from '@/lib/collab/token';
+import { runInTenantContext } from '@/lib/db/rls-middleware';
+import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
+
+import { ARROW, BINDING_END, BINDING_START, FRAME, GEO, NOTE, richText, TEXT } from '../fixtures/canvas/records';
+import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
+import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
+import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { makeRequestContext } from '../helpers/make-context';
+
+import { DB_AVAILABLE } from './db-helper';
+
+const describeFn = DB_AVAILABLE ? describe : describe.skip;
+const TAG = `cvc${Date.now().toString(36)}`;
+const ORIGIN = 'http://app.canvas.test';
+
+interface CanvasClient extends CollabClient {
+    store: HeadlessCanvasStore;
+    binding: CanvasBinding;
+    status: () => CanvasBindingStatus | null;
+}
+
+const put = (c: CanvasClient, ...records: ReadonlyArray<Record<string, unknown>>) => c.store.put(records as unknown as CanvasRecordLike[]);
+
+/** A store whose tldraw schema says another version (a sequence moved on), as a client on another release would. */
+function otherVersionStore(): HeadlessCanvasStore {
+    const store = headlessCanvasStore();
+    const real = store.schema;
+    const schema = {
+        serialize: () => {
+            const s = real.serialize() as { schemaVersion: number; sequences: Record<string, number> };
+            return { ...s, sequences: { ...s.sequences, 'com.tldraw.shape.note': (s.sequences['com.tldraw.shape.note'] ?? 0) + 1 } };
+        },
+        validateRecord: real.validateRecord.bind(real),
+    };
+    return new Proxy(store, {
+        get(target, prop) {
+            if (prop === 'schema') return schema;
+            const value = Reflect.get(target, prop, target) as unknown;
+            return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+    });
+}
+
+describeFn('editing a canvas (4.2b)', () => {
+    let prisma: PrismaClient;
+    let collab: CollabServer;
+    let internal: ReturnType<typeof createInternalServer>;
+    let url = '';
+    let internalUrl = '';
+    let tenantId = '';
+    const people: Record<string, { ctx: RequestContext; session: { userSessionId: string; sessionVersion: number } }> = {};
+    const clients: CollabClient[] = [];
+    const bindings: CanvasBinding[] = [];
+
+    async function person(role: 'OWNER' | 'MEMBER' | 'VIEWER', name: string) {
+        const u = await prisma.user.create({ data: { email: `${name}-${TAG}@example.test`, name } });
+        await prisma.tenantMembership.create({ data: { tenantId, userId: u.id, role } });
+        const sessionId = `${name}${TAG}session`.replace(/[^A-Za-z0-9]/g, '');
+        await prisma.userSession.create({ data: { sessionId, userId: u.id, tenantId, expiresAt: new Date(Date.now() + 3_600_000) } });
+        const ctx = makeRequestContext(role, { tenantId, userId: u.id, tenantSlug: TAG, requestId: `${TAG}-${name}` });
+        people[name] = { ctx, session: { userSessionId: sessionId, sessionVersion: 0 } };
+    }
+
+    const mint = (name: string, pageId: string) => mintCollaborationToken(people[name]!.ctx, pageId, people[name]!.session);
+
+    /** A provider with no binding: writes straight into the document, as a forged client would. */
+    function raw(name: string, pageId: string): CollabClient {
+        const client = connectClient({
+            url,
+            documentName: pageDocumentName(tenantId, pageId),
+            token: async () => (await mint(name, pageId)).token,
+            origin: ORIGIN,
+        });
+        clients.push(client);
+        return client;
+    }
+
+    /** A provider with the binding over a headless tldraw store, once synced (the editor mounts after the first sync). */
+    async function canvasClient(name: string, pageId: string, store: HeadlessCanvasStore = headlessCanvasStore()): Promise<CanvasClient> {
+        const client = raw(name, pageId);
+        await waitFor(() => client.provider.isSynced, `${name} synced`);
+        let status: CanvasBindingStatus | null = null;
+        const binding = bindCanvas({ doc: client.doc, store: store as CanvasStoreLike, editable: true, onStatus: (s) => (status = s) });
+        bindings.push(binding);
+        return { ...client, store, binding, status: () => status };
+    }
+
+    const content = (pageId: string) =>
+        runInTenantContext(people.olive!.ctx, async (db) => {
+            const row = await db.pageContent.findFirst({ where: { pageId } });
+            if (!row) throw new Error('no content row');
+            return row;
+        });
+    const storedIds = async (pageId: string): Promise<string[]> => {
+        const json = (await content(pageId)).contentJson;
+        if (!json) return [];
+        return (JSON.parse(json) as { records: Array<{ id: string }> }).records.map((r) => r.id);
+    };
+
+    const post = async (pageId: string, body: unknown) => {
+        const text = JSON.stringify(body);
+        return fetch(`${internalUrl}/internal/pages/${pageId}/apply`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...signInternalRequest(text) },
+            body: text,
+        });
+    };
+
+    beforeAll(async () => {
+        prisma = prismaTestClient();
+        await resetDatabase(prisma);
+        tenantId = (await createTenantWithDek({ name: TAG, slug: TAG })).id;
+        await person('OWNER', 'olive');
+        await person('MEMBER', 'max');
+        await person('MEMBER', 'mia');
+        await person('VIEWER', 'vic');
+        collab = createCollabServer({ allowedOrigin: ORIGIN, port: 0, debounceMs: 50, maxDebounceMs: 300, sweepMs: 100 });
+        await collab.server.listen();
+        url = `ws://127.0.0.1:${collab.server.address.port}`;
+        internal = createInternalServer(collab);
+        await new Promise<void>((r) => internal.listen(0, '127.0.0.1', r));
+        const addr = internal.address();
+        internalUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+    });
+
+    afterEach(() => {
+        for (const b of bindings.splice(0)) b.destroy();
+        for (const c of clients.splice(0)) c.destroy();
+    });
+
+    afterAll(async () => {
+        await collab.stop();
+        await new Promise<void>((r) => internal.close(() => r()));
+        await resetDatabase(prisma);
+    });
+
+    it('mints write for an editor and read for a viewer, naming the page a canvas', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Tokens', kind: 'CANVAS' });
+        expect((await mint('max', page.id)).access).toBe('write');
+        expect((await mint('vic', page.id)).access).toBe('read');
+    });
+
+    it('two clients converge after interleaved edits; the store writes the projections encrypted, one PAGE_EDITED each, never the text', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Converge', kind: 'CANVAS' });
+        const a = await canvasClient('max', page.id);
+        const b = await canvasClient('mia', page.id);
+        // Each adds its own shapes at once; then each moves a shape the other added.
+        put(a, NOTE, GEO);
+        put(b, TEXT, ARROW, FRAME);
+        await waitFor(() => a.store.has(ARROW.id) && b.store.has(NOTE.id), 'both adds');
+        put(a, BINDING_START, BINDING_END);
+        put(b, { ...NOTE, x: 640, y: 320 });
+        put(a, { ...GEO, x: 12 });
+        await waitFor(() => JSON.stringify(a.store.drawing()) === JSON.stringify(b.store.drawing()) && a.store.drawing().length === 7, 'convergence');
+        expect((a.store.get(NOTE.id) as unknown as { x: number }).x).toBe(640);
+        expect((b.store.get(GEO.id) as unknown as { x: number }).x).toBe(12);
+
+        const expected = ['binding:b1', 'binding:b2', 'document:document', 'page:page', 'shape:arrow1', 'shape:frame1', 'shape:geo1', 'shape:note1', 'shape:text1'];
+        await waitFor(async () => JSON.stringify(await storedIds(page.id)) === JSON.stringify(expected), 'the store');
+        const row = await content(page.id);
+        expect(row.schemaRevision).toBe(CANVAS_SCHEMA_REVISION);
+        expect(row.stateBytes).toBeGreaterThan(0);
+        const json = JSON.parse(row.contentJson!) as { revision: number; schema: unknown; records: Array<{ id: string; x?: number }> };
+        expect(json.revision).toBe(CANVAS_SCHEMA_REVISION);
+        expect(json.schema).not.toBeNull();
+        expect(json.records.find((r) => r.id === NOTE.id)?.x).toBe(640);
+        // The shapes' texts in reading order: top to bottom, then left to right, a frame before what follows it, the connectors' labels last.
+        expect(row.plainText).toBe(['Hello', 'Box', 'Plan', 'A sticky', 'next'].join('\n'));
+
+        // Encrypted at rest.
+        const [rawRow] = await prisma.$queryRaw<Array<{ state: string; contentJson: string; plainText: string }>>`
+            SELECT "state", "contentJson", "plainText" FROM "PageContent" WHERE "pageId" = ${page.id}`;
+        for (const value of [rawRow!.state, rawRow!.contentJson, rawRow!.plainText]) {
+            expect(value).toMatch(/^v[12]:/);
+            expect(value).not.toContain('shape:note1');
+        }
+        expect((await prisma.page.findUniqueOrThrow({ where: { id: page.id } })).contentUpdatedAt).not.toBeNull();
+
+        await waitFor(async () => (await prisma.auditLog.count({ where: { tenantId, action: 'PAGE_EDITED', entityId: page.id } })) === 2, 'the edit entries');
+        const entries = await prisma.auditLog.findMany({ where: { tenantId, action: 'PAGE_EDITED', entityId: page.id } });
+        expect(entries.map((e) => e.userId).sort()).toEqual([people.max!.ctx.userId, people.mia!.ctx.userId].sort());
+        for (const e of entries) expect(JSON.stringify(e)).not.toMatch(/Sticky|Plan|Hello/);
+        // A canvas takes no version until 4.2d.
+        expect(await prisma.pageVersion.count({ where: { pageId: page.id } })).toBe(0);
+        expect((await verifyAuditChain(tenantId)).valid).toBe(true);
+    });
+
+    it('a client offline while both edit rejoins and converges', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Offline', kind: 'CANVAS' });
+        const a = await canvasClient('max', page.id);
+        const b = await canvasClient('mia', page.id);
+        put(a, NOTE, GEO, FRAME);
+        await waitFor(() => b.store.drawing().length === 3, 'the first shapes');
+
+        b.socket.disconnect();
+        await waitFor(() => b.socket.status !== 'connected', 'b offline');
+        // Each changes records the other does not (a record is one value: two
+        // writes to one record keep one of them, the same on every client).
+        put(a, { ...NOTE, x: 1, y: 2 }, TEXT);
+        a.store.remove([FRAME.id]);
+        put(b, { ...GEO, props: { ...GEO.props, richText: richText('Changed offline') } });
+        put(b, ARROW, BINDING_START);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(a.store.has(ARROW.id)).toBe(false);
+
+        b.socket.connect();
+        await waitFor(() => JSON.stringify(a.store.drawing()) === JSON.stringify(b.store.drawing()) && a.store.has(ARROW.id) && b.store.has(TEXT.id), 'the rejoin');
+        const note = a.store.get(NOTE.id) as unknown as { x: number; y: number };
+        expect([note.x, note.y]).toEqual([1, 2]);
+        expect(a.store.has(FRAME.id)).toBe(false);
+        await waitFor(async () => (await storedIds(page.id)).includes(ARROW.id) && (await content(page.id)).plainText?.includes('Changed offline') === true, 'the store after the rejoin');
+    });
+
+    it('a server-side write reaches a live editor as the person and survives the next store', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Server write', kind: 'CANVAS' });
+        const a = await canvasClient('mia', page.id);
+        put(a, NOTE);
+        await waitFor(async () => (await storedIds(page.id)).includes(NOTE.id), 'the first store');
+
+        const res = await post(page.id, {
+            tenantId,
+            pageId: page.id,
+            actorUserId: people.max!.ctx.userId,
+            change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }, { op: 'setProps', id: NOTE.id, props: { color: 'blue' } }] },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ applied: true });
+        await waitFor(() => a.store.has(GEO.id) && (a.store.get(NOTE.id) as unknown as { props: { color: string } }).props.color === 'blue', 'the live editor');
+        await waitFor(async () => (await storedIds(page.id)).includes(GEO.id), 'the stored write');
+
+        put(a, TEXT);
+        await waitFor(async () => (await storedIds(page.id)).includes(TEXT.id), 'the next store');
+        expect(await storedIds(page.id)).toEqual(expect.arrayContaining([GEO.id, NOTE.id, TEXT.id]));
+        const entries = await prisma.auditLog.findMany({ where: { tenantId, action: 'PAGE_EDITED', entityId: page.id } });
+        expect(entries.map((e) => e.userId)).toContain(people.max!.ctx.userId);
+    });
+
+    it('a refused operation set changes nothing; a canvas takes no text change, a text page no canvas change, a viewer nothing', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Refused', kind: 'CANVAS' });
+        const a = await canvasClient('mia', page.id);
+        put(a, NOTE);
+        await waitFor(async () => (await storedIds(page.id)).includes(NOTE.id), 'the first store');
+        const base = { tenantId, pageId: page.id, actorUserId: people.max!.ctx.userId };
+
+        // One bad operation refuses the whole set, before anything is written.
+        const missing = await post(page.id, { ...base, change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }, { op: 'remove', ids: ['shape:nope'] }] } });
+        expect(missing.status).toBe(422);
+        expect(await missing.json()).toMatchObject({ error: 'canvas', reason: 'NOT_FOUND' });
+        const forged = await post(page.id, { ...base, change: { kind: 'canvas', operations: [{ op: 'add', records: [{ ...GEO, id: 'shape:geo9', props: { ...GEO.props, url: 'javascript:alert(1)' } }] }] } });
+        expect(forged.status).toBe(422);
+        expect(await forged.json()).toMatchObject({ reason: 'INVALID_RECORD' });
+        await new Promise((r) => setTimeout(r, 200));
+        expect(a.store.has(GEO.id)).toBe(false);
+
+        expect((await post(page.id, { ...base, change: { kind: 'replace', contentJson: { type: 'doc', content: [] } } })).status).toBe(400);
+        expect((await post(page.id, { ...base, change: { kind: 'saveVersion', name: null } })).status).toBe(400);
+        const text = await createPage(people.olive!.ctx, { projectId: null, title: 'A text page' });
+        expect((await post(text.id, { ...base, pageId: text.id, change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }] } })).status).toBe(400);
+        expect((await post(page.id, { ...base, actorUserId: people.vic!.ctx.userId, change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }] } })).status).toBe(403);
+        expect(await storedIds(page.id)).not.toContain(GEO.id);
+    });
+
+    it('a forged record never reaches the projections, nor another editor', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Forged', kind: 'CANVAS' });
+        const a = await canvasClient('mia', page.id);
+        put(a, NOTE);
+        const f = raw('max', page.id);
+        await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(NOTE.id), 'the forger synced');
+        f.doc.transact(() => {
+            const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+            map.set('shape:evil', { ...GEO, id: 'shape:evil', props: { ...GEO.props, url: 'javascript:alert(1)' } });
+            map.set('shape:script', { ...NOTE, id: 'shape:script', type: 'html', props: { html: '<script>alert(1)</script>' } });
+            map.set('shape:mismatch', { ...TEXT });
+            map.set(TEXT.id, { ...TEXT, props: { ...TEXT.props, richText: richText('A good one') } });
+        });
+        await waitFor(async () => (await storedIds(page.id)).includes(TEXT.id), 'the store');
+        const ids = await storedIds(page.id);
+        expect(ids).not.toEqual(expect.arrayContaining(['shape:evil']));
+        expect(ids).not.toContain('shape:script');
+        expect(ids).not.toContain('shape:mismatch');
+        expect((await content(page.id)).contentJson).not.toMatch(/javascript:|<script>/);
+        await waitFor(() => a.store.has(TEXT.id), 'the good record');
+        expect(a.store.has('shape:evil' as never)).toBe(false);
+        expect(a.store.has('shape:script' as never)).toBe(false);
+    });
+
+    it('a client on a different tldraw schema cannot write, and says so', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Other version', kind: 'CANVAS' });
+        const a = await canvasClient('max', page.id);
+        put(a, NOTE);
+        await waitFor(async () => (await storedIds(page.id)).includes(NOTE.id), 'the first store');
+        const b = await canvasClient('mia', page.id, otherVersionStore());
+        await waitFor(() => b.status()?.mode === 'otherVersion', 'read only on another version');
+        put(b, GEO);
+        await new Promise((r) => setTimeout(r, 300));
+        expect(a.store.has(GEO.id)).toBe(false);
+        expect(b.doc.getMap(CANVAS_RECORDS_MAP).has(GEO.id)).toBe(false);
+        expect(b.doc.getMap(CANVAS_META_MAP).toJSON()).toEqual(a.doc.getMap(CANVAS_META_MAP).toJSON());
+    });
+
+    it('a canvas past its shapes cap is not stored; its editors are told the cap and closed', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Full', kind: 'CANVAS' });
+        const a = await canvasClient('mia', page.id);
+        put(a, NOTE);
+        await waitFor(async () => (await storedIds(page.id)).includes(NOTE.id), 'the first store');
+        const before = (await content(page.id)).contentJson;
+        // A forged client adds raw records past the cap, in batches each message can carry.
+        const f = raw('max', page.id);
+        await waitFor(() => f.provider.isSynced, 'the forger synced');
+        const over = CANVAS_LIMITS.shapes + 1;
+        for (let start = 0; start < over; start += 500) {
+            f.doc.transact(() => {
+                const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+                for (let i = start; i < Math.min(over, start + 500); i++) map.set(`shape:x${i}`, { typeName: 'shape', id: `shape:x${i}` });
+            });
+        }
+        await waitFor(() => a.stateless.some((s) => s.includes('canvas-full')), 'the notice');
+        const notice = JSON.parse(a.stateless.find((s) => s.includes('canvas-full'))!) as Record<string, unknown>;
+        expect(notice).toEqual({ type: 'canvas-full', cap: 'shapes', count: over + 1, limit: CANVAS_LIMITS.shapes });
+        await waitFor(() => a.closed()?.reason === 'page-too-large', 'the close');
+        expect((await content(page.id)).contentJson).toBe(before);
+        // Once its editors are gone the document unloads; the next load is what was stored, without the forged records.
+        await waitFor(() => !collab.hocuspocus.documents.has(pageDocumentName(tenantId, page.id)), 'the unload');
+        const again = await canvasClient('mia', page.id);
+        await waitFor(() => again.store.has(NOTE.id), 'the reload');
+        expect(again.doc.getMap(CANVAS_RECORDS_MAP).has('shape:x0')).toBe(false);
+        expect(again.status()?.mode).toBe('editing');
+    });
+
+    it("a canvas's awareness carries the person, idle and a sanitised pointer and selection, nothing else", async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Presence', kind: 'CANVAS' });
+        const a = raw('max', page.id);
+        const b = raw('mia', page.id);
+        await waitFor(() => a.provider.isSynced && b.provider.isSynced, 'both synced');
+        a.provider.setAwarenessField('user', { id: people.olive!.ctx.userId, name: 'Not max' });
+        a.provider.setAwarenessField('canvas', { cursor: { x: 10, y: 20 }, selected: ['shape:note1', 'shape:note1', 'not a shape', 'shape:geo1'], extra: 1 });
+        a.provider.setAwarenessField('doing', 'editing');
+        a.provider.setAwarenessField('secret', 'leak');
+        await waitFor(
+            () => [...b.provider.awareness!.getStates().entries()].some(([id, s]) => id === a.doc.clientID && (s as { canvas?: unknown }).canvas !== undefined),
+            'the awareness relayed',
+        );
+        const state = b.provider.awareness!.getStates().get(a.doc.clientID) as Record<string, unknown>;
+        expect(Object.keys(state).sort()).toEqual(['canvas', 'idle', 'user']);
+        expect((state.user as { id: string }).id).toBe(people.max!.ctx.userId);
+        expect(state.canvas).toEqual({ cursor: { x: 10, y: 20 }, selected: ['shape:note1', 'shape:geo1'] });
+    });
+});

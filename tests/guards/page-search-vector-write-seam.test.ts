@@ -15,6 +15,9 @@
  *      `PageSearchVectorRepository.replaceForSource`; a page comment's soft
  *      delete (`PageCommentRepository.softDelete`) must call `removeForComments`.
  *      The writers found are pinned, so a new one is a reviewed change here.
+ *      One writer is named here as not indexed yet (`NOT_INDEXED_YET`, with
+ *      its reason): a canvas's store (4.2b), whose text joins the vectors
+ *      with 4.2d (decision 396); it must then call the seam like the rest.
  *   3. The seam's bulk path, `insertBulkForSeed`, has one caller, the scale
  *      seeder's pages (`scripts/seed-scale/pages.ts`), and nothing under
  *      `scripts/` writes the table any other way.
@@ -66,6 +69,16 @@ function bulkCallers(root: string): string[] {
 }
 
 const TEXT_WRITES = ['PageContentRepository.store', 'PageCommentRepository.create', 'PageCommentRepository.edit'];
+
+/**
+ * Writers of a page body that do not call the seam yet, each with its reason.
+ * Shrink it; never grow it without the decision that says so.
+ */
+const NOT_INDEXED_YET: Record<string, string> = {
+    // A canvas's store path (4.2b): a canvas's shape texts become its page body's vector with 4.2d
+    // (decision 396, docs/canvas.md "The store path"); the rebuild's page walk reads text pages only.
+    'src/app-layer/usecases/page-collaboration.ts#storeCanvasContent': '4.2d indexes a canvas (decision 396)',
+};
 const COMMENT_DELETE = 'PageCommentRepository.softDelete';
 
 interface Writer {
@@ -126,6 +139,7 @@ describe('page search vectors — one seam', () => {
 
     it('finds the writers of page bodies and page comments (the population is real)', () => {
         expect(writers(REPO_ROOT).map((w) => `${w.file}#${w.fn}`)).toEqual([
+            'src/app-layer/usecases/page-collaboration.ts#storeCanvasContent',
             'src/app-layer/usecases/page-collaboration.ts#storePageContent',
             'src/app-layer/usecases/page-comment.ts#addPageComment',
             'src/app-layer/usecases/page-comment.ts#deletePageComment',
@@ -134,7 +148,16 @@ describe('page search vectors — one seam', () => {
     });
 
     it('every writer calls the seam in the same function, so in the same transaction', () => {
-        expect(writers(REPO_ROOT).filter((w) => !w.calls).map((w) => `${w.file}#${w.fn} must call PageSearchVectorRepository.${w.needs}`)).toEqual([]);
+        expect(
+            writers(REPO_ROOT)
+                .filter((w) => !w.calls && !NOT_INDEXED_YET[`${w.file}#${w.fn}`])
+                .map((w) => `${w.file}#${w.fn} must call PageSearchVectorRepository.${w.needs}`),
+        ).toEqual([]);
+    });
+
+    it('a writer named as not indexed yet is still a writer, and does not call the seam (or its entry goes)', () => {
+        const found = new Map<string, ReturnType<typeof writers>[number]>(writers(REPO_ROOT).map((w) => [`${w.file}#${w.fn}`, w]));
+        for (const key of Object.keys(NOT_INDEXED_YET)) expect({ key, writer: found.has(key), calls: found.get(key)?.calls }).toEqual({ key, writer: true, calls: false });
     });
 });
 

@@ -1,0 +1,380 @@
+/**
+ * The canvas schema: the records a canvas may hold, shared by the browser and
+ * the collaboration server (sub-phase 4.2b; ADR 0016 §2 and §3;
+ * `docs/canvas.md`, "The schema"; `docs/porting/maps/4.2.md`, "The canvas
+ * schema: one module, browser and server"; owner decisions 387 to 389, 401).
+ *
+ * Islestone's own allowlist, written with Zod: no tldraw code, so the
+ * collaboration server (and the worker image that carries it) holds none
+ * (`tests/guards/canvas-editor-single-seam.test.ts`). It mirrors the record
+ * shapes tldraw 3.15.6 writes (`@tldraw/tlschema`), narrowed:
+ *
+ *   - Record types: the `document`, one `page` (tldraw's page record; a
+ *     canvas has one, `maxPages: 1`), shapes of the whiteboard's kinds, and
+ *     `binding` of type `arrow` (a connector's attachment). Never an asset,
+ *     a camera, an instance, a pointer or a presence record: those stay in
+ *     the person's own session (presence goes through awareness, decision 390).
+ *   - Shape kinds (decision 388): `text`, `note` (shown as Sticky), `geo`,
+ *     `frame`, `arrow` (shown as Connector), `draw` (freehand) and `line`.
+ *     Not `image`, `video`, `embed`, `bookmark`, `highlight` or `group`.
+ *     The work item shape arrives with 4.2c in a new revision.
+ *   - Props: every kind's props by name, strict (an unknown prop refuses the
+ *     record); positions and sizes finite within ±10,000,000; styles from
+ *     tldraw's own closed lists; `meta` empty (Islestone writes none).
+ *   - Text: tldraw's rich text (Tiptap JSON) restricted to paragraphs, hard
+ *     breaks, bold, italic, code, highlight and links whose target passes
+ *     4.1's rule (`isAllowedPageUri`: `http`, `https`, `mailto`, `tel`, a
+ *     path); a shape's `url` the same rule within tldraw's own `linkUrl`,
+ *     which refuses `tel` (`isAllowedCanvasUrl`); at most 2,000
+ *     characters of text per shape (decision 389).
+ *
+ * A record that does not parse is refused whole: the browser does not apply
+ * it (`yjs-binding.ts`), the store path drops and counts it
+ * (`projection.ts`). Content from a client is untrusted (ADR 0005 §6.7): a
+ * forged `javascript:` link never reaches a projection or the renderer.
+ *
+ * Shape sets per canvas kind (decision 401): every shape stays registered
+ * whatever the kind, so a canvas renders anywhere; a kind decides what the
+ * toolbar offers and what the store path admits. 4.2 builds the whiteboard
+ * only (`CANVAS_KINDS`); 4.6a adds the electrical design kind and stores it.
+ *
+ * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
+ * travels in the document's `meta` map beside tldraw's own store schema; a
+ * change to the allowlist bumps it.
+ *
+ * Client-safe and pure. Written fresh for Islestone.
+ */
+import { z } from 'zod';
+
+import { isAllowedPageUri } from '@/lib/pages/link-uri';
+
+/** Islestone's canvas schema revision (`PageContent.schemaRevision` of a canvas). */
+export const CANVAS_SCHEMA_REVISION = 1;
+
+/** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
+export const CANVAS_RECORDS_MAP = 'records';
+export const CANVAS_META_MAP = 'meta';
+/** The `meta` keys: tldraw's serialised store schema, and Islestone's revision. */
+export const CANVAS_META_TLDRAW_SCHEMA = 'tldrawSchema';
+export const CANVAS_META_REVISION = 'revision';
+
+/**
+ * The caps (decision 389; 4.1b's 4 MB state and 1 MB message are the
+ * page's): H4 sets the final values. `workItemShapes` waits for 4.2c's shape.
+ */
+export const CANVAS_LIMITS = {
+    shapes: 2_000,
+    bindings: 4_000,
+    workItemShapes: 500,
+    textPerShape: 2_000,
+} as const;
+export type CanvasCap = 'shapes' | 'bindings' | 'workItemShapes';
+
+/** The canvas kinds (decision 401). 4.6a adds `electricalDesign`. */
+export const CANVAS_KINDS = ['whiteboard'] as const;
+export type CanvasKind = (typeof CANVAS_KINDS)[number];
+
+/** The tldraw shape types the schema knows (all registered whatever the kind, decision 401). */
+export const CANVAS_SHAPE_TYPES = ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line'] as const;
+export type CanvasShapeType = (typeof CANVAS_SHAPE_TYPES)[number];
+
+/** The shapes each canvas kind admits on store and offers on its toolbar (decision 401). */
+export const CANVAS_KIND_SHAPES: Record<CanvasKind, readonly CanvasShapeType[]> = {
+    whiteboard: CANVAS_SHAPE_TYPES,
+};
+
+/** A shape's kind in Islestone's words (ADR 0006, "Canvas words of sub-phase 4.2"). */
+export const CANVAS_SHAPE_KIND = {
+    text: 'TEXT',
+    note: 'STICKY',
+    geo: 'GEO',
+    frame: 'FRAME',
+    arrow: 'CONNECTOR',
+    draw: 'FREEHAND',
+    line: 'LINE',
+} as const satisfies Record<CanvasShapeType, string>;
+export type CanvasShapeKind = (typeof CANVAS_SHAPE_KIND)[CanvasShapeType];
+
+// ─── Primitives ───────────────────────────────────────────────────────────
+
+const BOUND = 10_000_000;
+/** A finite coordinate within ±10,000,000 (`z.number` refuses NaN and the infinities). */
+const coord = z.number().gte(-BOUND).lte(BOUND);
+/** tldraw's `nonZeroNumber`: a size, more than zero. */
+const size = z.number().gt(0).lte(BOUND);
+/** tldraw's `positiveNumber`: zero or more. */
+const nonNegative = z.number().gte(0).lte(BOUND);
+const scale = z.number().gt(0).lte(1_000);
+const opacity = z.number().gte(0).lte(1);
+const rotation = z.number().gte(-10_000).lte(10_000);
+
+const ID_TAIL = '[A-Za-z0-9_-]{1,64}';
+const idOf = (prefix: string) => z.string().regex(new RegExp(`^${prefix}:${ID_TAIL}$`));
+export const shapeId = idOf('shape');
+export const bindingId = idOf('binding');
+export const pageId = idOf('page');
+const parentId = z.string().regex(new RegExp(`^(?:page|shape):${ID_TAIL}$`));
+/** A fractional index key (tldraw's `IndexKey`): letters and digits, bounded. */
+const indexKey = z.string().regex(/^[A-Za-z][0-9A-Za-z]{0,127}$/);
+/** Islestone writes no `meta`; a record carrying any is refused. */
+const emptyMeta = z.object({}).strict();
+const vec = z.object({ x: coord, y: coord, z: coord.optional() }).strict();
+
+/** tldraw 3.15.6's style values (`@tldraw/tlschema` `styles/`). */
+const COLOURS = ['black', 'grey', 'light-violet', 'violet', 'blue', 'light-blue', 'yellow', 'orange', 'green', 'light-green', 'light-red', 'red', 'white'] as const;
+const colour = z.enum(COLOURS);
+const dash = z.enum(['draw', 'solid', 'dashed', 'dotted']);
+const fill = z.enum(['none', 'semi', 'solid', 'pattern', 'fill']);
+const font = z.enum(['draw', 'sans', 'serif', 'mono']);
+const horizontalAlign = z.enum(['start', 'middle', 'end', 'start-legacy', 'end-legacy', 'middle-legacy']);
+const verticalAlign = z.enum(['start', 'middle', 'end']);
+const textAlign = z.enum(['start', 'middle', 'end']);
+const sizeStyle = z.enum(['s', 'm', 'l', 'xl']);
+const geo = z.enum([
+    'cloud', 'rectangle', 'ellipse', 'triangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'star', 'rhombus', 'rhombus-2',
+    'oval', 'trapezoid', 'arrow-right', 'arrow-left', 'arrow-up', 'arrow-down', 'x-box', 'check-box', 'heart',
+]);
+const ARROWHEADS = ['arrow', 'triangle', 'square', 'dot', 'pipe', 'diamond', 'inverted', 'bar', 'none'] as const;
+
+/**
+ * A link target a shape may hold: 4.1's rule (`isAllowedPageUri`) within
+ * tldraw's own `linkUrl` (`http`, `https`, `mailto` or a path; empty is none).
+ */
+export function isAllowedCanvasUrl(raw: string): boolean {
+    if (raw === '') return true;
+    if (!isAllowedPageUri(raw)) return false;
+    return !/^tel:/i.test(raw.trim());
+}
+const url = z.string().max(2_048).refine(isAllowedCanvasUrl);
+
+// ─── Rich text ────────────────────────────────────────────────────────────
+
+const noAttrs = z.object({}).strict().optional();
+const markSchema = z.discriminatedUnion('type', [
+    z.object({ type: z.literal('bold'), attrs: noAttrs }).strict(),
+    z.object({ type: z.literal('italic'), attrs: noAttrs }).strict(),
+    z.object({ type: z.literal('code'), attrs: noAttrs }).strict(),
+    z.object({ type: z.literal('highlight'), attrs: noAttrs }).strict(),
+    z.object({
+        type: z.literal('link'),
+        attrs: z.object({
+            // 4.1's rule (`http`, `https`, `mailto`, `tel`, the app's own paths): tldraw does not validate a mark.
+            href: z.string().max(2_048).refine((href) => href !== '' && isAllowedPageUri(href)),
+            target: z.string().max(16).nullable().optional(),
+            rel: z.string().max(64).nullable().optional(),
+            class: z.string().max(64).nullable().optional(),
+        }).strict(),
+    }).strict(),
+]);
+const marks = z.array(markSchema).max(5).optional();
+const inline = z.discriminatedUnion('type', [
+    z.object({ type: z.literal('text'), text: z.string().min(1).max(CANVAS_LIMITS.textPerShape), marks }).strict(),
+    z.object({ type: z.literal('hardBreak'), marks }).strict(),
+]);
+const paragraph = z.object({
+    type: z.literal('paragraph'),
+    attrs: z.object({ dir: z.enum(['auto', 'ltr', 'rtl']).optional() }).strict().optional(),
+    content: z.array(inline).max(CANVAS_LIMITS.textPerShape).optional(),
+}).strict();
+const richTextDoc = z.object({
+    type: z.literal('doc'),
+    attrs: noAttrs,
+    content: z.array(paragraph).max(CANVAS_LIMITS.textPerShape),
+}).strict();
+export type CanvasRichText = z.infer<typeof richTextDoc>;
+
+/** A rich text's plain text: paragraphs on their own lines, a hard break a line break. */
+export function richTextPlainText(doc: CanvasRichText): string {
+    return doc.content
+        .map((p) => (p.content ?? []).map((n) => (n.type === 'text' ? n.text : '\n')).join(''))
+        .join('\n');
+}
+/** Rich text bounded by the per-shape text cap (decision 389). */
+const richText = richTextDoc.refine((doc) => richTextPlainText(doc).length <= CANVAS_LIMITS.textPerShape);
+const plainShapeText = z.string().max(CANVAS_LIMITS.textPerShape);
+
+// ─── Records ──────────────────────────────────────────────────────────────
+
+const shapeBase = {
+    id: shapeId,
+    typeName: z.literal('shape'),
+    x: coord,
+    y: coord,
+    rotation,
+    index: indexKey,
+    parentId,
+    isLocked: z.boolean(),
+    opacity,
+    meta: emptyMeta,
+};
+
+const MAX_DRAW_SEGMENTS = 500;
+const MAX_DRAW_POINTS = 20_000;
+const MAX_LINE_POINTS = 1_000;
+
+const shapeProps = {
+    text: z.object({
+        color: colour, size: sizeStyle, font, textAlign, w: size, richText, scale, autoSize: z.boolean(),
+    }).strict(),
+    note: z.object({
+        color: colour, labelColor: colour, size: sizeStyle, font, fontSizeAdjustment: nonNegative, align: horizontalAlign,
+        verticalAlign, growY: nonNegative, url, richText, scale,
+    }).strict(),
+    geo: z.object({
+        geo, dash, url, w: size, h: size, growY: nonNegative, scale, labelColor: colour, color: colour, fill, size: sizeStyle,
+        font, align: horizontalAlign, verticalAlign, richText,
+    }).strict(),
+    frame: z.object({ w: size, h: size, name: plainShapeText, color: colour }).strict(),
+    arrow: z.object({
+        kind: z.enum(['arc', 'elbow']), labelColor: colour, color: colour, fill, dash, size: sizeStyle,
+        arrowheadStart: z.enum(ARROWHEADS), arrowheadEnd: z.enum(ARROWHEADS), font, start: vec, end: vec, bend: coord,
+        text: plainShapeText, labelPosition: coord, scale, elbowMidPoint: coord,
+    }).strict(),
+    draw: z.object({
+        color: colour, fill, dash, size: sizeStyle,
+        segments: z
+            .array(z.object({ type: z.enum(['free', 'straight']), points: z.array(vec).max(MAX_DRAW_POINTS) }).strict())
+            .max(MAX_DRAW_SEGMENTS)
+            .refine((segments) => segments.reduce((n, s) => n + s.points.length, 0) <= MAX_DRAW_POINTS),
+        isComplete: z.boolean(), isClosed: z.boolean(), isPen: z.boolean(), scale,
+    }).strict(),
+    line: z.object({
+        color: colour, dash, size: sizeStyle, spline: z.enum(['cubic', 'line']),
+        points: z
+            .record(z.string().max(128), z.object({ id: z.string().max(128), index: indexKey, x: coord, y: coord }).strict())
+            .refine((points) => Object.keys(points).length <= MAX_LINE_POINTS && Object.entries(points).every(([k, p]) => k === p.id)),
+        scale,
+    }).strict(),
+} as const satisfies Record<CanvasShapeType, z.ZodType>;
+
+const shapeRecord = z.discriminatedUnion('type', [
+    z.object({ ...shapeBase, type: z.literal('text'), props: shapeProps.text }).strict(),
+    z.object({ ...shapeBase, type: z.literal('note'), props: shapeProps.note }).strict(),
+    z.object({ ...shapeBase, type: z.literal('geo'), props: shapeProps.geo }).strict(),
+    z.object({ ...shapeBase, type: z.literal('frame'), props: shapeProps.frame }).strict(),
+    z.object({ ...shapeBase, type: z.literal('arrow'), props: shapeProps.arrow }).strict(),
+    z.object({ ...shapeBase, type: z.literal('draw'), props: shapeProps.draw }).strict(),
+    z.object({ ...shapeBase, type: z.literal('line'), props: shapeProps.line }).strict(),
+]);
+
+const bindingRecord = z.object({
+    id: bindingId,
+    typeName: z.literal('binding'),
+    type: z.literal('arrow'),
+    fromId: shapeId,
+    toId: shapeId,
+    props: z.object({
+        terminal: z.enum(['start', 'end']),
+        normalizedAnchor: vec,
+        isExact: z.boolean(),
+        isPrecise: z.boolean(),
+        snap: z.enum(['center', 'edge-point', 'edge', 'none']),
+    }).strict(),
+    meta: emptyMeta,
+}).strict();
+
+const documentRecord = z.object({
+    id: z.literal('document:document'),
+    typeName: z.literal('document'),
+    gridSize: z.number().gt(0).lte(1_000),
+    name: z.string().max(200),
+    meta: emptyMeta,
+}).strict();
+
+const pageRecord = z.object({
+    id: pageId,
+    typeName: z.literal('page'),
+    name: z.string().max(200),
+    index: indexKey,
+    meta: emptyMeta,
+}).strict();
+
+export type CanvasShapeRecord = z.infer<typeof shapeRecord>;
+export type CanvasBindingRecord = z.infer<typeof bindingRecord>;
+export type CanvasDocumentRecord = z.infer<typeof documentRecord>;
+export type CanvasPageRecord = z.infer<typeof pageRecord>;
+export type CanvasRecord = CanvasShapeRecord | CanvasBindingRecord | CanvasDocumentRecord | CanvasPageRecord;
+
+/** Why a record was refused, counted (`canvas.records_refused`), never with its content. */
+export type CanvasRecordRefusal = 'type' | 'invalid';
+
+/** The record types the schema allows (`typeName`). */
+export const CANVAS_RECORD_TYPES = ['document', 'page', 'shape', 'binding'] as const;
+
+/**
+ * Parse one record through the allowlist: the record, or why it was refused
+ * (`type`: a record type or shape kind the schema does not hold; `invalid`:
+ * a prop missing, unknown or out of bounds, a link outside the rule, text past
+ * the cap). Never throws.
+ */
+export function parseCanvasRecord(value: unknown): { ok: true; record: CanvasRecord } | { ok: false; reason: CanvasRecordRefusal } {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, reason: 'invalid' };
+    const typeName = (value as { typeName?: unknown }).typeName;
+    let parsed;
+    switch (typeName) {
+        case 'document':
+            parsed = documentRecord.safeParse(value);
+            break;
+        case 'page':
+            parsed = pageRecord.safeParse(value);
+            break;
+        case 'binding':
+            if ((value as { type?: unknown }).type !== 'arrow') return { ok: false, reason: 'type' };
+            parsed = bindingRecord.safeParse(value);
+            break;
+        case 'shape': {
+            const type = (value as { type?: unknown }).type;
+            if (typeof type !== 'string' || !(CANVAS_SHAPE_TYPES as readonly string[]).includes(type)) return { ok: false, reason: 'type' };
+            parsed = shapeRecord.safeParse(value);
+            break;
+        }
+        default:
+            return { ok: false, reason: 'type' };
+    }
+    return parsed.success ? { ok: true, record: parsed.data as CanvasRecord } : { ok: false, reason: 'invalid' };
+}
+
+/** A shape record's text: its rich text, a connector's label, a frame's name. */
+export function shapeText(record: CanvasShapeRecord): string {
+    switch (record.type) {
+        case 'text':
+        case 'note':
+        case 'geo':
+            return richTextPlainText(record.props.richText);
+        case 'frame':
+            return record.props.name;
+        case 'arrow':
+            return record.props.text;
+        default:
+            return '';
+    }
+}
+
+// ─── tldraw's store schema, as the document's `meta` holds it ─────────────
+
+/**
+ * The shape of tldraw's serialised store schema (`store.schema.serialize()`):
+ * its version and one migration sequence number per record and shape type.
+ * The binding writes it into the document's `meta` once and every later
+ * client compares its own against it (decision 387).
+ */
+export const TldrawStoreSchemaSchema = z.object({
+    schemaVersion: z.number().int().min(1).max(100),
+    sequences: z.record(z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/), z.number().int().min(0).max(100_000))
+        .refine((s) => Object.keys(s).length <= 200),
+}).strict();
+export type TldrawStoreSchema = z.infer<typeof TldrawStoreSchemaSchema>;
+
+/** One spelling of a serialised schema: keys sorted, so two clients compare equal. */
+export function tldrawSchemaKey(schema: TldrawStoreSchema): string {
+    const sequences = Object.keys(schema.sequences).sort().map((k) => [k, schema.sequences[k]]);
+    return JSON.stringify({ schemaVersion: schema.schemaVersion, sequences });
+}
+
+/** The content projection (`PageContent.contentJson` of a canvas). */
+export interface CanvasContent {
+    revision: number;
+    schema: TldrawStoreSchema | null;
+    /** The validated records, sorted by id. */
+    records: CanvasRecord[];
+}

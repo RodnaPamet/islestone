@@ -20,6 +20,8 @@
  *     deleted, the person lost access, the session was revoked): the
  *     provider is closed for good;
  *   - `tooLarge` when the page passed its 4 MB cap: later changes are not saved.
+ *     A canvas past one of its own caps (4.2b, decision 389) is told so first
+ *     (`canvas-full`, the cap, the count and the limit: `full`).
  *
  * Since 4.3c (decision 434) the provider rides the tab's one socket
  * (`acquireCollabSocket`), beside every item's presence room; the hook never
@@ -53,11 +55,27 @@ interface MintedToken {
     refreshInMs: number;
 }
 
+/** The canvas cap a store passed (4.2b, the server's `canvas-full` message). */
+export interface CanvasFull {
+    cap: 'shapes' | 'bindings' | 'workItemShapes';
+    count: number;
+    limit: number;
+}
+
 export interface PageCollaboration {
     doc: Y.Doc | null;
     provider: HocuspocusProvider | null;
     status: CollaborationStatus;
     access: CollaborationAccess | null;
+    /** Set when the server refused a canvas's store past a cap. */
+    full: CanvasFull | null;
+}
+
+function readCanvasFull(message: { type?: unknown; cap?: unknown; count?: unknown; limit?: unknown }): CanvasFull | null {
+    if (message.type !== 'canvas-full') return null;
+    const { cap, count, limit } = message;
+    if ((cap !== 'shapes' && cap !== 'bindings' && cap !== 'workItemShapes') || typeof count !== 'number' || typeof limit !== 'number') return null;
+    return { cap, count, limit };
 }
 
 /** The close reasons the collaboration server sends (`CLOSE` in `src/collab/server.ts`). */
@@ -70,7 +88,7 @@ export const FLUSH_DELAY_MS = 100;
 
 export function usePageCollaboration(pageId: string): PageCollaboration {
     const apiUrl = useTenantApiUrl();
-    const [state, setState] = useState<PageCollaboration>({ doc: null, provider: null, status: 'connecting', access: null });
+    const [state, setState] = useState<PageCollaboration>({ doc: null, provider: null, status: 'connecting', access: null, full: null });
     const idle = useTabIdle();
 
     useEffect(() => {
@@ -148,6 +166,8 @@ export function usePageCollaboration(pageId: string): PageCollaboration {
                     try {
                         const message = JSON.parse(payload) as { type?: unknown; access?: unknown };
                         if (message.type === 'access' && (message.access === 'read' || message.access === 'write')) update({ access: message.access });
+                        const full = readCanvasFull(message as Parameters<typeof readCanvasFull>[0]);
+                        if (full) update({ full });
                     } catch {
                         // Not one of the server's messages.
                     }

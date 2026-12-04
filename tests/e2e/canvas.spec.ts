@@ -1,7 +1,9 @@
 /**
- * A canvas end to end (sub-phase 4.2a; `docs/canvas.md`), on an isolated
- * workspace: create a canvas from the workspace's tree, land on it, and see
- * the editor load on demand, empty and read only.
+ * A canvas end to end (sub-phases 4.2a and 4.2b; `docs/canvas.md`), on an
+ * isolated workspace: create a canvas from the workspace's tree, land on it,
+ * see the editor load on demand and draw on it; then two people on one
+ * canvas see each other's shapes and each other in "Here now", and what they
+ * drew is there after a reload.
  *
  * Outbound requests (decisions 382 and 383): every request the canvas page
  * makes is recorded, and any host but the app's own fails the spec, so a
@@ -19,12 +21,40 @@
  * No assertion on the watermark (decision 385): it is tldraw's, and review
  * holds it.
  */
+import type { APIRequestContext, Browser, Page } from '@playwright/test';
+
+import { createIsolatedTenant, signInAs, waitForHydration } from './e2e-utils';
 import { expect, test } from './fixtures';
 
 const TRACKING_URL = 'https://cdn.tldraw.com/3.15.6/watermarks/watermark-track.svg';
 
+const regionOf = (page: Page) => page.getByRole('region', { name: 'Canvas', exact: true });
+
+/** Double-click an empty spot, type `text` into the new text shape, and leave it. */
+async function drawText(page: Page, text: string, at = { x: 220, y: 160 }) {
+    await regionOf(page).locator('.tl-canvas').dblclick({ position: at });
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await expect(regionOf(page).locator('.tl-shape').filter({ hasText: text })).toHaveCount(1);
+}
+
+async function invitedMember(browser: Browser, owner: Page, slug: string, request: APIRequestContext) {
+    const person = await createIsolatedTenant({ request, namePrefix: 'canvas-member' });
+    const invite = await owner.request.post(`/api/t/${slug}/admin/invites`, { data: { email: person.ownerEmail, role: 'MEMBER' } });
+    expect(invite.status()).toBe(201);
+    const invitePath = new URL(((await invite.json()) as { url: string }).url, 'http://127.0.0.1').pathname;
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await signInAs(page, person);
+    await page.goto(invitePath);
+    await waitForHydration(page, 'main');
+    await page.getByRole('button', { name: /Accept invitation/i }).click();
+    await page.waitForURL(`**/t/${slug}/my-work`, { timeout: 60_000 });
+    return { person, context, page };
+}
+
 test.describe('canvas', () => {
-    test('a canvas opens empty and read only, and its page asks only the app for anything', async ({ authedPage: page, isolatedTenant, baseURL }) => {
+    test('a canvas opens and takes a shape, and its page asks only the app for anything', async ({ authedPage: page, isolatedTenant, baseURL }) => {
         const slug = isolatedTenant.tenantSlug;
         const appOrigin = new URL(baseURL ?? 'http://127.0.0.1:3100').origin;
 
@@ -89,18 +119,15 @@ test.describe('canvas', () => {
         await page.reload();
         await expect(page.getByRole('heading', { level: 1, name: 'Planning board' })).toBeVisible();
 
-        // The editor, loaded on demand, empty and read only.
+        // The editor, loaded on demand once the document synced, empty and editable.
         const region = page.getByRole('region', { name: 'Canvas', exact: true });
+        await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
         await expect(region.locator('.tl-container')).toBeVisible({ timeout: 30_000 });
-        const status = page.getByTestId('canvas-body-status');
-        await expect(status.getByText('Read only: a canvas cannot be edited yet.', { exact: true })).toBeVisible();
-        await expect(status.getByText('Read only. Open on a larger screen to edit.', { exact: true })).toBeHidden();
+        await expect(page.getByTestId('canvas-body-status')).toHaveCount(0);
         await expect(region.locator('.tl-shape')).toHaveCount(0);
-        // A double click on an editable canvas makes a text shape; on this one, nothing.
-        await region.locator('.tl-canvas').dblclick({ position: { x: 200, y: 150 } });
-        await page.keyboard.type('x');
-        await page.keyboard.press('Escape');
-        await expect(region.locator('.tl-shape')).toHaveCount(0);
+        // A double click makes a text shape.
+        await drawText(page, 'First note');
+        await expect(region.locator('.tl-shape')).toHaveCount(1);
         // Its assets are the app's own copies.
         await expect.poll(() => scripts.length).toBeGreaterThan(0);
         // Every asset request has finished, and none has started for a second.
@@ -138,5 +165,86 @@ test.describe('canvas', () => {
             return { fetched, directive: await Promise.race([violation, new Promise<string>((r) => setTimeout(() => r('none'), 5_000))]) };
         }, TRACKING_URL);
         expect(refused).toEqual({ fetched: 'refused', directive: 'connect-src' });
+    });
+
+    test('two people on one canvas see each other\'s shapes and each other, and the drawing is kept', async ({ authedPage: owner, isolatedTenant, browser, request }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+        const created = await owner.request.post(`/api/t/${slug}/pages`, { data: { projectId: null, title: 'Shared board', kind: 'CANVAS' } });
+        expect(created.status()).toBe(201);
+        const pageId = ((await created.json()) as { id: string }).id;
+        const member = await invitedMember(browser, owner, slug, request);
+        try {
+            for (const p of [owner, member.page]) {
+                await p.goto(`/t/${slug}/pages/${pageId}`);
+                await expect(p.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+                await expect(regionOf(p).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+            }
+            const hereNow = (p: Page) => p.getByRole('main').getByRole('group', { name: 'Here now' });
+
+            await test.step('each sees the other in Here now', async () => {
+                await expect(hereNow(member.page).getByRole('img', { name: isolatedTenant.ownerName, exact: true })).toBeVisible({ timeout: 30_000 });
+                await expect(hereNow(owner).getByRole('img', { name: member.person.ownerName, exact: true })).toBeVisible({ timeout: 30_000 });
+            });
+
+            await test.step('a shape each draws reaches the other', async () => {
+                await drawText(owner, 'From the owner', { x: 200, y: 140 });
+                await expect(regionOf(member.page).locator('.tl-shape').filter({ hasText: 'From the owner' })).toHaveCount(1, { timeout: 15_000 });
+                await drawText(member.page, 'From the member', { x: 420, y: 300 });
+                await expect(regionOf(owner).locator('.tl-shape').filter({ hasText: 'From the member' })).toHaveCount(1, { timeout: 15_000 });
+            });
+
+            await test.step('the drawing is stored: a reload shows both shapes', async () => {
+                // The store debounces (at most ten seconds).
+                await expect(async () => {
+                    await owner.reload();
+                    await expect(regionOf(owner).locator('.tl-shape')).toHaveCount(2, { timeout: 10_000 });
+                }).toPass({ timeout: 45_000 });
+                await expect(regionOf(owner).locator('.tl-shape').filter({ hasText: 'From the member' })).toHaveCount(1);
+            });
+
+            await test.step('the member leaving takes them out of Here now', async () => {
+                await member.page.goto(`/t/${slug}/my-work`);
+                await expect(hereNow(owner)).toHaveCount(0, { timeout: 30_000 });
+            });
+        } finally {
+            await member.context.close();
+        }
+    });
+
+    test('a viewer opens a canvas read only', async ({ authedPage: owner, isolatedTenant, browser, request }) => {
+        test.setTimeout(120_000);
+        const slug = isolatedTenant.tenantSlug;
+        const created = await owner.request.post(`/api/t/${slug}/pages`, { data: { projectId: null, title: 'Look only', kind: 'CANVAS' } });
+        expect(created.status()).toBe(201);
+        const pageId = ((await created.json()) as { id: string }).id;
+        await owner.goto(`/t/${slug}/pages/${pageId}`);
+        await expect(regionOf(owner).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+        await drawText(owner, 'Shown to the viewer');
+        const person = await createIsolatedTenant({ request, namePrefix: 'canvas-viewer' });
+        const invite = await owner.request.post(`/api/t/${slug}/admin/invites`, { data: { email: person.ownerEmail, role: 'VIEWER' } });
+        expect(invite.status()).toBe(201);
+        const invitePath = new URL(((await invite.json()) as { url: string }).url, 'http://127.0.0.1').pathname;
+        const context = await browser.newContext();
+        try {
+            const viewer = await context.newPage();
+            await signInAs(viewer, person);
+            await viewer.goto(invitePath);
+            await waitForHydration(viewer, 'main');
+            await viewer.getByRole('button', { name: /Accept invitation/i }).click();
+            await viewer.waitForURL(`**/t/${slug}/my-work`, { timeout: 60_000 });
+            await expect(async () => {
+                await viewer.goto(`/t/${slug}/pages/${pageId}`);
+                await expect(regionOf(viewer).locator('.tl-shape').filter({ hasText: 'Shown to the viewer' })).toHaveCount(1, { timeout: 10_000 });
+            }).toPass({ timeout: 45_000 });
+            await expect(viewer.getByTestId('canvas-body-status').getByText('Read only: you can see this canvas, not change it.', { exact: true })).toBeVisible();
+            // A double click on a read-only canvas makes nothing.
+            await regionOf(viewer).locator('.tl-canvas').dblclick({ position: { x: 420, y: 300 } });
+            await viewer.keyboard.type('x');
+            await viewer.keyboard.press('Escape');
+            await expect(regionOf(viewer).locator('.tl-shape')).toHaveCount(1);
+        } finally {
+            await context.close();
+        }
     });
 });

@@ -23,6 +23,13 @@
  * the restored version (`stored: false` when the store failed: the restore
  * is in the live document and the next store records it).
  *
+ * Canvases (4.2b, `docs/canvas.md`, "Server-side writes"): a canvas takes
+ * only the `canvas` change, its operation set checked whole against the live
+ * document and applied in one Yjs transaction as the acting person
+ * (`applyCanvasOperations`), a refusal a 422 naming its reason that changes
+ * nothing; a text page never takes it, and a canvas takes no text change and
+ * no version (4.2d) (400 `kind`). A canvas past a cap takes nothing (422).
+ *
  * Written fresh for Islestone.
  */
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
@@ -40,6 +47,7 @@ import {
 import { pageDocumentName } from '@/lib/collab/token';
 import { projectDoc, replaceDocContent } from '@/lib/pages/projection';
 import { authorizeServerWrite, loadPageVersionForRestore } from '@/app-layer/usecases/page-collaboration';
+import { applyCanvasOperations, type CanvasOperationResult } from '@/lib/canvas/operations';
 import { EMPTY_PAGE_CONTENT_JSON } from '@/app-layer/domain/page-version';
 
 function send(res: ServerResponse, status: number, body: Record<string, unknown>): void {
@@ -81,14 +89,37 @@ async function apply(collab: CollabServer, req: IncomingMessage, res: ServerResp
     }
     if (!parsed.success || parsed.data.pageId !== pageId) return send(res, 400, { error: 'body' });
     const change = parsed.data;
-    const ctx = await authorizeServerWrite({ tenantId: change.tenantId, userId: change.actorUserId, pageId });
-    if (!ctx) {
+    const authorized = await authorizeServerWrite({ tenantId: change.tenantId, userId: change.actorUserId, pageId });
+    if (!authorized) {
         recordCollabRefusal('internal_forbidden');
         return send(res, 403, { error: 'forbidden' });
     }
+    const ctx = authorized.ctx;
     const context: DirectConnectionContext = { kind: 'direct', tenantId: change.tenantId, pageId, userId: change.actorUserId };
     const documentName = pageDocumentName(change.tenantId, pageId);
     const kind = change.change;
+    // A canvas takes its operation set and nothing else; a text page never takes one.
+    if ((authorized.kind === 'CANVAS') !== (kind.kind === 'canvas')) return send(res, 400, { error: 'kind' });
+
+    if (kind.kind === 'canvas') {
+        const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
+        let result: CanvasOperationResult = { ok: false, reason: 'NO_PAGE' };
+        try {
+            if (collab.isOverCap(documentName)) {
+                result = { ok: false, reason: 'OVER_CAP', cap: 'shapes', count: 0, limit: 0 };
+            } else {
+                await connection.transact((doc) => {
+                    result = applyCanvasOperations(doc, kind.operations, null);
+                });
+            }
+        } finally {
+            // Stores at once; the store keeps what was applied.
+            await connection.disconnect();
+        }
+        const outcome = result as CanvasOperationResult;
+        if (!outcome.ok) return send(res, 422, { error: 'canvas', reason: outcome.reason });
+        return send(res, 200, { applied: true });
+    }
 
     if (kind.kind === 'saveVersion') {
         const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
