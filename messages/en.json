@@ -598,6 +598,18 @@
             "paused": "Updates paused",
             "pausedTooltip": "Changes from others appear when the connection returns"
         },
+        "hereNow": {
+            "label": "Here now",
+            "viewing": "Viewing",
+            "editingDescription": "Editing the description",
+            "writingComment": "Writing a comment",
+            "person": "{name}",
+            "personDoing": "{name}: {doing}",
+            "personAway": "{name} (away)",
+            "personDoingAway": "{name}: {doing} (away)",
+            "more": "+{count}",
+            "moreLabel": "{count} more: {names}"
+        },
         "sessionExpired": {
             "body": "Your session has expired. Anything on screen may be out of date.",
             "action": "Sign in again"

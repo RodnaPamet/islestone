@@ -1101,6 +1101,34 @@ export function recordCollabStore(attrs: { outcome: 'stored' | 'unchanged' | 're
     _collabStoreBytes?.record(attrs.stateBytes, { outcome: attrs.outcome });
 }
 
+let _collabConnectionsSource: (() => { page: number; item: number }) | null = null;
+let _collabConnectionsGaugeRegistered = false;
+
+/**
+ * Report the collaboration server's open connections on the
+ * `collab.connections.open` observable gauge, pages and item presence rooms
+ * apart (`kind`; decision 438: rooms are counted beside pages). Idempotent;
+ * the source is read at collection only.
+ */
+export function startCollabConnectionsReporting(source: () => { page: number; item: number }): void {
+    _collabConnectionsSource = source;
+    if (_collabConnectionsGaugeRegistered) return;
+    _collabConnectionsGaugeRegistered = true;
+    bindObservable(() => {
+        const gauge = getMeter().createObservableGauge('collab.connections.open', {
+            description: 'Open collaboration connections in this process, by kind (page, item)',
+            unit: '1',
+        });
+        gauge.addCallback((result) => {
+            const read = _collabConnectionsSource;
+            if (!read) return;
+            const counts = read();
+            result.observe(counts.page, { kind: 'page' });
+            result.observe(counts.item, { kind: 'item' });
+        });
+    });
+}
+
 // ════════════════════════════════════════════════════════════════════════
 // LIVE UPDATES (sub-phase 4.3a; docs/live-updates.md; ADR 0005 §4)
 //

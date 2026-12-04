@@ -1,6 +1,6 @@
 # Live updates
 
-Sub-phases 4.3a and 4.3b (`docs/porting/maps/4.3.md`; ADR 0005 §3 to §5 as amended for 4.3; ADR 0006, "Live words of sub-phase 4.3"; owner decisions 421 to 442, 482, 483 and 487). What is built: content-free change notices recorded by every writer of a table a live view shows and published after the commit, the change-notice stream that carries them to the browser filtered per subscriber, the bell folded into it, the client that holds the tab's stream with its "Updates paused" chip, and the rows read and the list's `ids` filter (4.3a); and the live views that place or re-read on them, with the catch-up and the `live.refetches` counter (4.3b, "The live views" below). What 4.3c adds (presence) is at the end.
+Sub-phases 4.3a, 4.3b and 4.3c (`docs/porting/maps/4.3.md`; ADR 0005 §3 to §5 as amended for 4.3; ADR 0006, "Live words of sub-phase 4.3"; owner decisions 421 to 442, 482, 483 and 487). What is built: content-free change notices recorded by every writer of a table a live view shows and published after the commit, the change-notice stream that carries them to the browser filtered per subscriber, the bell folded into it, the client that holds the tab's stream with its "Updates paused" chip, and the rows read and the list's `ids` filter (4.3a); and the live views that place or re-read on them, with the catch-up and the `live.refetches` counter (4.3b, "The live views" below); and presence, "Here now" (4.3c, "Presence" below; its server side is in `docs/collaboration.md`).
 
 The words are ADR 0006's: a **change notice**, the **change-notice stream** (`ChangeNoticeStream`, route `/change-notices`, never shown in the UI). "Live updates" is prose and copy ("Updates paused"), never a status value.
 
@@ -139,6 +139,8 @@ A read a notice caused is marked: the client marks the read's path for 3 seconds
 
 `tests/e2e/live-views.spec.ts`: two browser contexts in one isolated workspace, the owner and an invited member; a card the owner moves moves on the member's board, a title the owner edits changes in the member's open sheet and a comment the owner adds appears in its comments panel, without a reload; the member the owner removes is refused a stream opened again and is taken to the refusal. `tests/e2e/page-comments.spec.ts` holds the page comments panel's re-read (the reply reaches the owner's open panel without a reload). The bell's is `live-updates.spec.ts` (4.3a).
 
-## Not built yet
+## Presence (4.3c; decisions 433 to 436 and 438)
 
-4.3c, presence: the shared socket per tab, the item room and its token, and "Here now".
+Presence does not travel on the change-notice stream: it is Yjs awareness on the collaboration server (ADR 0005 §5, R1), so it is held in memory only and never stored, audited or exported. A tab holds one socket to the collaboration server beside its one change-notice stream (`src/lib/collab/shared-socket.ts`), and every provider rides it: the page editor's and an item's presence room. "Here now" shows, on an item's detail (page and sheet) and beside a page's title, who else has it open: up to five avatars, then "+N", each named, on an item with what they are doing, idle people dimmed. A person is shown only where they may read the item or page, checked by the server with the reads' own visibility on every authentication and refresh, and the stream's notices close what changes: an `access` notice the person's rooms and pages, a `workItem` delete the item's room, a `project` delete its items' rooms. The details are `docs/collaboration.md`, "Presence" and "One socket per tab"; the end-to-end spec is `tests/e2e/presence.spec.ts`.
+
+The canvas's "Here now" is 4.2b's (decision 433: on the same component).

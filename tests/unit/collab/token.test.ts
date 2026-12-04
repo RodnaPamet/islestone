@@ -1,13 +1,19 @@
 /**
  * The collaboration token (sub-phase 4.1b; ADR 0005 §6.2): one spelling of
- * every part, its MAC, its 60-second life, and the document name it binds.
+ * every part, its MAC, its 60-second life, and the document name it binds;
+ * and since 4.3c the presence token (decision 434), its own kind, always
+ * read, never accepted where a page token is and the other way round.
  */
 import {
     COLLAB_TOKEN_TTL_MS,
     issueCollabToken,
+    issuePresenceToken,
+    itemDocumentName,
     pageDocumentName,
+    parseItemDocumentName,
     parsePageDocumentName,
     verifyCollabToken,
+    verifyPresenceToken,
 } from '@/lib/collab/token';
 
 const claims = { tenantId: 'tenant1', pageId: 'page1', userId: 'user1', userSessionId: 'abc123', sessionVersion: 2, access: 'write' as const };
@@ -61,5 +67,41 @@ describe('the collaboration token', () => {
         expect(pageDocumentName('t1', 'p1')).toBe('t1/page/p1');
         expect(parsePageDocumentName('t1/page/p1')).toEqual({ tenantId: 't1', pageId: 'p1' });
         for (const name of ['t1/canvas/p1', 't1/page/p1/x', '../page/p1', 't1/page/', 't 1/page/p1']) expect(parsePageDocumentName(name)).toBeNull();
+    });
+
+    describe('the presence token (4.3c)', () => {
+        const item = { tenantId: 'tenant1', workItemId: 'item1', userId: 'user1', userSessionId: 'abc123', sessionVersion: 2 };
+
+        it('round-trips its claims, read only, for 60 seconds', () => {
+            const token = issuePresenceToken(item, NOW);
+            expect(token.startsWith('i1.')).toBe(true);
+            expect(verifyPresenceToken(token, NOW + 1_000)).toEqual({ ok: true, claims: { ...item, issuedAt: NOW } });
+            expect(verifyPresenceToken(token, NOW + COLLAB_TOKEN_TTL_MS + 1)).toEqual({ ok: false, reason: 'EXPIRED' });
+        });
+
+        it('is never read as a page token, nor a page token as it', () => {
+            const presence = issuePresenceToken(item, NOW);
+            const page = issueCollabToken({ ...claims, pageId: 'item1' }, NOW);
+            expect(verifyCollabToken(presence, NOW)).toEqual({ ok: false, reason: 'MALFORMED' });
+            expect(verifyPresenceToken(page, NOW)).toEqual({ ok: false, reason: 'MALFORMED' });
+            // Re-labelling the kind breaks the MAC, since the kind is inside what it signs.
+            expect(verifyCollabToken('v1.' + presence.slice(3), NOW)).toEqual({ ok: false, reason: 'BAD_SIGNATURE' });
+        });
+
+        it('refuses any changed part, by its MAC', () => {
+            const parts = issuePresenceToken(item, NOW).split('.');
+            for (const [i, value] of [[1, 'tenant2'], [2, 'item2'], [3, 'user2'], [4, 'other'], [5, '3'], [6, 'write']] as const) {
+                const changed = [...parts];
+                changed[i] = value;
+                expect(verifyPresenceToken(changed.join('.'), NOW).ok).toBe(false);
+            }
+        });
+
+        it('names a room as <tenantId>/item/<workItemId>, and parses nothing else', () => {
+            expect(itemDocumentName('t1', 'w1')).toBe('t1/item/w1');
+            expect(parseItemDocumentName('t1/item/w1')).toEqual({ tenantId: 't1', workItemId: 'w1' });
+            expect(parsePageDocumentName('t1/item/w1')).toBeNull();
+            for (const name of ['t1/page/w1', 't1/item/w1/x', '../item/w1', 't1/item/', 't 1/item/w1']) expect(parseItemDocumentName(name)).toBeNull();
+        });
     });
 });

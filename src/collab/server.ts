@@ -40,6 +40,20 @@
  * 503) and keeps a restore's request for the next store, because the
  * restored content is already in the live document.
  *
+ * Presence (4.3c, `docs/collaboration.md`, "Presence"; ADR 0005 §5 R1;
+ * decisions 433 to 436 and 438): an item's presence room is a document named
+ * `<tenantId>/item/<workItemId>`, authenticated with a presence token
+ * (`verifyPresenceToken`) and `authorizeItemPresence` (the session, the
+ * membership holding `work_items.view`, the item under visibility), always
+ * read-only, never loaded from or stored to the database, carrying no Yjs
+ * content (a content update closes its connection, `presence-only`) and
+ * awareness only, each state kept to the user the server sets and the
+ * client's `doing` and `idle` (`itemPresenceState`). One socket per tab
+ * carries every page and room (decision 434): each document is its own
+ * connection, with its own rates, and the caps count documents across a
+ * person's sockets. An awareness update past its rate is dropped, never the
+ * connection closed (issue #148).
+ *
  * Logs carry connection ids, page ids, sizes and reasons; never an update, a
  * projection, a name or a token. Written fresh for Islestone.
  */
@@ -49,9 +63,19 @@ import * as Y from 'yjs';
 
 import { COLLAB_LIMITS, AuditWindow, ConnectionRate, ConnectionRegistry, WindowCounter } from './limits';
 import { logger } from '@/lib/observability/logger';
-import { recordCollabRefusal, recordCollabStore } from '@/lib/observability/metrics';
+import { recordCollabRefusal, recordCollabStore, startCollabConnectionsReporting } from '@/lib/observability/metrics';
 import { ClientClaims, mentionDelta, mentionNodesOf } from './attribution';
-import { parsePageDocumentName, verifyCollabToken, type CollabAccess, type CollabTokenClaims } from '@/lib/collab/token';
+import {
+    parseItemDocumentName,
+    parsePageDocumentName,
+    verifyCollabToken,
+    verifyPresenceToken,
+    type CollabAccess,
+    type CollabTokenClaims,
+    type PresenceTokenClaims,
+} from '@/lib/collab/token';
+import { itemPresenceState } from '@/lib/collab/presence';
+import { authorizeItemPresence } from '@/app-layer/usecases/work-item-presence';
 import type { ChangeNotice } from '@/lib/collab/notices';
 import type { PageVersionRequest } from '@/app-layer/domain/page-version';
 import {
@@ -70,6 +94,8 @@ export const CLOSE = {
     tooFast: { code: 4429, reason: 'rate-limited' },
     /** The page's state passed the cap: later changes are not saved. */
     tooLarge: { code: 4413, reason: 'page-too-large' },
+    /** Content sent to an item's presence room, which carries presence only (4.3c). */
+    presenceOnly: { code: 4400, reason: 'presence-only' },
 } as const;
 
 /** What a page connection carries (Hocuspocus's context). */
@@ -90,6 +116,25 @@ export interface PageConnectionContext {
     };
 }
 
+/** What an item's presence-room connection carries (4.3c). */
+export interface ItemConnectionContext {
+    kind: 'item';
+    tenantId: string;
+    workItemId: string;
+    userId: string;
+    socketId: string;
+    /** Mutable, as a page connection's. */
+    state: {
+        claims: PresenceTokenClaims;
+        expiresAt: number;
+        displayName: string;
+        /** The item's project, as the last authorisation read it (a project's delete re-checks the room). */
+        projectId: string;
+        rate: ConnectionRate;
+        awarenessClientId: number | null;
+    };
+}
+
 /** What the server-side write path's direct connection carries. */
 export interface DirectConnectionContext {
     kind: 'direct';
@@ -98,7 +143,8 @@ export interface DirectConnectionContext {
     userId: string;
 }
 
-type Context = PageConnectionContext | DirectConnectionContext;
+type Context = PageConnectionContext | ItemConnectionContext | DirectConnectionContext;
+type PersonContext = PageConnectionContext | ItemConnectionContext;
 
 export interface CollabServerOptions {
     /** The app's origin; an upgrade with any other `Origin` is refused. */
@@ -110,6 +156,12 @@ export interface CollabServerOptions {
     maxDebounceMs?: number;
     /** How often the sweep closes connections whose token lapsed. */
     sweepMs?: number;
+    /**
+     * WebSocket upgrades per IP address per minute; `null` takes none away (the
+     * E2E server only, where every spec shares the loopback address, as the
+     * app's own limits are bypassed there: `scripts/collab.ts`).
+     */
+    upgradesPerIpPerMinute?: number | null;
     now?: () => number;
 }
 
@@ -165,6 +217,25 @@ function isPage(context: unknown): context is PageConnectionContext {
     return !!context && typeof context === 'object' && (context as { kind?: unknown }).kind === 'page';
 }
 
+function isItem(context: unknown): context is ItemConnectionContext {
+    return !!context && typeof context === 'object' && (context as { kind?: unknown }).kind === 'item';
+}
+
+/** A person's connection: a page's or an item's presence room (never the direct connection). */
+function isPerson(context: unknown): context is PersonContext {
+    return isPage(context) || isItem(context);
+}
+
+/** Does an update carry content: any struct or any deletion? An unreadable one does. */
+function carriesContent(update: Uint8Array): boolean {
+    try {
+        const { structs, ds } = Y.decodeUpdate(update);
+        return structs.length > 0 || ds.clients.size > 0;
+    } catch {
+        return true;
+    }
+}
+
 function sameBytes(a: Uint8Array | null, b: Uint8Array): boolean {
     return !!a && a.byteLength === b.byteLength && a.every((v, i) => v === b[i]);
 }
@@ -197,7 +268,8 @@ export interface CollabServer {
 
 export function createCollabServer(options: CollabServerOptions): CollabServer {
     const now = options.now ?? Date.now;
-    const upgrades = new WindowCounter(COLLAB_LIMITS.upgradesPerIpPerMinute, 60_000);
+    const upgradeLimit = options.upgradesPerIpPerMinute === undefined ? COLLAB_LIMITS.upgradesPerIpPerMinute : options.upgradesPerIpPerMinute;
+    const upgrades = upgradeLimit === null ? null : new WindowCounter(upgradeLimit, 60_000);
     const registry = new ConnectionRegistry();
     const auditWindow = new AuditWindow();
     const docs = new Map<string, DocState>();
@@ -210,9 +282,22 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         return s;
     };
     let sweepTimer: NodeJS.Timeout | null = null;
+    // Pages and presence rooms are counted apart, for H4 (decision 438).
+    startCollabConnectionsReporting(() => ({ page: registry.count('page'), item: registry.count('item') }));
 
     async function reauthorize(connection: { context: unknown; readOnly: boolean; close: (e?: { code: number; reason: string }) => void; sendStateless: (p: string) => void }): Promise<void> {
         const context = connection.context;
+        if (isItem(context)) {
+            const result = await authorizeItemPresence(context.state.claims);
+            if (!result.ok) {
+                recordCollabRefusal(`item_revoked_${result.reason.toLowerCase()}`);
+                connection.close(CLOSE.forbidden);
+                return;
+            }
+            context.state.displayName = result.displayName;
+            context.state.projectId = result.projectId;
+            return;
+        }
         if (!isPage(context)) return;
         const result = await authorizeCollaboration(context.state.claims);
         if (!result.ok) {
@@ -230,6 +315,41 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         if (changed) connection.sendStateless(JSON.stringify({ type: 'access', access }));
     }
 
+    /** An item's presence room (4.3c): its token, its name, the caps, then the item branch's authorisation. */
+    async function authenticateItem(
+        token: string,
+        room: { tenantId: string; workItemId: string },
+        socketId: string,
+        connectionConfig: { readOnly: boolean },
+    ): Promise<ItemConnectionContext> {
+        const checked = verifyPresenceToken(token, now());
+        if (!checked.ok) throw deny(`item_token_${checked.reason.toLowerCase()}`);
+        const claims = checked.claims;
+        // A name alone grants nothing: the token must name it.
+        if (room.tenantId !== claims.tenantId || room.workItemId !== claims.workItemId) throw deny('item_token_document');
+        const capped = registry.refusal(claims.tenantId, claims.userId);
+        if (capped) throw deny(capped.toLowerCase());
+        const result = await authorizeItemPresence(claims);
+        if (!result.ok) throw deny(`item_auth_${result.reason.toLowerCase()}`);
+        // A room takes no content from anyone.
+        connectionConfig.readOnly = true;
+        return {
+            kind: 'item',
+            tenantId: claims.tenantId,
+            workItemId: claims.workItemId,
+            userId: claims.userId,
+            socketId,
+            state: {
+                claims,
+                expiresAt: claims.issuedAt + 60_000,
+                displayName: result.displayName,
+                projectId: result.projectId,
+                rate: new ConnectionRate(now()),
+                awarenessClientId: null,
+            },
+        };
+    }
+
     const server = new Server<Context>({
         name: 'islestone-collab',
         port: options.port ?? 1234,
@@ -243,7 +363,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
 
         async onUpgrade({ request, socket }) {
             if (request.headers.origin !== options.allowedOrigin) return refuseUpgrade(socket, 403, 'origin');
-            if (!upgrades.hit(clientAddress(request), now())) return refuseUpgrade(socket, 429, 'upgrade_rate');
+            if (upgrades && !upgrades.hit(clientAddress(request), now())) return refuseUpgrade(socket, 429, 'upgrade_rate');
         },
 
         async onRequest({ response }) {
@@ -255,6 +375,8 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         },
 
         async onAuthenticate({ token, documentName, connectionConfig, socketId }) {
+            const room = parseItemDocumentName(documentName);
+            if (room) return authenticateItem(token, room, socketId, connectionConfig);
             const checked = verifyCollabToken(token, now());
             if (!checked.ok) throw deny(`token_${checked.reason.toLowerCase()}`);
             const claims = checked.claims;
@@ -285,7 +407,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         },
 
         async connected({ context, documentName, socketId }) {
-            if (isPage(context)) registry.add(connectionKey(socketId, documentName), context.tenantId, context.userId);
+            if (isPerson(context)) registry.add(connectionKey(socketId, documentName), context.tenantId, context.userId, context.kind);
         },
 
         async onDisconnect({ documentName, socketId }) {
@@ -294,6 +416,21 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
 
         async onTokenSync({ token, connection }) {
             const context = connection.context;
+            if (isItem(context)) {
+                const checked = verifyPresenceToken(token, now());
+                if (!checked.ok) throw deny(`item_refresh_${checked.reason.toLowerCase()}`);
+                const claims = checked.claims;
+                if (claims.tenantId !== context.tenantId || claims.workItemId !== context.workItemId || claims.userId !== context.userId) {
+                    throw deny('item_refresh_identity');
+                }
+                const result = await authorizeItemPresence(claims);
+                if (!result.ok) throw deny(`item_refresh_${result.reason.toLowerCase()}`);
+                context.state.claims = claims;
+                context.state.expiresAt = claims.issuedAt + 60_000;
+                context.state.displayName = result.displayName;
+                context.state.projectId = result.projectId;
+                return;
+            }
             if (!isPage(context)) return;
             const checked = verifyCollabToken(token, now());
             if (!checked.ok) throw deny(`refresh_${checked.reason.toLowerCase()}`);
@@ -310,6 +447,8 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         },
 
         async onLoadDocument({ document, documentName }) {
+            // A presence room is never loaded from the database: it starts, and stays, empty.
+            if (parseItemDocumentName(documentName)) return document;
             const named = parsePageDocumentName(documentName);
             if (!named) throw deny('document_name');
             const { state, stateBytes } = await loadPageContentState(named.tenantId, named.pageId);
@@ -329,7 +468,8 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
 
         async beforeHandleMessage({ connection, update }) {
             const context = connection.context;
-            if (!isPage(context)) return;
+            // Per document on a socket (decision 438): each document's connection holds its own rates.
+            if (!isPerson(context)) return;
             const refusal = context.state.rate.message(update.byteLength, now());
             if (refusal) {
                 recordCollabRefusal(refusal.toLowerCase());
@@ -339,6 +479,14 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
 
         async beforeSync({ connection, type, documentName, document, payload }) {
             if (type !== 1 && type !== 2) return;
+            // A presence room carries no content: an empty sync answer passes, anything else closes the connection.
+            if (isItem(connection.context)) {
+                if (carriesContent(payload)) {
+                    recordCollabRefusal('presence_only');
+                    throw { ...CLOSE.presenceOnly };
+                }
+                return;
+            }
             // A read-only connection's content is never applied, so it claims nothing.
             if (connection.readOnly) return;
             const s = docState(documentName);
@@ -359,10 +507,13 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         },
 
         async beforeHandleAwareness({ context, states, removedClients }) {
-            if (!isPage(context)) return;
+            if (!isPerson(context)) return;
             if (!context.state.rate.awarenessUpdate(now())) {
+                // Past its rate the update is dropped, never the connection closed: an
+                // awareness flood costs a client its presence updates, not its edits
+                // (decision 362's "the update refused"; issue #148). A removal still passes.
                 recordCollabRefusal('awareness_rate');
-                throw new Error('awareness-rate');
+                states.clear();
             }
             for (const [clientId, state] of states) {
                 // One awareness client per connection: the first it uses. Another's is dropped.
@@ -374,7 +525,10 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                 }
                 // A person cannot appear as someone else: the user is the connection's,
                 // named as the server read it (ADR 0005 §5).
-                state.user = { id: context.userId, name: context.state.displayName, color: caretColour(context.userId) };
+                const user = { id: context.userId, name: context.state.displayName, color: caretColour(context.userId) };
+                // An item's state is who, what they are doing and whether they are idle; nothing else (decision 435).
+                if (isItem(context)) states.set(clientId, itemPresenceState(state, user));
+                else state.user = user;
             }
             for (const clientId of removedClients) {
                 if (clientId !== context.state.awarenessClientId) removedClients.delete(clientId);
@@ -387,6 +541,8 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         },
 
         async onStoreDocument({ document, documentName }) {
+            // A presence room is never stored (decision 434): nothing is written for one.
+            if (parseItemDocumentName(documentName)) return;
             const named = parsePageDocumentName(documentName);
             if (!named) return;
             const s = docState(documentName);
@@ -461,21 +617,34 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
 
     const hocuspocus = server.hocuspocus;
 
+    /** Does this notice re-check a connection to this document (a page or a presence room)? */
+    function noticeTouches(notice: ChangeNotice, documentName: string, context: PersonContext): boolean {
+        if (notice.kind === 'access') return context.userId === notice.userId;
+        if (isPage(context)) {
+            // A page's comments changing (decision 487) takes no access away.
+            return notice.kind === 'page' && notice.op !== 'comments' && parsePageDocumentName(documentName)?.pageId === notice.pageId;
+        }
+        // An item's room: its item deleted, or its project deleted (4.3c).
+        if (notice.kind === 'workItem') return notice.op === 'delete' && context.workItemId === notice.id;
+        if (notice.kind === 'project') return notice.op === 'delete' && context.state.projectId === notice.id;
+        return false;
+    }
+
     async function handleNotice(tenantId: string, notice: ChangeNotice): Promise<void> {
-        // Only the two kinds that take access to a page away re-check a
-        // connection; the rest are the change-notice stream's (4.3a).
-        if (notice.kind !== 'access' && notice.kind !== 'page') return;
-        // A page's comments changing (decision 487) takes no access away.
-        if (notice.kind === 'page' && notice.op === 'comments') return;
+        // Only the kinds that can take access away re-check a connection; the
+        // rest are the change-notice stream's (4.3a).
+        const relevant =
+            notice.kind === 'access' ||
+            (notice.kind === 'page' && notice.op !== 'comments') ||
+            ((notice.kind === 'workItem' || notice.kind === 'project') && notice.op === 'delete');
+        if (!relevant) return;
         const pending: Promise<void>[] = [];
         for (const document of hocuspocus.documents.values()) {
-            const named = parsePageDocumentName(document.name);
+            const named = parsePageDocumentName(document.name) ?? parseItemDocumentName(document.name);
             if (!named || named.tenantId !== tenantId) continue;
-            if (notice.kind === 'page' && named.pageId !== notice.pageId) continue;
             for (const connection of document.getConnections()) {
                 const context = connection.context;
-                if (!isPage(context)) continue;
-                if (notice.kind === 'access' && context.userId !== notice.userId) continue;
+                if (!isPerson(context) || !noticeTouches(notice, document.name, context)) continue;
                 pending.push(reauthorize(connection).catch((err) => {
                     logger.warn('collab: a notice re-check failed; the token refresh is the backstop', { component: 'collab', error: err instanceof Error ? err.message : String(err) });
                 }));
@@ -489,7 +658,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         for (const document of hocuspocus.documents.values()) {
             for (const connection of document.getConnections()) {
                 const context = connection.context;
-                if (isPage(context) && t > context.state.expiresAt) {
+                if (isPerson(context) && t > context.state.expiresAt) {
                     recordCollabRefusal('token_lapsed');
                     connection.close(CLOSE.expired);
                 }

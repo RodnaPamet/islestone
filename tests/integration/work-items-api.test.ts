@@ -122,6 +122,8 @@ const CALLS: Call[] = [
     { file: `${W}/refs/route.ts`, method: 'GET', path: (i) => `/work-items/refs?ids=${i.item}`, params: (i) => P(i), write: false, key: 'work_items.view' },
     // Sub-phase 4.3a: the rows read (decision 430).
     { file: `${W}/rows/route.ts`, method: 'GET', path: (i) => `/work-items/rows?ids=${i.item}`, params: (i) => P(i), write: false, key: 'work_items.view' },
+    // Sub-phase 4.3c: an item's presence room (decision 434); a read, the session bound by the token.
+    { file: `${W}/[workItemId]/presence-token/route.ts`, method: 'POST', path: (i) => `/work-items/${i.item}/presence-token`, params: (i) => P(i, { workItemId: i.item }), write: false, key: 'work_items.view' },
     { file: `${W}/[workItemId]/pages/route.ts`, method: 'GET', path: (i) => `/work-items/${i.item}/pages`, params: (i) => P(i, { workItemId: i.item }), itemRead: true, write: false, key: 'work_items.view' },
     { file: `${W}/by-key/[key]/route.ts`, method: 'GET', path: (i) => `/work-items/by-key/${i.key}`, params: (i) => P(i, { key: i.key }), itemRead: true, write: false, key: 'work_items.view' },
     { file: `${W}/bulk/assign/route.ts`, method: 'POST', path: () => '/work-items/bulk/assign', params: (i) => P(i), body: (i) => ({ workItemIds: [i.other], assigneeId: null }), write: true, key: 'work_items.assign' },

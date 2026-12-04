@@ -88,6 +88,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     // Sub-phase 3.4a (owner decision 257: an estimate is an item field).
     [`${W}/[workItemId]/estimate/route.ts`]: { PUT: 'work_items.edit' },
     [`${W}/[workItemId]/ancestry/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.3c: an item's presence token (decision 434).
+    [`${W}/[workItemId]/presence-token/route.ts`]: { POST: 'work_items.view' },
     // 4.1c (decision 353): "Mentioned in pages".
     [`${W}/[workItemId]/pages/route.ts`]: { GET: 'work_items.view' },
     [`${T}/projects/[projectId]/initiative/route.ts`]: { PUT: 'projects.edit' },

@@ -58,6 +58,7 @@ import { TimePanel } from './detail/TimePanel';
 import { draftBasis, followDraft, type DraftBase } from './detail/draft-basis';
 import { AssigneePicker, CyclePicker, GoalPicker, LabelsPicker, MilestonePicker, PriorityPicker, StatePicker, TypePicker, WaitingOnPicker } from './pickers';
 import { AncestryBreadcrumb } from './detail/AncestryBreadcrumb';
+import { LazyItemHereNow } from '@/components/presence/lazy-here-now';
 
 export type DetailTab = 'overview' | 'sub-items' | 'links' | 'comments' | 'activity';
 const TABS: readonly DetailTab[] = ['overview', 'sub-items', 'links', 'comments', 'activity'];
@@ -159,6 +160,9 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
     const [description, setDescription] = useState('');
     // The description is shown with its chips and key links (2.7d) and edited on request.
     const [editingDescription, setEditingDescription] = useState(false);
+    // What "Here now" says this person is doing here (4.3c, decision 435): editing the description wins.
+    const [writingComment, setWritingComment] = useState(false);
+    const doing = editingDescription ? 'editingDescription' : writingComment ? 'writingComment' : 'viewing';
     // What each draft was started from. The editable copy follows the
     // server's text (another edit, a rollback, a change notice, 4.3b) only
     // while it is not being changed; a draft is kept, and saving it is sent
@@ -471,7 +475,11 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                 );
             case 'comments':
                 return (
-                    <CommentsPanel workItemId={item.id} answer={{ commentId: item.answerCommentId ?? null, shown: answerShown, onMark: markAnswer.mark }} />
+                    <CommentsPanel
+                        workItemId={item.id}
+                        answer={{ commentId: item.answerCommentId ?? null, shown: answerShown, onMark: markAnswer.mark }}
+                        onWriting={setWritingComment}
+                    />
                 );
             case 'activity':
                 return <ActivityPanel workItemId={item.id} />;
@@ -518,6 +526,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                     </button>
                 </span>
             )}
+            <LazyItemHereNow key={item.id} workItemId={item.id} doing={doing} />
         </div>
         </div>
     );

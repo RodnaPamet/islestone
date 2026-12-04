@@ -24,7 +24,7 @@
  */
 import NextLink from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
@@ -69,7 +69,16 @@ export interface CommentsAnswerProps {
     onMark: (commentId: string) => void;
 }
 
-export function CommentsPanel({ workItemId, answer }: { workItemId: string; answer?: CommentsAnswerProps }) {
+export function CommentsPanel({
+    workItemId,
+    answer,
+    onWriting,
+}: {
+    workItemId: string;
+    answer?: CommentsAnswerProps;
+    /** Whether the person is writing a comment (a draft, or a comment being edited), for "Here now" (4.3c). */
+    onWriting?: (writing: boolean) => void;
+}) {
     const tComments = useTranslations('workItems');
     const { data, error } = useWorkItemComments(workItemId);
     const collab = useWorkItemCollab(workItemId);
@@ -80,6 +89,11 @@ export function CommentsPanel({ workItemId, answer }: { workItemId: string; answ
     const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
 
     const canComment = perms.work_items.comment === true;
+    const writing = draft.trim() !== '' || editing !== null;
+    useEffect(() => {
+        onWriting?.(writing);
+    }, [onWriting, writing]);
+    useEffect(() => () => onWriting?.(false), [onWriting]);
 
     const submit = async () => {
         const body = draft.trim();
