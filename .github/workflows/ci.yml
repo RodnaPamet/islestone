@@ -267,10 +267,14 @@ jobs:
       # The harness has written to the seed (issue #146): production looks like
       # this seed, not the freshly made one, and a plan that holds only on a
       # fresh seed is a plan that flips in use. Its report goes beside the first.
+      # The plans' shape blocks here (no sequential scan, the named indexes,
+      # their conditions); the buffer budgets, measured on the fresh seed and
+      # blocking above, are reported only (PERF_PLAN_BUFFERS=report).
       - name: Plan checks on the seed the harness wrote to (blocking)
         env:
           PERF_REPORT_DIR: perf-report/after-harness
           PERF_PLAN_RUN: after the harness
+          PERF_PLAN_BUFFERS: report
         run: npm run test:perf -- --ci tests/perf/plans.test.ts
       - name: Upload the performance report
         if: always()
