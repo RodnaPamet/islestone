@@ -15,6 +15,7 @@
  */
 import type { Prisma } from '@prisma/client';
 
+import { PageSearchVectorRepository, pageMatchesOf } from '@/app-layer/repositories/PageSearchVectorRepository';
 import { ProjectRepository } from '@/app-layer/repositories/ProjectRepository';
 import { CONTENT_CANDIDATE_BOUND, REBUILD_PAGE_SIZE, SEARCH_MATCH_CAP, SearchVectorRepository, matchesOf } from '@/app-layer/repositories/SearchVectorRepository';
 import { WorkItemRepository } from '@/app-layer/repositories/WorkItemRepository';
@@ -87,6 +88,14 @@ describe.each([
         name: 'SearchVectorRepository.matchItems',
         fn: 'search_item_contents',
         run: (db: PrismaTx, v: ProjectVisibility, q: string, cap: number) => SearchVectorRepository.matchItems(db, ctx, v, q, cap),
+        cap: SEARCH_MATCH_CAP,
+        args: 4,
+    },
+    {
+        // Sub-phase 4.1f: page bodies and page comments.
+        name: 'PageSearchVectorRepository.matchPages',
+        fn: 'search_page_contents',
+        run: (db: PrismaTx, v: ProjectVisibility, q: string, cap: number) => PageSearchVectorRepository.matchPages(db, ctx, v, q, cap),
         cap: SEARCH_MATCH_CAP,
         args: 4,
     },
@@ -252,5 +261,55 @@ describe('SearchVectorRepository.replaceForSource: the row\'s time (decision 250
         await SearchVectorRepository.replaceForSource(rebuild.db, ctx, { workItemId: 'w1', commentId: 'c1' }, 'Body', { keepTime: true });
         expect(text(rebuild.sent[0]!)).toContain('"updatedAt" = "SearchVector"."updatedAt"');
         expect(text(rebuild.sent[0]!)).toMatch(/VALUES \(.*now\(\)\)/);
+    });
+});
+
+describe('PageSearchVectorRepository (4.1f)', () => {
+    it("reads the function's ids, ranks and bounded column; a page is bounded when the function says so", async () => {
+        const { db, sent } = recorder();
+        await PageSearchVectorRepository.matchPages(db, ctx, ALL, 'фактура', 20);
+        expect(text(sent[0]!)).toMatch(/^ SELECT m\."pageId", m\."commentId", m\."rank", m\."bounded" FROM search_page_contents\(/);
+        expect(pageMatchesOf([{ pageId: 'p1', commentId: 'c1', rank: '0.5', bounded: true }])).toEqual({ matches: [{ pageId: 'p1', commentId: 'c1', rank: 0.5 }], bounded: true });
+        expect(pageMatchesOf([{ pageId: 'p1', commentId: null, rank: 1, bounded: null }]).bounded).toBe(false);
+    });
+
+    it('vectorises the text as a bind parameter through islestone_bg_en, each source on its own unique, the rebuild keeping the time', async () => {
+        const { db, sent } = recorder();
+        await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: 'p1', commentId: null }, `Ask <@user-1> about ${QUERY}`);
+        expect(text(sent[0]!)).toMatch(/to_tsvector\('islestone_bg_en', \$\d+\)/);
+        expect(text(sent[0]!)).toContain('ON CONFLICT ("tenantId", "pageId") WHERE "commentId" IS NULL');
+        expect(text(sent[0]!)).toContain('"updatedAt" = EXCLUDED."updatedAt"');
+        expect(sent[0]!.sql).not.toContain('OR 1=1');
+        expect(sent[0]!.values.join(' ')).not.toContain('user-1');
+        await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: 'p1', commentId: 'c1' }, 'Body', { keepTime: true });
+        expect(text(sent[1]!)).toContain('ON CONFLICT ("tenantId", "commentId") WHERE "commentId" IS NOT NULL');
+        expect(text(sent[1]!)).toContain('"updatedAt" = "PageSearchVector"."updatedAt"');
+        await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: 'p1', commentId: 'c1' }, '<@user-1>');
+        expect(text(sent[2]!)).toMatch(/^ DELETE FROM "PageSearchVector" WHERE "tenantId" = \$1/);
+    });
+
+    it("the rebuild's comment page: the workspace in both reads, a keyset page of live page comments, each probed by its own key", async () => {
+        const { db, sent } = recorder();
+        await PageSearchVectorRepository.staleCommentPage(db, ctx, 'cursor-1', { force: false });
+        const sql = text(sent[0]!);
+        expect(sql).toContain('FROM "Comment" c WHERE c."tenantId" = $');
+        expect(sql).toContain('AND c."pageId" IS NOT NULL AND c."deletedAt" IS NULL');
+        // Each comment's vector probed by a scalar subquery on its own key, never a join over the workspace's.
+        expect(sql).toMatch(/NOT COALESCE\(\( SELECT .* FROM "PageSearchVector" v WHERE v\."tenantId" = \$\d+ AND v\."commentId" = page\."id"\), false\)/);
+        expect(sql).toContain('AND c."id" > $');
+        expect(sql).toMatch(/ORDER BY c\."id" ASC LIMIT \$\d+ \) page/);
+        expect(sent[0]!.values).toEqual(expect.arrayContaining(['tenant-1', 'cursor-1', REBUILD_PAGE_SIZE]));
+    });
+
+    it("the rebuild's bodies: the named pages only, each probed by its own key in the workspace; nothing read when forced or empty", async () => {
+        const { db, sent } = recorder();
+        await PageSearchVectorRepository.staleBodies(db, ctx, ['p1', 'p2'], { force: false });
+        const sql = text(sent[0]!);
+        expect(sql).toContain('FROM unnest($1::text[]) AS page("id")');
+        expect(sql).toMatch(/WHERE NOT COALESCE\(\( SELECT .* FROM "PageSearchVector" v WHERE v\."tenantId" = \$\d+ AND v\."pageId" = page\."id" AND v\."commentId" IS NULL\), false\)/);
+        expect(sent[0]!.values).toContain('tenant-1');
+        expect(await PageSearchVectorRepository.staleBodies(db, ctx, ['p1'], { force: true })).toEqual(['p1']);
+        expect(await PageSearchVectorRepository.staleBodies(db, ctx, [], { force: false })).toEqual([]);
+        expect(sent).toHaveLength(1);
     });
 });

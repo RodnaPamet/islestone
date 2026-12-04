@@ -20,7 +20,8 @@
  *     context passed to the repository names; a project outside the
  *     visibility input, a deleted item, a deleted comment and an archived
  *     project never appear; with `app.tenant_id` unset (or empty) every
- *     function returns nothing.
+ *     function returns nothing. Page contents (4.1f): the same, over a
+ *     workspace page, a visible project's page and its live comment.
  *
  * Written fresh for Islestone.
  */
@@ -28,12 +29,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import type { PrismaClient } from '@prisma/client';
+import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
 import type { ProjectVisibility } from '@/app-layer/policies/project-visibility';
+import { PageSearchVectorRepository } from '@/app-layer/repositories/PageSearchVectorRepository';
 import { ProjectRepository } from '@/app-layer/repositories/ProjectRepository';
 import { SearchVectorRepository } from '@/app-layer/repositories/SearchVectorRepository';
 import { WorkItemRepository } from '@/app-layer/repositories/WorkItemRepository';
+import { createPage } from '@/app-layer/usecases/page';
+import { storePageContent } from '@/app-layer/usecases/page-collaboration';
+import { addPageComment } from '@/app-layer/usecases/page-comment';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
 import { createWorkItem } from '@/app-layer/usecases/work-item';
@@ -68,6 +74,8 @@ const OWNER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
     Comment: ['deletedAt', 'id', 'tenantId'],
     // Sub-phase 4.1a: page titles (`search_page_titles`).
     Page: ['deletedAt', 'id', 'projectId', 'tenantId', 'title'],
+    // Sub-phase 4.1f: page bodies and comments (`search_page_contents`).
+    PageSearchVector: ['commentId', 'configName', 'id', 'lexemes', 'pageId', 'tenantId', 'updatedAt'],
     Project: ['archivedAt', 'deletedAt', 'id', 'keyPrefix', 'name', 'tenantId'],
     // `id` and `updatedAt` since decision 250: the walk orders by them.
     SearchVector: ['commentId', 'configName', 'id', 'lexemes', 'tenantId', 'updatedAt', 'workItemId'],
@@ -115,7 +123,7 @@ describeFn('the search functions (decision 245)', () => {
             expect(definerProblems(spec, { ...def, body: fn.prosrc })).toEqual([]);
         });
 
-        it('no other function is owned by the definer role, and no search function exists outside the pinned six', async () => {
+        it('no other function is owned by the definer role, and no search function exists outside the pinned seven', async () => {
             const owned = await prisma.$queryRaw<Array<{ proname: string }>>`
                 SELECT p.proname::text AS proname FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE r.rolname = ${SEARCH_DEFINER_ROLE} ORDER BY 1`;
             expect(owned.map((o) => o.proname)).toEqual(SEARCH_DEFINER_FUNCTIONS.map((s) => s.name).sort());
@@ -150,8 +158,8 @@ describeFn('the search functions (decision 245)', () => {
         it('the tables the functions read keep row-level security enabled and forced; the search operators stay not LEAKPROOF', async () => {
             const rls = await prisma.$queryRaw<Array<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>>`
                 SELECT relname::text, relrowsecurity, relforcerowsecurity FROM pg_class
-                 WHERE relname IN ('WorkItem', 'Project', 'Comment', 'SearchVector', 'Page') AND relkind = 'r' ORDER BY relname`;
-            expect(rls).toEqual(['Comment', 'Page', 'Project', 'SearchVector', 'WorkItem'].map((relname) => ({ relname, relrowsecurity: true, relforcerowsecurity: true })));
+                 WHERE relname IN ('WorkItem', 'Project', 'Comment', 'SearchVector', 'Page', 'PageSearchVector') AND relkind = 'r' ORDER BY relname`;
+            expect(rls).toEqual(['Comment', 'Page', 'PageSearchVector', 'Project', 'SearchVector', 'WorkItem'].map((relname) => ({ relname, relrowsecurity: true, relforcerowsecurity: true })));
             const ops = await prisma.$queryRaw<Array<{ proname: string; proleakproof: boolean }>>`
                 SELECT DISTINCT proname::text, proleakproof FROM pg_proc WHERE proname IN ('texticlike', 'ts_match_vq', 'similarity_op', 'similarity') ORDER BY 1`;
             expect(ops.map((o) => o.proname)).toEqual(['similarity', 'similarity_op', 'texticlike', 'ts_match_vq']);
@@ -254,6 +262,45 @@ describeFn('the search functions (decision 245)', () => {
             expect(contents.matches.map((m) => `${m.workItemId}:${m.commentId}`)).toEqual([`${ids.a1}:${ids['a1:comment']}`]);
         });
 
+        it("page contents (4.1f): its own workspace's live, visible pages and live comments, whatever the context names", async () => {
+            const state = async (text: string) => {
+                const { replaceDocContent } = await import('@/lib/pages/projection');
+                const d = new Y.Doc();
+                replaceDocContent(d, { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+                return Y.encodeStateAsUpdate(d);
+            };
+            const page = async (ctx: RequestContext, projectId: string | null, text: string) => {
+                const p = await createPage(ctx, { projectId, title: 'Page' });
+                await storePageContent({ tenantId: ctx.tenantId, pageId: p.id, state: await state(text), auditFor: [] });
+                return p.id;
+            };
+            // The archived project's page is written while it is live.
+            await prisma.project.update({ where: { id: projects.a4! }, data: { archivedAt: null } });
+            const archived = await page(ownerA, projects.a4!, `${WORD} страница`);
+            await prisma.project.update({ where: { id: projects.a4! }, data: { archivedAt: new Date() } });
+            const pages = {
+                workspace: await page(ownerA, null, `${WORD} страница`),
+                a2: await page(ownerA, projects.a2!, `${WORD} страница`),
+                archived,
+                deleted: await page(ownerA, null, `${WORD} страница`),
+                b: await page(ownerB, null, `${WORD} страница`),
+                // Its body does not match; its comment does (a page is found once, by its best match).
+                commented: await page(ownerA, projects.a2!, 'друга страница'),
+            };
+            const live = await addPageComment(ownerA, pages.commented, { body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${WORD} бележка` }] }] } });
+            const gone = await addPageComment(ownerA, pages.workspace, { body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `${WORD} бележка` }] }] } });
+            // A deleted page, and a comment deleted under its vector.
+            await prisma.page.update({ where: { id: pages.deleted }, data: { deletedAt: new Date(), deletionId: `${TAG}-pdel` } });
+            await prisma.comment.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+            const read = (ctx: RequestContext, named: RequestContext, v: ProjectVisibility) =>
+                runInTenantContext(ctx, async (db) => (await PageSearchVectorRepository.matchPages(db, named, v, WORD, 100)).matches.map((m) => `${m.pageId}:${m.commentId ?? 'body'}`).sort());
+            expect(await read(ownerA, ownerA, ALL)).toEqual([`${pages.workspace}:body`, `${pages.a2}:body`, `${pages.commented}:${live.id}`].sort());
+            expect(await read(ownerB, ownerA, ALL)).toEqual([`${pages.b}:body`]);
+            // Outside the visibility input only the workspace's own pages remain; an empty grant keeps them too.
+            expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [] })).toEqual([`${pages.workspace}:body`]);
+            expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [projects.b1!] })).toEqual([`${pages.workspace}:body`]);
+        });
+
         it.each([
             ['unset', null],
             ['empty', ''],
@@ -268,9 +315,10 @@ describeFn('the search functions (decision 245)', () => {
                     await n(`search_work_item_title_substring('%${PATTERN_WORD}%', true, '{}', 1000)`),
                     await n(`search_project_names('${PATTERN_WORD}', '%${PATTERN_WORD}%', '${PATTERN_WORD}%', true, '{}', 100)`),
                     await n(`search_item_contents('${WORD}', true, '{}', 1000)`),
+                    await n(`search_page_contents('${WORD}', true, '{}', 1000)`),
                 ];
             });
-            expect(counts).toEqual([0, 0, 0, 0, 0]);
+            expect(counts).toEqual([0, 0, 0, 0, 0, 0]);
         });
 
         it('the bound holds whatever the caller asks', async () => {

@@ -185,7 +185,7 @@ export function useNavSections(): NavSectionDef[] {
                     href: tenantHref(NAV_PATHS.pages),
                     label: t('pages'),
                     icon: Page2,
-                    visible: PAGES_IN_SIDEBAR && perms.pages?.view === true,
+                    visible: PAGES_IN_SIDEBAR && mayReadPagesOf(perms),
                     activePrefix: tenantHref(PAGES_AREA),
                 },
                 // Every member who sees projects may send a request through an open form.
@@ -226,6 +226,14 @@ export function mayOpenTimeOf(perms: PermissionSet): boolean {
 /** Where the Time entry opens: My time for whoever records or approves time, else Time totals (a `time.view` holder alone, 3.4d). */
 export function timeLandingOf(perms: PermissionSet): string {
     return perms.time?.track === true || perms.time?.approve === true ? NAV_PATHS.time : NAV_PATHS.timeTotals;
+}
+
+/**
+ * Pages' rule (4.1a, decision 339): a holder of `pages.view`, the key every
+ * page route takes. The Pages entry and (4.1f) the palette's Pages group ask it.
+ */
+export function mayReadPagesOf(perms: PermissionSet): boolean {
+    return perms.pages?.view === true;
 }
 
 /** Whether the current member may open the Time entry (`mayOpenTimeOf`). */

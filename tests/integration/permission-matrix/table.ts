@@ -631,6 +631,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // The pickers' roster: every workspace-wide member reads it, names and emails; never a GUEST (decision 204).
         { route: 'users/assignable/route.ts', method: 'GET', key: 'work_items.view', subject: 'the member roster', expect: WS_READ },
         { route: 'search/route.ts', method: 'GET', key: 'projects.view', subject: 'a search matching a visible item', query: (s) => ({ q: s.searchTerm }), reveals: (s) => s.sharedItemId, expect: LIST },
+        // 4.1f (decision 347): the palette's Pages group, for every reader of pages.
+        { route: 'search/pages/route.ts', method: 'GET', key: 'pages.view', subject: 'a page search matching a workspace page', query: () => ({ q: 'zebra' }), reveals: (s) => s.pageId, expect: WS_READ },
         { route: 'views/route.ts', method: 'GET', key: 'views.view', subject: 'the saved views', reveals: (s) => s.viewId, expect: c('ok', 'ok', 'ok', 'ok', g('denied'), 'ok', 'ok') },
         {
             route: 'views/route.ts', method: 'POST', key: 'views.create', subject: 'a personal view',

@@ -37,7 +37,7 @@ export interface SearchDefinerSpec {
     /** The one module under `src/` that calls it. */
     caller: string;
     /** The tables its body reads, by alias. */
-    tables: Readonly<Record<string, 'WorkItem' | 'Project' | 'Comment' | 'SearchVector' | 'Page'>>;
+    tables: Readonly<Record<string, 'WorkItem' | 'Project' | 'Comment' | 'SearchVector' | 'Page' | 'PageSearchVector'>>;
     /** Its hard cap on rows. */
     cap: number;
     /** The columns it returns: ids and ranks only. */
@@ -119,6 +119,19 @@ export const SEARCH_DEFINER_FUNCTIONS: readonly SearchDefinerSpec[] = [
         cap: 100,
         returns: ['id', 'ordinal'],
         bodySha256: 'd3d75c0baab36cab211a3367400bbdb49c579140ce0e312bd122bc069b02e353',
+    },
+    // Sub-phase 4.1f (decision 347; migration `20270107120000_page_search_vectors`):
+    // page bodies and page comments, bounded as decision 250 bounds the items'.
+    {
+        name: 'search_page_contents',
+        argTypes: 'text, boolean, text[], integer',
+        caller: 'src/app-layer/repositories/PageSearchVectorRepository.ts',
+        tables: { s: 'PageSearchVector', g: 'Page', p: 'Project', c: 'Comment' },
+        cap: 1000,
+        returns: ['pageId', 'commentId', 'rank', 'bounded'],
+        bodySha256: 'e10c8c199268b18a4a0536707b8685a4df233d70b0c8a1fab69a5591480612d3',
+        candidates: { bound: 2000, walkWindow: 50000, largeWorkspace: 100000, denseSample: 2000, denseMatches: 100 },
+        planSettings: true,
     },
 ];
 
@@ -246,7 +259,7 @@ export function definerProblems(spec: SearchDefinerSpec, def: Pick<SearchDefiner
     ) {
         problems.push('does not keep a page to the workspace\'s tree or a live, visible project\'s');
     }
-    if (spec.tables.s === 'SearchVector' && !flat.includes(`s."configName" = 'islestone_bg_en'`)) problems.push('does not name the configuration');
+    if ((spec.tables.s === 'SearchVector' || spec.tables.s === 'PageSearchVector') && !flat.includes(`s."configName" = 'islestone_bg_en'`)) problems.push('does not name the configuration');
 
     // ── The bound ────────────────────────────────────────────────────
     // Every LIMIT is either the cap on what is returned (once, the last
@@ -265,27 +278,41 @@ export function definerProblems(spec: SearchDefinerSpec, def: Pick<SearchDefiner
         const expected = [largeWorkspace, denseSample, walkWindow, c + 1, c + 1].map(String);
         if (JSON.stringify(others) !== JSON.stringify(expected)) problems.push(`does not walk as pinned (LIMIT ${others.join(', ') || 'none'}, not ${expected.join(', ')})`);
         const count = (needle: string) => flat.split(needle).length - 1;
+        // The vectors' parent: a work item (`search_item_contents`) or, from 4.1f, a page (`search_page_contents`).
+        const page = spec.tables.s === 'PageSearchVector';
+        const vectors = page ? 'PageSearchVector' : 'SearchVector';
+        const parent = page ? 'g' : 'w';
+        const parentKey = page ? 'pageId' : 'workItemId';
+        const projectJoin = page
+            ? 'LEFT JOIN public."Project" p ON p."id" = g."projectId" AND p."tenantId" = g."tenantId"'
+            : 'JOIN public."Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId"';
         // Every read of the vectors names the workspace and the configuration before the next read.
-        const reads = flat.split('FROM public."SearchVector" s').slice(1);
+        const reads = flat.split(`FROM public."${vectors}" s`).slice(1);
         if (reads.some((after) => !after.includes(`s."tenantId" = v_tenant AND s."configName" = 'islestone_bg_en'`))) {
-            problems.push('reads "SearchVector" without the workspace and the configuration');
+            problems.push(`reads "${vectors}" without the workspace and the configuration`);
         }
-        // The walk and the full match each carry every predicate (the full match's item predicates in `live`).
+        // The walk and the full match each carry every predicate (the full match's parent predicates in `live`).
         for (const [needle, what] of [
             [`s."lexemes" @@ websearch_to_tsquery('islestone_bg_en', p_query)`, 'the match'],
-            ['JOIN public."Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId"', 'the project, joined in its workspace,'],
-            ['w."deletedAt" IS NULL', 'the item\'s deletedAt'],
+            [projectJoin, 'the project, joined in its workspace,'],
+            [`${parent}."deletedAt" IS NULL`, page ? "the page's deletedAt" : "the item's deletedAt"],
             ['(s."commentId" IS NULL OR EXISTS (SELECT 1 FROM public."Comment" c WHERE c."id" = s."commentId" AND c."tenantId" = v_tenant AND c."deletedAt" IS NULL))', 'the comment\'s deletedAt'],
             ['p."deletedAt" IS NULL AND p."archivedAt" IS NULL', 'the project\'s liveness'],
-            [`(p_all_projects IS TRUE OR w."projectId" = ANY (COALESCE(p_project_ids, '{}'::text[])))`, 'project visibility'],
+            [`(p_all_projects IS TRUE OR ${parent}."projectId" = ANY (COALESCE(p_project_ids, '{}'::text[])))`, 'project visibility'],
             ['ORDER BY s."updatedAt" DESC, s."id" DESC LIMIT 2001'.replace('2001', String(c + 1)), 'newest first, one past the bound'],
         ] as const) {
             if (count(needle) !== 2) problems.push(`does not apply ${what} to both the walk and the full match`);
         }
-        // The walk joins the item in its workspace; the full match only the live, visible items of the workspace.
-        if (count('JOIN public."WorkItem" w ON w."id" = s."workItemId" AND w."tenantId" = s."tenantId"') !== 1) problems.push('does not join the walk\'s item in its workspace');
-        if (!flat.includes(`FROM public."WorkItem" w JOIN public."Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId" WHERE w."tenantId" = v_tenant AND w."deletedAt" IS NULL`) || !flat.includes('FROM matched s JOIN live l ON l."id" = s."workItemId"')) {
-            problems.push('does not keep the full match to the workspace\'s live, visible items');
+        // The walk joins the parent in its workspace; the full match only the live, visible parents of the workspace.
+        const parentJoin = page
+            ? 'JOIN public."Page" g ON g."id" = s."pageId" AND g."tenantId" = s."tenantId"'
+            : 'JOIN public."WorkItem" w ON w."id" = s."workItemId" AND w."tenantId" = s."tenantId"';
+        if (count(parentJoin) !== 1) problems.push(`does not join the walk's ${page ? 'page' : 'item'} in its workspace`);
+        const liveParents = page
+            ? `FROM public."Page" g LEFT JOIN public."Project" p ON p."id" = g."projectId" AND p."tenantId" = g."tenantId" WHERE g."tenantId" = v_tenant AND g."deletedAt" IS NULL`
+            : `FROM public."WorkItem" w JOIN public."Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId" WHERE w."tenantId" = v_tenant AND w."deletedAt" IS NULL`;
+        if (!flat.includes(liveParents) || !flat.includes(`FROM matched s JOIN live l ON l."id" = s."${parentKey}"`)) {
+            problems.push(`does not keep the full match to the workspace's live, visible ${page ? 'pages' : 'items'}`);
         }
         if (!flat.includes(`ORDER BY s."updatedAt" DESC, s."id" DESC LIMIT ${walkWindow}) s`)) problems.push('does not walk the newest vectors first (s."updatedAt", s."id")');
         if (!flat.includes(`count(*) >= ${largeWorkspace} AS "large"`) || !flat.includes(`count(*) >= ${denseMatches} AS "dense"`)) problems.push('does not gate the walk on the workspace\'s size and the query\'s density');

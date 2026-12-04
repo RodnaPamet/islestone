@@ -34,7 +34,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as VisuallyHidden from '@radix-ui/react-visually-hidden';
 import { cn } from '@inflect/ui/lib/cn';
 import { Command } from 'cmdk';
-import { Folder, ListTodo, Search, type LucideIcon } from 'lucide-react';
+import { FileText, Folder, ListTodo, Search, type LucideIcon } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -71,6 +71,7 @@ import {
     usePaletteCommands,
     type PaletteCommand,
 } from './use-palette-commands';
+import { usePaletteWorkspaceAccess } from './workspace-access';
 
 // ─── Key rendering helpers ─────────────────────────────────────────────
 
@@ -140,11 +141,17 @@ function buildEntityMeta(
 ): Record<EntityKind, { heading: string; icon: LucideIcon }> {
     return {
         workItem: { heading: t('entityWorkItem'), icon: ListTodo },
+        page: { heading: t('entityPage'), icon: FileText },
         project: { heading: t('entityProject'), icon: Folder },
     };
 }
 
-const ENTITY_ORDER: EntityKind[] = ['workItem', 'project'];
+const ENTITY_ORDER: EntityKind[] = ['workItem', 'page', 'project'];
+
+/** The kinds the palette searches: pages only for a member who reads them (4.1f, `mayReadPages`). */
+function offeredKinds(searchPages: boolean): EntityKind[] {
+    return ENTITY_ORDER.filter((kind) => kind !== 'page' || searchPages);
+}
 
 function groupByKind(
     results: EntitySearchResult[],
@@ -166,6 +173,9 @@ export function CommandPalette() {
     const pathname = usePathname();
     const tenantSlug = tenantSlugFromPathname(pathname);
     const entityMeta = useMemo(() => buildEntityMeta(t), [t]);
+    // Pages are searched only when the shell registered that the member reads them (4.1f).
+    const searchPages = usePaletteWorkspaceAccess(tenantSlug)?.mayReadPages === true;
+    const kinds = useMemo(() => offeredKinds(searchPages), [searchPages]);
 
     const [query, setQuery] = useState('');
     const {
@@ -175,9 +185,11 @@ export function CommandPalette() {
         unavailable: searchUnavailable,
         failed: searchFailed,
         contentMatchesBounded,
+        pageMatchesBounded,
     } = useEntitySearch(
         query,
         tenantSlug,
+        { pages: searchPages },
     );
     // ── Entity-type filter chips ──────────────────────────────────────
     // Ephemeral — not persisted across palette opens. Each fresh
@@ -417,7 +429,7 @@ export function CommandPalette() {
                                 aria-label={t('filterResultsAria')}
                                 data-testid="palette-filter-chips"
                             >
-                                {(Object.keys(SEARCH_TYPE_DEFAULTS) as SearchHitType[]).map((kind) => {
+                                {kinds.map((kind) => {
                                     const count = perKindCounts[kind];
                                     const active = activeKinds.has(kind);
                                     return (
@@ -504,7 +516,7 @@ export function CommandPalette() {
 
                             {hasEntityResults &&
                                 !searchUnavailable &&
-                                ENTITY_ORDER.map((kind) => {
+                                kinds.map((kind) => {
                                     const items = grouped.get(kind);
                                     if (!items || items.length === 0) return null;
                                     const meta = entityMeta[kind];
@@ -541,6 +553,11 @@ export function CommandPalette() {
                             {hasEntityResults && !searchUnavailable && contentMatchesBounded && (
                                 <p className="px-2 py-1.5 text-xs text-content-muted" role="note" data-testid="command-palette-recent-matches">
                                     {t('recentMatches')}
+                                </p>
+                            )}
+                            {hasEntityResults && !searchUnavailable && pageMatchesBounded && (
+                                <p className="px-2 py-1.5 text-xs text-content-muted" role="note" data-testid="command-palette-recent-page-matches">
+                                    {t('recentPageMatches')}
                                 </p>
                             )}
 
@@ -689,7 +706,11 @@ function EntityGroup({
                             // Where it matched (2.7f): the title did not, so say so,
                             // with a window of the text when the server sent one.
                             <span className="block text-xs text-content-muted" data-testid="command-palette-result-match">
-                                {r.matchedIn === 'comment' ? tEntity('matchedInComment') : tEntity('matchedInDescription')}
+                                {r.matchedIn === 'comment'
+                                    ? tEntity('matchedInComment')
+                                    : r.matchedIn === 'body'
+                                      ? tEntity('matchedInBody')
+                                      : tEntity('matchedInDescription')}
                                 {r.snippet ? `: ${r.snippet}` : ''}
                             </span>
                         )}

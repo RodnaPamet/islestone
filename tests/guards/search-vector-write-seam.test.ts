@@ -65,11 +65,14 @@ function scriptWriters(root: string): string[] {
 /** The one caller of the bulk path. */
 const BULK_CALLERS = ['scripts/seed-scale/bulk.ts'];
 
-/** Files other than the seam that call `insertBulkForSeed`. */
+/**
+ * Files other than the seam that call its `insertBulkForSeed` (the page
+ * search seam's own bulk path, 4.1f, is `page-search-vector-write-seam.test.ts`'s).
+ */
 function bulkCallers(root: string): string[] {
     return gitFiles(root)
         .filter((rel) => /\.(ts|tsx|mts)$/.test(rel) && rel !== SEAM && !rel.startsWith('tests/'))
-        .filter((rel) => /\binsertBulkForSeed\s*\(/.test(fs.readFileSync(path.join(root, rel), 'utf8')));
+        .filter((rel) => /(?<![A-Za-z])SearchVectorRepository\.insertBulkForSeed\s*\(/.test(fs.readFileSync(path.join(root, rel), 'utf8')));
 }
 
 // ─── 2) The writers ───────────────────────────────────────────────────

@@ -187,6 +187,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/views/route.ts`]: { GET: 'views.view', POST: 'views.create' },
     // Sub-phase 2.7b: workspace search, under the projects key (work items skipped without work_items.view).
     [`${T}/search/route.ts`]: { GET: 'projects.view' },
+    // Sub-phase 4.1f: the palette's Pages group, under the pages key.
+    [`${T}/search/pages/route.ts`]: { GET: 'pages.view' },
     [`${T}/views/[viewId]/route.ts`]: { GET: 'views.view', PATCH: 'views.edit', DELETE: 'views.edit' },
     [`${T}/projects/route.ts`]: { GET: 'projects.view', POST: 'projects.create' },
     [`${T}/projects/[projectId]/route.ts`]: { GET: 'projects.view', PATCH: 'projects.edit', DELETE: 'projects.archive' },

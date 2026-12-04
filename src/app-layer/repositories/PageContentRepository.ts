@@ -21,11 +21,18 @@
  * versions the store writes (`PageVersionRepository.insert`) are planned
  * from the content they replace.
  *
+ * From 4.1f search reads the body's plain-text projection here (never
+ * writes it): the rebuild's walk over the pages that hold one
+ * (`storedTextPage`, `plainTexts`) and a search's snippets
+ * (`searchSnippetTexts`, under the caller's visibility).
+ *
  * Written fresh for Islestone.
  */
 import { Prisma } from '@prisma/client';
 
+import { projectRowVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { PrismaTx } from '@/lib/db-context';
+import { SEARCH_ROW_CAP } from '@/lib/search/query';
 import type { RequestContext } from '../types';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
@@ -120,5 +127,60 @@ export class PageContentRepository {
         if (write.touchPage === false) return true;
         await db.page.updateMany({ where: { id: pageId, tenantId: ctx.tenantId }, data: { contentUpdatedAt: write.at } });
         return true;
+    }
+
+    // ── Search (4.1f): reads of the body's projection, never a write ─────
+
+    /**
+     * One page of the search rebuild's walk: the next `size` pages after
+     * `afterPageId` (in id order) whose content holds a plain-text projection,
+     * deleted pages included (a restore needs no rebuild), and the cursor of
+     * the next page (null when the walk is over). Ids only.
+     */
+    static async storedTextPage(db: PrismaTx, ctx: Ctx, afterPageId: string | null, size: number): Promise<{ ids: string[]; next: string | null }> {
+        const rows = await db.pageContent.findMany({
+            where: { tenantId: ctx.tenantId, plainText: { not: null }, ...(afterPageId === null ? {} : { pageId: { gt: afterPageId } }) },
+            orderBy: { pageId: 'asc' },
+            take: size,
+            select: { pageId: true },
+        });
+        const ids = rows.map((r) => r.pageId);
+        return { ids, next: ids.length === size ? ids[ids.length - 1]! : null };
+    }
+
+    /**
+     * The decrypted plain-text projections of `pageIds` (deleted pages
+     * included), by page id: the search rebuild's source, fed only to the
+     * search seam, never to a person. At most `pageIds.length`.
+     */
+    static async plainTexts(db: PrismaTx, ctx: Ctx, pageIds: readonly string[]): Promise<Map<string, string | null>> {
+        if (pageIds.length === 0) return new Map();
+        const rows = await db.pageContent.findMany({
+            where: { tenantId: ctx.tenantId, pageId: { in: [...pageIds] } },
+            take: pageIds.length,
+            select: { pageId: true, plainText: true },
+        });
+        return new Map(rows.map((r) => [r.pageId, r.plainText] as const));
+    }
+
+    /**
+     * The texts a search's body snippets are built from: the plain-text
+     * projections of the live pages among `pageIds` in a tree the caller
+     * reads (a workspace page, or one of a live, unarchived, visible project:
+     * `PageRepository.findSearchRows`' predicate), by page id; decrypted by
+     * the client, never stored.
+     */
+    static async searchSnippetTexts(db: PrismaTx, ctx: Ctx, v: ProjectVisibility, pageIds: readonly string[]): Promise<Map<string, string>> {
+        if (pageIds.length === 0) return new Map();
+        const rows = await db.pageContent.findMany({
+            where: {
+                tenantId: ctx.tenantId,
+                pageId: { in: [...pageIds] },
+                page: { deletedAt: null, OR: [{ projectId: null }, { project: projectRowVisibilityWhere(v) }] },
+            },
+            take: SEARCH_ROW_CAP,
+            select: { pageId: true, plainText: true },
+        });
+        return new Map(rows.flatMap((r) => (r.plainText ? [[r.pageId, r.plainText] as const] : [])));
     }
 }

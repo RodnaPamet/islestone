@@ -15,6 +15,9 @@
 /// `page_kind_immutable`. Migrations `20270106120000_page_version_origin_enum`
 /// and `20270106120100_page_versions` (4.1e) add `PageVersion`, its CHECKs and
 /// write-once trigger, and `PageContent.editingSince` / `contributorIds`.
+/// Migration `20270107120000_page_search_vectors` (4.1f) adds
+/// `PageSearchVector`, `search_page_contents`, `Page_search_live_ids`,
+/// `Comment_page_search_live_ids` and `PageContent`'s `(tenantId, pageId)` index.
 
 /// A page (ADR 0006 "Page"; never Doc, Document, Wiki, Note or Article).
 /// Nested at most ten levels (decision 341), held by the usecases under the
@@ -67,6 +70,8 @@ model Page {
   notifications Notification[]
   /// Its versions (4.1e, decisions 348 to 350).
   versions      PageVersion[]
+  /// Its body's and its comments' search vectors (4.1f, decision 347).
+  searchVectors PageSearchVector[]
 
   @@unique([id, tenantId])
   /// Target for comments and mentions that must match a page's tree (4.1c, 4.1d).
@@ -117,7 +122,8 @@ model PageContent {
 
   /// The one-to-one key Prisma asks of the composite relation.
   @@unique([pageId, tenantId])
-  @@index([tenantId])
+  /// Tenant-leading; since 4.1f also the search rebuild's keyset walk in page id order.
+  @@index([tenantId, pageId])
 }
 
 /// A member watching a page (sub-phase 4.1c; ADR 0006 "Page watcher"; ADR
@@ -206,4 +212,43 @@ model PageVersion {
   @@unique([tenantId, pageId, number])
   /// The compaction's sweep of old automatic versions.
   @@index([tenantId, origin, createdAt])
+}
+
+/// The full-text search vector of a page's body or of one live page comment
+/// (sub-phase 4.1f; ADR 0008, "Pages, and rich-text descriptions and
+/// comments"; owner decision 347): `commentId` NULL is the page's body (its
+/// plain-text projection, `PageContent.plainText`; a canvas's shape texts by
+/// decision 396), otherwise one live comment or reply of the page (its
+/// plain-text projection, `Comment.body`). `lexemes` is a PLAINTEXT derivative
+/// of those encrypted fields: the stemmed words of the text with their
+/// positions, readable in the database, its dumps and its backups by decision
+/// 347. A sibling of `SearchVector` rather than a second parent on it, so the
+/// item functions and their pinned hashes do not change. Built with
+/// `configName` (`islestone_bg_en`, CHECKed) at `revision`. One row per source
+/// (two partial uniques in migration `20270107120000_page_search_vectors`,
+/// with the tenant-leading GIN index over `lexemes` and the recency index,
+/// each partial on `configName`, which Prisma cannot declare). Written only
+/// by `PageSearchVectorRepository`: by the collaboration server's store path
+/// and the page-comment usecases, in the transaction that writes the text,
+/// and by `search-index-rebuild`; the page, the comment and the workspace
+/// cascade.
+model PageSearchVector {
+  id         String                  @id @default(cuid())
+  tenantId   String
+  pageId     String
+  commentId  String?
+  lexemes    Unsupported("tsvector")
+  configName String
+  revision   Int
+  /// When the source's text was last written (the content match's recency, decision 250's rule); kept by the rebuild.
+  updatedAt  DateTime                @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page    Page     @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, pageId])
+  @@index([tenantId, commentId])
+  /// The rebuild's page: rows built at an older revision.
+  @@index([tenantId, revision])
 }

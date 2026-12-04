@@ -105,7 +105,7 @@ describe('countHitsByKind', () => {
         // It is derived from SEARCH_TYPE_DEFAULTS, so a kind added there
         // is counted with no edit here.
         const out = countHitsByKind([], getKind);
-        expect(out).toEqual({ workItem: 0, project: 0 });
+        expect(out).toEqual({ workItem: 0, project: 0, page: 0 });
         expect(Object.keys(out).sort()).toEqual(Object.keys(SEARCH_TYPE_DEFAULTS).sort());
     });
 

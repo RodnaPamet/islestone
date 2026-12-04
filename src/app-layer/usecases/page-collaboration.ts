@@ -39,7 +39,9 @@
  *     automatic ones by the quiet and hourly rules, and the saved and
  *     before-restore ones the collaboration server's private port asked for,
  *     each audited as the person who asked (`PAGE_VERSION_SAVED`,
- *     `PAGE_VERSION_RESTORED`; ids and numbers, never a name or text).
+ *     `PAGE_VERSION_RESTORED`; ids and numbers, never a name or text). From
+ *     4.1f a changed body's search vector is replaced in the same
+ *     transaction (`PageSearchVectorRepository`, decision 347).
  *
  * Written fresh for Islestone.
  */
@@ -49,6 +51,7 @@ import { MembershipRepository } from '../repositories/MembershipRepository';
 import { PageContentRepository } from '../repositories/PageContentRepository';
 import { PageItemMentionRepository } from '../repositories/PageItemMentionRepository';
 import { PageRepository } from '../repositories/PageRepository';
+import { PageSearchVectorRepository } from '../repositories/PageSearchVectorRepository';
 import { PageVersionRepository } from '../repositories/PageVersionRepository';
 import { planPageVersions, type PageVersionRequest } from '../domain/page-version';
 import { visibleProjects } from '../policies/project-visibility';
@@ -287,6 +290,13 @@ export async function storePageContent(input: {
             versioning: { editingSince: plan.editingSince, contributorIds: plan.contributorIds },
         });
         if (!ok) return false;
+        // The body's search vector (4.1f, decision 347): from the validated
+        // projection, in the store's transaction, only when the content
+        // changed, so its time stays when a person last wrote the text
+        // (decision 250's "recent"). A state that does not project keeps it.
+        if (projection.ok && newContentJson !== null && newContentJson !== locked.contentJson) {
+            await PageSearchVectorRepository.replaceForSource(db, sys, { pageId: input.pageId, commentId: null }, projection.plainText);
+        }
         const rows = await PageVersionRepository.insert(
             db,
             sys,

@@ -80,6 +80,8 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     PageItemMention: 'tests/integration/page-mentions.test.ts',
     // Sub-phase 4.1e.
     PageVersion: 'tests/integration/page-versions.test.ts',
+    // Sub-phase 4.1f.
+    PageSearchVector: 'tests/integration/page-search.test.ts',
     // Sub-phases 2.1–2.2.
     Team: 'tests/integration/work-tables-isolation.test.ts',
     WorkflowState: 'tests/integration/work-tables-isolation.test.ts',

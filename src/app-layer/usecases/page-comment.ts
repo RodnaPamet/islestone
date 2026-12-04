@@ -34,8 +34,9 @@
  *   - Audited with ids, never text: `PAGE_COMMENT_ADDED`, `_EDITED`,
  *     `_DELETED` (or `COMMENT_MODERATED`), `_RESOLVED`, `_REOPENED`,
  *     `PAGE_MENTIONED`, `PAGE_MENTIONS_REMOVED`, `PAGE_WATCHER_ADDED`.
- *   - Search over page comments is 4.1f's (`PageSearchVector`, decision 347):
- *     these are the writers its seam will name; nothing is indexed yet.
+ *   - Search (4.1f, decision 347): each comment's vector is written from its
+ *     plain-text projection in the comment's transaction, replaced on an edit
+ *     and removed with a delete (`PageSearchVectorRepository`, the seam).
  *
  * Written fresh for Islestone.
  */
@@ -48,6 +49,7 @@ import { visibleProjects } from '../policies/project-visibility';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { MentionRepository } from '../repositories/MentionRepository';
 import { PAGE_COMMENTS_MAX, PageCommentRepository, type PageCommentRow } from '../repositories/PageCommentRepository';
+import { PageSearchVectorRepository } from '../repositories/PageSearchVectorRepository';
 import { PageWatcherRepository } from '../repositories/PageWatcherRepository';
 import type { RequestContext } from '../types';
 import { writesAsPerson } from './mention';
@@ -336,6 +338,8 @@ export async function addPageComment(ctx: RequestContext, pageId: string, input:
             bodyJson: JSON.stringify(text.document),
             anchor,
         });
+        // Its search vector, in the comment's transaction (4.1f, decision 347).
+        await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: page.id, commentId: row.id }, text.plainText);
         await logEvent(db, ctx, {
             action: 'PAGE_COMMENT_ADDED',
             entityType: 'Comment',
@@ -366,6 +370,7 @@ export async function editPageComment(ctx: RequestContext, pageId: string, comme
             await refuseComment(ctx, commentId, 'edit', 'Only the comment\'s author can change it.');
         }
         await PageCommentRepository.edit(db, ctx, page.id, commentId, { body: text.plainText, bodyJson: JSON.stringify(text.document) });
+        await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: page.id, commentId }, text.plainText);
         await logEvent(db, ctx, {
             action: 'PAGE_COMMENT_EDITED',
             entityType: 'Comment',
@@ -405,6 +410,7 @@ export async function deletePageComment(ctx: RequestContext, pageId: string, com
         const ids = [commentId, ...replies];
         await PageCommentRepository.softDelete(db, ctx, page.id, ids);
         await MentionRepository.removeForPageComments(db, ctx, page.id, ids);
+        await PageSearchVectorRepository.removeForComments(db, ctx, page.id, ids);
         const moderation = basis === 'moderation';
         await logEvent(db, ctx, {
             action: moderation ? 'COMMENT_MODERATED' : 'PAGE_COMMENT_DELETED',
