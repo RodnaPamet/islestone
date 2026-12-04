@@ -318,6 +318,30 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         conditions: [{ index: 'Page_search_title_trgm', operator: '~~*' }, { index: 'Page_search_title_fts', operator: '@@' }],
     },
     // ── end of the 4.1a pages block ──
+    // ── 4.1f search over pages ──
+    // The palette's Pages group (`searchPages`): page bodies and page comments through `search_page_contents`
+    // (decision 250's bound, as the items'), the matched pages' rows by id, and the comment snippets' bodies
+    // by id. The rebuild's page walks: one keyset page of stored projections and of live page comments, each
+    // source's vector probed by its own key. Measured on a fresh 10k seed (2026-12-04): 571 to 583 and 3,006 buffers;
+    // each 10k budget is about twice that. 100k: NOT MEASURED (no disk for the seed here); the content search
+    // keeps the items' 10k-to-100k ratio (about 10), the rebuild reads its own rows only and keeps its 10k
+    // budget, as the items' does; replace them with about twice the nightly's first 100k measurement.
+    {
+        name: 'search: page contents and snippets',
+        methods: ['PageSearchVectorRepository.matchPages', 'PageRepository.findSearchRows', 'PageCommentRepository.searchSnippetBodies'],
+        indexes: ['PageSearchVector_search_lexemes', 'PageSearchVector_search_recent', 'Page_search_live_ids'],
+        maxBuffers: 1200,
+        maxBuffers100k: 12000,
+        conditions: [{ index: 'PageSearchVector_search_lexemes', operator: '@@' }],
+    },
+    {
+        name: 'job: the search-index rebuild (pages)',
+        methods: ['PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
+        indexes: ['PageContent_tenantId_pageId_idx', 'PageSearchVector_one_per_body', 'Comment_page_search_live_ids', 'PageSearchVector_one_per_comment'],
+        maxBuffers: 6000,
+        maxBuffers100k: 6000,
+    },
+    // ── end of the 4.1f block ──
 ];
 
 /**
@@ -372,11 +396,14 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'PageRepository.liveForDigest': 'the given ids by primary key (the daily digest re-checks its page rows, 4.1c); decision 447 keeps it exempt until issue #137 seeds page references and adds the check',
     // ── end of the 4.1c exemptions ──
     // ── 4.1d page comments ──
-    'PageCommentRepository.listForPage': "one page's live comments on Comment_tenantId_pageId_createdAt_idx, oldest first, at most PAGE_COMMENTS_MAX + 1; exempt until issue #137's seed holds page comments (decision 447's reason: the seed has no page rows of this kind to plan against)",
+    'PageCommentRepository.listForPage': "one page's live comments on Comment_tenantId_pageId_createdAt_idx, oldest first, at most PAGE_COMMENTS_MAX + 1; decision 447 keeps it exempt until issue #137 adds its check (the seed holds page comments since 4.1f)",
     'PageCommentRepository.get': 'one comment by primary key, narrowed to its page (a write re-reads the row it changed)',
     'PageCommentRepository.lock': 'one comment by primary key, narrowed to its page, locked FOR UPDATE (a reply locks its root; an edit, delete or resolution the comment)',
     'PageCommentRepository.liveReplyIds': "one root's live replies on Comment_tenantId_parentCommentId_idx, at most PAGE_COMMENT_REPLIES_MAX + 1",
     // ── end of the 4.1d exemptions ──
+    // ── 4.1f search over pages ──
+    'PageSearchVectorRepository.commentTexts': 'one rebuild page of page comment ids by primary key',
+    // ── end of the 4.1f exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

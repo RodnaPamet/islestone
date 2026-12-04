@@ -83,6 +83,8 @@ model Tenant {
   notificationPrefs               NotificationPreference[]
   mentions                        Mention[]
   searchVectors                   SearchVector[]
+  // Sub-phase 4.1f: page bodies' and page comments' search vectors (decision 347).
+  pageSearchVectors               PageSearchVector[]
   recipientLists                  RecipientList[]
   recipientListMembers            RecipientListMember[]
   // Sub-phase 2.8a: review steps (ADR 0009).

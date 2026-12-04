@@ -545,9 +545,12 @@
         "searchFailed": "Search failed. Try again in a moment.",
         "entityWorkItem": "Work items",
         "entityProject": "Projects",
+        "entityPage": "Pages",
         "matchedInDescription": "In the description",
+        "matchedInBody": "In the page",
         "matchedInComment": "In a comment",
         "recentMatches": "Many descriptions and comments match: showing the best of the most recent ones. Titles and keys are searched in full.",
+        "recentPageMatches": "Many page texts and page comments match: showing the best of the most recent ones. Page titles are searched in full.",
         "commands": {
             "goToMyWork": "Go to My Work",
             "goToInbox": "Go to Inbox",

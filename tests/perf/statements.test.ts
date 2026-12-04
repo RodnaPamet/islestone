@@ -214,6 +214,10 @@ const SCENARIOS: Scenario[] = [
     { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 8 },
     { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 8 },
     { name: 'search: the command palette', file: `${ROUTES}/search/route.ts`, method: 'GET', path: () => `/search?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 6 },
+    // The palette's Pages group (4.1f), a route of its own so `/search` keeps its 6: the binding, the titles, the
+    // content match, the matched pages' rows and the snippets' texts (5, measured on a fresh 10k seed, 2026-12-04;
+    // estimated 7).
+    { name: "search: the palette's Pages group", file: `${ROUTES}/search/pages/route.ts`, method: 'GET', path: () => `/search/pages?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 5 },
     { name: 'detail: the item', file: `${ROUTES}/work-items/[workItemId]/route.ts`, method: 'GET', path: (w) => `/work-items/${w.itemId}`, params: (w) => ({ workItemId: w.itemId }), budget: 14 },
     // Live updates (4.3a, decision 430): the rows read of 100 changed items, and the list asked which of them it holds.
     // Both are the list's own select over the given ids: whatever the number of ids, never a statement per row (8 each,

@@ -6,7 +6,8 @@
  *   1. Row counts per workspace against the shape, and the bookkeeping that
  *      must agree with them: every project's sequence equals its highest
  *      number and its item count, one search vector per description and per
- *      live comment, a transition per item.
+ *      live comment, a transition per item, and (4.1f) one page search
+ *      vector per page body and live page comment, each in the envelope.
  *   2. `verifyAuditChain` for both workspaces: valid, and not empty.
  *   3. 100 random descriptions per workspace read through the application's
  *      decrypting client in the workspace's context: plaintext, never an
@@ -100,8 +101,9 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const items = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1`);
     const liveItems = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
     const describedItems = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL`);
-    const comments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1`);
-    const liveComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
+    // An item's comments (a page's are counted with the pages, 4.1f).
+    const comments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL`);
+    const liveComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL AND "deletedAt" IS NULL`);
     const searchVectors = await q(`SELECT count(*) AS n FROM "SearchVector" WHERE "tenantId" = $1`);
     const transitions = await q(`SELECT count(DISTINCT "workItemId") AS n FROM "WorkItemTransition" WHERE "tenantId" = $1`);
     const labels = await q(`SELECT count(*) AS n FROM "WorkItemLabel" WHERE "tenantId" = $1`);
@@ -181,6 +183,14 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const pages = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1`);
     const livePages = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
     const pageContents = await q(`SELECT count(*) AS n FROM "PageContent" WHERE "tenantId" = $1`);
+    // Sub-phase 4.1f: one search vector per stored body and per live page comment, every text in the envelope.
+    const storedBodies = await q(`SELECT count(*) AS n FROM "PageContent" WHERE "tenantId" = $1 AND "plainText" IS NOT NULL`);
+    const livePageComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "pageId" IS NOT NULL AND "deletedAt" IS NULL`);
+    const pageSearchVectors = await q(`SELECT count(*) AS n FROM "PageSearchVector" WHERE "tenantId" = $1`);
+    const pageBadEnvelopes = await q(
+        `SELECT (SELECT count(*) FROM "PageContent" WHERE "tenantId" = $1 AND "plainText" IS NOT NULL AND "plainText" NOT LIKE 'v2:%')
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "pageId" IS NOT NULL AND ("body" NOT LIKE 'v2:%' OR "bodyJson" NOT LIKE 'v2:%')) AS n`,
+    );
     const pageStrays = await q(
         `SELECT count(*) AS n FROM "Page" c JOIN "Page" p ON p."id" = c."parentId"
           WHERE c."tenantId" = $1 AND (p."projectId" IS DISTINCT FROM c."projectId" OR (c."deletedAt" IS NULL AND p."deletedAt" IS NOT NULL))`,
@@ -211,6 +221,9 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     check(capacityRows > 0 && timeOffDates > 0, `${slug}: ${capacityRows} capacity rows and ${timeOffDates} dates of time off`);
     check(livePages > items * 0.1 && livePages < pages, `${slug}: ${livePages} of ${pages} pages live (about one per ten items, a few deleted)`);
     check(pageContents === pages && pageStrays === 0, `${slug}: ${pageContents} content rows for ${pages} pages, ${pageStrays} pages outside their parent's tree or live under a deleted page`);
+    check(storedBodies === pages && livePageComments > 0, `${slug}: ${storedBodies} page bodies for ${pages} pages, ${livePageComments} live page comments`);
+    check(pageSearchVectors === storedBodies + livePageComments, `${slug}: ${pageSearchVectors} page search vectors for ${storedBodies} bodies and ${livePageComments} live page comments`);
+    check(pageBadEnvelopes === 0, `${slug}: ${pageBadEnvelopes} page bodies or page comments not in the workspace key's envelope`);
     check(timeOffShapes === 1 && timeOffPlain === 0, `${slug}: time off's types are not one padded ciphertext length (${timeOffShapes} lengths, ${timeOffPlain} not in the envelope)`);
 
     const chain = await verifyAuditChain(tenantId);

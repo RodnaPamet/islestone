@@ -23,7 +23,10 @@ import type { PrismaClient } from '@prisma/client';
 import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
+import { PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
+import { PageContentRepository } from '@/app-layer/repositories/PageContentRepository';
 import { PageRepository } from '@/app-layer/repositories/PageRepository';
+import { PageSearchVectorRepository } from '@/app-layer/repositories/PageSearchVectorRepository';
 import { ProjectRepository } from '@/app-layer/repositories/ProjectRepository';
 import { ReviewRepository } from '@/app-layer/repositories/ReviewRepository';
 import { SearchVectorRepository } from '@/app-layer/repositories/SearchVectorRepository';
@@ -183,6 +186,13 @@ const RUNNERS: Record<string, Runner> = {
             descriptionItemIds: hits.filter((h) => h.commentId === null).slice(0, 5).map((h) => h.workItemId),
             commentIds: hits.flatMap((h) => (h.commentId ? [h.commentId] : [])).slice(0, 5),
         });
+    },
+    // As `searchPages` reads them (4.1f): the content matches, their rows by id, the comment snippets' bodies.
+    'search: page contents and snippets': async (w, db, ctx, v) => {
+        const hits = (await PageSearchVectorRepository.matchPages(db, ctx, v, CONTENT_QUERY, 20)).matches;
+        await PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.pageId));
+        await PageContentRepository.searchSnippetTexts(db, ctx, v, hits.filter((h) => h.commentId === null).slice(0, 5).map((h) => h.pageId));
+        return PageCommentRepository.searchSnippetBodies(db, ctx, v, hits.flatMap((h) => (h.commentId ? [h.commentId] : [])).slice(0, 5));
     },
     'timeline: scope, count and relations': async (w, db, ctx, v) => {
         const rows = await WorkItemRepository.listForTimeline(db, ctx, v, { projectId: w.projectId }, { take: 5001, today: today() });
@@ -352,6 +362,13 @@ const RUNNERS: Record<string, Runner> = {
         // reads its own rows only, so its cost does not grow with the workspace (issue #79).
         await SearchVectorRepository.staleDescriptionPage(db, ctx, 'c', { force: false });
         return SearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: true });
+    },
+    'job: the search-index rebuild (pages)': async (w, db, ctx) => {
+        // One page of each kind (4.1f): the stored bodies' page ids, checked against their vectors, and the
+        // page comments through the keyset; a page reads its own rows only.
+        const bodies = await PageContentRepository.storedTextPage(db, ctx, 'c', 500);
+        await PageSearchVectorRepository.staleBodies(db, ctx, bodies.ids, { force: false });
+        return PageSearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: false });
     },
 };
 

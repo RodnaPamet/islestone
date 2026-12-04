@@ -288,6 +288,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
             'Project visibility narrows both reads; work items are skipped without work_items.view.',
     },
     {
+        path: new RegExp(`^${T}\\/search\\/pages$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The palette's Pages group (4.1f, decision 347): titles, bodies and page comments in the trees the caller reads.",
+    },
+    {
         path: new RegExp(`^${T}\\/users\\/assignable$`),
         methods: ['GET'],
         permission: 'work_items.view',

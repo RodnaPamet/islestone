@@ -17,6 +17,8 @@ jest.mock('@/app-layer/jobs/queue', () => ({ enqueue: jest.fn() }));
 type Page = { ids: string[]; next: string | null };
 let descriptionPages: Page[] = [];
 let commentPages: Page[] = [];
+let pageBodyPages: Page[] = [];
+let pageCommentPages: Page[] = [];
 
 jest.mock('@/app-layer/repositories/SearchVectorRepository', () => ({
     REBUILD_PAGE_SIZE: 500,
@@ -33,6 +35,32 @@ jest.mock('@/app-layer/repositories/SearchVectorRepository', () => ({
         commentTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => ids.map((id) => ({ id, workItemId: `w-${id}`, body: `body ${id}` }))),
         replaceForSource: jest.fn(async (_db: unknown, _ctx: unknown, source: { workItemId: string; commentId: string | null }) => {
             calls.push(`write ${source.commentId ?? source.workItemId}`);
+        }),
+        removeDeletedCommentRows: jest.fn(async () => 0),
+    },
+}));
+
+jest.mock('@/app-layer/repositories/PageContentRepository', () => ({
+    PageContentRepository: {
+        storedTextPage: jest.fn(async (_db: unknown, _ctx: unknown, after: string | null) => {
+            calls.push(`page bodies after ${after}`);
+            return pageBodyPages.shift() ?? { ids: [], next: null };
+        }),
+        plainTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => new Map(ids.map((id) => [id, `page ${id}`]))),
+    },
+}));
+
+jest.mock('@/app-layer/repositories/PageSearchVectorRepository', () => ({
+    PageSearchVectorRepository: {
+        // A page's ids that start with `fresh-` already carry a current vector.
+        staleBodies: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => ids.filter((id) => !id.startsWith('fresh-'))),
+        staleCommentPage: jest.fn(async (_db: unknown, _ctx: unknown, after: string | null) => {
+            calls.push(`page comments after ${after}`);
+            return pageCommentPages.shift() ?? { ids: [], next: null };
+        }),
+        commentTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => ids.map((id) => ({ id, pageId: `p-${id}`, body: `body ${id}` }))),
+        replaceForSource: jest.fn(async (_db: unknown, _ctx: unknown, source: { pageId: string; commentId: string | null }) => {
+            calls.push(`write page ${source.commentId ?? source.pageId}`);
         }),
         removeDeletedCommentRows: jest.fn(async () => 0),
     },
@@ -58,6 +86,11 @@ it('follows every cursor through pages with nothing stale, and writes only the s
         { ids: ['c1'], next: 'c500' },
         { ids: [], next: null },
     ];
+    pageBodyPages = [
+        { ids: ['fresh-p1', 'p9'], next: 'p500' },
+        { ids: ['fresh-p600'], next: null },
+    ];
+    pageCommentPages = [{ ids: ['pc1'], next: null }];
     const result = await rebuildSearchIndex(ctx);
     expect(calls).toEqual([
         'descriptions after null',
@@ -67,14 +100,21 @@ it('follows every cursor through pages with nothing stale, and writes only the s
         'comments after null',
         'write c1',
         'comments after c500',
+        'page bodies after null',
+        'write page p9',
+        'page bodies after p500',
+        'page comments after null',
+        'write page pc1',
     ]);
-    expect(result).toEqual({ descriptions: 1, comments: 1, removed: 0, complete: true });
+    expect(result).toEqual({ descriptions: 1, comments: 1, pageBodies: 1, pageComments: 1, removed: 0, complete: true });
 });
 
 it('stops a kind once it has written its cap, and says the run is incomplete', async () => {
     const full = (n: number): Page => ({ ids: Array.from({ length: 500 }, (_, i) => `w${n}-${i}`), next: `w${n}` });
     descriptionPages = Array.from({ length: MAX_PAGES + 5 }, (_, n) => full(n));
     commentPages = [{ ids: [], next: null }];
+    pageBodyPages = [];
+    pageCommentPages = [];
     const result = await rebuildSearchIndex(ctx);
     expect(result.descriptions).toBe(MAX_PAGES * 500);
     expect(result.complete).toBe(false);

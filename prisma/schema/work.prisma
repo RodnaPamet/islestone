@@ -529,6 +529,8 @@ model Comment {
   pageMentions  Mention[]      @relation("MentionPageComment")
   /// Its search vector (2.7f), removed when it is deleted.
   searchVectors SearchVector[]
+  /// A page comment's search vector (4.1f, decision 347), removed when it is deleted.
+  pageSearchVectors PageSearchVector[]
 
   /// Target of the answer link: another item's comment cannot be stored.
   @@unique([id, workItemId, tenantId])

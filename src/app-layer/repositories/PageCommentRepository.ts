@@ -15,6 +15,8 @@
 import { pageNotices } from '@/lib/collab/notices';
 import type { PrismaTx } from '@/lib/db-context';
 import { recordNotice } from '@/lib/live/collector';
+import { SEARCH_ROW_CAP } from '@/lib/search/query';
+import { projectRowVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
@@ -156,5 +158,27 @@ export class PageCommentRepository {
         });
         if (count > 0) recordNotice(db, ctx.tenantId, ...pageNotices('comments', [pageId]));
         return count > 0;
+    }
+
+    /**
+     * The texts a search's comment snippets are built from (4.1f): the
+     * plain-text projections of the live comments among `ids` on a live page
+     * in a tree the caller reads (`PageRepository.findSearchRows`' predicate),
+     * by id; decrypted by the client, never stored. Not filtered by one page:
+     * a search's hits span pages.
+     */
+    static async searchSnippetBodies(db: PrismaTx, ctx: Ctx, v: ProjectVisibility, ids: readonly string[]): Promise<Map<string, string>> {
+        if (ids.length === 0) return new Map();
+        const rows = await db.comment.findMany({
+            where: {
+                tenantId: ctx.tenantId,
+                id: { in: [...ids] },
+                deletedAt: null,
+                page: { deletedAt: null, OR: [{ projectId: null }, { project: projectRowVisibilityWhere(v) }] },
+            },
+            take: SEARCH_ROW_CAP,
+            select: { id: true, body: true },
+        });
+        return new Map(rows.map((r) => [r.id, r.body] as const));
     }
 }

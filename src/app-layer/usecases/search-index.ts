@@ -14,7 +14,9 @@
  * so a run is linear in the workspace, and a source that yields no vector (a
  * description of mention tokens only) is passed, not re-read for ever. A run
  * writes at most `MAX_PAGES` pages' worth of sources of each kind; the next
- * night continues where the revision says.
+ * night continues where the revision says. From 4.1f it walks page bodies
+ * and page comments too (`PageSearchVectorRepository`, decision 347), the
+ * same way.
  *
  * `requestSearchIndexRebuild` is an admin's on-demand forced rebuild of their
  * own workspace (`admin.manage`), audited, run by the job as that admin,
@@ -24,10 +26,12 @@
  */
 import { assertCanManageWorkConfig } from '../policies/work-config.policies';
 import { logEvent } from '../events/audit';
+import { PageContentRepository } from '../repositories/PageContentRepository';
+import { PageSearchVectorRepository } from '../repositories/PageSearchVectorRepository';
 import { REBUILD_PAGE_SIZE, SearchVectorRepository } from '../repositories/SearchVectorRepository';
 import type { RequestContext } from '../types';
 import { enqueue } from '../jobs/queue';
-import { runInTenantContext } from '@/lib/db-context';
+import { runInTenantContext, type PrismaTx } from '@/lib/db-context';
 import { SEARCH_VECTOR_REVISION } from '@/lib/search/configuration';
 
 /** Pages' worth of sources of each kind one run writes per workspace (500 sources a page). */
@@ -39,69 +43,107 @@ const MAX_WRITES = MAX_PAGES * REBUILD_PAGE_SIZE;
 export interface SearchIndexRebuildResult {
     descriptions: number;
     comments: number;
-    /** Vectors of deleted comments removed. */
+    /** Page bodies (4.1f, decision 347). */
+    pageBodies: number;
+    /** Live page comments (4.1f). */
+    pageComments: number;
+    /** Vectors of deleted comments removed (items' and pages'). */
     removed: number;
     /** False when a kind stopped at its write cap (the next run continues). */
     complete: boolean;
 }
 
-export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: boolean } = {}): Promise<SearchIndexRebuildResult> {
-    const force = opts.force === true;
-    const result: SearchIndexRebuildResult = { descriptions: 0, comments: 0, removed: 0, complete: true };
-
+/**
+ * Walk one kind of source to its end or its write cap: each step reads one
+ * bounded page in its own transaction and rewrites the page's stale sources.
+ * Returns the sources written and whether the walk ended.
+ */
+async function walkKind(
+    ctx: RequestContext,
+    step: (db: PrismaTx, cursor: string | null) => Promise<{ written: number; next: string | null }>,
+): Promise<{ written: number; ended: boolean }> {
+    let written = 0;
     let cursor: string | null = null;
     for (;;) {
-        if (result.descriptions >= MAX_WRITES) {
-            result.complete = false;
-            break;
-        }
+        if (written >= MAX_WRITES) return { written, ended: false };
+        const at: string | null = cursor;
         // guardrail-allow: n+1 — one transaction per bounded page of the keyset walk.
-        const step: { written: number; next: string | null } = await runInTenantContext(ctx, async (db) => {
-            const page = await SearchVectorRepository.staleDescriptionPage(db, ctx, cursor, { force });
-            const texts = await SearchVectorRepository.descriptionTexts(db, ctx, page.ids);
-            for (const id of page.ids) {
-                // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
-                // The text did not change: the row keeps its time (decision 250's walk).
-                await SearchVectorRepository.replaceForSource(db, ctx, { workItemId: id, commentId: null }, texts.get(id) ?? null, { keepTime: true });
-            }
-            return { written: page.ids.length, next: page.next };
-        });
-        result.descriptions += step.written;
-        cursor = step.next;
-        if (cursor === null) break;
+        const page: { written: number; next: string | null } = await runInTenantContext(ctx, (db) => step(db, at));
+        written += page.written;
+        cursor = page.next;
+        if (cursor === null) return { written, ended: true };
     }
+}
 
-    cursor = null;
-    for (;;) {
-        if (result.comments >= MAX_WRITES) {
-            result.complete = false;
-            break;
+export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: boolean } = {}): Promise<SearchIndexRebuildResult> {
+    const force = opts.force === true;
+    // The text did not change: every row keeps its time (decision 250's walk).
+    const keep = { keepTime: true } as const;
+
+    const descriptions = await walkKind(ctx, async (db, cursor) => {
+        const page = await SearchVectorRepository.staleDescriptionPage(db, ctx, cursor, { force });
+        const texts = await SearchVectorRepository.descriptionTexts(db, ctx, page.ids);
+        for (const id of page.ids) {
+            // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
+            await SearchVectorRepository.replaceForSource(db, ctx, { workItemId: id, commentId: null }, texts.get(id) ?? null, keep);
         }
-        // guardrail-allow: n+1 — one transaction per bounded page of the keyset walk.
-        const step: { written: number; next: string | null } = await runInTenantContext(ctx, async (db) => {
-            const page = await SearchVectorRepository.staleCommentPage(db, ctx, cursor, { force });
-            const rows = await SearchVectorRepository.commentTexts(db, ctx, page.ids);
-            for (const row of rows) {
-                // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
-                await SearchVectorRepository.replaceForSource(db, ctx, { workItemId: row.workItemId, commentId: row.id }, row.body, { keepTime: true });
-            }
-            return { written: rows.length, next: page.next };
-        });
-        result.comments += step.written;
-        cursor = step.next;
-        if (cursor === null) break;
-    }
+        return { written: page.ids.length, next: page.next };
+    });
 
-    result.removed = await runInTenantContext(ctx, (db) => SearchVectorRepository.removeDeletedCommentRows(db, ctx));
+    const comments = await walkKind(ctx, async (db, cursor) => {
+        const page = await SearchVectorRepository.staleCommentPage(db, ctx, cursor, { force });
+        const rows = await SearchVectorRepository.commentTexts(db, ctx, page.ids);
+        for (const row of rows) {
+            // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
+            await SearchVectorRepository.replaceForSource(db, ctx, { workItemId: row.workItemId, commentId: row.id }, row.body, keep);
+        }
+        return { written: rows.length, next: page.next };
+    });
 
-    if (result.descriptions + result.comments + result.removed > 0 || force) {
+    // Pages (4.1f, decision 347): bodies from `PageContent.plainText`, live
+    // page comments from their plain-text projection, the same walk.
+    const pageBodies = await walkKind(ctx, async (db, cursor) => {
+        const page = await PageContentRepository.storedTextPage(db, ctx, cursor, REBUILD_PAGE_SIZE);
+        const stale = await PageSearchVectorRepository.staleBodies(db, ctx, page.ids, { force });
+        const texts = await PageContentRepository.plainTexts(db, ctx, stale);
+        for (const id of stale) {
+            // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
+            await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: id, commentId: null }, texts.get(id) ?? null, keep);
+        }
+        return { written: stale.length, next: page.next };
+    });
+
+    const pageComments = await walkKind(ctx, async (db, cursor) => {
+        const page = await PageSearchVectorRepository.staleCommentPage(db, ctx, cursor, { force });
+        const rows = await PageSearchVectorRepository.commentTexts(db, ctx, page.ids);
+        for (const row of rows) {
+            // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
+            await PageSearchVectorRepository.replaceForSource(db, ctx, { pageId: row.pageId, commentId: row.id }, row.body, keep);
+        }
+        return { written: rows.length, next: page.next };
+    });
+
+    const removed = await runInTenantContext(ctx, async (db) =>
+        (await SearchVectorRepository.removeDeletedCommentRows(db, ctx)) + (await PageSearchVectorRepository.removeDeletedCommentRows(db, ctx)),
+    );
+
+    const result: SearchIndexRebuildResult = {
+        descriptions: descriptions.written,
+        comments: comments.written,
+        pageBodies: pageBodies.written,
+        pageComments: pageComments.written,
+        removed,
+        complete: descriptions.ended && comments.ended && pageBodies.ended && pageComments.ended,
+    };
+
+    if (result.descriptions + result.comments + result.pageBodies + result.pageComments + result.removed > 0 || force) {
         // Counts only: never a word of the text.
         await runInTenantContext(ctx, (db) =>
             logEvent(db, ctx, {
                 action: 'SEARCH_INDEX_REBUILT',
                 entityType: 'SearchVector',
                 entityId: ctx.tenantId,
-                details: `Rebuilt ${result.descriptions} description and ${result.comments} comment search vector(s)`,
+                details: `Rebuilt ${result.descriptions} description, ${result.comments} comment, ${result.pageBodies} page and ${result.pageComments} page comment search vector(s)`,
                 detailsJson: {
                     category: 'custom',
                     event: 'search_index_rebuilt',
@@ -109,6 +151,8 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
                     force,
                     descriptions: result.descriptions,
                     comments: result.comments,
+                    pageBodies: result.pageBodies,
+                    pageComments: result.pageComments,
                     removed: result.removed,
                     complete: result.complete,
                 },

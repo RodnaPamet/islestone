@@ -9,7 +9,12 @@
  * Command Palette entity search.
  *
  * One call to the workspace search API, `GET /api/t/<slug>/search?q=`, which
- * owns ranking, per-type caps and the result shape (`@/lib/search/types`).
+ * owns ranking, per-type caps and the result shape (`@/lib/search/types`),
+ * and from sub-phase 4.1f, when the shell registered that the member reads
+ * pages (`mayReadPages`), a second one beside it to `GET
+ * /api/t/<slug>/search/pages?q=` (the Pages group: titles, bodies and page
+ * comments; decision 347). The two answers are merged in the order they
+ * came: each route ranks its own kinds, and the palette groups by kind.
  *
  * ON SINCE SUB-PHASE 2.7b, which shipped the route (work-item titles and
  * keys, project names; docs/search.md). `ENTITY_SEARCH_AVAILABLE` stays as
@@ -38,9 +43,9 @@ export interface EntitySearchResult {
     secondary?: string;
     badge?: string;
     href: string;
-    /** Found in a work item's description or a comment, not its title (2.7f). */
-    matchedIn?: 'description' | 'comment';
-    /** A window of the matched text, for a description or comment match. */
+    /** Found in a work item's description, a page's body (4.1f) or a comment, not its title (2.7f). */
+    matchedIn?: 'description' | 'body' | 'comment';
+    /** A window of the matched text, for a description, body or comment match. */
     snippet?: string;
 }
 
@@ -56,7 +61,7 @@ export interface EntitySearchState {
     unavailable: boolean;
     /**
      * The last search did not answer: a non-2xx (a 500, a read-tier 429) or
-     * a network failure. Distinct from an empty answer, so the palette never
+     * a network failure, of either call. Distinct from an empty answer, so the palette never
      * reports "no results" for a search that never ran (#5309). An abort is
      * neither — a newer query superseded it.
      */
@@ -67,6 +72,8 @@ export interface EntitySearchState {
      * showing recent matches.
      */
     contentMatchesBounded: boolean;
+    /** The same for page bodies and page comments (4.1f, `/search/pages`). */
+    pageMatchesBounded: boolean;
 }
 
 // ─── Tunables ─────────────────────────────────────────────────────────
@@ -90,7 +97,7 @@ function adaptHit(h: SearchHit): EntitySearchResult {
         secondary: h.subtitle ?? undefined,
         badge: h.badge ?? undefined,
         href: h.href,
-        ...(h.matchedIn === 'description' || h.matchedIn === 'comment' ? { matchedIn: h.matchedIn } : {}),
+        ...(h.matchedIn === 'description' || h.matchedIn === 'body' || h.matchedIn === 'comment' ? { matchedIn: h.matchedIn } : {}),
         ...(h.snippet ? { snippet: h.snippet } : {}),
     };
 }
@@ -109,10 +116,23 @@ export function tenantSlugFromPathname(pathname: string | null): string | null {
 
 // ─── Hook ──────────────────────────────────────────────────────────────
 
+/** One search call's answer: its payload, or `null` when it did not answer. */
+async function fetchSearch(url: string, signal: AbortSignal): Promise<SearchResponse | null> {
+    try {
+        const res = await fetch(url, { signal, credentials: 'same-origin' });
+        return res.ok ? ((await res.json()) as SearchResponse) : null;
+    } catch {
+        // Network failure, or an abort — which the caller drops.
+        return null;
+    }
+}
+
 export function useEntitySearch(
     query: string,
     tenantSlug: string | null,
+    options: { pages?: boolean } = {},
 ): EntitySearchState {
+    const searchPages = options.pages === true;
     const [state, setState] = useState<EntitySearchState>({
         loading: false,
         results: [],
@@ -120,6 +140,7 @@ export function useEntitySearch(
         unavailable: !ENTITY_SEARCH_AVAILABLE,
         failed: false,
         contentMatchesBounded: false,
+        pageMatchesBounded: false,
     });
     // Track requests so a stale debounce doesn't overwrite a fresh
     // result even if AbortController fires after the new request
@@ -130,12 +151,12 @@ export function useEntitySearch(
         const unavailable = !ENTITY_SEARCH_AVAILABLE;
         if (tenantSlug === null) {
             // eslint-disable-next-line react-hooks/set-state-in-effect
-            setState({ loading: false, results: [], disabled: true, unavailable, failed: false, contentMatchesBounded: false });
+            setState({ loading: false, results: [], disabled: true, unavailable, failed: false, contentMatchesBounded: false, pageMatchesBounded: false });
             return;
         }
         const trimmed = query.trim();
         if (unavailable || trimmed.length < MIN_QUERY_LENGTH) {
-            setState({ loading: false, results: [], disabled: false, unavailable, failed: false, contentMatchesBounded: false });
+            setState({ loading: false, results: [], disabled: false, unavailable, failed: false, contentMatchesBounded: false, pageMatchesBounded: false });
             return;
         }
 
@@ -144,27 +165,23 @@ export function useEntitySearch(
         const { signal } = controller;
         const timer = setTimeout(async () => {
             setState((prev) => ({ ...prev, loading: true, disabled: false }));
-            const url = `/api/t/${encodeURIComponent(tenantSlug)}/search?q=${encodeURIComponent(trimmed)}`;
-            let payload: SearchResponse | null = null;
-            let failed = false;
-            try {
-                const res = await fetch(url, { signal, credentials: 'same-origin' });
-                if (res.ok) payload = (await res.json()) as SearchResponse;
-                else failed = true;
-            } catch {
-                // Network failure, or an abort — which the check below drops.
-                failed = true;
-            }
+            const base = `/api/t/${encodeURIComponent(tenantSlug)}/search`;
+            const q = `?q=${encodeURIComponent(trimmed)}`;
+            const [items, pages] = await Promise.all([
+                fetchSearch(`${base}${q}`, signal),
+                searchPages ? fetchSearch(`${base}/pages${q}`, signal) : Promise.resolve(undefined),
+            ]);
             if (signal.aborted || seq !== seqRef.current) return;
 
-            const hits = payload?.hits ?? [];
+            const answered = pages === undefined ? [items] : [items, pages];
             setState({
                 loading: false,
                 disabled: false,
                 unavailable: false,
-                results: hits.map(adaptHit),
-                failed,
-                contentMatchesBounded: payload?.meta?.contentMatchesBounded === true,
+                results: answered.flatMap((payload) => payload?.hits ?? []).map(adaptHit),
+                failed: answered.some((payload) => payload === null),
+                contentMatchesBounded: items?.meta?.contentMatchesBounded === true,
+                pageMatchesBounded: pages?.meta?.contentMatchesBounded === true,
             });
         }, DEBOUNCE_MS);
 
@@ -172,7 +189,7 @@ export function useEntitySearch(
             clearTimeout(timer);
             controller.abort();
         };
-    }, [query, tenantSlug]);
+    }, [query, tenantSlug, searchPages]);
 
     return state;
 }

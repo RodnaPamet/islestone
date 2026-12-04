@@ -3,8 +3,8 @@
  *
  * Copied from inflect-compliance `src/lib/search/rank.ts` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (BUSL-1.1) and cut to Islestone's
- * two hit types: the per-type baselines are work items above projects, and
- * the zero-filled counts name those two. The bands, the sort and the
+ * hit types: the per-type baselines are work items above pages (4.1f) above
+ * projects, and the zero-filled counts name the kinds a route searches. The bands, the sort and the
  * cap-after-sort are unchanged.
  *
  * Pulled out of the usecase so the scoring rules are unit-
@@ -28,8 +28,9 @@
  * the full-text index found but no band names (the words in another order)
  * scores the baseline only, below every substring hit.
  *
- * A description or comment match (2.7f) scores `computeContentScore`, which
- * stays below every title match.
+ * A description or comment match (2.7f), or a page body or page comment
+ * match (4.1f), scores `computeContentScore`, which stays below every title
+ * match of its kind.
  *
  * Numbers are arbitrary but spaced so the bands are visually
  * obvious in test snapshots (a substring hit can't accidentally
@@ -48,6 +49,7 @@ import type { SearchHit, SearchHitType } from './types';
  */
 const TYPE_BASELINE: Record<SearchHitType, number> = {
     workItem: 1,
+    page: 0.5,
     project: 0,
 };
 
@@ -90,14 +92,14 @@ export function computeRankScore(query: string, input: RankInput): number {
 }
 
 /**
- * A work item found only in its description or a comment (2.7f): below every
- * title band and below a title word match (the baseline), above nothing a
- * band names, ordered among themselves by the full-text rank (`ts_rank`,
- * clamped to 0..1).
+ * A work item found only in its description or a comment (2.7f), or a page
+ * only in its body or a comment (4.1f): below every title band and below a
+ * title word match of its kind (the baseline), above nothing a band names,
+ * ordered among themselves by the full-text rank (`ts_rank`, clamped to 0..1).
  */
-export function computeContentScore(rank: number): number {
+export function computeContentScore(rank: number, type: 'workItem' | 'page' = 'workItem'): number {
     const r = Number.isFinite(rank) ? Math.min(Math.max(rank, 0), 1) : 0;
-    return TYPE_BASELINE.workItem - 0.5 + r * 0.4;
+    return TYPE_BASELINE[type] - 0.5 + r * 0.4;
 }
 
 // ─── Sort + cap ────────────────────────────────────────────────────────
@@ -121,19 +123,22 @@ export function sortHits(hits: ReadonlyArray<SearchHit>): SearchHit[] {
 /**
  * Apply per-type cap AFTER ranking, so the highest-scoring hits
  * within each type survive even when the underlying DB returned
- * more rows than the cap allows.
+ * more rows than the cap allows. The counts name the kinds the route
+ * searches, zero-filled (`/search`: work items and projects, the default).
  */
 export function capPerType(
     hits: ReadonlyArray<SearchHit>,
     limit: number,
-): { kept: SearchHit[]; perTypeCounts: Record<SearchHitType, number>; truncated: boolean } {
-    const counts: Record<SearchHitType, number> = { workItem: 0, project: 0 };
+    kinds: readonly SearchHitType[] = ['workItem', 'project'],
+): { kept: SearchHit[]; perTypeCounts: Partial<Record<SearchHitType, number>>; truncated: boolean } {
+    const counts: Partial<Record<SearchHitType, number>> = Object.fromEntries(kinds.map((k) => [k, 0]));
     const kept: SearchHit[] = [];
     let truncated = false;
     // Iterate in score-DESC order (caller pre-sorts).
     for (const hit of hits) {
-        if (counts[hit.type] < limit) {
-            counts[hit.type] += 1;
+        const count = counts[hit.type] ?? 0;
+        if (count < limit) {
+            counts[hit.type] = count + 1;
             kept.push(hit);
         } else {
             truncated = true;
