@@ -1,6 +1,6 @@
 # Collaboration
 
-Sub-phase 4.1b (`docs/porting/maps/4.1.md`, "Collaboration (4.1b)" and "Rules no decision names (4.1b, as built)"; ADR 0005 §4 to §6; ADR 0015 §2 and §9; owner decisions 345, 346 and 357 to 363), with 4.1c's client ids and attribution (decision 354; "Rules no decision names (4.1c, as built)"), and 4.1e's page versions written by the store path and the save and restore changes of the private port (decisions 348, 349 and 361; "Rules no decision names (4.1e, as built)"). This page describes what is built: the collaboration server, its token, how losing access reaches an open editor, the store path, who wrote what, the caps, the server-side write path and how the server runs. The editor itself is in [`docs/pages.md`](pages.md), "The editor".
+Sub-phase 4.1b (`docs/porting/maps/4.1.md`, "Collaboration (4.1b)" and "Rules no decision names (4.1b, as built)"; ADR 0005 §4 to §6; ADR 0015 §2 and §9; owner decisions 345, 346 and 357 to 363), with 4.1c's client ids and attribution (decision 354; "Rules no decision names (4.1c, as built)"), and 4.1e's page versions written by the store path and the save and restore changes of the private port (decisions 348, 349 and 361; "Rules no decision names (4.1e, as built)"), and 4.3c's presence: one socket per tab, an item's presence room and its token, "Here now" and the caps of decision 438 (`docs/porting/maps/4.3.md`, "Presence" and "Rules no decision names (4.3c, as built)"; ADR 0005 §5; decisions 433 to 436 and 438; issue #148). This page describes what is built: the collaboration server, its token, how losing access reaches an open editor, the store path, who wrote what, the caps, the server-side write path, presence and how the server runs. The editor itself is in [`docs/pages.md`](pages.md), "The editor".
 
 A page's body is a Yjs document. Its stored state is the source of truth (ADR 0005 §6.4); the collaboration server is the only writer of that state and its projections (§6.6); every connection carries a signed 60-second token and is re-checked on every refresh (§6.2); agents never connect (§6.12).
 
@@ -105,19 +105,34 @@ Both are refused like `replace` when the acting person may no longer edit the pa
 |---|---|---|
 | A page's state | 4 MB | Not loaded; on store, not stored, every connection closed (`page-too-large`) and later changes refused while it is loaded |
 | One message | 1 MB | Refused by the socket server before authentication (`maxPayload`) |
-| Messages per connection | 60 a second, bursts to 120 | The connection is closed (`rate-limited`) |
-| Bytes per connection | 4 MB a minute | The same |
-| Awareness | 2 KB a state, 20 updates a second | The state dropped, or the update refused |
-| Connections | 10 per person per workspace, 300 per workspace | The authentication is refused |
+| Messages per document on a socket | 60 a second, bursts to 120 (decision 438: per document) | That document's connection is closed (`rate-limited`); the socket and its other documents stay |
+| Bytes per document on a socket | 4 MB a minute | The same |
+| Awareness | 2 KB a state, 20 updates a second per document | The state dropped; past the rate the update is dropped, never the connection closed (issue #148) |
+| Connections | 30 per person per workspace, 600 per workspace (decision 438), pages and presence rooms counted together | The authentication is refused |
 | Upgrades | 30 a minute per address | 429 before the socket opens |
 
-Every refusal is a metric (`collab.refusals`, by reason, never a workspace, page or person); stores are `collab.store.duration` and `collab.store.state_bytes`.
+Every refusal is a metric (`collab.refusals`, by reason, never a workspace, page or person); stores are `collab.store.duration` and `collab.store.state_bytes`; the open connections are `collab.connections.open`, by `kind` (`page`, `item`: the presence rooms counted beside pages, decision 438).
 
-These are the values that run today (decision 362). Owner decision 438 (2026-12-03) amends them for 4.3's presence rooms: 30 connections per person per workspace and 600 per workspace, the rooms counted beside pages with separate metrics, and the message rate per document on a socket. 4.3c changes `src/collab/limits.ts` and this table together; H4 sets the final values.
+Decision 362's values, as decision 438 (2026-12-03) amended them for 4.3's presence rooms; H4 sets the final values. Each document a socket carries is its own connection (Hocuspocus authenticates each), so every rate above is per document on a socket, never shared by the socket's documents, and the connection caps count a person's documents across their sockets.
 
-## Presence (decision 363)
+**The E2E server.** Every Playwright spec reaches the collaboration server from the loopback address, and since 4.3c every item detail opens a socket, so `scripts/collab.ts` lifts the per-address upgrade limit (`upgradesPerIpPerMinute: null`) beside `AUTH_TEST_MODE=1` and `NEXT_TEST_MODE=1`, as the app's own limits are lifted, and only there; `tests/guards/e2e-isolation.test.ts` (rule 3) holds every Playwright web server to both flags.
 
-Carets and selections, named, inside the editor (Tiptap's collaboration caret over Yjs awareness). The server rewrites every awareness state's user to the connection's person, named as it read them from the membership and coloured from their id (ADR 0005 §5): a client cannot appear as someone else, and a connection's awareness is limited to the one Yjs client it first used. "Who is here" elsewhere is 4.3's.
+## Presence (decisions 363 and 433 to 436)
+
+Carets and selections, named, inside the editor (Tiptap's collaboration caret over Yjs awareness). The server rewrites every awareness state's user to the connection's person, named as it read them from the membership and coloured from their id (ADR 0005 §5): a client cannot appear as someone else, and a connection's awareness is limited to the one Yjs client it first used.
+
+**"Here now" (4.3c, decision 433)** shows who else has an item's detail (page and sheet) or a page open: up to five avatars, then "+N", each named on hover, on focus and to a screen reader, on an item with what they are doing ("Viewing", "Editing the description", "Writing a comment"), and dimmed and said to be away when their tab has been hidden for 2 minutes (`useTabIdle`). Never the viewer, in any of their tabs; each person once, their most engaged tab winning. It renders nothing while nobody else is here. The pure rules are `src/lib/collab/presence.ts` (`itemPresenceState`, the server's; `hereNowPeople`, the browser's), the row `src/components/presence/HereNow.tsx`, loaded on demand through `React.lazy` (`lazy-here-now.tsx`), so no route's first load carries it. A canvas's "Here now" comes with 4.2b, on the same component.
+
+- **A page** (decision 434) needs no room: its row reads the awareness of the page's own document, beside the title (`PageHereNow`, handed the editor's provider by `PageBody`). A page's carets show where each person is, so its row names who is here and not what they do.
+- **An item** gets a **presence room**: the document `<tenantId>/item/<workItemId>`. Its token is `POST /api/t/:slug/work-items/:workItemId/presence-token` (`requirePermission('work_items.view')`, `mintPresenceToken` in `src/app-layer/usecases/work-item-presence.ts`): the token's format with the kind `i1` in place of `v1`, inside what the MAC signs, so neither kind is ever read as the other; the workspace, the item, the person, the sign-in session and its version; always `read`; 60 seconds, refreshed every 45; a 404 for an item the caller cannot read, a 401 without a session, a refusal for an API key, an agent or a job (`assertActingAsPerson`). The server's item branch (`authorizeItemPresence`) re-reads the session, the membership holding `work_items.view` and the item, live and in a project the person may see (`loadReadableItem`, one statement), on every authentication and every refresh. The room is read-only, never loaded from or stored to the database (`onLoadDocument` answers it empty, `onStoreDocument` returns before anything is written), and carries no content: a sync step or an update with any struct or deletion closes the connection (`presence-only`). Each awareness state is kept to the user the server sets and the client's `doing` and `idle`, an unknown `doing` read as viewing (decision 435): a comment's draft, a description's text and a cursor never enter it.
+- **Losing access.** An `access` notice re-checks the person's rooms as their pages; a `workItem` notice of op `delete` re-checks the item's room, and a `project` delete the rooms of its items; each closes (`forbidden`) what the item branch now refuses, and the refresh and the sweep are the backstops.
+- **Who sees whom** (decision 436). Everyone who may read the item or page sees everyone else in it, Viewers included; nobody can hide. Presence lives in the server's memory only: never stored, audited, exported or logged with a person. Agents never connect.
+
+## One socket per tab (decision 434)
+
+A tab opens one `HocuspocusProviderWebsocket` (`acquireCollabSocket` in `src/lib/collab/shared-socket.ts`, counted by its holders and closed 5 seconds after the last lets go, so a navigation reuses it) and attaches every provider to it: the page editor's (`use-page-collaboration.ts`) and every item's presence room (`src/components/presence/use-item-presence.ts`). The server authenticates each document on the socket apart, holds each to its own rates, and closes one document without the others.
+
+**When the server closes a document** for a lapsed token or a rate refusal, the client reattaches the same provider and the same Y.Doc, at once for a lapsed token and after a second for a rate refusal: the sync sends the server what it lacks, so nothing typed meanwhile is lost. Issue #148 was the opposite: an awareness update past its rate closed the editor's connection, the server dropped what it had queued, and the editor opened a new document, losing what the server had not yet taken. Since 4.3c an awareness update past its rate is dropped (a removal still passes) and the connection stays; the editor sends its updates in batches of 100 ms (`flushDelay`), merged, its awareness collapsed to the latest state, so fast typing stays well inside every rate; and a reopened document keeps its Y.Doc. `tests/integration/presence.test.ts` and `tests/e2e/presence.spec.ts` hold each part.
 
 ## Shutdown
 
@@ -125,4 +140,4 @@ On SIGTERM the server stops taking upgrades, stores every loaded page with pendi
 
 ## Logs
 
-Connection ids, page ids, sizes, counts and reasons; never an update, a projection, a name or a token.
+Connection ids, page ids, sizes, counts and reasons; never an update, a projection, a name, a token or who is present.
