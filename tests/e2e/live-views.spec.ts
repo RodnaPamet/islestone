@@ -5,8 +5,8 @@
  * member watches: a card the owner moves moves on the member's board; the
  * title the owner edits changes in the member's open sheet, and the comment
  * the owner adds appears in its comments panel, all without a reload. A
- * member the owner removes stops receiving changes (the stream's reconnect
- * is refused) and their open page is taken to the refusal.
+ * member the owner removes stops receiving changes (a stream opened again is
+ * refused) and their open page is taken to the refusal.
  *
  * The member registers a workspace of their own and accepts an invitation,
  * in a context of their own (the pattern of live-updates.spec.ts). Each test
@@ -88,16 +88,21 @@ test.describe('the live views', () => {
                 const edited = await owner.request.patch(`${base}/work-items/${item.id}`, { data: { title: 'Write the live board' }, headers: { 'If-Match': `"${fresh.version}"` } });
                 expect(edited.status(), await edited.text()).toBe(200);
                 await expect(sheet.getByRole('heading', { name: 'Write the live board' })).toBeVisible({ timeout: 15_000 });
-                // The card behind the sheet follows too.
-                await expect(column(page, 'In progress').getByRole('button', { name: `${item.key}: Write the live board` })).toBeAttached();
             });
 
             await test.step('a comment the owner adds appears in the member\'s comments panel', async () => {
-                await sheet.getByRole('tab', { name: /Comments/ }).click();
+                await sheet.getByRole('radio', { name: /Comments/ }).click();
                 const comments = sheet.getByRole('list', { name: 'Comments' });
                 const said = await owner.request.post(`${base}/work-items/${item.id}/comments`, { data: { body: 'Seen from the other side.' } });
                 expect(said.status(), await said.text()).toBe(201);
                 await expect(comments.getByText('Seen from the other side.')).toBeVisible({ timeout: 15_000 });
+            });
+
+            await test.step('the card behind the sheet followed the title', async () => {
+                // While the sheet is open the board is hidden from the accessibility tree.
+                await page.keyboard.press('Escape');
+                await expect(sheet).toHaveCount(0);
+                await expect(column(page, 'In progress').getByRole('button', { name: `${item.key}: Write the live board` })).toBeVisible();
             });
         } finally {
             await member.context.close();
@@ -114,13 +119,14 @@ test.describe('the live views', () => {
             const members = (await (await owner.request.get(`/api/t/${slug}/admin/members`)).json()) as Array<{ id: string; user: { name: string | null } }>;
             const membershipId = members.find((m) => m.user.name === member.person.ownerName)!.id;
 
-            // The stream's reconnect is refused once the membership is gone.
-            const refused = page.waitForResponse((r) => r.url().endsWith(`/api/t/${slug}/change-notices`) && r.status() !== 200, { timeout: 60_000 });
             const removed = await owner.request.delete(`/api/t/${slug}/admin/members/${membershipId}`);
             expect(removed.status(), await removed.text()).toBe(200);
 
+            // The stream ends with `access`, and the open page is refreshed to the refusal.
             await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible({ timeout: 30_000 });
-            expect([403, 404]).toContain((await refused).status());
+            // A stream opened again with the member's own session is refused.
+            const again = await page.request.get(`/api/t/${slug}/change-notices`, { timeout: 15_000 });
+            expect([403, 404]).toContain(again.status());
         } finally {
             await member.context.close();
         }
