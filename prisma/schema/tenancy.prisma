@@ -123,6 +123,8 @@ model Tenant {
   // Sub-phase 4.1c: page watchers and the pages naming work items (ADR 0015 §6, §11).
   pageWatchers                    PageWatcher[]
   pageItemMentions                PageItemMention[]
+  // Sub-phase 4.1e: page versions (ADR 0015 §4).
+  pageVersions                    PageVersion[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]

@@ -14,14 +14,16 @@
  * (`comments/PageCommentsPanel.tsx`) is loaded on demand (decision 481),
  * and a text page's editor and the panel meet through one comment bridge
  * (`comments/comment-bridge.ts`), held in a slot the two chunks fill; a
- * canvas takes whole-page comments only.
+ * canvas takes whole-page comments only. Since 4.1e a text page's header
+ * carries the server-rendered links to its versions, export and print view
+ * (`PageDocumentLinks`, handed in as `documentLinks`).
  *
  * Written fresh for Islestone.
  */
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
@@ -77,7 +79,18 @@ function WatchButton({ pageId }: { pageId: string }) {
     );
 }
 
-export function PageView({ initialDetail, trees, work }: { initialDetail: PageDetail; trees: readonly PageTreeOption[]; work: PageViewWork | null }) {
+export function PageView({
+    initialDetail,
+    trees,
+    work,
+    documentLinks,
+}: {
+    initialDetail: PageDetail;
+    trees: readonly PageTreeOption[];
+    work: PageViewWork | null;
+    /** A text page's links to its versions, export and print view (4.1e), rendered on the server. */
+    documentLinks?: ReactNode;
+}) {
     const t = useTranslations('pages');
     const router = useRouter();
     const tenantHref = useTenantHref();
@@ -110,6 +123,7 @@ export function PageView({ initialDetail, trees, work }: { initialDetail: PageDe
             actions={
                 <span className="flex flex-wrap gap-tight">
                     <WatchButton pageId={page.id} />
+                    {documentLinks}
                     {affordances.create && detail.subpageFits && (
                         <Button variant="secondary" text={t('tree.newSubpage')} onClick={() => setTitleTarget({ mode: 'create', tree, parentId: page.id })} />
                     )}

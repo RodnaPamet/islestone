@@ -262,6 +262,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'PageContent.contentJson',
             'PageContent.plainText',
             'PageContent.state',
+            // Sub-phase 4.1e: a page version's content (decision 348).
+            'PageVersion.contentJson',
             'ProjectTemplate.contentJson',
             'TenantSecuritySettings.auditStreamSecretEncrypted',
             // Sub-phase 3.4b: a time entry's description.

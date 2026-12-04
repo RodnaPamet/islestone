@@ -134,6 +134,8 @@ export const SUBPAGES: readonly string[] = [
     // Sub-phase 4.1a: a page (either tree), and a project's Pages.
     '/pages/[pageId]',
     '/projects/[projectKey]/pages',
+    // Sub-phase 4.1e: a page's versions.
+    '/pages/[pageId]/versions',
 ] as const;
 
 /**

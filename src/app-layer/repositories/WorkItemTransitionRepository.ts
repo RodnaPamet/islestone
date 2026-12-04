@@ -103,7 +103,21 @@ function itemSql(a: string, s: RecordScope): Prisma.Sql {
     return s.itemIds ? Prisma.sql`AND ${Prisma.raw(`${a}."workItemId"`)} = ANY(${[...s.itemIds]}::text[])` : Prisma.empty;
 }
 
-/** The completions of the window `[from, to)` that count as of `asOf` (decision 311), as a CTE body named `done`. */
+/**
+ * The completions of the window `[from, to)` that count as of `asOf` (decision
+ * 311), as a CTE body named `done`.
+ *
+ * "No later row of the item leaves Done" is a correlated scalar subquery with
+ * `LIMIT 1` compared with NULL, never `NOT EXISTS` (issue #146): the planner
+ * pulls a `NOT EXISTS` up into an anti-join, and once its estimate of the
+ * window's completions grows past about a thousand it costs a hash anti-join
+ * over every row of the workspace's record (a sequential scan) below the
+ * per-completion probes, so the plan flips as the record is written to. A
+ * scalar subquery is never pulled up: each completion probes its own item's
+ * rows on `WorkItemTransition_tenantId_workItemId_at_idx`, whatever the
+ * statistics say. The answer is the same (`SELECT 1` is NULL exactly when no
+ * row matches).
+ */
 function completionsCte(ctx: Ctx, s: RecordScope, from: Date, to: Date, asOf: Date): Prisma.Sql {
     const t = ctx.tenantId;
     return Prisma.sql`
@@ -114,12 +128,13 @@ function completionsCte(ctx: Ctx, s: RecordScope, from: Date, to: Date, asOf: Da
            AND c."at" >= ${ts(from)} AND c."at" < ${ts(to)} AND c."at" <= ${ts(asOf)}
            AND ${scopeSql(ctx, 'c', s)}
            ${itemSql('c', s)}
-           AND NOT EXISTS (
+           AND (
                SELECT 1 FROM "WorkItemTransition" l
                 WHERE l."tenantId" = ${t} AND l."workItemId" = c."workItemId"
                   AND l."at" >= c."at" AND l."at" <= ${ts(asOf)}
                   AND (l."at" > c."at" OR l."id" > c."id")
-                  AND l."stateCategory" <> 'DONE')
+                  AND l."stateCategory" <> 'DONE'
+                LIMIT 1) IS NULL
            AND NOT COALESCE((
                SELECT z."deleted" FROM "WorkItemTransition" z
                 WHERE z."tenantId" = ${t} AND z."workItemId" = c."workItemId" AND z."at" <= ${ts(asOf)}

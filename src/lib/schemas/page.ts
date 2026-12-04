@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 import { COMMENT_ANCHOR_MAX, COMMENT_ANCHOR_PATTERN } from '@/lib/pages/comments';
 import { PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
+import { PAGE_VERSION_NAME_MAX } from '@/lib/pages/versions';
 
 const id = z.string().min(1).max(64);
 
@@ -87,3 +88,6 @@ export const CreatePageCommentSchema = z
 export const EditPageCommentSchema = z.object({ body: z.unknown() }).strict();
 
 export const ResolvePageCommentSchema = z.object({ resolved: z.boolean() }).strict();
+
+/** Save a version (4.1e): an optional name, at most 120 characters after sanitising. */
+export const SavePageVersionSchema = z.object({ name: z.string().max(PAGE_VERSION_NAME_MAX * 2).nullable().optional() }).strict();

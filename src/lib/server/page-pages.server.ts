@@ -8,10 +8,12 @@
  * view configuration "Create work item" opens the create dialog with and
  * whether it is offered (`mayCreateWorkItems`, the predicate the create
  * asserts). A caller without `pages.view`, an unknown or invisible project and
- * an unknown, deleted or invisible page are a 404.
+ * an unknown, deleted or invisible page are a 404. Since 4.1e a page's
+ * versions page and its print view read here too.
  *
  * Written fresh for Islestone.
  */
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
 import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
@@ -21,10 +23,12 @@ import { mayReadWorkItems } from '@/app-layer/policies/work-item.policies';
 import { mayReadWorkConfig } from '@/app-layer/policies/work-config.policies';
 import type { RequestContext } from '@/app-layer/types';
 import { getPage, getPageTree } from '@/app-layer/usecases/page';
+import { listPageVersions, printPage } from '@/app-layer/usecases/page-version';
 import { listProjects } from '@/app-layer/usecases/project';
 import { getWorkItemViewConfig } from '@/app-layer/usecases/work-item-views';
 import { isAppError } from '@/lib/errors/types';
 import type { PageAffordances, PageChildren, PageDetail, PageScope, PageTreeOption } from '@/lib/pages/types';
+import type { PageVersionsData } from '@/lib/pages/versions';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 async function or404<T>(read: () => Promise<T>): Promise<T> {
@@ -87,5 +91,25 @@ export async function pagePageContext(
         const detail = await getPage(ctx, pageId);
         const work = mayReadWorkItems(ctx) ? { config: await getWorkItemViewConfig(ctx), createItems: mayCreateWorkItems(ctx) } : null;
         return { detail, trees: await moveTrees(ctx, workspaceLabel), work };
+    });
+}
+
+/** A text page's versions (4.1e): a canvas has none yet (4.2d), so its versions page is a 404. */
+export async function pageVersionsPageContext(tenantSlug: string, pageId: string): Promise<PageVersionsData> {
+    return or404(async () => {
+        const ctx = await getTenantCtx({ tenantSlug });
+        if (!mayReadPages(ctx)) notFound();
+        const data = await listPageVersions(ctx, pageId);
+        if (data.page.kind === 'CANVAS') notFound();
+        return data;
+    });
+}
+
+/** The print view's data (4.1e, decision 365): the sanitised HTML of the stored content; the read is audited. */
+export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null }> {
+    return or404(async () => {
+        const ctx = await getTenantCtx({ tenantSlug });
+        if (!mayReadPages(ctx)) notFound();
+        return printPage(ctx, pageId);
     });
 }

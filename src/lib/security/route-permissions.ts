@@ -917,6 +917,36 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Mint a page's 60-second collaboration token: write access only with pages.edit in a writable tree (4.1b, ADR 0005 §6.2).",
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A page's versions, newest first, without their content (4.1e, decision 348).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions$`),
+        methods: ['POST'],
+        permission: 'pages.edit',
+        note: 'Save a version with an optional name, through the collaboration server (4.1e, decision 349).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A version's content (or the current content) as Markdown and sanitised HTML, for the view and the compare (4.1e, decision 350).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions\\/[^\\/]+\\/restore$`),
+        methods: ['POST'],
+        permission: 'pages.edit',
+        note: 'Restore a version as a forward change through the collaboration server, a before-restore version first (4.1e, decisions 348 and 361).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/export$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: 'The page as a Markdown file, audited PAGE_EXPORTED (4.1e, decision 365).',
+    },
+    {
         path: new RegExp(`^${T}\\/roadmap$`),
         methods: ['GET'],
         permission: 'goals.view',

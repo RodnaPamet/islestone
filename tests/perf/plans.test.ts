@@ -380,7 +380,8 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         await direct?.$disconnect();
         await prisma.$disconnect();
         const lines = [
-            `### Plan checks (${world?.shape ?? '?'})`,
+            // PERF_PLAN_RUN names a second run on the same job (CI's run after the harness, issue #146).
+            `### Plan checks (${world?.shape ?? '?'}${process.env.PERF_PLAN_RUN ? `, ${process.env.PERF_PLAN_RUN}` : ''})`,
             '',
             '| Query | Statements | Buffers / budget | Indexes | Seq scans |',
             '|---|---:|---:|---|---|',
@@ -436,14 +437,18 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         return hit;
     };
 
+    const BUFFERS_REPORTED_ONLY = process.env.PERF_PLAN_BUFFERS === 'report';
+
     for (const q of PLAN_CHECKED_QUERIES) {
         it(`${q.name}: statements captured, its indexes used, within its buffer budget (${q.maxBuffers} at 10k, ${q.maxBuffers100k} at 100k)`, async () => {
             const verdict = judgePlans(await plansOf(q), q.indexes);
             expect({ name: q.name, statements: verdict.statements > 0 }).toEqual({ name: q.name, statements: true });
             expect({ name: q.name, missingIndexes: verdict.missingIndexes, used: verdict.indexes }).toEqual({ name: q.name, missingIndexes: [], used: verdict.indexes });
             // The 10k budgets block every pull request, the 100k ones the nightly (H2b); another shape is reported only.
+            // The budgets are measured on the fresh seed, so CI's second run on the seed the harness wrote to
+            // (PERF_PLAN_BUFFERS=report, issue #146) holds the plans' shape there and reports the buffers only.
             const budget = bufferBudgetAt(q, world.shape);
-            if (budget !== null) expect({ name: q.name, buffers: verdict.buffers <= budget, measured: verdict.buffers, budget }).toEqual({ name: q.name, buffers: true, measured: verdict.buffers, budget });
+            if (budget !== null && !BUFFERS_REPORTED_ONLY) expect({ name: q.name, buffers: verdict.buffers <= budget, measured: verdict.buffers, budget }).toEqual({ name: q.name, buffers: true, measured: verdict.buffers, budget });
         });
 
         const seqScans = async () => {

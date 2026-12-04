@@ -82,6 +82,8 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     // breadcrumb); a project's Pages to the project.
     '/pages/[pageId]': { href: '/pages', label: 'Pages' },
     '/projects/[projectKey]/pages': { href: '/projects/[projectKey]', label: 'Project' },
+    // Sub-phase 4.1e: a page's versions fall back to the page.
+    '/pages/[pageId]/versions': { href: '/pages/[pageId]', label: 'Page' },
     '/settings/workload': { href: '/settings', label: 'Settings' },
     '/settings/working-calendars/[teamId]': { href: '/settings/working-calendars', label: 'Working calendars' },
     // Sub-phase 3.6d: a dashboard falls back to the Analytics page.

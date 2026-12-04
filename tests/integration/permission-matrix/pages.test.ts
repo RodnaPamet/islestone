@@ -31,6 +31,20 @@ jest.mock('@/app-layer/jobs/queue', () => ({
     }),
 }));
 
+// 4.1e: the collaboration server's private port, answered as the server
+// answers a save or a restore it stored (the integration suite
+// page-versions.test.ts drives the real server).
+jest.mock('@/lib/collab/internal', () => {
+    const actual = jest.requireActual('@/lib/collab/internal');
+    return {
+        ...actual,
+        applyPageChange: async (change: { change: { kind: string; versionId?: string } }) =>
+            change.change.kind === 'restoreVersion'
+                ? { applied: true, stored: true, version: { id: change.change.versionId, number: 1 }, beforeRestoreVersion: { id: 'matrixbefore', number: 2 } }
+                : { stored: true, version: { id: 'matrixsaved', number: 2 } },
+    };
+});
+
 import { describeMatrix } from './harness';
 
 const describeFn = DB_AVAILABLE ? describe : describe.skip;

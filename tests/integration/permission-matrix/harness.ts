@@ -26,6 +26,7 @@ import { createHmac } from 'node:crypto';
 
 import { NextRequest } from 'next/server';
 import type { PrismaClient, Role } from '@prisma/client';
+import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
 import { createCustomRole, assignCustomRole } from '@/app-layer/usecases/custom-roles';
@@ -42,6 +43,7 @@ import { startMfaEnrollment, verifyMfaEnrollment } from '@/app-layer/usecases/mf
 import { createMilestone } from '@/app-layer/usecases/milestone';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
 import { addPageComment } from '@/app-layer/usecases/page-comment';
+import { storePageContent } from '@/app-layer/usecases/page-collaboration';
 import { createProject, deleteProject, setProjectArchived } from '@/app-layer/usecases/project';
 import { saveProjectAsTemplate } from '@/app-layer/usecases/project-template';
 import { archiveRecipientList, createRecipientList } from '@/app-layer/usecases/recipient-list';
@@ -185,6 +187,8 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
         // Sub-phase 4.1a: a workspace page and a project page (the title search finds the first).
         const page = await createPage(owner, { projectId: null, title: 'The matrix zebra page' });
         const projectPage = await createPage(owner, { projectId: project.id, title: 'A project page' });
+        // Sub-phase 4.1e: one saved version of the workspace page, through the store path (its one writer).
+        const pageVersionId = await savedVersionOf(w.tenantId, page.id, owner.userId);
 
         Object.assign(w, {
             subject: {
@@ -212,6 +216,7 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
                 initiativeId: initiative.id,
                 pageId: page.id,
                 projectPageId: projectPage.id,
+                versionId: pageVersionId,
                 templateId: itemTemplate.id,
                 projectTemplateId: projectTemplate.id,
                 workspaceListId: workspaceList.id,
@@ -234,6 +239,25 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
 }
 
 /** A fixture context for a person: their own id, a role that may do the setup (OWNER unless named). */
+
+/** A saved version of a page, written as the collaboration server's store writes one (4.1e). */
+async function savedVersionOf(tenantId: string, pageId: string, actorUserId: string): Promise<string> {
+    // Loaded here: the page schema (Tiptap) only the pages suite needs.
+    const { replaceDocContent } = await import('@/lib/pages/projection');
+    const doc = new Y.Doc();
+    replaceDocContent(doc, pageDoc('the matrix version'));
+    const out = await storePageContent({
+        tenantId,
+        pageId,
+        state: Y.encodeStateAsUpdate(doc),
+        auditFor: [actorUserId],
+        contributors: [actorUserId],
+        versionRequests: [{ origin: 'SAVED', actorUserId, name: 'Matrix version' }],
+    });
+    const version = out.versions.find((v) => v.origin === 'SAVED');
+    if (!version) throw new Error('the matrix version was not stored');
+    return version.id;
+}
 
 /** A page comment's body: one paragraph of plain text (4.1d). */
 function pageDoc(text: string) {
