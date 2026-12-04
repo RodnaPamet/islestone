@@ -44,3 +44,17 @@ Facts marked "(re-check)" were taken from search summaries, not a live page, and
 | **What Islestone keeps** | As for Google, plus the customer directory's id and who granted the admin consent. |
 | **Removal** | As for Google. Withdrawing the consent in Settings → Calendar sync removes every Outlook connection and its events. Microsoft offers no per-grant revoke for a delegated token; tokens are destroyed locally. |
 | **Open operator steps** | Microsoft's publisher verification for the multi-tenant sign-in app; register the two redirect URIs (`docs/deployment.md`, "Calendar sync"); the app registration must accept other directories, as sign-in at `common` does. |
+
+## Google Cloud (hosting, storage and backups)
+
+| | |
+|---|---|
+| **What it does** | Runs the virtual machine Islestone's whole production stack runs on (the database, the app, the worker, the collaboration server, ClamAV), keeps the off-host copies of the database's dumps (`docs/deployment.md`, "Off-host copies"), and, from sub-phase 4.4, stores the files people attach in a Cloud Storage bucket (`docs/deployment.md`, "The file bucket"; owner decision 449). |
+| **Data** | Everything Islestone holds: the database (workspace content, encrypted fields as ciphertext, personal data), its dumps, and the bytes of attached files as uploaded (not encrypted by Islestone; Google encrypts data at rest by default). File names, types and hashes stay in the database. |
+| **On whose instruction** | Islestone's operator's: Islestone is hosted there. Files are stored on a member's upload. |
+| **Since** | Sub-phase 1.8 (the VM, owner decisions 42 to 46) and owner decision 48 (the backup bucket). Recorded here by sub-phase 4.4a, which adds the file bucket; no file flows until an operator creates the bucket and sets `STORAGE_PROVIDER=s3`. |
+| **Region** | `europe-west1` (Belgium) for the VM, the backup bucket and the file bucket. |
+| **Access** | The VM's own service account writes the backups; a dedicated service account with an HMAC key, on the file bucket only, reads and writes files. Downloads are five-minute signed links to the bucket, given only to a member allowed to read the file (4.4b). |
+| **Retention** | Database dumps: 30 days live and 30 noncurrent (`deploy/gcs/backup-lifecycle.json`). Files: until removed in Islestone and purged (`attachment-purge`, `file-removal`), then the bucket's soft delete keeps them seven days. |
+| **Transfer basis** | Google Cloud's Data Processing Addendum (cloud.google.com/terms/data-processing-addendum), with the Standard Contractual Clauses for any access from outside the EEA (re-check). |
+| **Open operator step** | Record the accepted Cloud Data Processing Addendum for the project that hosts the VM and the buckets. |
