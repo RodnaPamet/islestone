@@ -12,7 +12,7 @@
  *   - the recipient's preference under the workspace's mute list is asked
  *     FIRST (`isInAppTypeEnabled`, 2.7c): a type they or the workspace
  *     switched off writes no row, so it reaches neither the bell list, nor
- *     the badge, nor the SSE stream;
+ *     the badge, nor the change-notice stream;
  *   - the row names its work item (`workItemId`, 2.7c) for the Inbox and the
  *     digest's visibility re-check.
  *
@@ -31,8 +31,7 @@
  */
 
 import type { PrismaClient } from '@prisma/client';
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
-import { insertedNotificationIds } from './inserted-ids';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 import { isInAppTypeEnabled } from './settings';
 
 export interface AssignmentTarget {
@@ -109,7 +108,7 @@ export async function createAssignmentNotification(
     now: Date = new Date(),
 ): Promise<AssignmentNotificationOutcome> {
     // Above the write, not filtered after it: a muted row would still reach
-    // the bell list, the badge and the SSE stream.
+    // the bell list, the badge and the change-notice stream.
     const enabled = await isInAppTypeEnabled(db, target.tenantId, kind, [target.assigneeUserId]);
     if (!enabled.has(target.assigneeUserId)) {
         return { status: 'muted' };
@@ -142,23 +141,10 @@ export async function createAssignmentNotification(
         skipDuplicates: true,
     });
 
-    // Fan the fresh insert out to the SSE bus so subscribed bell clients see
-    // the assignment the moment it lands, not on the next poll. Skip when
-    // result.count === 0 — the dedupeKey collapsed a duplicate, and the
-    // original was already pushed. The event carries the ROW's id (inflect
-    // #5305), which marking it read needs.
-    if (result.count > 0) {
-        const written = (await insertedNotificationIds(db, target.tenantId, [row.dedupeKey])).get(row.dedupeKey);
-        if (written) publishNotificationEvent(target.tenantId, target.assigneeUserId, {
-            id: written.id,
-            type: row.type,
-            title: row.title,
-            body: row.body,
-            read: false,
-            linkUrl: row.linkUrl,
-            createdAt: written.createdAt.toISOString(),
-        });
-    }
+    // The bell's change notice (4.3a, decision 426): content-free, published
+    // after the commit by the transaction's collector, so a bell a job writes
+    // reaches the person's open tabs too.
+    if (result.count > 0) recordNotice(db, target.tenantId, ...notificationNotices([target.assigneeUserId]));
 
     return { status: result.count > 0 ? 'created' : 'duplicate' };
 }

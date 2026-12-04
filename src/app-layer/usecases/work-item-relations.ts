@@ -160,7 +160,7 @@ export async function removeWorkItemRelation(ctx: RequestContext, workItemId: st
         const item = await loadWritableItem(db, ctx, v, workItemId);
         const relation = await WorkItemRelationRepository.getForItem(db, ctx, workItemId, relationId);
         if (!relation) throw notFound('Relation not found');
-        await WorkItemRelationRepository.delete(db, ctx, relationId);
+        await WorkItemRelationRepository.delete(db, ctx, relation);
         await logEvent(db, ctx, {
             action: 'WORK_ITEM_RELATION_REMOVED',
             entityType: 'WorkItem',

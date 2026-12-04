@@ -7,7 +7,6 @@ import { buildReviewDedupeKey, createReviewNotifications, reviewNotificationText
 import { buildWorkItemReviewEmail } from '@/app-layer/notifications/templates';
 import { IMMEDIATE_EMAIL_TYPES, PREFERENCE_DEFAULTS, PREFERENCE_TYPES, choiceRefusal } from '@/lib/notifications/preferences';
 
-jest.mock('@/lib/notifications/notification-bus', () => ({ publishNotificationEvent: jest.fn() }));
 
 const target = { tenantId: 't1', workItemId: 'w1', workItemKey: 'ISL-7', workItemTitle: 'Ship it', linkUrl: '/t/acme/work-items/w1' };
 

@@ -2,18 +2,14 @@
  * The real `Notification.id` of rows just written by `createMany` (#5305).
  *
  * The bell helpers insert through `createMany({ skipDuplicates: true })`,
- * which returns a count and no ids, and they used to push each SSE event with
- * a synthetic id (the dedupe key, or a `kind:entity:user` string). The bell
- * marks a row read by `PATCH …/notifications/<id>`, so a pushed row's PATCH
- * named no notification: the mark failed, the row came back unread on the
- * next list refetch, and "Mark all read" missed it too.
+ * which returns a count and no ids. `dedupeKey` is unique across the table,
+ * so one bounded read by key says which rows this write inserted: the review
+ * and timesheet writers use it to know which people their bell reached (and
+ * so whom their immediate email may follow). Until 4.3a it also gave each
+ * pushed bell event its row id; the bell now hears a content-free change
+ * notice instead (decision 426).
  *
- * `dedupeKey` is unique across the table, so one bounded read by key gives
- * each pushed row the id the list and the PATCH use.
- *
- * Best-effort, like the push itself: the row is already written, and the next
- * list fetch shows it. A failed read returns an empty map, and the caller
- * pushes nothing rather than an event whose id no request can act on.
+ * Best-effort: the row is already written. A failed read returns an empty map.
  */
 import type { PrismaClient } from '@prisma/client';
 import { logger } from '@/lib/observability/logger';

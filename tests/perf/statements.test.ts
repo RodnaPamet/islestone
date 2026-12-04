@@ -215,6 +215,11 @@ const SCENARIOS: Scenario[] = [
     { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 8 },
     { name: 'search: the command palette', file: `${ROUTES}/search/route.ts`, method: 'GET', path: () => `/search?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 6 },
     { name: 'detail: the item', file: `${ROUTES}/work-items/[workItemId]/route.ts`, method: 'GET', path: (w) => `/work-items/${w.itemId}`, params: (w) => ({ workItemId: w.itemId }), budget: 14 },
+    // Live updates (4.3a, decision 430): the rows read of 100 changed items, and the list asked which of them it holds.
+    // Both are the list's own select over the given ids: whatever the number of ids, never a statement per row (8 each,
+    // measured on a fresh 10k seed).
+    { name: 'live: the rows read, 100 ids', file: `${ROUTES}/work-items/rows/route.ts`, method: 'GET', path: (w) => `/work-items/rows?ids=${w.changedItemIds.join(',')}`, budget: 8 },
+    { name: "live: the list's ids filter, 100 ids", file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?ids=${w.changedItemIds.join(',')}&limit=50`, budget: 8 },
     {
         name: 'my work: assigned to me',
         file: `${ROUTES}/work-items/route.ts`,

@@ -212,7 +212,7 @@ export async function updateMilestone(ctx: RequestContext, projectId: string, mi
             changedFields.push('sortKey');
         }
         if (changedFields.length > 0) {
-            await MilestoneRepository.update(db, ctx, m.id, data);
+            await MilestoneRepository.update(db, ctx, m, data);
             await logEvent(db, ctx, {
                 action: 'MILESTONE_UPDATED',
                 entityType: 'Milestone',
@@ -265,7 +265,7 @@ export async function deleteMilestone(ctx: RequestContext, projectId: string, mi
                 metadata: { fromMilestoneId: m.id, toMilestoneId: null, reason: 'milestone_deleted' },
             });
         }
-        await MilestoneRepository.delete(db, ctx, m.id);
+        await MilestoneRepository.delete(db, ctx, m);
         await logEvent(db, ctx, {
             action: 'MILESTONE_DELETED',
             entityType: 'Milestone',

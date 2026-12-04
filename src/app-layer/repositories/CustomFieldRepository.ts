@@ -15,6 +15,7 @@ import type { CustomFieldType, Prisma } from '@prisma/client';
 import type { PrismaTx } from '@/lib/db-context';
 import { CUSTOM_FIELD_LIMITS } from '@/lib/work-items/custom-fields';
 import type { RequestContext } from '../types';
+import { itemPartNotices, recordNotice } from '@/lib/live/collector';
 
 /** Values cleared per statement when a member leaves. */
 export const PERSON_VALUE_BATCH = 500;
@@ -235,6 +236,7 @@ export class CustomFieldRepository {
         rows: readonly CustomFieldValueData[],
     ) {
         await db.customFieldValue.deleteMany({ where: { tenantId: ctx.tenantId, workItemId: item.id, fieldId: field.id } });
+        recordNotice(db, ctx.tenantId, ...itemPartNotices('fields', [item.id], { projectId: item.projectId }));
         if (rows.length === 0) return;
         await db.customFieldValue.createMany({
             data: rows.map((r) => ({
@@ -252,6 +254,7 @@ export class CustomFieldRepository {
     static async deleteValuesOfItems(db: PrismaTx, ctx: RequestContext, workItemIds: readonly string[]) {
         if (workItemIds.length === 0) return 0;
         const result = await db.customFieldValue.deleteMany({ where: { tenantId: ctx.tenantId, workItemId: { in: [...workItemIds] } } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('fields', workItemIds));
         return result.count;
     }
 
@@ -265,9 +268,10 @@ export class CustomFieldRepository {
         return rows;
     }
 
-    static async deleteValues(db: PrismaTx, ctx: RequestContext, ids: readonly string[]) {
+    static async deleteValues(db: PrismaTx, ctx: RequestContext, ids: readonly string[], workItemIds: readonly string[]) {
         if (ids.length === 0) return 0;
         const result = await db.customFieldValue.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: [...ids] } } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('fields', workItemIds));
         return result.count;
     }
 }

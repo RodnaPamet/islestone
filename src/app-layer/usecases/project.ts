@@ -21,10 +21,11 @@
  *
  * Written fresh for Islestone.
  */
-import { NOTICE_BATCH_MAX, pageNotices, publishChangeNotices } from '@/lib/collab/notices';
-import { pageIdsOfProject } from './page';
+import { NOTICE_BATCH_MAX, pageNotices } from '@/lib/collab/notices';
+import { recordNotice } from '@/lib/live/collector';
 import { logEvent } from '../events/audit';
 import { ProjectRepository } from '../repositories/ProjectRepository';
+import { PageRepository } from '../repositories/PageRepository';
 import { TeamRepository } from '../repositories/TeamRepository';
 import {
     assertCanArchiveProject,
@@ -186,10 +187,15 @@ export async function updateProject(ctx: RequestContext, projectId: string, inpu
     });
 }
 
-/** `scope` notices for a project's live pages, after a commit that changes their tree's state. */
-async function publishProjectPageNotices(ctx: RequestContext, projectId: string): Promise<void> {
-    const pageIds = await pageIdsOfProject(ctx, projectId, NOTICE_BATCH_MAX);
-    await publishChangeNotices(ctx.tenantId, pageNotices('scope', pageIds));
+/**
+ * `scope` notices for a project's live pages, recorded in the transaction
+ * that changes their tree's state: after its commit, open connections to the
+ * project's pages re-check their access, read-only while archived, closed
+ * while deleted (4.1b, decision 360).
+ */
+async function recordProjectPageNotices(db: PrismaTx, ctx: RequestContext, projectId: string): Promise<void> {
+    const pageIds = await PageRepository.idsInProject(db, ctx, projectId, NOTICE_BATCH_MAX);
+    recordNotice(db, ctx.tenantId, ...pageNotices('scope', pageIds));
 }
 
 export async function setProjectArchived(ctx: RequestContext, projectId: string, archived: boolean) {
@@ -200,6 +206,7 @@ export async function setProjectArchived(ctx: RequestContext, projectId: string,
         if (!project) throw notFound('Project not found');
         if (Boolean(project.archivedAt) === archived) return toProjectDto(project);
         await ProjectRepository.setArchived(db, ctx, projectId, archived ? new Date() : null);
+        await recordProjectPageNotices(db, ctx, projectId);
         await logEvent(db, ctx, {
             action: archived ? 'PROJECT_ARCHIVED' : 'PROJECT_UNARCHIVED',
             entityType: 'Project',
@@ -211,8 +218,6 @@ export async function setProjectArchived(ctx: RequestContext, projectId: string,
     });
     // Roadmap 3.3b (decision 233): every member's calendar that may show it, within a minute.
     await enqueueCalendarSync(ctx, 'workspace');
-    // Open connections to the project's pages re-check their access: read-only while archived, closed while deleted (4.1b, decision 360).
-    await publishProjectPageNotices(ctx, projectId);
     return out;
 }
 
@@ -222,6 +227,7 @@ export async function deleteProject(ctx: RequestContext, projectId: string) {
         const project = await ProjectRepository.getVisible(db, ctx, await visibleProjects(ctx, db), projectId);
         if (!project) throw notFound('Project not found');
         await ProjectRepository.softDelete(db, ctx, projectId);
+        await recordProjectPageNotices(db, ctx, projectId);
         await logEvent(db, ctx, {
             action: 'PROJECT_DELETED',
             entityType: 'Project',
@@ -233,8 +239,6 @@ export async function deleteProject(ctx: RequestContext, projectId: string) {
     });
     // Roadmap 3.3b (decision 233): every member's calendar that may show it, within a minute.
     await enqueueCalendarSync(ctx, 'workspace');
-    // Open connections to the project's pages re-check their access: read-only while archived, closed while deleted (4.1b, decision 360).
-    await publishProjectPageNotices(ctx, projectId);
     return out;
 }
 
@@ -248,6 +252,7 @@ export async function restoreProject(ctx: RequestContext, projectId: string) {
             throw notFound('Deleted project not found');
         }
         await ProjectRepository.restore(db, ctx, projectId);
+        await recordProjectPageNotices(db, ctx, projectId);
         await logEvent(db, ctx, {
             action: 'PROJECT_RESTORED',
             entityType: 'Project',
@@ -259,7 +264,5 @@ export async function restoreProject(ctx: RequestContext, projectId: string) {
     });
     // Roadmap 3.3b (decision 233): every member's calendar that may show it, within a minute.
     await enqueueCalendarSync(ctx, 'workspace');
-    // Open connections to the project's pages re-check their access: read-only while archived, closed while deleted (4.1b, decision 360).
-    await publishProjectPageNotices(ctx, projectId);
     return out;
 }

@@ -69,6 +69,6 @@ describe('change notices', () => {
         await expect(publishChangeNotices('t1', [{ kind: 'access', userId: 'u1', title: 'x' } as unknown as ChangeNotice])).rejects.toThrow();
         expect(publish).not.toHaveBeenCalled();
         exec.mockRejectedValueOnce(new Error('redis down'));
-        await expect(publishChangeNotices('t1', accessNotices(['u1']))).resolves.toBeUndefined();
+        await expect(publishChangeNotices('t1', accessNotices(['u1']))).resolves.toBe(false);
     });
 });

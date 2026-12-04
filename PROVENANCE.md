@@ -1434,8 +1434,10 @@ The BullMQ queue, worker and scheduler with two jobs, the notification outbox, d
 | `src/app-layer/notifications/in-app-types.ts` | `src/app-layer/notifications/agentic.ts` (`listInAppNotificationTypes`) | REWRITE | Built from the two writers' copy tables. |
 | `src/app-layer/notifications/inserted-ids.ts` | `src/app-layer/notifications/inserted-ids.ts` | COPY | None. |
 | `src/app-layer/notifications/index.ts` | `src/app-layer/notifications/index.ts` | REWRITE | The barrel over the modules ported. |
-| `src/lib/notifications/notification-bus.ts` | `src/lib/notifications/notification-bus.ts` | COPY+EDIT | The event's `body`. |
-| `src/lib/notifications/notification-sse.ts` | `src/lib/notifications/notification-sse.ts` | COPY+EDIT | Docblock: one stream route. |
+| `src/lib/notifications/notification-bus.ts` | `src/lib/notifications/notification-bus.ts` | COPY+EDIT | The event's `body`. **Removed in 4.3a** (owner decision 426): the bell rides the change-notice stream as a `notification` notice. |
+| `src/lib/live/sse-response.ts` (was `src/lib/notifications/notification-sse.ts`) | `src/lib/notifications/notification-sse.ts` | COPY+EDIT | Docblock: one stream route. 4.3a: moved and made generic (`sseResponse` with an `open(channel)` callback, a `retry:` field, named events, `close(last)`); the heartbeat and the two-flag teardown kept. |
+| `src/lib/live/open-notice-streams.ts` | `src/lib/agentic/open-run-streams.ts` | COPY+EDIT | 4.3a: the change-notice streams instead of run-replay streams: per workspace and person, the three caps (decision 437), end reasons `access`, `renew`, `restart`, `resync`; the sweep over a snapshot, idempotent, never throws. |
+| `src/app-layer/live/change-notice-hub.ts` | `src/app/api/t/[tenantSlug]/agent-runs/[id]/stream/route.ts` | PATTERN | Pattern only, no code copied: a stream's wall-clock cap ending it with a named `end` reason (here 24 hours, `renew`). |
 | `src/lib/notifications/mark-read.ts` | `src/lib/notifications/mark-read.ts` | COPY | None. |
 | `src/lib/email/sender-identity.ts` | `src/lib/email/sender-identity.ts` | COPY+EDIT | Islestone's `.invalid` placeholder (`UNCONFIGURED_SENDER`); `SMTP_FROM` through `@/env`. |
 | `src/lib/mailer.ts` | `src/lib/mailer.ts` | COPY+EDIT | Replaces the 1.4 stub, WITHOUT the SMTP transport (`nodemailer` is MIT-0, not on the allowlist): the console sink, `delivered: false`, and an `initMailerFromEnv` that says so; the sink logs `hashForLookup` of each recipient and the template, never the address, subject or body (`recipientLogFields`, new; owner decision 2026-11-19). |
@@ -1445,7 +1447,7 @@ The BullMQ queue, worker and scheduler with two jobs, the notification outbox, d
 | `src/app-layer/usecases/notification-settings.ts` | `src/app/api/t/[tenantSlug]/notification-settings/route.ts`; `src/app/api/t/[tenantSlug]/notification-settings/run-job/route.ts` (their handler bodies) | REWRITE | The two routes' logic moved into usecases (Islestone's layer rule); the manual drain is scoped to the workspace and audited (`NOTIFICATION_OUTBOX_PROCESSED`). |
 | `src/app/api/t/[tenantSlug]/notifications/route.ts` | `src/app/api/t/[tenantSlug]/notifications/route.ts` | COPY | None. |
 | `src/app/api/t/[tenantSlug]/notifications/[id]/route.ts` | `src/app/api/t/[tenantSlug]/notifications/[id]/route.ts` | COPY+EDIT | The empty-body schema inline. |
-| `src/app/api/t/[tenantSlug]/notifications/stream/route.ts` | `src/app/api/t/[tenantSlug]/notifications/stream/route.ts` | COPY+EDIT | Docblock carries the flat route's SSE rationale. |
+| `src/app/api/t/[tenantSlug]/notifications/stream/route.ts` | `src/app/api/t/[tenantSlug]/notifications/stream/route.ts` | COPY+EDIT | Docblock carries the flat route's SSE rationale. **Removed in 4.3a** (owner decision 426): the bell hears the change-notice stream (`GET /api/t/:slug/change-notices`, written fresh). |
 | `src/app/api/t/[tenantSlug]/notification-settings/route.ts` | `src/app/api/t/[tenantSlug]/notification-settings/route.ts` | COPY+EDIT | Calls the usecases; `in-app-types`. |
 | `src/app/api/t/[tenantSlug]/notification-settings/run-job/route.ts` | `src/app/api/t/[tenantSlug]/notification-settings/run-job/route.ts` | COPY+EDIT | Calls `drainWorkspaceOutbox`; `z.enum(['processOutbox'])`. |
 | `src/lib/observability/instrumentation.ts` | `src/lib/observability/instrumentation.ts` | COPY+EDIT | Env through `@/env`; service name `islestone`; the logger imported lazily. |
@@ -1477,7 +1479,7 @@ The BullMQ queue, worker and scheduler with two jobs, the notification outbox, d
 | `tests/guards/job-trace-propagation.test.ts` | `tests/guardrails/job-trace-propagation.test.ts` | COPY+EDIT | The docs pointer. |
 | `tests/guards/logging-import-hygiene.test.ts` | `tests/guardrails/logging-import-hygiene.test.ts` | COPY+EDIT | Population from git; Islestone's allowlist. |
 | `tests/guards/mailer-init-wiring.test.ts` | `tests/guards/mailer-init-wiring.test.ts` | COPY+EDIT | `src/instrumentation-node.ts`. |
-| `tests/guards/notif-sse-streaming-wiring.test.ts` | `tests/guards/notif-sse-streaming-wiring.test.ts` | COPY+EDIT | One stream route; the two bell writers in place of `task-due.ts`; the bell client (1.7) cut. |
+| `tests/guards/notif-sse-streaming-wiring.test.ts` | `tests/guards/notif-sse-streaming-wiring.test.ts` | COPY+EDIT | One stream route; the two bell writers in place of `task-due.ts`; the bell client (1.7) cut. **Removed in 4.3a** with the bus; `tests/guards/change-notice-write-seam.test.ts` and `change-notice-client-seam.test.ts` hold the stream. |
 | `tests/guards/redis-eviction-policy.test.ts` | `tests/guards/redis-eviction-policy.test.ts` | COPY+EDIT | Islestone's compose file; a planted positive control; `instrumentation-node.ts`. |
 | `tests/guards/redis-prod-required.test.ts` | `tests/guardrails/redis-prod-required.test.ts` | REWRITE | Behavioural: the schema and the startup refusal, each failing without the other. |
 | `tests/guards/redis-production-auth.test.ts` | `tests/guards/redis-production-auth.test.ts` | REWRITE | Behavioural over `src/env.ts` and the startup check. |
@@ -1494,7 +1496,7 @@ The BullMQ queue, worker and scheduler with two jobs, the notification outbox, d
 | `tests/integration/jobs-queue-roundtrip.test.ts` | — | Islestone-owned | Enqueue to a real Redis, a Worker on the registry, both jobs, and `closeQueue` quitting its connection. |
 | `tests/integration/notification-enqueue-duplicate-in-transaction.test.ts` | `tests/integration/notification-enqueue-duplicate-in-transaction.test.ts` | COPY+EDIT | The `WORK_ITEM_ASSIGNED` payload; `resetDatabase`. |
 | `tests/integration/notification-per-user-scope.test.ts` | `tests/integration/notification-per-user-scope.test.ts` | COPY+EDIT | Islestone roles; `body`; the PII test client; `resetDatabase`. |
-| `tests/integration/notification-push-carries-row-id.test.ts` | `tests/integration/notification-push-carries-row-id.test.ts` | COPY+EDIT | DB-gated; the two bell writers (the due reminder is 2.2); the caller's link. |
+| `tests/integration/notification-push-carries-row-id.test.ts` | `tests/integration/notification-push-carries-row-id.test.ts` | COPY+EDIT | DB-gated; the two bell writers (the due reminder is 2.2); the caller's link. **Removed in 4.3a**: a `notification` notice carries no row, so the bell re-reads its list. |
 | `tests/integration/notification-settings-column-default.test.ts` | `tests/integration/notification-settings-column-default.test.ts` | COPY+EDIT | "Islestone"; the `mutedInAppTypes` default. |
 | `tests/integration/notification-tables-isolation.test.ts` | — | Islestone-owned | The two-workspace test for the three tables, on the pattern of Islestone's `audit-tables-isolation.test.ts`. |
 | `tests/integration/processOutbox-usecase.test.ts` | `tests/integration/processOutbox-usecase.test.ts` | COPY+EDIT | The PII test client; `WORK_ITEM_ASSIGNED`; `resetDatabase`; new: the at-rest check, a two-workspace drain, the drain usecase's `AuditLog` row and chain. |
@@ -1529,8 +1531,9 @@ The BullMQ queue, worker and scheduler with two jobs, the notification outbox, d
 | `tests/unit/notifications-mark-read-route.test.ts` | `tests/unit/notifications-mark-read-route.test.ts` | COPY | None. |
 | `tests/unit/notifications/assignment.test.ts` | `tests/unit/notifications/assignment.test.ts` | COPY+EDIT | One kind; the caller's link; the muted case (new). |
 | `tests/unit/notifications/in-app-types.test.ts` | — | Islestone-owned | Map "new tests": the catalogue is the writers' copy, and each writer mutes before it writes. |
-| `tests/unit/notifications/notification-bus.test.ts` | `tests/unit/notifications/notification-bus.test.ts` | COPY+EDIT | The event's `body` and type. |
-| `tests/unit/notifications/notification-sse-teardown.test.ts` | `tests/unit/notifications/notification-sse-teardown.test.ts` | COPY+EDIT | The event's `body` and type. |
+| `tests/unit/notifications/notification-bus.test.ts` | `tests/unit/notifications/notification-bus.test.ts` | COPY+EDIT | The event's `body` and type. **Removed in 4.3a** with the bus. |
+| `tests/unit/live/sse-response-teardown.test.ts` (was `tests/unit/notifications/notification-sse-teardown.test.ts`) | `tests/unit/notifications/notification-sse-teardown.test.ts` | COPY+EDIT | The event's `body` and type. 4.3a: over the generic `sseResponse` (open and teardown counted), with the first bytes, the headers and `close(last)`. |
+| `tests/unit/live/open-notice-streams.test.ts` | `tests/unit/agentic/open-run-streams.test.ts` | COPY+EDIT | 4.3a: the change-notice streams' registry, its caps and the shutdown sweep. |
 | `tests/unit/notifications/watcher.test.ts` | `tests/unit/notifications/watcher.test.ts` | COPY+EDIT | Field renames; the muted case (new). |
 | `tests/unit/observability-foundation.test.ts` | `tests/unit/observability-foundation.test.ts` | COPY+EDIT | Islestone names. |
 | `tests/unit/observability-guards.test.ts` | `tests/unit/observability-guards.test.ts` | COPY+EDIT | Population from git; the exempt list. |

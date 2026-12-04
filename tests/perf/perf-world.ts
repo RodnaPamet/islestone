@@ -48,6 +48,8 @@ export interface PerfWorld {
     pageParentId: string;
     /** Sub-phase 4.1a: the project's deepest live page (the breadcrumb). */
     pageLeafId: string;
+    /** Sub-phase 4.3a: the workspace's 100 most recently changed live items (a rows read's and an `ids` filter's batch). */
+    changedItemIds: string[];
 }
 
 export function perfShape(): string {
@@ -134,6 +136,11 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
         project.id,
     );
+    const changed = await db.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT "id" FROM "WorkItem" WHERE "tenantId" = $1 AND "deletedAt" IS NULL ORDER BY "updatedAt" DESC, "id" LIMIT 100`,
+        tenantId,
+    );
+    if (changed.length === 0) throw new Error('perf: the workspace holds no live items');
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -165,5 +172,6 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         approverCtx: { ...approverCtx, requestId: 'perf-approver' },
         pageParentId: pageParent.id,
         pageLeafId: pageLeaf.id,
+        changedItemIds: changed.map((r) => r.id),
     };
 }

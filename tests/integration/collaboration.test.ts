@@ -324,6 +324,22 @@ describeFn('the collaboration server', () => {
             }
         });
 
+        it("a page's comments notice re-checks nobody (decision 487); a scope notice still does", async () => {
+            const page = await createPage(people.olive!.ctx, { projectId, title: 'Comments while open' });
+            const a = connect('max', page.id);
+            await waitFor(() => a.provider.isSynced && a.scope() === 'read-write', 'synced');
+            await setProjectArchived(people.olive!.ctx, projectId, true);
+            try {
+                await collab.handleNotice(tenantId, { kind: 'page', op: 'comments', pageId: page.id });
+                await new Promise((r) => setTimeout(r, 300));
+                expect(a.stateless.some((s) => s.includes('"read"'))).toBe(false);
+                await collab.handleNotice(tenantId, { kind: 'page', op: 'scope', pageId: page.id });
+                await waitFor(() => a.stateless.some((s) => s.includes('"read"')), 'the downgrade');
+            } finally {
+                await setProjectArchived(people.olive!.ctx, projectId, false);
+            }
+        });
+
         it('a revoked session closes the connection by notice', async () => {
             const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Revoked while open' });
             const p = await person(tenantId, 'MEMBER', 'sam');

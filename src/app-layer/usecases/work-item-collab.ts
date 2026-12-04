@@ -179,7 +179,7 @@ export async function editComment(ctx: RequestContext, workItemId: string, comme
             await refuseComment(ctx, commentId, 'edit', 'Only the comment\'s author can edit it.');
         }
         if (isMarkedAnswer(comment, item)) throw answerLocked('edit');
-        await CommentRepository.edit(db, ctx, commentId, body);
+        await CommentRepository.edit(db, ctx, workItemId, commentId, body);
         await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId }, body);
         await logEvent(db, ctx, {
             action: 'COMMENT_EDITED',
@@ -209,7 +209,7 @@ export async function deleteComment(ctx: RequestContext, workItemId: string, com
             await refuseComment(ctx, commentId, 'delete', 'Only the comment\'s author or a workspace admin can delete it.');
         }
         if (isMarkedAnswer(comment, item)) throw answerLocked('delete');
-        await CommentRepository.softDelete(db, ctx, commentId);
+        await CommentRepository.softDelete(db, ctx, workItemId, commentId);
         // A deleted comment is never found (2.7f): its vector goes in this transaction.
         await SearchVectorRepository.removeForSource(db, ctx, { workItemId, commentId });
         // A deleted comment mentions nobody (2.7d); its text stays until the purge.

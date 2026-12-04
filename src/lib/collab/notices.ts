@@ -1,38 +1,56 @@
 /**
  * Change notices: the content-free hints the app publishes after a commit
- * that takes access away (sub-phase 4.1b; ADR 0005 §4 and its amendment for
- * 4.1; ADR 0015 §9; owner decision 360).
+ * (sub-phase 4.1b's `access` and `page`; sub-phase 4.3a's every other kind;
+ * ADR 0005 §4 and its amendments for 4.1 and 4.3; ADR 0015 §9; owner
+ * decisions 360, 427 and 428).
  *
- *   { kind: 'access'; userId }                          this person's access changed
- *   { kind: 'page'; op: 'delete'|'move'|'scope'; pageId } this page went, moved, or its tree changed
+ *   { kind: 'access'; userId }                              this person's access changed
+ *   { kind: 'page'; op: 'delete'|'move'|'scope'; pageId }   this page went, moved, or its tree changed
+ *   { kind: 'page'; op: 'comments'; pageId }                 this page's comments changed (decision 487)
+ *   { kind: 'workItem'; op: 'upsert'|'delete'; id; projectId; fromProjectId?; version }
+ *   { kind: 'workItemOrder'; id; projectId }                its `sortKey` moved (outside the version)
+ *   { kind: 'workItemPart'; id; projectId; part }           a sub-resource changed (no version moves)
+ *   { kind: 'resync'; projectId }                           many items of the project changed
+ *   { kind: 'project'; op; id; version }
+ *   { kind: 'cycle'; op; id }                               (cycles carry no version column)
+ *   { kind: 'milestone'; op; id; projectId }                (milestones carry no version column)
+ *   { kind: 'savedView'; op; id; userId? }                  userId: a personal view's owner
+ *   { kind: 'notification'; userId }                        the person's bell changed (decision 426)
+ *   { kind: 'pageTree'; projectId? }                        a page tree changed (none: the workspace's)
  *
  * A notice names what changed and nothing else: no title, name or value
  * passes `ChangeNoticeSchema`, which is strict, so a notice can never carry
  * what the API's authorisation or encryption would protect. It is a HINT:
  * the collaboration server re-reads the database for the connections it
- * names (`reauthorizeCollaboration`) and closes or downgrades them; a lost
- * notice is caught by the token refresh within a minute (ADR 0005 §6.2).
+ * names and the change-notice stream's clients re-read through the normal
+ * authorised API; a lost notice is caught by the token refresh, the
+ * stream's 60-second re-check or a revalidation (ADR 0005 §4).
  *
  * One channel per workspace (`noticeChannel`), Redis pub/sub, at most once.
- * `publishChangeNotices` is the ONE publish function (4.3 builds its other
- * notice kinds and the SSE stream on it): called after the transaction
- * commits, never inside it, so a rolled-back write never notifies; it never
- * throws, because the write it follows has already committed.
+ * `publishChangeNotices` is the ONE publish function. Writers do not call it:
+ * they record notices into the transaction's collector (`src/lib/live/
+ * collector.ts`, decision 427), which publishes after the commit; a
+ * rolled-back write never notifies. It never throws, because the write it
+ * follows has already committed.
  *
- * Server-only. Written fresh for Islestone.
+ * The schema is client-safe and lives in `src/lib/live/notice-schema.ts`
+ * (the browser parses the stream with it); this module is server-only.
+ * Written fresh for Islestone.
  */
-import { z } from 'zod';
-
+import { ChangeNoticeSchema, NoticeId, type ChangeNotice, type PageNoticeOp } from '@/lib/live/notice-schema';
 import { getRedis } from '@/lib/redis';
 import { logger } from '@/lib/observability/logger';
 
-const Id = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-
-export const ChangeNoticeSchema = z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('access'), userId: Id }).strict(),
-    z.object({ kind: z.literal('page'), op: z.enum(['delete', 'move', 'scope']), pageId: Id }).strict(),
-]);
-export type ChangeNotice = z.infer<typeof ChangeNoticeSchema>;
+export {
+    CHANGE_NOTICE_KINDS,
+    ChangeNoticeSchema,
+    NOTICE_MAX_LENGTH,
+    WORK_ITEM_PARTS,
+    parseChangeNotice,
+    type ChangeNotice,
+    type ChangeNoticeKind,
+    type WorkItemPart,
+} from '@/lib/live/notice-schema';
 
 const CHANNEL_PREFIX = 'islestone:notices:';
 /** The pattern the collaboration server subscribes to: every workspace's channel. */
@@ -40,7 +58,7 @@ export const NOTICE_CHANNEL_PATTERN = `${CHANNEL_PREFIX}*`;
 
 /** A workspace's channel. */
 export function noticeChannel(tenantId: string): string {
-    if (!Id.safeParse(tenantId).success) throw new Error('noticeChannel: not a workspace id');
+    if (!NoticeId.safeParse(tenantId).success) throw new Error('noticeChannel: not a workspace id');
     return `${CHANNEL_PREFIX}${tenantId}`;
 }
 
@@ -48,21 +66,10 @@ export function noticeChannel(tenantId: string): string {
 export function tenantOfChannel(channel: string): string | null {
     if (!channel.startsWith(CHANNEL_PREFIX)) return null;
     const tenantId = channel.slice(CHANNEL_PREFIX.length);
-    return Id.safeParse(tenantId).success ? tenantId : null;
+    return NoticeId.safeParse(tenantId).success ? tenantId : null;
 }
 
-/** Parse one message off a channel; anything that is not exactly a notice is `null`. */
-export function parseChangeNotice(message: string): ChangeNotice | null {
-    if (message.length > 512) return null;
-    try {
-        const parsed = ChangeNoticeSchema.safeParse(JSON.parse(message));
-        return parsed.success ? parsed.data : null;
-    } catch {
-        return null;
-    }
-}
-
-/** At most this many notices per call; a larger change is caught by the token refresh. */
+/** At most this many notices per call; a larger change is caught by the refresh and the revalidations. */
 export const NOTICE_BATCH_MAX = 2_000;
 
 /**
@@ -71,12 +78,12 @@ export const NOTICE_BATCH_MAX = 2_000;
  * is a programming error and throws before anything is sent. A Redis failure
  * is logged and swallowed.
  */
-export async function publishChangeNotices(tenantId: string, notices: readonly ChangeNotice[]): Promise<void> {
-    if (notices.length === 0) return;
+export async function publishChangeNotices(tenantId: string, notices: readonly ChangeNotice[]): Promise<boolean> {
+    if (notices.length === 0) return true;
     const channel = noticeChannel(tenantId);
     const messages = notices.slice(0, NOTICE_BATCH_MAX).map((n) => JSON.stringify(ChangeNoticeSchema.parse(n)));
     const redis = getRedis();
-    if (!redis) return;
+    if (!redis) return false;
     try {
         const pipeline = redis.pipeline();
         for (const message of messages) pipeline.publish(channel, message);
@@ -87,7 +94,9 @@ export async function publishChangeNotices(tenantId: string, notices: readonly C
             count: messages.length,
             error: err instanceof Error ? err.message : String(err),
         });
+        return false;
     }
+    return true;
 }
 
 /** `publishChangeNotices` for one notice kind over several people. */
@@ -96,7 +105,7 @@ export function accessNotices(userIds: readonly string[]): ChangeNotice[] {
 }
 
 /** `publishChangeNotices` for one page operation over several pages. */
-export function pageNotices(op: 'delete' | 'move' | 'scope', pageIds: readonly string[]): ChangeNotice[] {
+export function pageNotices(op: PageNoticeOp, pageIds: readonly string[]): ChangeNotice[] {
     return [...new Set(pageIds)].map((pageId) => ({ kind: 'page' as const, op, pageId }));
 }
 

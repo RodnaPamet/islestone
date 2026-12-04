@@ -46,7 +46,8 @@ import { assertCanCreatePages, assertCanDeletePages, assertCanEditPages, assertC
 import { inPageTreeQueue, lockPageTree } from './page-tree-lock';
 import { preconditionRequired } from './work-item-shared';
 import type { RequestContext } from '../types';
-import { pageNotices, publishChangeNotices } from '@/lib/collab/notices';
+import { pageNotices } from '@/lib/collab/notices';
+import { recordNotice } from '@/lib/live/collector';
 import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { ConflictError, ValidationError, notFound } from '@/lib/errors/types';
 import { sanitizePlainText } from '@/lib/security/sanitize';
@@ -454,7 +455,9 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
             const locked = await PageRepository.lockForWrite(db, ctx, subtree.map((s) => s.id));
             const sortKey = await placementKey(db, ctx, { projectId, parentId }, input, page.id);
             const changesTree = projectId !== page.projectId;
-            if (changesTree) await PageRepository.setTree(db, ctx, locked, projectId);
+            if (changesTree) await PageRepository.setTree(db, ctx, locked, projectId, page.projectId);
+            // Open connections to the moved pages re-check their access after the commit (4.1b, decision 360).
+            recordNotice(db, ctx.tenantId, ...pageNotices('move', locked));
             const count = await PageRepository.place(db, ctx, locked, page.id, { parentId, sortKey });
             if (count === 0) pageNotFound();
             await logEvent(db, ctx, {
@@ -471,11 +474,9 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
                     ...(changesTree ? { pagesMoved: locked.length } : {}),
                 },
             });
-            return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!), moved: locked };
+            return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!) };
         }),
     );
-    // After the commit: open connections to the moved pages re-check their access (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, pageNotices('move', out.moved));
     return out.page;
 }
 
@@ -507,12 +508,12 @@ export async function deletePage(ctx: RequestContext, id: string): Promise<{ del
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'deleted', summary: 'PAGE_DELETED' },
                 metadata: { deletionId, projectId: page.projectId, pages },
             });
-            return { deleted: true as const, deletionId, pages, lockedIds: locked };
+            return { deleted: true as const, deletionId, pages };
         }),
     );
-    // After the commit: every open connection to these pages closes at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, pageNotices('delete', out.lockedIds));
-    return { deleted: out.deleted, deletionId: out.deletionId, pages: out.pages };
+    // After the commit, the collector publishes the `page` delete notices
+    // `softDeleteMany` recorded: every open connection closes (decision 360).
+    return out;
 }
 
 /**
@@ -570,11 +571,3 @@ export async function restorePage(ctx: RequestContext, id: string): Promise<Page
     );
 }
 
-/**
- * The live pages of a project's tree, at most `take`: the `scope` notices a
- * project's archive, delete and restore publish after their commits (4.1b,
- * decision 360). No key: the caller has just changed the project.
- */
-export async function pageIdsOfProject(ctx: RequestContext, projectId: string, take: number): Promise<string[]> {
-    return runInTenantReadContext(ctx, (db) => PageRepository.idsInProject(db, ctx, projectId, take));
-}

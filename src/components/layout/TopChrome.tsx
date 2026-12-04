@@ -52,6 +52,7 @@ import { TenantSwitcher } from './tenant-switcher';
 import { OrgWorkspaceSwitcher } from './org-workspace-switcher';
 import { UserMenu, USER_MENU_ROW_CLASS } from './user-menu';
 import { NotificationsBell } from './notifications-bell';
+import { UpdatesPausedChip } from '@/components/live/UpdatesPausedChip';
 import { TimerChip } from '@/components/time/TimerChip';
 import { EnvironmentBadge } from './environment-badge';
 import type { AppShellVariant } from './AppShell';
@@ -209,6 +210,9 @@ export function TopChrome({ variant, user, onMobileMenuClick, onLogout }: TopChr
                         chrome (sub-phase 8.3) decides what it shows. */}
                     {/* The person's running timer (3.4b), in a workspace only. */}
                     {variant === 'org' ? null : <TimerChip />}
+                    {/* "Updates paused" (4.3a, decision 432): only while the
+                        workspace's change-notice stream has been down 30 s. */}
+                    {variant === 'org' ? null : <UpdatesPausedChip />}
                     {variant === 'org' ? null : <NotificationsBell />}
                     <UserMenu
                         displayName={user.name ?? null}

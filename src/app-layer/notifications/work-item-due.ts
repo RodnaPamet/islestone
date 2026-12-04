@@ -39,16 +39,17 @@
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e: renamed for work items, the
  * date-only due day, the workspace's in-app mute list asked before any write
  * (as 1.6 does for the other two bells), the link through `workItemPath`, and
- * a batch form for the job's page write (one `createMany` and one id
- * read-back per page, where the source wrote and read back per item). From
- * 2.7c each recipient's preference is asked too (`isInAppTypeEnabled`, one
- * batch per page) and the row names its item (`workItemId`).
+ * a batch form for the job's page write (one `createMany` per page, where the
+ * source wrote and read back per item). From 2.7c each recipient's
+ * preference is asked too (`isInAppTypeEnabled`, one batch per page) and the
+ * row names its item (`workItemId`). From 4.3a the written people get a
+ * content-free `notification` change notice through the transaction's
+ * collector (decision 426), so no row is read back.
  */
 import type { PrismaClient } from '@prisma/client';
 
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 import { tenantWorkItemPath } from '@/lib/work-item-paths';
-import { insertedNotificationIds } from './inserted-ids';
 import { isInAppTypeEnabled } from './settings';
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -179,8 +180,8 @@ function rowFor(
 
 /**
  * Write the reminders for a batch of items of ONE workspace: the mute check
- * once, one `createMany({ skipDuplicates })`, one read-back of the inserted
- * ids, then a push per inserted row. Items off every window are skipped.
+ * once, one `createMany({ skipDuplicates })`, then one `notification` change
+ * notice per person written to. Items off every window are skipped.
  */
 export async function createWorkItemDueNotifications(
     db: DueDb,
@@ -198,7 +199,7 @@ export async function createWorkItemDueNotifications(
     }
     if (rows.length === 0) return { created: 0, candidates: 0, muted: false };
     // Above the write, not filtered after it: a muted row would still reach
-    // the bell list, the badge and the SSE stream.
+    // the bell list, the badge and the change-notice stream.
     // One batch read for the page's recipients (2.7c: each member's
     // preference under the workspace's mute list).
     const candidates = rows.length;
@@ -206,22 +207,7 @@ export async function createWorkItemDueNotifications(
     rows = rows.filter((r) => enabled.has(r.userId));
     if (rows.length === 0) return { created: 0, candidates, muted: true };
     const result = await db.notification.createMany({ data: rows, skipDuplicates: true });
-    if (result.count > 0) {
-        const inserted = await insertedNotificationIds(db, tenantId, rows.map((r) => r.dedupeKey));
-        for (const row of rows) {
-            const written = inserted.get(row.dedupeKey);
-            if (!written) continue;
-            publishNotificationEvent(tenantId, row.userId, {
-                id: written.id,
-                type: row.type,
-                title: row.title,
-                body: row.body,
-                read: false,
-                linkUrl: row.linkUrl,
-                createdAt: written.createdAt.toISOString(),
-            });
-        }
-    }
+    if (result.count > 0) recordNotice(db, tenantId, ...notificationNotices(rows.map((r) => r.userId)));
     return { created: result.count, candidates, muted: false };
 }
 

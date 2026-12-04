@@ -20,9 +20,8 @@
  */
 import type { PrismaClient } from '@prisma/client';
 
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 
-import { insertedNotificationIds } from './inserted-ids';
 import { isInAppTypeEnabled } from './settings';
 
 /** The bell type this writer emits; `in-app-types.ts` lists it. */
@@ -84,7 +83,7 @@ export async function createCalendarChangeNotAppliedNotification(
     t: CalendarChangeTarget,
 ): Promise<{ created: number }> {
     // Above the write, not filtered after it: a muted row would still reach
-    // the bell list, the badge and the SSE stream.
+    // the bell list, the badge and the change-notice stream.
     const enabled = await isInAppTypeEnabled(db, t.tenantId, CALENDAR_CHANGE_NOTIFICATION_TYPE, [t.userId]);
     if (!enabled.has(t.userId)) return { created: 0 };
 
@@ -99,19 +98,6 @@ export async function createCalendarChangeNotAppliedNotification(
         dedupeKey: buildCalendarChangeDedupeKey(t),
     };
     const result = await db.notification.createMany({ data: [row], skipDuplicates: true });
-    if (result.count > 0) {
-        const written = (await insertedNotificationIds(db, t.tenantId, [row.dedupeKey])).get(row.dedupeKey);
-        if (written) {
-            publishNotificationEvent(t.tenantId, row.userId, {
-                id: written.id,
-                type: row.type,
-                title: row.title,
-                body: row.body,
-                read: false,
-                linkUrl: row.linkUrl,
-                createdAt: written.createdAt.toISOString(),
-            });
-        }
-    }
+    if (result.count > 0) recordNotice(db, t.tenantId, ...notificationNotices([row].map((r) => r.userId)));
     return { created: result.count };
 }

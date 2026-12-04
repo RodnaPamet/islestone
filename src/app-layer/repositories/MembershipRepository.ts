@@ -6,10 +6,50 @@
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e) into a repository, so usecases
  * call no Prisma delegate directly.
  */
+import type { Role } from '@prisma/client';
+
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
 
+/** One stream's person and session, as the 60-second re-check reads them (4.3a). */
+export interface StreamRecheckRow {
+    userId: string;
+    userSessionId: string;
+    status: string | null;
+    role: Role | null;
+    customRoleBase: Role | null;
+    customRoleGrants: unknown;
+    sessionVersion: number | null;
+    sessionUserId: string | null;
+    revokedAt: Date | null;
+    expiresAt: Date | null;
+}
+
 export class MembershipRepository {
+    /**
+     * The change-notice streams' 60-second re-check (sub-phase 4.3a; ADR 0005
+     * §4): for each open stream's person and sign-in session in one
+     * workspace, in ONE statement, the membership (status, role and custom
+     * role's base and grants) and the session's liveness inputs
+     * (`session-liveness.ts`'s rule). A row's membership columns are NULL
+     * when the person is no longer a member.
+     */
+    static async streamRecheck(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId'>, people: ReadonlyArray<{ userId: string; userSessionId: string }>): Promise<StreamRecheckRow[]> {
+        if (people.length === 0) return [];
+        const rows = await db.$queryRaw<StreamRecheckRow[]>`
+            SELECT p."uid" AS "userId", p."sid" AS "userSessionId",
+                   m."status"::text AS "status", m."role" AS "role",
+                   r."baseRole" AS "customRoleBase", r."grantsJson" AS "customRoleGrants",
+                   u."sessionVersion" AS "sessionVersion",
+                   s."userId" AS "sessionUserId", s."revokedAt" AS "revokedAt", s."expiresAt" AS "expiresAt"
+              FROM unnest(${people.map((x) => x.userId)}::text[], ${people.map((x) => x.userSessionId)}::text[]) AS p("uid", "sid")
+              LEFT JOIN "TenantMembership" m ON m."tenantId" = ${ctx.tenantId} AND m."userId" = p."uid"
+              LEFT JOIN "TenantCustomRole" r ON r."id" = m."customRoleId" AND r."tenantId" = ${ctx.tenantId}
+              LEFT JOIN "User" u ON u."id" = p."uid"
+              LEFT JOIN "UserSession" s ON s."sessionId" = p."sid"`;
+        return rows;
+    }
+
     /**
      * The memberships of `userIds` in the workspace, any status, with each
      * person's name (time waiting's parties, 3.6b): a person with no row is a

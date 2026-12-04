@@ -24,8 +24,30 @@ import type { PrismaTx } from '@/lib/db-context';
 import type { ReviewSpan } from '../domain/analytics/waiting';
 import { REVIEW_LIMITS } from '../domain/review-steps';
 import type { RequestContext } from '../types';
+import { itemPartNotices, recordNotice, rowNotices, type RowResolver } from '@/lib/live/collector';
 
 type Ctx = Pick<RequestContext, 'tenantId' | 'userId'>;
+
+type ReviewTable = 'round' | 'step' | 'reviewer';
+
+/**
+ * The items some review rows belong to, as their `review` part notices
+ * (sub-phase 4.3a): one statement over the three tables before the commit.
+ * A key is `<table>:<id>`. Here, so the reviewer table stays this file's.
+ */
+const resolveReviewRows: RowResolver = async (db, tenantId, keys) => {
+    const of = (table: ReviewTable) => keys.filter((k) => k.startsWith(`${table}:`)).map((k) => k.slice(table.length + 1));
+    const rows = await db.$queryRaw<Array<{ workItemId: string }>>`
+        SELECT "workItemId" FROM "WorkItemReviewRound" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${of('round')}::text[])
+        UNION SELECT "workItemId" FROM "WorkItemReviewStep" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${of('step')}::text[])
+        UNION SELECT "workItemId" FROM "WorkItemReviewer" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${of('reviewer')}::text[])`;
+    return itemPartNotices('review', rows.map((r) => r.workItemId));
+};
+
+/** The `review` part notices of the items some review rows belong to (resolved before the commit). */
+function reviewNotices(table: ReviewTable, ids: readonly string[]) {
+    return rowNotices(resolveReviewRows, ids.map((id) => `${table}:${id}`));
+}
 
 /** Rounds shown for one item: far beyond a real item's history. */
 export const REVIEW_ROUNDS_TAKE = 50;
@@ -201,10 +223,12 @@ export class ReviewRepository {
     }
 
     static async createRound(db: PrismaTx, ctx: Ctx, workItemId: string, number: number): Promise<{ id: string; number: number }> {
-        return db.workItemReviewRound.create({
+        const row = await db.workItemReviewRound.create({
             data: { tenantId: ctx.tenantId, workItemId, number, createdById: ctx.userId },
             select: { id: true, number: true },
         });
+        recordNotice(db, ctx.tenantId, ...itemPartNotices('review', [workItemId]));
+        return row;
     }
 
     /**
@@ -223,6 +247,7 @@ export class ReviewRepository {
             where: { id: roundId, tenantId: ctx.tenantId, status: { in: ['PLANNED', 'OPEN'] }, ...(expectedVersion !== undefined ? { version: expectedVersion } : {}) },
             data: { ...data, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('round', [roundId]));
         return result.count;
     }
 
@@ -233,6 +258,7 @@ export class ReviewRepository {
             where: { id: { in: [...roundIds] }, tenantId: ctx.tenantId, status: 'OPEN' },
             data: { ...data, version: { increment: 1 } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('round', roundIds));
         return result.count;
     }
 
@@ -262,11 +288,13 @@ export class ReviewRepository {
         const result = await db.workItemReviewStep.deleteMany({
             where: { id: { in: [...stepIds] }, tenantId: ctx.tenantId, roundId, status: 'PENDING' },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('round', [roundId]));
         return result.count;
     }
 
     /** Add PENDING steps with their named members and lists. */
     static async createSteps(db: PrismaTx, ctx: Ctx, round: { id: string; workItemId: string }, steps: readonly NewStep[]) {
+        if (steps.length > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('review', [round.workItemId]));
         for (const s of steps) {
             // guardrail-allow: n+1 — at most REVIEW_LIMITS.maxSteps steps, each a create that needs its own id.
             const step = await db.workItemReviewStep.create({
@@ -321,6 +349,7 @@ export class ReviewRepository {
             })),
             skipDuplicates: true,
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('review', [step.workItemId]));
         return result.count;
     }
 
@@ -331,6 +360,7 @@ export class ReviewRepository {
             where: { id: { in: [...ids] }, tenantId: ctx.tenantId, outcome: null, withdrawnAt: null },
             data: { withdrawnAt: now, withdrawnReason: reason },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('reviewer', ids));
         return result.count;
     }
 
@@ -351,6 +381,7 @@ export class ReviewRepository {
             },
             data: { withdrawnAt: now, withdrawnReason: 'STEP_ENDED' },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('round', roundIds));
         return result.count;
     }
 
@@ -361,6 +392,7 @@ export class ReviewRepository {
             where: { tenantId: ctx.tenantId, roundId: { in: [...roundIds] }, status: { in: ['PENDING', 'OPEN'] } },
             data: { status: 'WITHDRAWN', endedAt: now },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('round', roundIds));
         return result.count;
     }
 
@@ -370,6 +402,7 @@ export class ReviewRepository {
             where: { id: stepId, tenantId: ctx.tenantId, status: 'PENDING' },
             data: { status: 'OPEN', openedAt: now, dueOn },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('step', [stepId]));
         return result.count;
     }
 
@@ -384,6 +417,7 @@ export class ReviewRepository {
             where: { id: stepId, tenantId: ctx.tenantId, status: { in: ['PENDING', 'OPEN'] } },
             data,
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('step', [stepId]));
         return result.count;
     }
 
@@ -404,6 +438,7 @@ export class ReviewRepository {
             where: { id: reviewerId, tenantId: ctx.tenantId, userId: ctx.userId, withdrawnAt: null, outcome: previous },
             data,
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...reviewNotices('reviewer', [reviewerId]));
         return result.count;
     }
 

@@ -10,6 +10,7 @@ import type { CycleRollover, Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
+import { recordNotice } from '@/lib/live/collector';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
 
@@ -134,7 +135,9 @@ export class CycleRepository {
         ctx: Ctx,
         data: { teamId: string; number: number; name: string | null; startsOn: Date; endsOn: Date; fromSchedule: boolean },
     ): Promise<CycleRow> {
-        return db.cycle.create({ data: { tenantId: ctx.tenantId, ...data }, select: cycleSelect });
+        const row = await db.cycle.create({ data: { tenantId: ctx.tenantId, ...data }, select: cycleSelect });
+        recordNotice(db, ctx.tenantId, { kind: 'cycle', op: 'upsert', id: row.id });
+        return row;
     }
 
     static async update(
@@ -144,11 +147,13 @@ export class CycleRepository {
         data: Partial<{ name: string | null; startsOn: Date; endsOn: Date; fromSchedule: boolean }>,
     ): Promise<number> {
         const r = await db.cycle.updateMany({ where: { id, tenantId: ctx.tenantId, completedAt: null }, data });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'cycle', op: 'upsert', id });
         return r.count;
     }
 
     static async delete(db: PrismaTx, ctx: Ctx, id: string): Promise<number> {
         const r = await db.cycle.deleteMany({ where: { id, tenantId: ctx.tenantId, completedAt: null } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'cycle', op: 'delete', id });
         return r.count;
     }
 
@@ -158,6 +163,7 @@ export class CycleRepository {
      */
     static async claimClose(db: PrismaTx, ctx: Ctx, id: string, at: Date): Promise<boolean> {
         const r = await db.cycle.updateMany({ where: { id, tenantId: ctx.tenantId, completedAt: null }, data: { completedAt: at } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'cycle', op: 'upsert', id });
         return r.count === 1;
     }
 

@@ -415,6 +415,11 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
     const hocuspocus = server.hocuspocus;
 
     async function handleNotice(tenantId: string, notice: ChangeNotice): Promise<void> {
+        // Only the two kinds that take access to a page away re-check a
+        // connection; the rest are the change-notice stream's (4.3a).
+        if (notice.kind !== 'access' && notice.kind !== 'page') return;
+        // A page's comments changing (decision 487) takes no access away.
+        if (notice.kind === 'page' && notice.op === 'comments') return;
         const pending: Promise<void>[] = [];
         for (const document of hocuspocus.documents.values()) {
             const named = parsePageDocumentName(document.name);

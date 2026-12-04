@@ -13,6 +13,7 @@ import type { WorkItemRelationType } from '@prisma/client';
 import type { PrismaTx } from '@/lib/db-context';
 import { projectVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
+import { itemPartNotices, recordNotice } from '@/lib/live/collector';
 
 /** Relations listed per item and direction. */
 export const RELATION_LIST_TAKE = 100;
@@ -83,10 +84,12 @@ export class WorkItemRelationRepository {
     }
 
     static async create(db: PrismaTx, ctx: RequestContext, data: { type: WorkItemRelationType; fromId: string; toId: string }) {
-        return db.workItemRelation.create({
+        const row = await db.workItemRelation.create({
             data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data },
             select: { id: true, type: true, fromId: true, toId: true, createdAt: true },
         });
+        recordNotice(db, ctx.tenantId, ...itemPartNotices('relations', [data.fromId, data.toId]));
+        return row;
     }
 
     /** The relation, only when `workItemId` is one of its ends (unlink is scoped to the item). */
@@ -97,8 +100,10 @@ export class WorkItemRelationRepository {
         });
     }
 
-    static async delete(db: PrismaTx, ctx: RequestContext, relationId: string) {
-        return db.workItemRelation.deleteMany({ where: { id: relationId, tenantId: ctx.tenantId } });
+    static async delete(db: PrismaTx, ctx: RequestContext, relation: { id: string; fromId: string; toId: string }) {
+        const result = await db.workItemRelation.deleteMany({ where: { id: relation.id, tenantId: ctx.tenantId } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('relations', [relation.fromId, relation.toId]));
+        return result;
     }
 
     /**

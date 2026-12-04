@@ -66,6 +66,11 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     'time-add': { '10k': { p95: 400 }, '100k': { p95: 400 } },
     // 3.6d's: a dashboard's layout write, at the other writes' 400 ms.
     'dashboard-widgets-set': { '10k': { p95: 400 }, '100k': { p95: 400 } },
+    // 4.3a's (docs/porting/maps/4.3.md, "Load and scale", decision 440).
+    'stream-connect': { '10k': { p50: 80, p95: 250 }, '100k': { p50: 80, p95: 250 } },
+    'notice-place': { '10k': { p50: 60, p95: 150 }, '100k': { p50: 80, p95: 200 } },
+    'notice-delivery': { '10k': { p50: 150, p95: 500 }, '100k': { p50: 150, p95: 500 } },
+    'notice-fanout': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
@@ -138,6 +143,13 @@ describe('budgets.json', () => {
         expect(t.knownFinding).toBeUndefined();
     });
 
+    it("enforces 4.3a's four live-update scenarios, as decision 440 says (nightly at 100k)", () => {
+        for (const id of ['stream-connect', 'notice-place', 'notice-delivery', 'notice-fanout']) {
+            const s = budgets.scenarios[id]!;
+            expect({ id, enforced: s.enforced, reportedBecause: s.reportedBecause, knownFinding: s.knownFinding }).toEqual({ id, enforced: undefined, reportedBecause: undefined, knownFinding: undefined });
+        }
+    });
+
     it('run.mjs runs every scenario budgets.json names, and no other', () => {
         const body = functionBodyOf(runSource, 'scenarioRunners');
         const keys = [...body.matchAll(/^ {8}(?:'([a-z0-9-]+)'|([a-z][a-zA-Z0-9]*)):\s/gm)].map((m) => m[1] ?? m[2]);
@@ -148,11 +160,26 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'create', 'dashboard-widgets-set', 'edit', 'move', 'reorder', 'time-add', 'time-off-set']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));
         expect(main.indexOf('await runBrowser(')).toBeLessThan(main.indexOf('await runApi(world, true)'));
+    });
+
+    it("notice-fanout holds 300 streams under the per-person cap, from accounts the 10k seed gives a password (4.3a)", () => {
+        const accounts = Number(/const FANOUT_ACCOUNTS = (\d+);/.exec(runSource)?.[1]);
+        const perAccount = Number(/const FANOUT_STREAMS_PER_ACCOUNT = (\d+);/.exec(runSource)?.[1]);
+        expect(accounts * perAccount).toBe(300);
+        expect(perAccount).toBe(10); // NOTICE_STREAM_CAPS.perPerson, decision 437
+        const shapes = fs.readFileSync(path.join(ROOT, 'scripts/seed-scale/shapes.ts'), 'utf8');
+        const members10k = Number(/'10k': \{[^}]*members: (\d+)/.exec(shapes)?.[1]);
+        // The owner and the first members, the heavy member left out (its own streams count against its cap).
+        expect(accounts).toBeLessThanOrEqual(members10k);
+        expect(runSource).toMatch(/\.filter\(\(a\) => a !== email\)/);
+        // Every member's account carries the seed's password, not only the heavy member's.
+        const seed = fs.readFileSync(path.join(ROOT, 'scripts/seed-scale/workspace.ts'), 'utf8');
+        expect(seed).toMatch(/name: `Seed Member \$\{k\}`, passwordHash \}/);
     });
 
     it("signs in with the seed's own password", () => {

@@ -39,8 +39,8 @@ import { Agent, request } from 'undici';
 import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
- * The seed's password for its two accounts that sign in (the owner and the
- * heavy member): `SEED_PASSWORD` in scripts/seed-scale/workspace.ts, held
+ * The seed's password for every account it makes (the owner and each
+ * member): `SEED_PASSWORD` in scripts/seed-scale/workspace.ts, held
  * equal by tests/unit/perf/harness.test.ts. A throwaway value on a
  * throwaway database.
  */
@@ -152,13 +152,13 @@ function setCookies(headers, jar) {
     }
 }
 
-/** The credentials flow NextAuth serves, as the sign-in page posts it. */
-async function signIn() {
+/** The credentials flow NextAuth serves, as the sign-in page posts it: a session's cookies and the session. */
+async function signInAs(address) {
     const jar = new Map();
     const csrf = await request(`${base}/api/auth/csrf`, { dispatcher: agent });
     setCookies(csrf.headers, jar);
     const { csrfToken } = await csrf.body.json();
-    const form = new URLSearchParams({ csrfToken, email, password, json: 'true', callbackUrl: `${base}/` });
+    const form = new URLSearchParams({ csrfToken, email: address, password, json: 'true', callbackUrl: `${base}/` });
     const res = await request(`${base}/api/auth/callback/credentials`, {
         method: 'POST',
         dispatcher: agent,
@@ -167,13 +167,133 @@ async function signIn() {
     });
     setCookies(res.headers, jar);
     await res.body.dump();
-    cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-    const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie } })).body.json();
-    if (session?.user?.email !== email) usage(`could not sign in as ${email} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
-    if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${email} is not a member of ${slug}`);
+    const jarCookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie: jarCookie } })).body.json();
+    if (session?.user?.email !== address) usage(`could not sign in as ${address} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
+    if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${address} is not a member of ${slug}`);
+    return { cookie: jarCookie, session, jar };
+}
+
+/** The heavy member's session, every scenario's caller. */
+async function signIn() {
+    const { cookie: c, session, jar } = await signInAs(email);
+    cookie = c;
     if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: since H3 the sibling holds the timeline project)`);
     return { userId: session.user.id, jar };
 }
+
+// ── Change-notice streams (4.3a; docs/live-updates.md) ─────────────────
+/** Streams hold a connection each: their own pool, so the scenarios' requests never wait behind one. */
+const streamAgent = new Agent({ keepAliveTimeout: 1_000, connections: 1_024 });
+
+/** One server-sent event block (`event:`, `data:`; comments and `retry:` skipped), or null. */
+function parseSseBlock(block) {
+    let event = null;
+    const data = [];
+    for (const line of block.split('\n')) {
+        if (line.startsWith(':') || line === '') continue;
+        const colon = line.indexOf(':');
+        const field = colon === -1 ? line : line.slice(0, colon);
+        const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+        if (field === 'event') event = value;
+        else if (field === 'data') data.push(value);
+    }
+    if (event === null && data.length === 0) return null;
+    return { event: event ?? 'message', data: data.join('\n') };
+}
+
+/**
+ * Open `GET /change-notices` with a session's cookie. Answers its status and,
+ * when 200, `waitFor(predicate, timeoutMs)` (the next event the predicate
+ * accepts, or null at the timeout or the stream's end) and `close()`.
+ */
+async function openNoticeStream(sessionCookie) {
+    const res = await request(`${base}${api('/change-notices')}`, { method: 'GET', dispatcher: streamAgent, headers: { cookie: sessionCookie, accept: 'text/event-stream' } });
+    if (res.statusCode !== 200) {
+        // The refusal's reason (a cap's name, never an id) goes into the scenario's problem.
+        const reason = (await res.body.text().catch(() => '')).match(/"cap":"([a-z]+)"/)?.[1];
+        return { status: res.statusCode, reason: reason ? `cap ${reason}` : null };
+    }
+    const waiters = new Set();
+    let ended = false;
+    // `ready` is the stream's first event: kept, so a caller that opens many
+    // streams before it waits never misses one that already arrived.
+    let markReady;
+    const ready = new Promise((resolve) => (markReady = resolve));
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const done = (async () => {
+        try {
+            for await (const chunk of res.body) {
+                buffer += decoder.decode(chunk, { stream: true });
+                let cut;
+                while ((cut = buffer.indexOf('\n\n')) >= 0) {
+                    const ev = parseSseBlock(buffer.slice(0, cut));
+                    buffer = buffer.slice(cut + 2);
+                    if (!ev) continue;
+                    if (ev.event === 'ready') markReady(true);
+                    for (const w of [...waiters]) {
+                        if (w.accepts(ev)) {
+                            waiters.delete(w);
+                            w.resolve(ev);
+                        }
+                    }
+                }
+            }
+        } catch {
+            // Closed by us, or by the server: the waiters are answered below.
+        } finally {
+            ended = true;
+            markReady(false);
+            for (const w of waiters) w.resolve(null);
+            waiters.clear();
+        }
+    })();
+    return {
+        status: 200,
+        /** True once the stream's `ready` arrived (within `timeoutMs`), false when it ended or timed out first. */
+        ready: (timeoutMs = 10_000) => Promise.race([ready, new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs).unref())]),
+        waitFor(accepts, timeoutMs = 10_000) {
+            if (ended) return Promise.resolve(null);
+            return new Promise((resolve) => {
+                const w = { accepts, resolve: (ev) => (clearTimeout(timer), resolve(ev)) };
+                const timer = setTimeout(() => {
+                    waiters.delete(w);
+                    resolve(null);
+                }, timeoutMs);
+                waiters.add(w);
+            });
+        },
+        async close() {
+            res.body.destroy();
+            await done;
+        },
+    };
+}
+
+/** A notice for the item at a version after `after`. */
+const noticeFor = (id, after) => (ev) => {
+    if (ev.event !== 'notice') return false;
+    try {
+        const n = JSON.parse(ev.data);
+        return n.kind === 'workItem' && n.id === id && typeof n.version === 'number' && n.version > after;
+    } catch {
+        return false;
+    }
+};
+
+/** How many accounts `notice-fanout` signs in, ten streams each (the per-person cap, decision 437): 300 streams. */
+const FANOUT_ACCOUNTS = 30;
+const FANOUT_STREAMS_PER_ACCOUNT = 10;
+
+/**
+ * The fan-out's accounts: the owner and the first members but the heavy member, whose own sessions
+ * (the scenarios' caller, `notice-delivery`'s watching stream) already count against the per-person cap.
+ */
+const fanoutAddresses = () =>
+    [`owner@${slug}.seed.invalid`, ...Array.from({ length: FANOUT_ACCOUNTS }, (_, i) => `member${String(i + 1).padStart(3, '0')}@${slug}.seed.invalid`)]
+        .filter((a) => a !== email)
+        .slice(0, FANOUT_ACCOUNTS);
 
 /** Each board column's first card in the project (the board reads one list per state, in manual order). */
 async function firstCards(project, states) {
@@ -294,6 +414,25 @@ function scenarioRunners(w) {
         (f) => listQ(`${f}&stateCategory=${OPEN_CATEGORIES}&order=manual&limit=25`),
     );
     const columns = () => w.bigStates.map((s) => listQ(`projectId=${w.big.id}&stateId=${s.id}&order=manual&limit=50`));
+    // 4.3a: the rows read's 20 ids, and the live scenarios' open streams (made on first use, kept).
+    const placeIds = w.open.slice(0, 20).map((r) => r.id);
+    const live = { delivery: null, fanout: null };
+    /** Edit the `edit` scenario's item, then wait until every stream has its notice: the time to the last. */
+    const editAndAwait = async (run, streams, tag) => {
+        const before = versions.get(editItem.id);
+        const started = performance.now();
+        const arrivals = streams.map((st) => st.waitFor(noticeFor(editItem.id, before), 10_000).then((ev) => (ev ? performance.now() : null)));
+        const r = await call('PATCH', api(`/work-items/${editItem.id}`), {
+            body: { title: `${editItem.title.slice(0, 150)} (perf ${tag} ${run})` },
+            headers: { 'if-match': `"${before}"` },
+        });
+        if (!isOk(r.status)) return { ok: false, status: r.status, ms: NaN };
+        versions.set(editItem.id, bodyOf(r).version);
+        const times = await Promise.all(arrivals);
+        const missed = times.filter((t) => t === null).length;
+        if (missed) return { ok: false, status: r.status, ms: NaN, problem: `${missed} of ${streams.length} streams received no notice within 10 s` };
+        return { ok: true, status: r.status, ms: Math.max(...times) - started };
+    };
     let timelineExtra = null;
     let roadmapExtra = null;
     let dashboardVersion = w.dashboard.version;
@@ -380,6 +519,61 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
+        // Live updates (4.3a, decision 440). Connect until the stream's first event (`ready`), then close.
+        'stream-connect': async () => {
+            const started = performance.now();
+            const stream = await openNoticeStream(cookie);
+            if (stream.status !== 200) return { ok: false, status: stream.status, ms: NaN };
+            const ready = await stream.ready(10_000);
+            const ms = performance.now() - started;
+            await stream.close();
+            return { ok: !!ready, status: 200, ms, problem: ready ? null : 'the stream sent no ready event' };
+        },
+        // A notice for 20 changed ids, until the rows read has answered (the client's one read per batch).
+        'notice-place': single('GET', api(`/work-items/rows?ids=${placeIds.join(',')}`), (b) =>
+            Array.isArray(b?.rows) && b.rows.length === placeIds.length && b.rows.every((r) => r.access === 'read') ? null : 'the rows read did not answer every id',
+        ),
+        // A write by the heavy member, until a second signed-in session's open stream receives its notice.
+        'notice-delivery': async (run) => {
+            if (!live.delivery) {
+                const second = await signInAs(email);
+                const stream = await openNoticeStream(second.cookie);
+                if (stream.status !== 200) return { ok: false, status: stream.status, ms: NaN, problem: 'the watching stream did not open' };
+                if (!(await stream.ready())) return { ok: false, status: 'error', ms: NaN, problem: 'the watching stream sent no ready event' };
+                live.delivery = stream;
+            }
+            return editAndAwait(run, [live.delivery], 'delivery');
+        },
+        // 300 open streams in one workspace (30 accounts, ten each), one write, until the last stream receives it.
+        'notice-fanout': async (run) => {
+            if (!live.fanout) {
+                const sessions = await Promise.all(fanoutAddresses().map((a) => signInAs(a)));
+                const streams = [];
+                for (const sess of sessions) {
+                    for (let i = 0; i < FANOUT_STREAMS_PER_ACCOUNT; i++) {
+                        const stream = await openNoticeStream(sess.cookie);
+                        if (stream.status !== 200) {
+                            // Close what opened, or the next attempt starts over the caps.
+                            await Promise.all(streams.map((st) => st.close()));
+                            return { ok: false, status: stream.status, ms: NaN, problem: `stream ${streams.length + 1} of ${FANOUT_ACCOUNTS * FANOUT_STREAMS_PER_ACCOUNT} did not open${stream.reason ? ` (${stream.reason})` : ''}` };
+                        }
+                        streams.push(stream);
+                    }
+                }
+                const ready = await Promise.all(streams.map((st) => st.ready()));
+                if (ready.some((r) => !r)) {
+                    await Promise.all(streams.map((st) => st.close()));
+                    return { ok: false, status: 'error', ms: NaN, problem: 'a fan-out stream sent no ready event' };
+                }
+                live.fanout = streams;
+            }
+            return editAndAwait(run, live.fanout, 'fanout');
+        },
+        _closeStreams: async () => {
+            await Promise.all([live.delivery, ...(live.fanout ?? [])].filter(Boolean).map((st) => st.close()));
+            live.delivery = null;
+            live.fanout = null;
+        },
         _timelineExtra: () => timelineExtra,
         _roadmapExtra: () => roadmapExtra,
     };
@@ -446,6 +640,8 @@ async function runApi(world, writes) {
         }
         out[id] = { label: scenario.label, reportedBecause: scenario.reportedBecause, knownFinding: knownFindingAt(scenario, shape) ?? undefined, attempts };
     }
+    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
+    await runners._closeStreams();
     return out;
 }
 
@@ -627,4 +823,5 @@ fs.writeFileSync(path.join(args.out, 'perf-summary.md'), markdown);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 process.stdout.write(markdown);
 await agent.close();
+await streamAgent.close();
 process.exit(verdict.failed ? 1 : 0);

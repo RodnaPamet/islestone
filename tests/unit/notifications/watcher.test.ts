@@ -6,8 +6,9 @@
  *      don't collapse, but a retry of the same event dedupes.
  *   2. one bell row per watcher, type WORK_ITEM_WATCH_UPDATE, the caller's link.
  *   3. empty watcher set is a no-op (no createMany).
- *   4. a muted type writes and publishes nothing.
- *   5. SSE publish on insert, skipped on duplicate.
+ *   4. a muted type writes and records nothing.
+ *   5. a `notification` change notice per watcher on insert, none on a
+ *      duplicate (4.3a, decision 426).
  *
  * Copied from inflect-compliance `tests/unit/notifications/watcher.test.ts` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (task fields renamed to work-item
@@ -19,11 +20,7 @@ import {
     createWatcherNotifications,
     type WatcherActivity,
 } from '@/app-layer/notifications/watcher';
-import {
-    __resetNotificationBusForTests,
-    subscribeToNotifications,
-    type NotificationEvent,
-} from '@/lib/notifications/notification-bus';
+import { openNoticeCollector } from '@/lib/live/collector';
 
 function activity(overrides: Partial<WatcherActivity> = {}): WatcherActivity {
     return {
@@ -120,21 +117,7 @@ describe('createWatcherNotifications', () => {
     });
 });
 
-/**
- * `findMany` by `dedupeKey`, as the helper reads the inserted rows back
- * (inflect #5305): each key gets a row id that is NOT the key, so an event still
- * carrying the dedupe key as its id fails the assertions below.
- */
-const insertedRows = () =>
-    jest.fn(async ({ where }: { where: { dedupeKey: { in: string[] } } }) =>
-        where.dedupeKey.in.map((dedupeKey, i) => ({
-            id: `notif-row-${i + 1}`,
-            dedupeKey,
-            createdAt: new Date('2026-05-28T12:00:05Z'),
-        })),
-    );
-
-describe('createWatcherNotifications — SSE publish', () => {
+describe('createWatcherNotifications — the change notice (4.3a)', () => {
     let createManyMock: jest.Mock;
     let db: {
         notification: { createMany: jest.Mock; findMany: jest.Mock };
@@ -143,44 +126,37 @@ describe('createWatcherNotifications — SSE publish', () => {
     };
 
     beforeEach(() => {
-        __resetNotificationBusForTests();
         createManyMock = jest.fn();
         db = {
-            notification: { createMany: createManyMock, findMany: insertedRows() },
+            notification: { createMany: createManyMock, findMany: jest.fn() },
             tenantNotificationSettings: { findUnique: jest.fn().mockResolvedValue(null) },
             notificationPreference: { findMany: jest.fn().mockResolvedValue([]) },
         };
     });
 
-    it('fans each watcher event to the bus when rows insert (count > 0)', async () => {
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'w1', send: (e) => received.push(e) });
+    it('records one content-free `notification` notice per watcher written to', async () => {
+        const collector = openNoticeCollector(db, 'tenant-1');
+        createManyMock.mockResolvedValueOnce({ count: 2 });
+        await createWatcherNotifications(db as never, ['w1', 'w2'], activity(), new Date('2026-07-17T12:00:00Z'));
 
-        createManyMock.mockResolvedValueOnce({ count: 1 });
-        await createWatcherNotifications(db as never, ['w1'], activity(), new Date('2026-07-17T12:00:00Z'));
-
-        expect(received).toHaveLength(1);
-        expect(received[0].type).toBe('WORK_ITEM_WATCH_UPDATE');
-        expect(received[0].body).toBe('ISL-42 "Patch the firewall": new comment added');
-        // The ROW's id, not the dedupe key it used to carry (inflect #5305).
-        expect(received[0].id).toBe('notif-row-1');
+        expect(collector.intents).toEqual([
+            { kind: 'notification', userId: 'w1' },
+            { kind: 'notification', userId: 'w2' },
+        ]);
+        expect(db.notification.findMany).not.toHaveBeenCalled();
     });
 
-    it('publishes nothing for a muted type', async () => {
+    it('records nothing for a muted type', async () => {
         db.tenantNotificationSettings.findUnique.mockResolvedValue({ mutedInAppTypes: ['WORK_ITEM_WATCH_UPDATE'] });
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'w1', send: (e) => received.push(e) });
+        const collector = openNoticeCollector(db, 'tenant-1');
         await createWatcherNotifications(db as never, ['w1'], activity());
-        expect(received).toHaveLength(0);
+        expect(collector.intents).toEqual([]);
     });
 
-    it('SKIPS the bus publish when skipDuplicates collapses all inserts', async () => {
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'w1', send: (e) => received.push(e) });
-
+    it('records nothing when skipDuplicates collapses all inserts', async () => {
+        const collector = openNoticeCollector(db, 'tenant-1');
         createManyMock.mockResolvedValueOnce({ count: 0 });
         await createWatcherNotifications(db as never, ['w1'], activity());
-
-        expect(received).toHaveLength(0);
+        expect(collector.intents).toEqual([]);
     });
 });
