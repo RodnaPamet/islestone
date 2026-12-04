@@ -227,6 +227,12 @@
       "label": "Live updates: the rows read of 20 changed items (GET /work-items/rows)",
       "budgets": { "10k": { "p50": 60, "p95": 150 }, "100k": { "p50": 80, "p95": 200 } }
     },
+    "canvas-open": {
+      "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
+      "budgets": { "10k": { "p50": 300, "p95": 600 }, "100k": { "p50": 300, "p95": 600 } },
+      "enforced": false,
+      "reportedBecause": "4.2b's (docs/porting/maps/4.2.md, 'Operations'): the budget is proposed from the first measurement (owner question 506, docs/HANDOFF.md); reported and not enforced until the owner decides it and the nightly 100k run has measured it"
+    },
     "create": {
       "write": true,
       "label": "Write: create with a description",

@@ -71,6 +71,8 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     'notice-place': { '10k': { p50: 60, p95: 150 }, '100k': { p50: 80, p95: 200 } },
     'notice-delivery': { '10k': { p50: 150, p95: 500 }, '100k': { p50: 150, p95: 500 } },
     'notice-fanout': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
+    // 4.2b's (docs/porting/maps/4.2.md, "Performance"): proposed from its first measurement, owner question 506.
+    'canvas-open': { '10k': { p50: 300, p95: 600 }, '100k': { p50: 300, p95: 600 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
