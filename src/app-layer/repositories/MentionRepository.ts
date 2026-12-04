@@ -52,6 +52,43 @@ export class MentionRepository {
         });
     }
 
+    /**
+     * The rows backing the tokens of one conversion page (4.1g, decision 370):
+     * the descriptions of `workItemIds` (`commentId` NULL) or the item comments
+     * `commentIds`, keyed by item id or comment id. At most one page.
+     */
+    static async listForConversion(
+        db: PrismaTx,
+        ctx: RequestContext,
+        sources: { workItemIds?: readonly string[]; commentIds?: readonly string[] },
+    ): Promise<Map<string, Set<string>>> {
+        const out = new Map<string, Set<string>>();
+        const add = (key: string, userId: string) => {
+            const set = out.get(key) ?? new Set<string>();
+            set.add(userId);
+            out.set(key, set);
+        };
+        const items = sources.workItemIds ?? [];
+        if (items.length > 0) {
+            const rows = await db.mention.findMany({
+                where: { tenantId: ctx.tenantId, workItemId: { in: [...items] }, commentId: null },
+                take: items.length * SOURCE_TAKE,
+                select: { workItemId: true, mentionedUserId: true },
+            });
+            for (const r of rows) if (r.workItemId) add(r.workItemId, r.mentionedUserId);
+        }
+        const comments = sources.commentIds ?? [];
+        if (comments.length > 0) {
+            const rows = await db.mention.findMany({
+                where: { tenantId: ctx.tenantId, commentId: { in: [...comments] } },
+                take: comments.length * SOURCE_TAKE,
+                select: { commentId: true, mentionedUserId: true },
+            });
+            for (const r of rows) if (r.commentId) add(r.commentId, r.mentionedUserId);
+        }
+        return out;
+    }
+
     /** Record people for one source; a row already there is kept as is. */
     static async add(db: PrismaTx, ctx: RequestContext, source: MentionSourceRef, userIds: readonly string[]) {
         if (userIds.length === 0) return { count: 0 };

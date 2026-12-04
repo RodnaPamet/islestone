@@ -22,6 +22,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
+import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
 import { PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
 import { PageContentRepository } from '@/app-layer/repositories/PageContentRepository';
@@ -369,6 +370,11 @@ const RUNNERS: Record<string, Runner> = {
         const bodies = await PageContentRepository.storedTextPage(db, ctx, 'c', 500);
         await PageSearchVectorRepository.staleBodies(db, ctx, bodies.ids, { force: false });
         return PageSearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: false });
+    },
+    'job: the rich-text conversion': async (w, db, ctx) => {
+        // One page of each kind from the start of the walk (4.1g): the pending rows on their partial indexes.
+        await ItemTextConversionRepository.pendingDescriptionPage(db, ctx, null);
+        return ItemTextConversionRepository.pendingCommentPage(db, ctx, null);
     },
 };
 

@@ -17,21 +17,58 @@
  * rows are the authority, as 2.7d's are), else plain text: the person's
  * current name from `people`, or "@Unknown person".
  *
+ * A work-item key in a text node (`ISL-123`) links to its item at display
+ * time when the caller passes `keyLinks` (decision 131, 4.1g: a work item's
+ * description and comments): only a key whose prefix the reader knows, never
+ * inside a link or inline code; nothing is stored for it.
+ *
  * Client-safe: no Tiptap editor, no ProseMirror. Written fresh for Islestone.
  */
+import NextLink from 'next/link';
 import { useTranslations } from 'next-intl';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { renderJSONContentToReactElement } from '@tiptap/static-renderer/json/react';
 
+import { segmentKeys } from '@/app-layer/domain/mention';
+
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import type { ItemTextDocument, ItemTextMark, ItemTextNode } from '@/lib/pages/item-text';
+
+/** How keys in text link (decision 131): which prefixes the reader knows, and a key's page. */
+export interface RichTextKeyLinks {
+    isKnownPrefix: (prefix: string) => boolean;
+    href: (key: string) => string;
+}
 
 interface MentionData {
     people: ReadonlyMap<string, string>;
     recorded: ReadonlySet<string>;
+    keyLinks: RichTextKeyLinks | null;
 }
 
-const MentionContext = createContext<MentionData>({ people: new Map(), recorded: new Set() });
+const MentionContext = createContext<MentionData>({ people: new Map(), recorded: new Set(), keyLinks: null });
+
+/** A text node: its text, with known keys linked unless it is a link's or code's text. */
+function TextNode({ node }: NodeProps) {
+    const data = useContext(MentionContext);
+    const text = node.text ?? '';
+    const marked = (node.marks ?? []).some((m) => m.type === 'link' || m.type === 'code');
+    if (!data.keyLinks || marked) return <>{text}</>;
+    const links = data.keyLinks;
+    return (
+        <>
+            {segmentKeys(text, links.isKnownPrefix).map((s, i) =>
+                s.kind === 'text' ? (
+                    <span key={i}>{s.text}</span>
+                ) : (
+                    <NextLink key={i} href={links.href(s.key)} className="font-medium text-content-info underline-offset-2 hover:underline" data-item-key={s.key}>
+                        {s.key}
+                    </NextLink>
+                ),
+            )}
+        </>
+    );
+}
 
 type NodeProps = { node: ItemTextNode; children?: ReactNode };
 type MarkProps = { mark: ItemTextMark; children?: ReactNode };
@@ -78,7 +115,7 @@ const nodeMapping: Record<string, (props: NodeProps) => ReactNode> = {
     ),
     horizontalRule: () => <hr />,
     hardBreak: () => <br />,
-    text: ({ node }) => <>{node.text ?? ''}</>,
+    text: TextNode,
     personMention: PersonMentionChip,
 };
 
@@ -115,11 +152,13 @@ export interface RichTextProps {
     mentions: readonly string[];
     /** The roster's names by user id. */
     people: ReadonlyMap<string, string>;
+    /** Link work-item keys in the text (decision 131); omitted, keys stay text. */
+    keyLinks?: RichTextKeyLinks;
     className?: string;
 }
 
-export function RichText({ document, mentions, people, className }: RichTextProps) {
-    const value = useMemo(() => ({ people, recorded: new Set(mentions) }), [mentions, people]);
+export function RichText({ document, mentions, people, keyLinks, className }: RichTextProps) {
+    const value = useMemo(() => ({ people, recorded: new Set(mentions), keyLinks: keyLinks ?? null }), [mentions, people, keyLinks]);
     const content = useMemo(() => (document && document.type === 'doc' && Array.isArray(document.content) ? render({ content: document }) : null), [document]);
     return (
         <MentionContext.Provider value={value}>

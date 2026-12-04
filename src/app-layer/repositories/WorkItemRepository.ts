@@ -391,6 +391,8 @@ export type WorkItemGateRow = Prisma.WorkItemGetPayload<{ select: typeof workIte
 export type WorkItemPatch = Partial<{
     title: string;
     description: string | null;
+    /** The description's item-text document (4.1g), written with `description`. */
+    descriptionJson: string | null;
     priority: WorkItemPriority;
     startDate: Date | null;
     dueDate: Date | null;
@@ -990,6 +992,7 @@ export class WorkItemRepository {
             select: {
                 ...workItemListSelect,
                 description: true,
+                descriptionJson: true,
                 createdByUserId: true,
                 project: { select: { id: true, name: true, keyPrefix: true, archivedAt: true } },
                 state: { select: { id: true, name: true, category: true } },
@@ -1270,6 +1273,8 @@ export class WorkItemRepository {
             typeId: string;
             title: string;
             description: string | null;
+            /** The description's item-text document (4.1g), with its projection in `description`. */
+            descriptionJson: string | null;
             stateId: string;
             stateCategory: WorkflowStateCategory;
             priority: WorkItemPriority;
@@ -1891,6 +1896,7 @@ export class WorkItemRepository {
                 parentId: true,
                 title: true,
                 description: true,
+                descriptionJson: true,
                 typeId: true,
                 priority: true,
                 dueDate: true,
@@ -2544,7 +2550,7 @@ export class CommentRepository {
             },
             orderBy: keysetOrderBy(order) as Prisma.CommentOrderByWithRelationInput[],
             take: page.limit + 1,
-            select: { id: true, workItemId: true, authorUserId: true, body: true, editedAt: true, createdAt: true },
+            select: { id: true, workItemId: true, authorUserId: true, body: true, bodyJson: true, editedAt: true, createdAt: true },
         });
     }
 
@@ -2559,23 +2565,25 @@ export class CommentRepository {
     static async getWithBody(db: PrismaTx, ctx: RequestContext, workItemId: string, id: string) {
         return db.comment.findFirst({
             where: { id, workItemId, tenantId: ctx.tenantId, deletedAt: null },
-            select: { id: true, workItemId: true, authorUserId: true, body: true, editedAt: true, createdAt: true },
+            select: { id: true, workItemId: true, authorUserId: true, body: true, bodyJson: true, editedAt: true, createdAt: true },
         });
     }
 
-    static async create(db: PrismaTx, ctx: RequestContext, workItemId: string, body: string) {
+    /** A new item comment: its item-text document and its projection, together (4.1g, decision 340). */
+    static async create(db: PrismaTx, ctx: RequestContext, workItemId: string, text: { body: string; bodyJson: string }) {
         const row = await db.comment.create({
-            data: { tenantId: ctx.tenantId, workItemId, authorUserId: ctx.userId, body },
-            select: { id: true, workItemId: true, authorUserId: true, body: true, editedAt: true, createdAt: true },
+            data: { tenantId: ctx.tenantId, workItemId, authorUserId: ctx.userId, body: text.body, bodyJson: text.bodyJson },
+            select: { id: true, workItemId: true, authorUserId: true, body: true, bodyJson: true, editedAt: true, createdAt: true },
         });
         recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));
         return row;
     }
 
-    static async edit(db: PrismaTx, ctx: RequestContext, workItemId: string, id: string, body: string) {
+    /** An edit: the document and its projection, together (4.1g). */
+    static async edit(db: PrismaTx, ctx: RequestContext, workItemId: string, id: string, text: { body: string; bodyJson: string }) {
         const result = await db.comment.updateMany({
             where: { id, workItemId, tenantId: ctx.tenantId, deletedAt: null },
-            data: { body, editedAt: new Date() },
+            data: { body: text.body, bodyJson: text.bodyJson, editedAt: new Date() },
         });
         if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));
         return result;

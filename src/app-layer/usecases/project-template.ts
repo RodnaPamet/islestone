@@ -33,7 +33,7 @@ import { LabelRepository } from '../repositories/LabelRepository';
 import { MilestoneRepository } from '../repositories/MilestoneRepository';
 import { ProjectRepository } from '../repositories/ProjectRepository';
 import { TeamRepository } from '../repositories/TeamRepository';
-import { ProjectTemplateRepository, WorkItemTemplateRepository } from '../repositories/TemplateRepository';
+import { PROJECT_TEMPLATE_CONTENT_VERSION, ProjectTemplateRepository, WorkItemTemplateRepository } from '../repositories/TemplateRepository';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import { WorkItemTypeRepository } from '../repositories/WorkItemTypeRepository';
 import { assertCanManageProjectTemplates, assertCanUseProjectTemplates, mayManageProjectTemplates } from '../policies/template.policies';
@@ -42,6 +42,7 @@ import { addDays, daysBetween } from '../domain/cycle';
 import { keyBetween } from '../domain/fractional-index';
 import { templateToCreateInput } from '../domain/work-item-template';
 import { todayInTz } from '../notifications/work-item-due';
+import { itemTextFromInput, itemTextFromStored } from './item-text';
 import { insertTemplateItemInTx } from './work-item';
 import { notificationsTz } from './work-item-shared';
 import { toWorkItemTemplateData } from './work-item-template';
@@ -51,6 +52,7 @@ import { runInTenantContext } from '@/lib/db-context';
 import { ConflictError, badRequest, notFound } from '@/lib/errors/types';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 import { ProjectTemplateContentSchema, TEMPLATE_LIMITS, type ProjectTemplateContent } from '@/lib/schemas/template';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import type { ProjectTemplateSummary } from '@/lib/work-items/types';
 import { todayClock } from '@/lib/clock';
 
@@ -69,15 +71,19 @@ function cleanName(raw: string): string {
     return name;
 }
 
-function cleanText(raw: string | null): string | null {
-    if (raw === null) return null;
-    const text = sanitizePlainText(raw);
-    return text.trim() ? text : null;
+/**
+ * A description in a content document as the document version 2 stores it
+ * (4.1g, decision 371): a version 1 string converted by its lines, a
+ * document validated and sanitised (`RICH_TEXT_INVALID` when it is not one),
+ * nothing for an empty one. A template's text names nobody (decision 129).
+ */
+function cleanText(raw: string | Readonly<Record<string, unknown>> | null): ItemTextDocument | null {
+    return itemTextFromInput(raw, { field: 'description' })?.document ?? null;
 }
 
 /** Sanitise every string of a content document, field by field, before it is serialised. */
 export function sanitizedContent(content: ProjectTemplateContent): ProjectTemplateContent {
-    const item = <T extends { title: string; description: string | null; typeName: string | null; labelNames: string[]; subItems: Array<{ title: string }> }>(i: T): T => ({
+    const item = <T extends { title: string; description: string | Readonly<Record<string, unknown>> | null; typeName: string | null; labelNames: string[]; subItems: Array<{ title: string }> }>(i: T): T => ({
         ...i,
         title: clean(i.title) || 'Untitled',
         description: cleanText(i.description),
@@ -86,7 +92,7 @@ export function sanitizedContent(content: ProjectTemplateContent): ProjectTempla
         subItems: i.subItems.map((s) => ({ title: clean(s.title) || 'Untitled' })),
     });
     return {
-        version: 1,
+        version: PROJECT_TEMPLATE_CONTENT_VERSION,
         customFields: content.customFields.map((f) => ({ ...f, name: clean(f.name), options: f.options.map((o) => ({ name: clean(o.name), color: o.color })) })),
         milestones: content.milestones.map((m) => ({ ...m, name: clean(m.name) })),
         itemTemplates: content.itemTemplates.map((t) => ({ ...item(t), name: clean(t.name) })),
@@ -184,7 +190,8 @@ async function captureProject(
             : [];
         items = top.map((t) => ({
             title: t.title,
-            description: t.description,
+            // The item's document (4.1g); its mention nodes travel, recorded nowhere until a person writes.
+            description: itemTextFromStored(t.description, t.descriptionJson),
             typeName: typeName.get(t.typeId) ?? null,
             priority: t.priority,
             labelNames: names(t.labels.map((l) => l.labelId)),
@@ -196,7 +203,7 @@ async function captureProject(
     }
 
     return sanitizedContent({
-        version: 1,
+        version: PROJECT_TEMPLATE_CONTENT_VERSION,
         customFields: fields.slice(0, TEMPLATE_LIMITS.fields).map((f) => ({
             name: f.name,
             type: f.type,
@@ -473,12 +480,15 @@ export async function applyProjectTemplateInTx(
         }
         templateNames.add(t.name);
         templateKey = keyBetween(templateKey, null);
+        // A version 1 string converted, a version 2 document checked again (4.1g); never mentioning.
+        const text = itemTextFromInput(t.description, { field: 'description' });
         // guardrail-allow: n+1 — a template's item templates, at most TEMPLATE_LIMITS.itemTemplates (50).
         const row = await WorkItemTemplateRepository.create(db, ctx, {
             projectId: project.id,
             name: t.name,
             title: t.title,
-            description: t.description,
+            description: text?.plainText ?? null,
+            descriptionJson: text?.json ?? null,
             typeId: t.typeName ? typeOf(t.typeName) : null,
             priority: t.priority as WorkItemPriority,
             assigneeId: null,

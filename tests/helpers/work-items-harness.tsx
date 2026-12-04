@@ -17,7 +17,25 @@ import { SWRConfig } from 'swr';
 import { WorkConfigProvider } from '@/components/work-items/data/use-work-config';
 import { getPermissionsForRole } from '@/lib/permissions';
 import { TenantProvider } from '@/lib/tenant-context-provider';
+import type { ItemTextDocument, ItemTextNode } from '@/lib/pages/item-text';
 import type { Member, WorkItemDetailData, WorkItemRow, WorkItemViewConfig } from '@/lib/work-items/types';
+
+/**
+ * An item-text document (4.1g) from paragraphs; in a paragraph, `@id` written
+ * as `{ mention: 'u-bob' }` is a person mention node.
+ */
+export function textDoc(...paragraphs: Array<string | Array<string | { mention: string }>>): ItemTextDocument {
+    return {
+        type: 'doc',
+        content: paragraphs.map((p) => {
+            const parts = typeof p === 'string' ? [p] : p;
+            const content = parts.flatMap((x): ItemTextNode[] =>
+                typeof x === 'string' ? (x ? [{ type: 'text', text: x }] : []) : [{ type: 'personMention', attrs: { id: x.mention } }],
+            );
+            return content.length ? { type: 'paragraph', content } : { type: 'paragraph' };
+        }),
+    };
+}
 
 export const SLUG = 'acme';
 export const API = `/api/t/${SLUG}`;
@@ -88,7 +106,7 @@ export function detail(r: WorkItemRow, over: Partial<WorkItemDetailData> = {}): 
     const state = STATES.find((s) => s.id === r.stateId)!;
     return {
         ...r,
-        description: 'The description.',
+        description: textDoc('The description.'),
         createdByUserId: 'u-ada',
         project: { id: PROJECT, keyPrefix: 'ISL', name: 'Islands', archivedAt: null },
         state: { id: state.id, name: state.name, category: state.category },

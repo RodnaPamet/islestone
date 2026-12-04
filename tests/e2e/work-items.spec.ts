@@ -103,7 +103,12 @@ test.describe('work-item views', () => {
 
         // Comment.
         await page.getByRole('tab', { name: /Comments/ }).click();
-        await page.getByLabel('New comment').fill('Looks right to me.');
+        // The composer's editor loads when a person starts writing (4.1g).
+        await page.getByRole('button', { name: 'New comment' }).click();
+        const composer = page.getByRole('textbox', { name: 'New comment' });
+        await expect(composer).toBeVisible({ timeout: 15_000 });
+        await composer.click();
+        await page.keyboard.type('Looks right to me.');
         await page.getByRole('button', { name: 'Comment', exact: true }).click();
         await expect(page.getByRole('list', { name: 'Comments' }).getByText('Looks right to me.')).toBeVisible();
 
@@ -116,7 +121,7 @@ test.describe('work-item views', () => {
         expect(after.status()).toBe(200);
     });
 
-    test('a comment mentions a member through the @ picker and links a key (2.7d)', async ({ authedPage: page, isolatedTenant }) => {
+    test('a comment mentions a member through the @ picker and links a key (2.7d, 4.1g)', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         const { projectId, typeId } = await seedProject(page.request, slug, 'MEN');
         await seedItem(page.request, slug, { projectId, typeId, title: 'Linked one' });
@@ -125,12 +130,16 @@ test.describe('work-item views', () => {
         await page.goto(`/t/${slug}/work-items/${item.key}`);
         await expect(page.getByRole('heading', { level: 1, name: 'Mentioning one' })).toBeVisible();
         await page.getByRole('tab', { name: /Comments/ }).click();
+        await page.getByRole('button', { name: 'New comment' }).click();
         const box = page.getByRole('textbox', { name: 'New comment' });
-        await box.pressSequentially('See MEN-1, @');
-        const picker = page.getByRole('listbox', { name: 'Mention a member' });
+        await expect(box).toBeVisible({ timeout: 15_000 });
+        await box.click();
+        await page.keyboard.type('See MEN-1, @');
+        const picker = page.getByRole('listbox', { name: 'People' });
         await expect(picker.getByRole('option', { name: isolatedTenant.ownerName })).toBeVisible();
         await page.keyboard.press('Enter');
-        await expect(box).toHaveValue(/^See MEN-1, <@[^>]+> $/);
+        // A mention node, not a token: the editor shows the person's name.
+        await expect(box.getByText(`@${isolatedTenant.ownerName}`)).toBeVisible();
         const sent = page.waitForResponse((r) => r.url().endsWith('/comments') && r.request().method() === 'POST');
         await page.getByRole('button', { name: 'Comment', exact: true }).click();
         expect((await sent).status()).toBe(201);

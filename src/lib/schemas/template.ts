@@ -6,7 +6,8 @@
  *   assignee, "due in N days", custom-field values (as on a create) and
  *   sub-items (titles).
  * - A project template's content is a versioned document
- *   (`ProjectTemplateContentSchema`, version 1), stored as one encrypted
+ *   (`ProjectTemplateContentSchema`, version 1, or 2 since 4.1g with
+ *   item-text documents for descriptions), stored as one encrypted
  *   string: custom fields with options, milestones with `dueInDays`, item
  *   templates and starter items with sub-items, and (roadmap 3.1) the
  *   project's due date as `projectDueInDays`. Types and labels are named,
@@ -18,6 +19,7 @@ import { z } from 'zod';
 import { CustomFieldValuesInputSchema } from '@/lib/schemas/custom-field';
 import { EstimateMinutesSchema, EstimatePointsSchema, WORK_ITEM_PRIORITIES } from '@/lib/schemas/work-item';
 import { CUSTOM_FIELD_TYPES } from '@/lib/work-items/custom-fields';
+import { ItemTextDocumentInputSchema, itemTextInputSchema } from '@/lib/schemas/item-text';
 
 const Id = z.string().min(1).max(64);
 
@@ -38,7 +40,10 @@ export const TEMPLATE_LIMITS = {
 
 const Name = z.string().min(1).max(TEMPLATE_LIMITS.nameLength);
 const Title = z.string().min(1).max(TEMPLATE_LIMITS.titleLength);
-const Description = z.string().max(TEMPLATE_LIMITS.descriptionLength);
+/** An item template's description (4.1g, decision 371): a document, or a plain string accepted for good. */
+const Description = itemTextInputSchema(TEMPLATE_LIMITS.descriptionLength);
+/** A project template's text in its content: version 1 holds plain text, version 2 a document (decision 371). */
+const ContentText = z.union([z.string().max(TEMPLATE_LIMITS.descriptionLength), ItemTextDocumentInputSchema]);
 const DueInDays = z.number().int().min(0).max(TEMPLATE_LIMITS.dueInDaysMax);
 const SubItem = z.object({ title: Title }).strict();
 const SubItems = z.array(SubItem).max(TEMPLATE_LIMITS.subItems);
@@ -89,7 +94,7 @@ export const UpdateWorkItemTemplateSchema = z
 
 const ContentItemBase = {
     title: Title,
-    description: Description.nullable(),
+    description: ContentText.nullable(),
     typeName: Name.nullable(),
     priority: z.enum(WORK_ITEM_PRIORITIES),
     labelNames: z.array(Name).max(50),
@@ -106,7 +111,13 @@ const ContentItemBase = {
 
 export const ProjectTemplateContentSchema = z
     .object({
-        version: z.literal(1),
+        /**
+         * 1: descriptions are plain text, read through the converter (4.1g,
+         * decision 371); 2: descriptions are item-text documents, checked
+         * node by node by `sanitizeRichTextDocument` when the template is
+         * saved and again when it is used. Every save writes 2.
+         */
+        version: z.union([z.literal(1), z.literal(2)]),
         customFields: z
             .array(
                 z
@@ -140,6 +151,15 @@ export const ProjectTemplateContentSchema = z
     })
     .strict()
     .superRefine((c, ctx) => {
+        const wantString = c.version === 1;
+        const checkText = (value: unknown, path: (string | number)[]) => {
+            if (value === null || value === undefined) return;
+            if ((typeof value === 'string') !== wantString) {
+                ctx.addIssue({ code: 'custom', path, message: wantString ? 'Version 1 holds plain text.' : 'Version 2 holds item-text documents.' });
+            }
+        };
+        c.itemTemplates.forEach((t, i) => checkText(t.description, ['itemTemplates', i, 'description']));
+        c.items.forEach((t, i) => checkText(t.description, ['items', i, 'description']));
         for (const [i, item] of c.items.entries()) {
             if (item.milestoneIndex !== null && item.milestoneIndex >= c.milestones.length) {
                 ctx.addIssue({ code: 'custom', path: ['items', i, 'milestoneIndex'], message: 'Names a milestone the template does not hold.' });

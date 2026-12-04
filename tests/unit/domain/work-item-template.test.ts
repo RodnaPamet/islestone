@@ -98,8 +98,16 @@ describe('ProjectTemplateContentSchema', () => {
         expect(ProjectTemplateContentSchema.safeParse({ ...base, items: [{ ...item, milestoneIndex: 0 }] }).success).toBe(true);
     });
 
+    it('accepts version 2 with item-text documents (4.1g), and refuses a document under version 1 or a string under version 2', () => {
+        const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Plan' }] }] };
+        expect(ProjectTemplateContentSchema.safeParse({ ...base, version: 2, items: [{ ...item, milestoneIndex: null, description: doc }] }).success).toBe(true);
+        expect(ProjectTemplateContentSchema.safeParse({ ...base, version: 2, items: [{ ...item, milestoneIndex: null, description: 'Plan' }] }).success).toBe(false);
+        expect(ProjectTemplateContentSchema.safeParse({ ...base, items: [{ ...item, milestoneIndex: null, description: doc }] }).success).toBe(false);
+        expect(ProjectTemplateContentSchema.safeParse({ ...base, items: [{ ...item, milestoneIndex: null, description: 'Plan' }] }).success).toBe(true);
+    });
+
     it('refuses another version, unknown keys, a milestone index past the list and too many sub-items', () => {
-        expect(ProjectTemplateContentSchema.safeParse({ ...base, version: 2 }).success).toBe(false);
+        expect(ProjectTemplateContentSchema.safeParse({ ...base, version: 3 }).success).toBe(false);
         expect(ProjectTemplateContentSchema.safeParse({ ...base, extra: true }).success).toBe(false);
         expect(ProjectTemplateContentSchema.safeParse({ ...base, items: [{ ...item, milestoneIndex: 1 }] }).success).toBe(false);
         const subs = Array.from({ length: 51 }, (_, i) => ({ title: `s${i}` }));

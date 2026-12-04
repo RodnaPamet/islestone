@@ -6,25 +6,37 @@
  * started from, so a change someone else made meanwhile comes back as the
  * versioned write's conflict ("changed by someone else"), never overwritten.
  *
+ * The title's draft is a string; the description's is an item-text document
+ * (4.1g), compared by its content (`same`), never by object identity.
+ *
  * Pure. Written fresh for Islestone.
  */
 import type { WorkItemRow } from '@/lib/work-items/types';
 
 /** The server's text a draft was started from, and the item's version then. */
-export interface DraftBase {
-    text: string;
+export interface DraftBase<T = string> {
+    text: T;
     version: number;
 }
 
 /**
  * The server's text changed (or arrived): a draft equal to what it started
  * from (or none yet) takes the new text and base; a changed draft is kept,
- * with its old base. `text` is the draft's new value, or `null` to keep it.
+ * with its old base. `text` is the draft's new value, or `null` to keep it
+ * (`adopted` says which, since a document's value may itself be `null`).
  */
-export function followDraft(base: DraftBase | null, draft: string, server: DraftBase): { base: DraftBase; text: string | null } {
-    if (base === null || draft === base.text) return { base: server, text: server.text === draft ? null : server.text };
-    if (draft === server.text) return { base: server, text: null };
-    return { base, text: null };
+export function followDraft<T>(
+    base: DraftBase<T> | null,
+    draft: T,
+    server: DraftBase<T>,
+    same: (a: T, b: T) => boolean = Object.is,
+): { base: DraftBase<T>; text: T | null; adopted: boolean } {
+    if (base === null || same(draft, base.text)) {
+        const adopted = !same(server.text, draft);
+        return { base: server, text: adopted ? server.text : null, adopted };
+    }
+    if (same(draft, server.text)) return { base: server, text: null, adopted: false };
+    return { base, text: null, adopted: false };
 }
 
 /**
@@ -32,7 +44,7 @@ export function followDraft(base: DraftBase | null, draft: string, server: Draft
  * when the server's has moved since (so the write's conflict rule decides);
  * the row itself otherwise.
  */
-export function draftBasis(row: WorkItemRow, field: 'title' | 'description', base: DraftBase | null): WorkItemRow {
+export function draftBasis<T>(row: WorkItemRow, field: 'title' | 'description', base: DraftBase<T> | null): WorkItemRow {
     if (!base || base.version === row.version) return row;
     return { ...row, version: base.version, [field]: field === 'description' && base.text === '' ? null : base.text };
 }

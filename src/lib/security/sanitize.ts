@@ -318,7 +318,30 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 interface WalkState {
     nodes: number;
     mentions: Set<string>;
+    maxNodes: number;
 }
+
+/**
+ * The caps a document is checked against. A request's document takes the
+ * defaults; a document the converter (`src/lib/pages/convert-plain-text.ts`)
+ * made from text that passed its own length cap takes `CONVERTED_ITEM_TEXT_LIMITS`
+ * (sub-phase 4.1g): its structure is the text's lines, so its node count and
+ * its JSON follow the text's length, and refusing it would refuse text that
+ * was accepted (decision 372) or stored before.
+ */
+export interface RichTextLimits {
+    maxNodes: number;
+    maxJson: number;
+}
+
+export const DEFAULT_ITEM_TEXT_LIMITS: RichTextLimits = { maxNodes: ITEM_TEXT_MAX_NODES, maxJson: ITEM_TEXT_MAX_JSON };
+
+/**
+ * A converted text's caps: at most one text node and one hard break per
+ * character of a 100,000-character text, and the JSON of the worst line
+ * structure (a one-character line each time) for it.
+ */
+export const CONVERTED_ITEM_TEXT_LIMITS: RichTextLimits = { maxNodes: 250_000, maxJson: 8_000_000 };
 
 function richTextMarks(raw: unknown, path: string, allowed: boolean): ItemTextMark[] | undefined {
     if (raw === undefined) return undefined;
@@ -412,7 +435,7 @@ function richTextNode(raw: unknown, path: string, depth: number, state: WalkStat
     const type = raw.type;
     if (!isItemTextNode(type) || type === 'doc') throw new RichTextInvalid(path, 'unknown node');
     state.nodes += 1;
-    if (state.nodes > ITEM_TEXT_MAX_NODES) throw new RichTextInvalid(path, `more than ${ITEM_TEXT_MAX_NODES} nodes`);
+    if (state.nodes > state.maxNodes) throw new RichTextInvalid(path, `more than ${state.maxNodes} nodes`);
     if (depth > ITEM_TEXT_MAX_DEPTH) throw new RichTextInvalid(path, `nested deeper than ${ITEM_TEXT_MAX_DEPTH}`);
     const spec = ITEM_TEXT_NODES[type];
     const inline = spec.group === 'inline';
@@ -487,7 +510,9 @@ function richTextContent(type: ItemTextNodeName | 'doc', raw: unknown, path: str
 /**
  * The server's one door for item text (sub-phase 4.1d; docs/porting/maps/4.1.md,
  * "Validation and sanitisation"; owner decisions 340 and 356): a page
- * comment's document today, item descriptions and comments from 4.1g.
+ * comment's document, and since 4.1g a work item's description, an item
+ * comment and an item template's description (and the documents the
+ * converter makes from plain text, under `CONVERTED_ITEM_TEXT_LIMITS`).
  *
  * It parses the document against the item-text node set
  * (`src/lib/pages/item-text.ts`, held equal to the editor's Tiptap schema by
@@ -503,7 +528,7 @@ function richTextContent(type: ItemTextNodeName | 'doc', raw: unknown, path: str
  * stored canonically: marks in the schema's order, attributes only where
  * they differ from their defaults, render-time link attributes dropped.
  */
-export function sanitizeRichTextDocument(raw: unknown): RichTextResult {
+export function sanitizeRichTextDocument(raw: unknown, limits: RichTextLimits = DEFAULT_ITEM_TEXT_LIMITS): RichTextResult {
     try {
         let size: number;
         try {
@@ -511,11 +536,11 @@ export function sanitizeRichTextDocument(raw: unknown): RichTextResult {
         } catch {
             throw new RichTextInvalid('', 'not a JSON document');
         }
-        if (size > ITEM_TEXT_MAX_JSON) throw new RichTextInvalid('', `longer than ${ITEM_TEXT_MAX_JSON} characters`);
+        if (size > limits.maxJson) throw new RichTextInvalid('', `longer than ${limits.maxJson} characters`);
         if (!isPlainObject(raw)) throw new RichTextInvalid('', 'a document must be an object');
         for (const key of Object.keys(raw)) if (key !== 'type' && key !== 'content') throw new RichTextInvalid('', `unknown key ${key}`);
         if (raw.type !== 'doc') throw new RichTextInvalid('type', "a document's type is doc");
-        const state: WalkState = { nodes: 0, mentions: new Set() };
+        const state: WalkState = { nodes: 0, mentions: new Set(), maxNodes: limits.maxNodes };
         const content = richTextContent('doc', raw.content, '', 0, state);
         const document: ItemTextDocument = { type: 'doc', content };
         return { ok: true, document, plainText: itemTextPlainText(document), mentionIds: [...state.mentions] };

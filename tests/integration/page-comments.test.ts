@@ -126,7 +126,12 @@ describeFn('page comments (4.1d)', () => {
             await refusal(addPageComment(people.max!, page.id, { body: doc({ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }) })),
         ).toMatchObject({ status: 400, reason: 'RICH_TEXT_INVALID', path: 'content[0].content[0].marks[0].attrs.href' });
         expect(await refusal(addPageComment(people.max!, page.id, { body: doc(text('   ')) }))).toMatchObject({ status: 400, reason: 'COMMENT_EMPTY' });
-        expect(await prisma.comment.count({ where: { pageId: page.id } })).toBe(0);
+        expect(await refusal(addPageComment(people.max!, page.id, { body: '  \n ' }))).toMatchObject({ status: 400, reason: 'COMMENT_EMPTY' });
+        // Since 4.1g a plain string is accepted, converted by its lines (decision 372).
+        const plain = await addPageComment(people.max!, page.id, { body: 'Plain\n\nstring' });
+        expect(plain.body).toEqual({ type: 'doc', content: [{ type: 'paragraph', content: [text('Plain')] }, { type: 'paragraph', content: [text('string')] }] });
+        // Only the plain string was stored; every refused document left nothing.
+        expect(await prisma.comment.count({ where: { pageId: page.id } })).toBe(1);
     });
 
     it('takes replies one level deep, anchors on a root of a text page only, and resolves roots', async () => {

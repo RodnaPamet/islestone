@@ -10,7 +10,9 @@
  *   2. Every function under `src/app-layer/` that writes a description or a
  *      comment's body calls the seam in the same function, so in the same
  *      transaction: a call of `WorkItemRepository.create`,
- *      `CommentRepository.create` or `CommentRepository.edit`, or a versioned
+ *      `CommentRepository.create` or `CommentRepository.edit` (or, since
+ *      4.1g, the rich-text conversion's `writeDescriptions` / `writeComments`),
+ *      or a versioned
  *      update in a function that handles a `description`, must call
  *      `SearchVectorRepository.replaceForSource`; a comment's soft delete must
  *      call `removeForSource`. The writers found are pinned, so a new one is
@@ -77,7 +79,14 @@ function bulkCallers(root: string): string[] {
 
 // ─── 2) The writers ───────────────────────────────────────────────────
 
-const ITEM_OR_COMMENT_WRITES = ['WorkItemRepository.create', 'CommentRepository.create', 'CommentRepository.edit'];
+/** Since 4.1g the rich-text conversion's page writes rewrite descriptions and comment bodies too (decision 373). */
+const ITEM_OR_COMMENT_WRITES = [
+    'WorkItemRepository.create',
+    'CommentRepository.create',
+    'CommentRepository.edit',
+    'ItemTextConversionRepository.writeDescriptions',
+    'ItemTextConversionRepository.writeComments',
+];
 const COMMENT_DELETE = 'CommentRepository.softDelete';
 
 interface Writer {
@@ -179,6 +188,8 @@ describe('search vectors — one seam', () => {
 
     it('finds the writers of descriptions and comments (the population is real)', () => {
         expect(writers(REPO_ROOT).map((w) => `${w.file}#${w.fn}`)).toEqual([
+            'src/app-layer/usecases/item-text-conversion.ts#commentsPage',
+            'src/app-layer/usecases/item-text-conversion.ts#descriptionsPage',
             'src/app-layer/usecases/work-item-collab.ts#addComment',
             'src/app-layer/usecases/work-item-collab.ts#deleteComment',
             'src/app-layer/usecases/work-item-collab.ts#editComment',

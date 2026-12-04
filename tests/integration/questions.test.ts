@@ -34,6 +34,7 @@ import { verifyAuditChain } from '@/lib/audit';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { textOf } from '../helpers/item-text';
 import { makeRequestContext } from '../helpers/make-context';
 
 import { DB_AVAILABLE } from './db-helper';
@@ -136,7 +137,8 @@ describeFn('questions and the marked answer', () => {
             const before = await prisma.workItemTransition.count({ where: { tenantId, workItemId: item.id } });
             const marked = await markWorkItemAnswer(owner, item.id, { commentId: reply.id }, item.version);
             expect(marked).toMatchObject({ answerCommentId: reply.id, stateId: doneStateId, stateCategory: 'DONE', waitingOnUserId: null });
-            expect(marked.answer).toMatchObject({ id: reply.id, body: 'Friday, end of day.', authorUserId: owner.userId });
+            expect(marked.answer).toMatchObject({ id: reply.id, authorUserId: owner.userId });
+            expect(textOf(marked.answer?.body)).toBe('Friday, end of day.');
             expect(marked.version).toBe(item.version + 1);
             expect(await prisma.workItemTransition.count({ where: { tenantId, workItemId: item.id } })).toBe(before + 1);
             const actions = (await prisma.auditLog.findMany({ where: { tenantId, entityId: item.id }, orderBy: { createdAt: 'asc' }, select: { action: true } })).map((a) => a.action);

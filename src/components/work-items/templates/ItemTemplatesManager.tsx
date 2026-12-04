@@ -24,6 +24,8 @@ import { useFieldSet } from '../data/use-field-sets';
 import { useWorkConfig } from '../data/use-work-config';
 import { requirementOf, type FieldKey } from '@/lib/work-items/field-sets';
 import { QUESTION_TEMPLATE_PRESET, typeShowsAnswer } from '@/lib/work-items/question-preset';
+import { itemTextHasContent, type ItemTextDocument } from '@/lib/pages/item-text';
+import { ItemTextBox, ItemTextPrompt } from '../mentions/ItemText';
 import { useItemTemplateManager } from '../data/use-item-templates';
 import { AssigneePicker, LabelsPicker, PriorityPicker, TypePicker } from '../pickers';
 import { EstimateInput } from '../fields/EstimateInput';
@@ -32,7 +34,8 @@ import { countedEstimate, estimateColumnOf, type EstimateUnitValue } from '@/lib
 interface Draft {
     name: string;
     title: string;
-    description: string;
+    /** The description as an item-text document (4.1g, decision 371), or none. */
+    description: ItemTextDocument | null;
     typeId: string;
     priority: WorkItemPriority;
     labelIds: string[];
@@ -47,7 +50,7 @@ function draftOf(t: WorkItemTemplateData | null, defaultTypeId: string, estimate
     return {
         name: t?.name ?? '',
         title: t?.title ?? '',
-        description: t?.description ?? '',
+        description: t?.description ?? null,
         typeId: t?.typeId ?? defaultTypeId,
         priority: t?.priority ?? 'NONE',
         labelIds: t?.labelIds ?? [],
@@ -79,6 +82,14 @@ export function ItemTemplatesManager({
     const [draft, setDraft] = useState<Draft>(() => draftOf(null, defaultTypeId));
     const [error, setError] = useState<string | null>(null);
     const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
+    // The description's editor mounts (and its code loads) when a person starts
+    // writing one or opens a template that has one; a new key starts it again.
+    const [descriptionOpen, setDescriptionOpen] = useState(false);
+    const [descriptionKey, setDescriptionKey] = useState(0);
+    const restartDescription = (doc: ItemTextDocument | null) => {
+        setDescriptionOpen(doc !== null);
+        setDescriptionKey((k) => k + 1);
+    };
     // Field sets (2.4b-b): a field the chosen type hides is not offered; a template's value for it would be skipped at use.
     const fieldSet = useFieldSet(draft.typeId || undefined, projectId, []);
     const offered = (key: FieldKey) => requirementOf(fieldSet, key) !== 'HIDDEN';
@@ -98,12 +109,14 @@ export function ItemTemplatesManager({
             title: QUESTION_TEMPLATE_PRESET.title,
             dueInDays: String(QUESTION_TEMPLATE_PRESET.dueInDays),
         });
+        restartDescription(null);
         setError(null);
     };
 
     const startEdit = (t: WorkItemTemplateData | null) => {
         setEditing(t);
         setDraft(draftOf(t, defaultTypeId, estimateUnit));
+        restartDescription(t?.description ?? null);
         setError(null);
     };
 
@@ -121,7 +134,7 @@ export function ItemTemplatesManager({
         const body = {
             name: draft.name.trim(),
             title: draft.title.trim(),
-            description: draft.description.trim() ? draft.description : null,
+            description: draft.description && itemTextHasContent(draft.description) ? draft.description : null,
             typeId: draft.typeId || null,
             priority: draft.priority,
             labelIds: draft.labelIds,
@@ -209,7 +222,11 @@ export function ItemTemplatesManager({
                         </FormField>
                         {offered('description') && (
                             <FormField label={tManager('itemDescription')}>
-                                <Textarea id="tpl-description" value={draft.description} rows={3} onChange={(e) => set('description', e.target.value)} />
+                                {descriptionOpen ? (
+                                    <ItemTextBox key={descriptionKey} initial={draft.description} onChange={(doc) => set('description', doc)} label={tManager('itemDescription')} />
+                                ) : (
+                                    <ItemTextPrompt label={tManager('itemDescription')} text={tManager('descriptionPrompt')} onOpen={() => setDescriptionOpen(true)} />
+                                )}
                             </FormField>
                         )}
                         <div className="grid grid-cols-1 gap-default sm:grid-cols-2">

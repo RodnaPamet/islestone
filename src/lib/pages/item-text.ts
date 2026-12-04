@@ -50,11 +50,15 @@ export interface ItemTextNode {
     text?: string;
 }
 
-/** A validated item-text document: `type: 'doc'` and its blocks. */
-export interface ItemTextDocument {
+/**
+ * A validated item-text document: `type: 'doc'` and its blocks. A type alias,
+ * not an interface, so it is a plain JSON record wherever one is taken (a
+ * project template's content, 4.1g).
+ */
+export type ItemTextDocument = {
     type: 'doc';
     content: ItemTextNode[];
-}
+};
 
 /** What a node may contain: its content expression, in the schema's words. */
 export type ItemTextContent =

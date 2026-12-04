@@ -1,22 +1,19 @@
 /**
- * The mention grammar (sub-phase 2.7d; owner decisions 127 to 131): parsing,
- * the edit's change, display segments, the picker's query and insertion, and
- * the token surviving the plain-text sanitiser every comment and description
- * goes through. Property-tested where a property says more than an example.
+ * The mention grammar (sub-phase 2.7d; owner decisions 127 to 131; 4.1g):
+ * parsing, the edit's change, a text node's key segments (decision 131), and
+ * the token surviving the plain-text sanitiser every plain-string write goes
+ * through. Property-tested where a property says more than an example.
  */
 import fc from 'fast-check';
 
 import {
     MAX_MENTIONS_PER_TEXT,
-    insertMention,
     keyBeforeCaret,
-    mentionQueryAt,
     mentionTarget,
     mentionToken,
     parseMentionIds,
     planMentionChange,
-    segmentSource,
-    segmentText,
+    segmentKeys,
 } from '@/app-layer/domain/mention';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 
@@ -91,19 +88,11 @@ describe('planMentionChange', () => {
     });
 });
 
-describe('segmentText', () => {
-    const opts = { isMentioned: (id: string) => id === 'ada', isKnownPrefix: (p: string) => p === 'ISL' };
-
-    it('chips only recorded people; any other token stays text (the authority rule)', () => {
-        expect(segmentText('Hi <@ada> and <@eve>', opts)).toEqual([
-            { kind: 'text', text: 'Hi ' },
-            { kind: 'mention', userId: 'ada' },
-            { kind: 'text', text: ' and <@eve>' },
-        ]);
-    });
+describe('segmentKeys (decision 131, 4.1g)', () => {
+    const known = (p: string) => p === 'ISL';
 
     it('links keys with a known prefix and leaves the rest as text', () => {
-        expect(segmentText('See ISL-12, UTF-8, xISL-3, isl-4 and ISL-5.', opts)).toEqual([
+        expect(segmentKeys('See ISL-12, UTF-8, xISL-3, isl-4 and ISL-5.', known)).toEqual([
             { kind: 'text', text: 'See ' },
             { kind: 'key', key: 'ISL-12' },
             { kind: 'text', text: ', UTF-8, xISL-3, isl-4 and ' },
@@ -112,8 +101,12 @@ describe('segmentText', () => {
         ]);
     });
 
-    it('without a prefix check, no key is linked', () => {
-        expect(segmentText('ISL-1', { isMentioned: () => false })).toEqual([{ kind: 'text', text: 'ISL-1' }]);
+    it('a token is never read here: mentions are nodes since 4.1g', () => {
+        expect(segmentKeys('Hi <@ada>', () => true)).toEqual([{ kind: 'text', text: 'Hi <@ada>' }]);
+    });
+
+    it('with no known prefix, no key is linked', () => {
+        expect(segmentKeys('ISL-1', () => false)).toEqual([{ kind: 'text', text: 'ISL-1' }]);
     });
 
     it('property: joining the segments gives the text back', () => {
@@ -121,25 +114,13 @@ describe('segmentText', () => {
         fc.assert(
             fc.property(fc.array(piece, { maxLength: 12 }), fc.boolean(), (pieces, all) => {
                 const text = pieces.join(' ');
-                const segments = segmentText(text, { isMentioned: () => all, isKnownPrefix: () => all });
-                expect(segments.map(segmentSource).join('')).toBe(text);
+                const segments = segmentKeys(text, () => all);
+                expect(segments.map((s) => (s.kind === 'text' ? s.text : s.key)).join('')).toBe(text);
             }),
         );
     });
-});
 
-describe('the picker', () => {
-    it('opens on an @ at the start or after whitespace, with what follows', () => {
-        expect(mentionQueryAt('@', 1)).toEqual({ start: 0, query: '' });
-        expect(mentionQueryAt('Hi @ad', 6)).toEqual({ start: 3, query: 'ad' });
-        expect(mentionQueryAt('mail me@ex', 10)).toBeNull();
-        expect(mentionQueryAt('Hi @ada lovelace', 16)).toBeNull();
-    });
-
-    it('puts the token in place of the @query, with a space after it', () => {
-        const at = mentionQueryAt('Hi @ad, thanks', 6)!;
-        expect(insertMention('Hi @ad, thanks', at, 'ada')).toEqual({ text: 'Hi <@ada> , thanks', caret: 10 });
-        expect(insertMention('@', { start: 0, query: '' }, 'bob')).toEqual({ text: '<@bob> ', caret: 7 });
+    it('mentionToken refuses what is not a user id', () => {
         expect(() => mentionToken('agent:x')).toThrow();
     });
 });

@@ -19,17 +19,28 @@ jest.mock('next/navigation', () => ({
     useParams: () => ({ tenantSlug: 'acme' }),
 }));
 
+jest.mock('@/components/pages/editor/ItemTextEditor', () => ({
+    __esModule: true,
+    default: ({ label, onChange, initial }: { label: string; onChange: (doc: unknown) => void; initial: { content: Array<{ content?: Array<{ text?: string }> }> } | null }) => (
+        <textarea
+            aria-label={label}
+            defaultValue={initial ? initial.content.map((b) => (b.content ?? []).map((n) => n.text ?? '').join('')).join('\n\n') : ''}
+            onChange={(e) => onChange({ type: 'doc', content: [{ type: 'paragraph', content: e.target.value ? [{ type: 'text', text: e.target.value }] : [] }] })}
+        />
+    ),
+}));
+
 import { __resetPendingUndoToastsForTest } from '@/components/ui/hooks/use-toast-with-undo';
 import { ItemTemplatesManager } from '@/components/work-items/templates/ItemTemplatesManager';
 import { WorkItemDetail } from '@/components/work-items/WorkItemDetail';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
-import { CONFIG, detail, installFetch, MEMBERS, page, PROJECT, renderWorkspace, row, TEAM } from '../helpers/work-items-harness';
+import { CONFIG, detail, installFetch, MEMBERS, page, PROJECT, renderWorkspace, row, TEAM, textDoc } from '../helpers/work-items-harness';
 
 const COMMENTS = {
     items: [
-        { id: 'c-ada', workItemId: 'wi-1', authorUserId: 'u-ada', body: 'Ada asks.', editedAt: null, createdAt: '2026-11-02T10:00:00.000Z' },
-        { id: 'c-bob', workItemId: 'wi-1', authorUserId: 'u-bob', body: 'Bob answers.', editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
+        { id: 'c-ada', workItemId: 'wi-1', authorUserId: 'u-ada', body: textDoc('Ada asks.'), editedAt: null, createdAt: '2026-11-02T10:00:00.000Z' },
+        { id: 'c-bob', workItemId: 'wi-1', authorUserId: 'u-bob', body: textDoc('Bob answers.'), editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
     ],
     pageInfo: { hasNextPage: false },
 };
@@ -143,7 +154,7 @@ describe('"Mark as answer"', () => {
 describe('the marked answer', () => {
     const answered = detail(row(1, { stateId: 'st-done', stateCategory: 'DONE', answerCommentId: 'c-bob' }), {
         counts: { subItems: 0, comments: 2, watchers: 0 },
-        answer: { id: 'c-bob', authorUserId: 'u-bob', body: 'Bob answers.', editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
+        answer: { id: 'c-bob', authorUserId: 'u-bob', body: textDoc('Bob answers.'), editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
     });
 
     it('is pinned under the description; its comment is locked even for an admin', async () => {

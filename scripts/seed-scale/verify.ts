@@ -111,8 +111,13 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const customFieldValues = await q(`SELECT count(*) AS n FROM "CustomFieldValue" WHERE "tenantId" = $1`);
     const watchers = await q(`SELECT count(*) AS n FROM "WorkItemWatcher" WHERE "tenantId" = $1`);
     const badEnvelopes = await q(
-        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND "description" NOT LIKE 'v2:%')
-              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "body" NOT LIKE 'v2:%') AS n`,
+        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND ("description" NOT LIKE 'v2:%' OR "descriptionJson" NOT LIKE 'v2:%'))
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND ("body" NOT LIKE 'v2:%' OR "bodyJson" NOT LIKE 'v2:%')) AS n`,
+    );
+    // Sub-phase 4.1g: every text is stored as a document beside its projection, so the conversion has nothing to do.
+    const unconverted = await q(
+        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND "descriptionJson" IS NULL)
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "bodyJson" IS NULL) AS n`,
     );
     const sequenceMismatches = await q(
         `SELECT count(*) AS n
@@ -207,6 +212,7 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     check(yearCompletions > items * 0.3, `${slug}: ${yearCompletions} completions in the last year for ${items} items`);
     check(reopens > 0, `${slug}: no reopened item in the record`);
     check(badEnvelopes === 0, `${slug}: ${badEnvelopes} descriptions or comments not in the workspace key's envelope`);
+    check(unconverted === 0, `${slug}: ${unconverted} descriptions or comments stored without their document`);
     check(sequenceMismatches === 0, `${slug}: ${sequenceMismatches} key sequences disagree with their items`);
     check(timeEntries > liveItems * 2 && timeEntries < liveItems * 4 + 600, `${slug}: ${timeEntries} time entries for ${liveItems} live items (about three each, and the heavy member's weeks)`);
     check(timeBadEnvelopes === 0, `${slug}: ${timeBadEnvelopes} time entry descriptions not in the workspace key's envelope`);

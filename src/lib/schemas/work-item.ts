@@ -20,6 +20,7 @@ import { fieldIdOfFilterKey } from '@/lib/work-items/custom-fields';
 import { ESTIMATE_LIMITS, ESTIMATE_UNITS } from '@/lib/work-items/estimate';
 import { isListOrder } from '@/lib/work-items/list-sorts';
 import { badRequest } from '@/lib/errors/types';
+import { itemTextInputSchema } from '@/lib/schemas/item-text';
 
 export const WORK_ITEM_PRIORITIES = ['NONE', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'] as const;
 export const WORK_ITEM_RELATION_TYPES = ['BLOCKS', 'RELATES', 'DUPLICATES'] as const;
@@ -31,7 +32,8 @@ export const BULK_MAX = 100;
 
 const Id = z.string().min(1).max(64);
 const Title = z.string().trim().min(1).max(500);
-const Description = z.string().max(100_000);
+/** An item-text document, or a plain string accepted for good (4.1g, decision 372). */
+const Description = itemTextInputSchema(100_000);
 
 /** A calendar date, `YYYY-MM-DD` (due and start dates are date-only, ADR 0002 §12). */
 export const DateOnly = z
@@ -124,7 +126,8 @@ export const MarkWorkItemAnswerSchema = z.object({ commentId: Id, stateId: Id.nu
 /** Put an item in a cycle of its team, or take it out (`null`; 2.5a). */
 export const SetWorkItemCycleSchema = z.object({ cycleId: Id.nullable() }).strict();
 
-export const AddCommentSchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
+/** A comment's body: an item-text document, or a plain string accepted for good (4.1g, decision 372). */
+export const AddCommentSchema = z.object({ body: itemTextInputSchema(20_000) }).strict();
 
 export const AddWorkItemLinkSchema = z
     .object({

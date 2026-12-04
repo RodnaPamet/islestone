@@ -773,6 +773,22 @@ executorRegistry.register('search-index-rebuild', async (payload) => {
     });
 });
 
+executorRegistry.register('rich-text-conversion', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processRichTextConversion } = await import('./rich-text-conversion');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        requestedByUserId: payload.requestedByUserId,
+    };
+    const r = await processRichTextConversion(forwarded);
+    return makeResult('rich-text-conversion', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, {
+        descriptions: r.descriptions,
+        comments: r.comments,
+        templates: r.templates,
+    });
+});
+
 executorRegistry.register('intake-purge', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

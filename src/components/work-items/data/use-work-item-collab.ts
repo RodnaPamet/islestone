@@ -22,6 +22,7 @@ import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { WorkItemAncestry } from '@/lib/goals/types';
 import type { RecipientListWatchersResult } from '@/lib/recipient-lists/types';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import type { CommentRow, LinkRow, RelationRow, WatcherRow, WorkItemDetailData } from '@/lib/work-items/types';
 
 import { useLiveWorkItems } from './use-live-work-items';
@@ -138,7 +139,8 @@ export function useWorkItemCollab(id: string) {
 
         return {
             // ── Comments (decision 53: the author edits; the author or an admin deletes) ──
-            addComment(body: string, authorUserId: string) {
+            /** A comment's item-text document (4.1g); the server validates it and records its mentions. */
+            addComment(body: ItemTextDocument, authorUserId: string) {
                 const temp: CommentRow = {
                     id: `pending-${Date.now()}`,
                     workItemId: id,
@@ -153,7 +155,7 @@ export function useWorkItemCollab(id: string) {
                     () => apiSend('POST', apiUrl(paths.comments), { body }),
                 );
             },
-            editComment(commentId: string, body: string) {
+            editComment(commentId: string, body: ItemTextDocument) {
                 return optimistic<CommentsPage>(
                     paths.comments,
                     (c) =>

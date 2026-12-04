@@ -317,6 +317,17 @@ export interface SearchIndexRebuildPayload {
 }
 
 /**
+ * The one-time conversion of stored plain text to item-text documents
+ * (sub-phase 4.1g, decisions 370 and 373). Nightly: every live workspace with
+ * text left, as its system user. On demand: one workspace (`tenantId`), as
+ * the admin who asked, re-resolved when it runs (`requestedByUserId`).
+ */
+export interface RichTextConversionPayload {
+    tenantId?: string;
+    requestedByUserId?: string;
+}
+
+/**
  * Calendar sync (roadmap 3.3b; ADR 0011; decision 233): every 15 minutes the
  * dispatcher enqueues one run per live connection (and a teardown per
  * connection being disconnected); a run pushes one connection's items and
@@ -386,6 +397,7 @@ export interface JobPayloadMap {
     'notification-purge': NotificationPurgePayload;
     'timesheet-reminder': TimesheetReminderPayload;
     'search-index-rebuild': SearchIndexRebuildPayload;
+    'rich-text-conversion': RichTextConversionPayload;
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
     'calendar-sync-connection': CalendarSyncConnectionPayload;
     'calendar-teardown': CalendarTeardownPayload;
@@ -551,6 +563,14 @@ export const JOB_DEFAULTS: Record<JobName, {
     'search-index-rebuild': {
         // Two attempts: a retry rewrites only what is still missing or old
         // (a forced run rewrites every row again, which changes nothing).
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'rich-text-conversion': {
+        // Two attempts: a retry converts only what still has no document
+        // (every write is conditional on it), so it changes nothing twice.
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,

@@ -92,8 +92,14 @@ export function customFieldsOf(values: WorkItemListRow['customFieldValues'] | un
 
 /** The list and response shape of a work item. */
 export function toWorkItemDto(row: WorkItemListRow) {
-    const { project, labels, startDate, dueDate, customFieldValues, priorityRank: _rank, recurrenceRule, occurrenceOn, reviewRounds, ...rest } = row;
+    const { project, labels, startDate, dueDate, customFieldValues, priorityRank: _rank, recurrenceRule, occurrenceOn, reviewRounds, ...all } = row;
     void _rank;
+    // A row read with its description (a create's or an update's) never carries
+    // the stored text or document out here: the detail read answers the
+    // description as a document (4.1g, `getWorkItem`), and a list row has none.
+    const { description: _text, descriptionJson: _json, ...rest } = all as typeof all & { description?: unknown; descriptionJson?: unknown };
+    void _text;
+    void _json;
     return {
         ...rest,
         key: formatKey(project.keyPrefix, row.number),

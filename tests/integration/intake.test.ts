@@ -50,6 +50,7 @@ import { getPermissionsForRole } from '@/lib/permissions';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { textOf } from '../helpers/item-text';
 import { makeRequestContext } from '../helpers/make-context';
 
 import { DB_AVAILABLE } from './db-helper';
@@ -203,8 +204,8 @@ describeFn('intake', () => {
             expect(done).toMatchObject({ status: 'ACCEPTED', workItemKey: expect.stringMatching(/^SUP-\d+$/) });
             const item = await getWorkItem(member, done.workItemId!);
             expect(item.title).toBe('Accept me');
-            expect(item.description).toMatch(/It smokes/);
-            expect(item.description).toMatch(/Steps.*: Press print/);
+            expect(textOf(item.description)).toMatch(/It smokes/);
+            expect(textOf(item.description)).toMatch(/Steps.*: Press print/);
             const stage = await prisma.customFieldValue.findFirst({ where: { workItemId: item.id, fieldId: stageFieldId }, include: { option: true } });
             expect(stage?.option?.name).toBe('Ready');
             expect(await prisma.workItemWatcher.count({ where: { workItemId: item.id, userId: viewer.userId } })).toBe(1);

@@ -1,22 +1,25 @@
 /**
- * Mentions in plain text (sub-phase 2.7d; docs/porting/maps/2.7.md, part 5;
- * owner decisions 127 to 131).
+ * Mentions and keys in text (sub-phase 2.7d; docs/porting/maps/2.7.md, part
+ * 5; owner decisions 127 to 131; 4.1g, decisions 340 and 374).
  *
- * Comments and descriptions stay plain text (decision 127): a mention is the
- * token `<@userId>`, which the `@` picker inserts and the renderer shows as a
- * chip with the person's current name. The token survives
- * `sanitizePlainText` as typed (`tests/unit/domain/mention.test.ts` holds it).
+ * Since 4.1g descriptions and comments are item-text documents (decision 340,
+ * superseding 127's plain text): a mention is a `personMention { id }` node
+ * (`mentionIdsOf`), and the token `<@userId>` stays for three readers: the
+ * projection (a mention projects as its token, which `searchableText`
+ * strips), a person's own plain-string write (decision 374, which the
+ * converter turns into nodes), and the conversion of stored text (decision
+ * 370). The token survives `sanitizePlainText` as typed
+ * (`tests/unit/domain/mention.test.ts` holds it).
  *
- * The text is never the authority. A token names somebody only when its
+ * The text is never the authority. A node names somebody only when its
  * source (the comment, or the item's description) has a `Mention` row for
  * that person, written by a person's own edit after the server checked the
- * person may be mentioned (`recordMentionsInTx`). So the renderer asks
- * `isMentioned` for each token, and any other `<@…>` renders as the literal
- * text it is: a token an intake requester typed, a template or a repeat
- * copied, or somebody pasted, names nobody and notifies nobody (decision 129).
+ * person may be mentioned (`recordMentionsInTx`); any other node renders as
+ * plain text and notifies nobody (decision 129).
  *
- * A work-item key in the text (`ISL-123`) is found here too, for the renderer
- * to link at display time; nothing is stored for it (decision 131).
+ * A work-item key in a text node (`ISL-123`) is found here too
+ * (`segmentKeys`), for the renderer to link at display time; nothing is
+ * stored for it (decision 131).
  *
  * Pure and client-safe: the usecases and the renderer read the same grammar.
  * Written fresh for Islestone.
@@ -29,11 +32,8 @@ export const MAX_MENTIONS_PER_TEXT = 20;
 /** What a user id in a token may be: a cuid, or a test fixture's id. */
 const MENTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/**
- * One scan for both: a `<@…>` token (group 1), or an upper-case key not
- * inside a longer word (groups 2 and 3).
- */
-const SCAN = /<@([^<>\s]{1,80})>|(?<![A-Za-z0-9-])([A-Z][A-Z0-9]{1,9})-(\d{1,10})(?![A-Za-z0-9])/g;
+/** A `<@…>` token (group 1). */
+const SCAN = /<@([^<>\s]{1,80})>/g;
 
 /** The token for a person. */
 export function mentionToken(userId: string): string {
@@ -61,8 +61,7 @@ export function parseMentionIds(text: string | null | undefined): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
     for (const m of text.matchAll(SCAN)) {
-        if (m[1] === undefined) continue;
-        const id = mentionTarget(m[1]);
+        const id = mentionTarget(m[1]!);
         if (!id || seen.has(id)) continue;
         seen.add(id);
         out.push(id);
@@ -121,93 +120,45 @@ export function planMentionChange(recorded: Iterable<string>, named: readonly st
     };
 }
 
-export type TextSegment =
-    | { kind: 'text'; text: string }
-    | { kind: 'mention'; userId: string }
-    | { kind: 'key'; key: string };
+/** A text node's display segments: plain text, or a work-item key to link (decision 131). */
+export type KeySegment = { kind: 'text'; text: string } | { kind: 'key'; key: string };
 
-export interface SegmentOptions {
-    /** Does the text's source have a `Mention` row for this person? */
-    isMentioned: (userId: string) => boolean;
-    /** Is this a prefix of a project the reader knows? Unknown prefixes stay text. */
-    isKnownPrefix?: (prefix: string) => boolean;
-}
+/** A key not inside a longer word, upper case (decision 131's grammar). */
+const KEY_SCAN = /(?<![A-Za-z0-9-])([A-Z][A-Z0-9]{1,9})-(\d{1,10})(?![A-Za-z0-9])/g;
 
 /**
- * Split a text for display: plain text, recorded mentions (chips) and keys
- * (links). A token without a row, and a key whose prefix the reader does not
- * know, stay text exactly as written. Joining every segment's source gives
- * the text back (`segmentSource`).
+ * Split one text node of an item-text document for display (4.1g; decision
+ * 131): plain text, and the keys whose prefix the reader knows (links). A key
+ * with an unknown prefix stays text exactly as written; joining the segments
+ * gives the text back. Mentions are nodes since 4.1g, never tokens read here.
  */
-export function segmentText(text: string, opts: SegmentOptions): TextSegment[] {
-    const out: TextSegment[] = [];
+export function segmentKeys(text: string, isKnownPrefix: (prefix: string) => boolean): KeySegment[] {
+    const out: KeySegment[] = [];
     let last = 0;
     let buffer = '';
-    const flush = () => {
-        if (buffer) out.push({ kind: 'text', text: buffer });
-        buffer = '';
-    };
-    for (const m of text.matchAll(SCAN)) {
+    for (const m of text.matchAll(KEY_SCAN)) {
         const at = m.index ?? 0;
         buffer += text.slice(last, at);
         last = at + m[0].length;
-        if (m[1] !== undefined) {
-            const id = mentionTarget(m[1]);
-            if (id && opts.isMentioned(id)) {
-                flush();
-                out.push({ kind: 'mention', userId: id });
-                continue;
-            }
-        } else {
-            const parsed = parseKey(`${m[2]}-${m[3]}`);
-            if (parsed && (opts.isKnownPrefix?.(parsed.prefix) ?? false)) {
-                flush();
-                out.push({ kind: 'key', key: m[0] });
-                continue;
-            }
+        const parsed = parseKey(`${m[1]}-${m[2]}`);
+        if (parsed && isKnownPrefix(parsed.prefix)) {
+            if (buffer) out.push({ kind: 'text', text: buffer });
+            buffer = '';
+            out.push({ kind: 'key', key: m[0] });
+            continue;
         }
         buffer += m[0];
     }
     buffer += text.slice(last);
-    flush();
+    if (buffer) out.push({ kind: 'text', text: buffer });
     return out;
-}
-
-/** The text a segment stands for (a chip's token, a link's key). */
-export function segmentSource(s: TextSegment): string {
-    if (s.kind === 'text') return s.text;
-    if (s.kind === 'mention') return `<@${s.userId}>`;
-    return s.key;
-}
-
-/**
- * The token being typed at the caret, for the `@` picker: an `@` at the start
- * or after whitespace, then up to 32 characters with no whitespace or `<>@`.
- * Returns where the `@` is and what follows it, or `null`.
- */
-export function mentionQueryAt(text: string, caret: number): { start: number; query: string } | null {
-    const before = text.slice(0, caret);
-    const m = /(^|\s)@([^\s<>@]{0,32})$/.exec(before);
-    if (!m) return null;
-    return { start: caret - m[2]!.length - 1, query: m[2]! };
-}
-
-/**
- * Put a person's token in place of the `@query` the picker was opened on,
- * followed by a space. Returns the new text and the caret after the space.
- */
-export function insertMention(text: string, at: { start: number; query: string }, userId: string): { text: string; caret: number } {
-    const token = `${mentionToken(userId)} `;
-    const end = at.start + 1 + at.query.length;
-    const rest = text.slice(end).replace(/^ /, '');
-    return { text: text.slice(0, at.start) + token + rest, caret: at.start + token.length };
 }
 
 /**
  * A work-item key just typed before a space (sub-phase 4.1c, decision 353):
  * the page editor turns `ISL-123 ` into a chip. `before` is the text block's
  * text up to the caret; the key must be the last word, upper case, decision
- * 131's grammar (the same as `segmentText`'s keys). Returns the key, or `null`.
+ * 131's grammar (the same as `segmentKeys`'). Returns the key, or `null`.
  */
 export function keyBeforeCaret(before: string): string | null {
     const m = /(?<![A-Za-z0-9-])([A-Z][A-Z0-9]{1,9})-(\d{1,10})$/.exec(before);

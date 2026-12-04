@@ -246,7 +246,8 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // completions and counts 49,947 buffers (every completion of the window probed twice on the item's record:
     // its later rows and its latest row; the creations through WorkItemTransition_creations), one project's
     // 1,494, their first starts 2,747, the largest project's flow 5,264, the age of its started items 947, the
-    // counts now and a label filter 1,205, the current cycle's burn-up 2,118; each budget about twice that.
+    // counts now and a label filter 1,205 (since 4.1g, decision 499: below), the current cycle's burn-up 2,118;
+    // each budget about twice that.
     // 100k: NOT MEASURED (no disk for the 100k seed here): ten times the workspace's rows, twenty times the
     // largest project's (20,000 items against the 10k seed's 1,000), each budgeted at about twice that
     // multiple; replace with about twice the nightly's first 100k measurement.
@@ -260,7 +261,13 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     { name: 'analytics: the first start of completed items', methods: ['WorkItemTransitionRepository.completionDurations'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 5500, maxBuffers100k: 110000 },
     { name: 'analytics: flow over a project', methods: ['WorkItemTransitionRepository.flowItemIds', 'WorkItemTransitionRepository.flowDeltas'], indexes: ['WorkItemTransition_tenantId_projectId_at_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 10500, maxBuffers100k: 210000 },
     { name: 'analytics: the age of started items', methods: ['WorkItemTransitionRepository.startedItemsByFirstStart'], indexes: ['WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 2000, maxBuffers100k: 40000 },
-    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx'], maxBuffers: 2500, maxBuffers100k: 25000 },
+    // Decision 499 (4.1g): the item-text document doubled a work item's row, and the label filter's 1,280
+    // primary-key lookups read 3,840 buffers (the check 4,098 to 4,115 against 2,500). The filter now merges the
+    // label index against the covering WorkItem_tenantId_id_covering in id order, index only: 476 buffers on a
+    // fresh 10k seed, 420 on its restored dump; the 10k budget about twice that. The 100k budget stays the
+    // estimate until the nightly's first 100k measurement, then is set once at about twice it, as decision 496
+    // set the page checks'.
+    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx', 'WorkItem_tenantId_id_covering'], maxBuffers: 950, maxBuffers100k: 25000 },
     { name: "cycles: the burn-up's items and rows", methods: ['WorkItemTransitionRepository.itemIdsEverInCycle', 'WorkItemTransitionRepository.transitionsOf'], indexes: ['WorkItemTransition_tenantId_cycleId_workItemId_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 4500, maxBuffers100k: 45000 },
     // ── end of the 3.6a analytics block ──
     // ── Time waiting (3.6b, decision 331): the largest project's twelve weeks: the workspace's review spans in the window
@@ -353,6 +360,18 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 6000,
     },
     // ── end of the 4.1f block ──
+    // ── 4.1g rich text in work items ──
+    // The conversion's walk (decision 373) reads the pending rows on their partial indexes, which a converted
+    // row leaves: on the seed, whose texts are written as documents, the walk of a converted workspace reads
+    // (almost) nothing, which is the property the check holds. Budgets are a page's worst case, not the seed's.
+    {
+        name: 'job: the rich-text conversion',
+        methods: ['ItemTextConversionRepository.pendingDescriptionPage', 'ItemTextConversionRepository.pendingCommentPage'],
+        indexes: ['WorkItem_rich_text_pending', 'Comment_rich_text_pending'],
+        maxBuffers: 100,
+        maxBuffers100k: 100,
+    },
+    // ── end of the 4.1g block ──
 ];
 
 /**
@@ -415,6 +434,12 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     // ── 4.1f search over pages ──
     'PageSearchVectorRepository.commentTexts': 'one rebuild page of page comment ids by primary key',
     // ── end of the 4.1f exemptions ──
+    // ── 4.1g rich text in work items ──
+    'ItemTextConversionRepository.descriptions': "one conversion page's locked items by primary key (at most CONVERSION_PAGE_SIZE), their stored text",
+    'ItemTextConversionRepository.lockComments': "one conversion page's comments by primary key (at most CONVERSION_PAGE_SIZE), locked in id order",
+    'ItemTextConversionRepository.writeDescriptions': "one conversion page's locked items by primary key, written conditionally on their stored ciphertext",
+    'ItemTextConversionRepository.writeComments': "one conversion page's locked comments by primary key, written conditionally on their stored ciphertext",
+    // ── end of the 4.1g exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

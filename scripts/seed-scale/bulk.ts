@@ -8,8 +8,9 @@
  *     transaction (`lastValue + n … RETURNING`), so keys stay gapless and the
  *     sample created afterwards continues the sequence;
  *   - `sortKey` from `fractional-index.ts`, spread over the project;
- *   - descriptions and comment bodies sanitised as the usecases sanitise them
- *     and encrypted with the workspace's data key by the real field-encryption
+ *   - descriptions and comment bodies sanitised as the usecases sanitise them,
+ *     converted to item-text documents by the usecases' own converter and
+ *     stored beside their projection (4.1g, decision 369), both encrypted with the workspace's data key by the real field-encryption
  *     function (`encryptWithKey`, the `v2:` envelope the middleware writes); a
  *     plaintext row would make every read fail closed;
  *   - `SearchVector` rows computed by PostgreSQL through the search seam's bulk
@@ -29,6 +30,8 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { keysBetween } from '../../src/app-layer/domain/fractional-index';
 import { SearchVectorRepository, SEED_BULK_MAX } from '../../src/app-layer/repositories/SearchVectorRepository';
+import { plainTextToItemText } from '../../src/lib/pages/convert-plain-text';
+import { itemTextPlainText } from '../../src/lib/pages/item-text';
 import { encryptWithKey } from '../../src/lib/security/encryption';
 import { sanitizePlainText } from '../../src/lib/security/sanitize';
 import { getTenantDek } from '../../src/lib/security/tenant-key-manager';
@@ -51,6 +54,17 @@ export interface BulkResult {
     items: number;
     comments: number;
     vectors: number;
+}
+
+/**
+ * A seeded text as the usecases store a person's plain string (4.1g): sanitised and
+ * converted by its lines by the converter `itemTextFromInput` calls (the seed's text has no mention tokens), and stored as
+ * the document's JSON beside its projection, which is what the search vector reads.
+ */
+function itemTextOf(text: string): { json: string; projection: string } {
+    const doc = plainTextToItemText(text); // sanitises as the usecases' path does
+    if (!doc) throw new Error('seed-scale: a seeded text converted to nothing');
+    return { json: JSON.stringify(doc), projection: itemTextPlainText(doc) };
 }
 
 const chunk = <T>(rows: readonly T[], size: number): T[][] => {
@@ -111,7 +125,9 @@ export async function seedProjectBulk(
             const deletionId = isDeleted ? (plan.parent !== null && deleted[plan.parent] ? deletionIds[plan.parent]! : rng.id()) : null;
             deletionIds.push(deletionId);
             deleted.push(isDeleted);
-            const description = plan.description === null ? null : sanitizePlainText(plan.description);
+            // Since 4.1g a description is an item-text document beside its projection (decision 369).
+            const descriptionText = plan.description === null ? null : itemTextOf(plan.description);
+            const description = descriptionText?.projection ?? null;
             const startedAt = state.category === 'STARTED' || state.category === 'DONE' ? new Date(plan.createdAt.getTime() + DAY_MS) : null;
             items.push({
                 id,
@@ -122,6 +138,7 @@ export async function seedProjectBulk(
                 typeId: ws.typeIds[plan.type % ws.typeIds.length]!,
                 title: sanitizePlainText(plan.title),
                 description: description === null ? null : enc(description),
+                descriptionJson: descriptionText === null ? null : enc(descriptionText.json),
                 stateId: state.id,
                 stateCategory: state.category,
                 priority: plan.priority,
@@ -174,13 +191,15 @@ export async function seedProjectBulk(
             }
             for (const c of plan.comments) {
                 const commentId = rng.id();
-                const body = sanitizePlainText(c.body);
+                const bodyText = itemTextOf(c.body);
+                const body = bodyText.projection;
                 commentRows.push({
                     id: commentId,
                     tenantId: ws.tenantId,
                     workItemId: id,
                     authorUserId: ws.writers[c.author]!.userId,
                     body: enc(body),
+                    bodyJson: enc(bodyText.json),
                     createdAt: c.createdAt,
                     updatedAt: c.createdAt,
                 });

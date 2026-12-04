@@ -22,8 +22,13 @@ export const SEARCH_CONFIGURATION = 'islestone_bg_en' as const;
  * The build revision of every stored vector (`SearchVector.revision`). Bump it
  * when the configuration, its dictionary or `searchableText` changes: the
  * nightly `search-index-rebuild` job rewrites every row below it.
+ *
+ * 2 since 4.1g (decision 340): descriptions and comments are item-text
+ * documents, and a vector is built from the document's plain-text projection
+ * (mentions as `<@userId>` tokens, which `searchableText` strips), so every
+ * vector is rebuilt once from the projection, keeping its time.
  */
-export const SEARCH_VECTOR_REVISION = 1;
+export const SEARCH_VECTOR_REVISION = 2;
 
 /**
  * The most characters of one text that are vectorised: a description's own

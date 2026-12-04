@@ -218,6 +218,17 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
             'audited and run by the worker as the caller (OWNER + ADMIN).',
     },
 
+    // ── Rich-text conversion (sub-phase 4.1g) ───────────────────────
+    {
+        path: new RegExp(`^${T}\\/admin\\/rich-text-conversion$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note:
+            'Converts this workspace\'s stored descriptions and comments to rich ' +
+            'text now (decisions 370 and 373), audited and run by the worker as ' +
+            'the caller (OWNER + ADMIN).',
+    },
+
     // ── Work items and their configuration (sub-phases 2.1–2.2) ─────
     // Every route under work-items, teams, projects, work-item-types and
     // labels; a specific path sits above its one-segment catch-all.

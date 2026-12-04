@@ -36,6 +36,7 @@ import { visibleProjects } from '../policies/project-visibility';
 import { addDays, dayKey, daysBetween } from '../domain/cycle';
 import { numberOf, planDue, RECURRENCE_LIMITS } from '../domain/recurrence';
 import { templateToCreateInput } from '../domain/work-item-template';
+import { itemTextFromStored } from './item-text';
 import { createWorkItemInTx, emitCreatedItemBells } from './work-item';
 import { isFieldSetRefusal } from './field-set';
 import { peopleNamedBy, templateUseContextInTx } from './work-item-template';
@@ -119,7 +120,8 @@ async function makeOccurrenceInTx(db: PrismaTx, owner: RequestContext, rule: Rec
     const itemSource = {
         templateId: null,
         title: source.title,
-        description: sourceRow.description,
+        // The source's document (4.1g): a repeat copies it; its mention nodes are recorded nowhere (decision 129).
+        description: itemTextFromStored(sourceRow.description, sourceRow.descriptionJson),
         typeId: source.typeId,
         priority: source.priority,
         labelIds: source.labelIds,
