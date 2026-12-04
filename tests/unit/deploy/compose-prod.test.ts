@@ -10,7 +10,10 @@
  *     app's processes receive is a variable src/env.ts declares;
  *   - only `app` and `collab` join the shared network; nothing publishes a port;
  *   - every service states a memory limit and a CPU cap, the long-running
- *     ones within the 4.5 GB budget (decision 357), with Node's heap below its limit;
+ *     ones within the 6 GB budget (decisions 357 and 450), with Node's heap below its limit;
+ *   - ClamAV (4.4a, decision 450) runs pinned by digest on the internal
+ *     network with concurrent reload off and the ceiling's limits, and the
+ *     app and worker share the staging volume and reach clamd by name;
  *   - the healthchecks probe what they claim (readyz, the worker heartbeat,
  *     the collaboration server's private port);
  *   - migrations run once, as the superuser, before app and worker, and
@@ -38,7 +41,7 @@ const svc = (name: string): ComposeService => {
     if (!s) throw new Error(`no service ${name}`);
     return s;
 };
-const LONG_RUNNING = ['postgres', 'pgbouncer', 'redis', 'app', 'worker', 'collab', 'watchtower'];
+const LONG_RUNNING = ['postgres', 'pgbouncer', 'redis', 'app', 'worker', 'collab', 'clamav', 'watchtower'];
 /** The Node services that run the app's code (its env, its secrets). */
 const NODE_SERVICES = ['app', 'worker', 'collab'];
 
@@ -57,10 +60,10 @@ function declaredServerVariables(): Set<string> {
 }
 
 describe('the stack', () => {
-    it('is the `islestone` project with exactly its eight services, each named islestone-<service>', () => {
+    it('is the `islestone` project with exactly its nine services, each named islestone-<service>', () => {
         expect(compose.name).toBe('islestone');
         expect(Object.keys(compose.services).sort()).toEqual(
-            ['app', 'collab', 'migrate', 'pgbouncer', 'postgres', 'redis', 'watchtower', 'worker'].sort(),
+            ['app', 'clamav', 'collab', 'migrate', 'pgbouncer', 'postgres', 'redis', 'watchtower', 'worker'].sort(),
         );
         for (const [name, def] of Object.entries(compose.services)) {
             expect({ name, container: def.container_name }).toEqual({ name, container: `islestone-${name}` });
@@ -201,9 +204,10 @@ describe('resources', () => {
         }
     });
 
-    it('keeps the long-running services within 4.5 GB of the shared VM (decision 357)', () => {
+    it('keeps the long-running services within 6 GB of the shared VM (decisions 357 and 450)', () => {
         const total = LONG_RUNNING.reduce((sum, name) => sum + megabytes(svc(name).mem_limit), 0);
-        expect(total).toBeLessThanOrEqual(4608);
+        expect(total).toBeLessThanOrEqual(6144);
+        expect(megabytes(svc('clamav').mem_limit)).toBe(1536);
         expect(megabytes(svc('collab').mem_limit)).toBe(384);
     });
 
@@ -255,6 +259,45 @@ describe('the collaboration server (4.1b)', () => {
     });
 });
 
+describe('files and the file check (4.4a)', () => {
+    it('runs ClamAV pinned by index digest, internal only, with concurrent reload off and the per-file ceiling as its limits (decision 450)', () => {
+        const clamav = svc('clamav');
+        expect(clamav.image).toMatch(/^clamav\/clamav:1\.4\.\d+@sha256:[0-9a-f]{64}$/);
+        expect(environmentOf(clamav)).toMatchObject({
+            CLAMD_CONF_ConcurrentDatabaseReload: 'no',
+            CLAMD_CONF_StreamMaxLength: '100M',
+            CLAMD_CONF_MaxFileSize: '100M',
+            CLAMD_CONF_MaxScanSize: '400M',
+            CLAMD_CONF_AlertExceedsMax: 'yes',
+            CLAMD_CONF_AlertEncrypted: 'yes',
+        });
+        expect(clamav.volumes).toEqual(['clamav-db:/var/lib/clamav']);
+        const t = clamav.healthcheck?.test;
+        expect(Array.isArray(t) ? t.join(' ') : t).toBe('CMD clamdcheck.sh');
+        expect(clamav.healthcheck?.start_period).toBe('180s');
+    });
+
+    it('gives the app and the worker the staging volume, clamd by name and the store optional', () => {
+        for (const name of ['app', 'worker']) {
+            expect(svc(name).volumes).toContain('uploads:/var/lib/islestone/uploads');
+            const env = environmentOf(svc(name));
+            expect(env.FILE_UPLOAD_STAGING_PATH).toBe('/var/lib/islestone/uploads');
+            expect(env.CLAMAV_HOST).toBe('islestone-clamav:3310');
+            // No store until the operator names one; never a test scanner.
+            expect(env.STORAGE_PROVIDER).toBe('${STORAGE_PROVIDER:-}');
+            expect(env.FILE_CHECK_FAKE_SCANNER).toBeUndefined();
+            expect(env.FILE_STORAGE_LOCAL_IN_PRODUCTION).toBeUndefined();
+        }
+        expect(environmentOf(svc('worker')).FILE_CHECK_CONCURRENCY).toBe('2');
+        const vars = interpolatedVariables(TEXT);
+        for (const name of ['S3_ENDPOINT', 'S3_REGION', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY']) {
+            expect({ name, required: vars.get(name)?.required }).toEqual({ name, required: false });
+        }
+        expect(compose.volumes).toHaveProperty('uploads');
+        expect(compose.volumes).toHaveProperty('clamav-db');
+    });
+});
+
 describe('migrations and rollout', () => {
     it('migrates once, as the superuser, directly, before app and worker start', () => {
         const migrate = svc('migrate');
@@ -285,7 +328,7 @@ describe('migrations and rollout', () => {
         for (const name of NODE_SERVICES) {
             expect(labelsOf(svc(name))['com.centurylinklabs.watchtower.depends-on']).toBe('islestone-migrate');
         }
-        for (const name of ['postgres', 'pgbouncer', 'redis', 'watchtower']) {
+        for (const name of ['postgres', 'pgbouncer', 'redis', 'clamav', 'watchtower']) {
             expect(labelsOf(svc(name))['com.centurylinklabs.watchtower.enable']).toBe('false');
         }
         expect(environmentOf(svc('watchtower'))).toMatchObject({

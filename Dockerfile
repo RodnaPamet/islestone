@@ -112,6 +112,10 @@ RUN set -eu; \
 COPY --from=builder /app/LICENSE /app/NOTICE ./
 COPY --from=builder /app/.migration-head ./.migration-head
 COPY --from=builder /app/scripts/wait-for-migrations.mjs ./scripts/wait-for-migrations.mjs
+# Uploads wait for their file check here (4.4a): the compose file mounts the
+# islestone-uploads volume on it in the app and the worker, and a named
+# volume takes its first owner from the image, so `node` owns the directory.
+RUN mkdir -p /var/lib/islestone/uploads && chown -R node:node /var/lib/islestone && chmod 700 /var/lib/islestone/uploads
 
 # ─── app: the standalone Next.js server ────────────────────────────────────
 FROM runtime AS app

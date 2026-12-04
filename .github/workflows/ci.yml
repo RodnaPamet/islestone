@@ -101,7 +101,7 @@ jobs:
   integration:
     name: Integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     # The DB-backed suites (tests/integration) against a real Postgres, the
@@ -129,6 +129,10 @@ jobs:
       DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:6432/islestone_test
       DIRECT_DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_test
       REDIS_URL: redis://:islestone_ci@127.0.0.1:6379
+      # Sub-phase 4.4a: the file check against a real clamd
+      # (tests/integration/file-check-clamav.test.ts fails, rather than skips,
+      # under CI without it).
+      CLAMAV_HOST: 127.0.0.1:3310
     steps:
       - uses: actions/checkout@v7
         with:
@@ -137,6 +141,20 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # ClamAV (decision 450), the image production runs, pinned by index
+      # digest. Started first: clamd takes a minute to load its signatures,
+      # which the install below covers. The image carries its own signature
+      # database, so freshclam is off here: no download from
+      # database.clamav.net on every run (it throttles CI), and the EICAR test
+      # string is in the main database the image ships.
+      - name: Start ClamAV
+        run: |
+          docker run -d --name islestone-ci-clamav -p 127.0.0.1:3310:3310 \
+            -e CLAMAV_NO_FRESHCLAMD=true \
+            -e CLAMD_CONF_ConcurrentDatabaseReload=no \
+            -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
+            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
       # `postinstall` runs `prisma generate`.
       - run: npm ci
       # Islestone's Postgres image, built from this pull request, with
@@ -144,6 +162,14 @@ jobs:
       # role a member of it), and PgBouncer in front of it.
       - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_test --pgbouncer
+      - name: Wait for clamd
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec islestone-ci-clamav clamdcheck.sh >/dev/null 2>&1; then echo "clamd answers"; exit 0; fi
+            sleep 5
+          done
+          docker logs islestone-ci-clamav | tail -50
+          exit 1
       # A service container takes no command line, so docker-compose.yml's
       # flags are set at run time: the policy BullMQ needs, then the
       # password REDIS_URL names (a throwaway CI value).

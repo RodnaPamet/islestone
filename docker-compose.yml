@@ -1,5 +1,6 @@
 # Local development stack: PostgreSQL (with pgvector and the Bulgarian
-# dictionary), PgBouncer in front of it in transaction mode, and Redis.
+# dictionary), PgBouncer in front of it in transaction mode, and Redis; and,
+# under the `files` profile, ClamAV.
 #
 #   docker compose up -d
 #
@@ -93,6 +94,34 @@ services:
       retries: 10
       start_period: 5s
 
+  # ClamAV for the file check (sub-phase 4.4a, decision 450), pinned by index
+  # digest as production runs it. Optional: about 1.5 GB, and the first start
+  # downloads the signatures for a few minutes. Start it with
+  # `docker compose --profile files up -d clamav` and set
+  # CLAMAV_HOST=localhost:3310; without it, development may name the fake
+  # scanner (FILE_CHECK_FAKE_SCANNER=1 beside NEXT_TEST_MODE=1).
+  clamav:
+    image: clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    profiles: ['files']
+    environment:
+      CLAMD_CONF_ConcurrentDatabaseReload: 'no'
+      CLAMD_CONF_StreamMaxLength: 100M
+      CLAMD_CONF_MaxFileSize: 100M
+      CLAMD_CONF_MaxScanSize: 400M
+      CLAMD_CONF_AlertExceedsMax: 'yes'
+      CLAMD_CONF_AlertEncrypted: 'yes'
+    ports:
+      - '127.0.0.1:${CLAMAV_PORT:-3310}:3310'
+    volumes:
+      - clamav-db:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
 volumes:
   postgres-data:
   redis-data:
+  clamav-db:
