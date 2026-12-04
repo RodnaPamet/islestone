@@ -34,12 +34,19 @@ jest.mock('@/components/pages/comments/PageCommentsPanel', () => ({
 }));
 
 // The canvas's editor is tldraw behind next/dynamic (4.2a); here a stand-in
-// says which props it was given. CanvasBody itself is rendered.
+// says which props it was given. CanvasBody itself is rendered, over a
+// stand-in for the page's collaboration document (4.2b), whose state each
+// test sets.
 jest.mock('@/components/canvas/CanvasEditor', () => ({
     __esModule: true,
-    default: ({ theme, readOnly }: { theme: string; readOnly: boolean }) => (
-        <div data-testid="canvas-editor" data-theme-name={theme} data-read-only={String(readOnly)} />
+    default: ({ theme, editable, variant, userId }: { theme: string; editable: boolean; variant: string; userId: string }) => (
+        <div data-testid="canvas-editor" data-theme-name={theme} data-editable={String(editable)} data-variant={variant} data-user-id={userId} />
     ),
+}));
+const canvasCollab: { current: Record<string, unknown> } = { current: {} };
+jest.mock('@/components/pages/editor/use-page-collaboration', () => ({
+    __esModule: true,
+    usePageCollaboration: () => canvasCollab.current,
 }));
 
 import { PageTreeView } from '@/components/pages/PageTreeView';
@@ -149,7 +156,7 @@ describe('a page tree', () => {
     });
 });
 
-describe('a canvas (4.2a)', () => {
+describe('a canvas (4.2a, 4.2b)', () => {
     it('is created from the tree with kind CANVAS, in its own words', async () => {
         const { calls } = installFetch({ [TREE_GET]: { body: TOP }, 'POST /pages': { status: 201, body: { ...node('pg-8', 'Board'), kind: 'CANVAS' } } });
         renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={ALL} trees={TREES} />);
@@ -167,29 +174,92 @@ describe('a canvas (4.2a)', () => {
         expect(screen.queryByRole('button', { name: 'Canvas' })).toBeNull();
     });
 
-    it('opens the canvas body read-only, not the text editor, with no axe violations', async () => {
-        const canvas: PageDetail = {
-            page: { ...node('pg-8', 'Board'), kind: 'CANVAS' },
-            scope: { kind: 'workspace' },
-            ancestors: [],
-            level: 1,
-            subpageFits: true,
-            children: { pages: [], nextAfter: null },
-            affordances: ALL,
-        };
-        installFetch({ 'GET /pages/pg-8': { body: canvas } });
-        const { container } = renderWorkspace(<PageView initialDetail={canvas} trees={TREES} work={null} />);
+    const CANVAS: PageDetail = {
+        page: { ...node('pg-8', 'Board'), kind: 'CANVAS' },
+        scope: { kind: 'workspace' },
+        ancestors: [],
+        level: 1,
+        subpageFits: true,
+        children: { pages: [], nextAfter: null },
+        affordances: ALL,
+    };
+    function setCollab(over: Record<string, unknown> = {}) {
+        // The provider is never used by the stand-in editor; an object says one is open.
+        canvasCollab.current = { doc: {}, provider: {}, status: 'connected', access: 'write', full: null, ...over };
+    }
+    function setWide(wide: boolean) {
+        // The setup defines it writable, not configurable: assign it.
+        window.matchMedia = ((query: string) => ({ matches: wide, media: query, addEventListener: jest.fn(), removeEventListener: jest.fn() })) as unknown as typeof window.matchMedia;
+    }
+    const originalMatchMedia = window.matchMedia;
+    afterEach(() => {
+        window.matchMedia = originalMatchMedia;
+    });
+
+    it('opens the canvas body on a small screen as the read-only preview, not the text editor, with no axe violations', async () => {
+        setWide(false);
+        setCollab();
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        const { container } = renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
         expect(screen.queryByTestId('page-body')).toBeNull();
         expect(screen.getByTestId('canvas-body')).toHaveAttribute('data-page-id', 'pg-8');
         expect(screen.getByRole('region', { name: 'Canvas' })).toBeInTheDocument();
         const editor = await screen.findByTestId('canvas-editor');
-        expect(editor).toHaveAttribute('data-read-only', 'true');
+        expect(editor).toHaveAttribute('data-editable', 'false');
+        expect(editor).toHaveAttribute('data-variant', 'preview');
         expect(editor).toHaveAttribute('data-theme-name', 'light');
-        expect(screen.getByText('Read only: a canvas cannot be edited yet.')).toBeInTheDocument();
         expect(screen.getByText('Read only. Open on a larger screen to edit.')).toBeInTheDocument();
         // A canvas takes whole-page comments only: its panel is handed no bridge to the text (4.1d).
         expect(await screen.findByTestId('page-comments-panel')).toHaveAttribute('data-bridge', 'no');
         expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('edits the canvas on a wide screen when the server grants write access (4.2b)', async () => {
+        setWide(true);
+        setCollab();
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
+        const editor = await screen.findByTestId('canvas-editor');
+        expect(editor).toHaveAttribute('data-editable', 'true');
+        expect(editor).toHaveAttribute('data-variant', 'editor');
+        expect(screen.queryByTestId('canvas-body-status')).toBeNull();
+    });
+
+    it('says read only when the server grants read access, and the editor does not edit', async () => {
+        setWide(true);
+        setCollab({ access: 'read' });
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
+        expect(await screen.findByTestId('canvas-editor')).toHaveAttribute('data-editable', 'false');
+        expect(screen.getByText('Read only: you can see this canvas, not change it.')).toBeInTheDocument();
+    });
+
+    it('waits for the first sync before it mounts the editor', () => {
+        setWide(true);
+        setCollab({ status: 'connecting' });
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
+        expect(screen.queryByTestId('canvas-editor')).toBeNull();
+        expect(screen.getByText('Connecting…')).toBeInTheDocument();
+    });
+
+    it('names the cap when the server refused a store past one', async () => {
+        setWide(true);
+        setCollab({ full: { cap: 'shapes', count: 2001, limit: 2000 } });
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
+        await screen.findByTestId('canvas-editor');
+        // The test translator leaves ICU `number` and `select` arguments as written; the message is the point.
+        expect(screen.getByTestId('canvas-body-status')).toHaveTextContent(/^This canvas is full: /);
+    });
+
+    it('shows no canvas once the server refuses the person', () => {
+        setWide(true);
+        setCollab({ status: 'forbidden', provider: null });
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} />);
+        expect(screen.queryByRole('region', { name: 'Canvas' })).toBeNull();
+        expect(screen.getByText(/You can no longer open this canvas/)).toBeInTheDocument();
     });
 });
 

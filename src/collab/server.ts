@@ -54,6 +54,15 @@
  * person's sockets. An awareness update past its rate is dropped, never the
  * connection closed (issue #148).
  *
+ * Canvases (4.2b, `docs/canvas.md`, "Collaboration"; ADR 0016 §3; decisions
+ * 387 to 390): a canvas is a page, so its document has the page's name, token,
+ * checks and caps. The page's kind is read from the database on load, never
+ * from a client: a canvas's document is stored through `storeCanvasContent`
+ * (projected over the canvas schema, refused past a canvas cap, when the
+ * editors are sent `canvas-full` with the cap and the count, then closed as
+ * `page-too-large`), and its awareness states are kept to the user, `idle`
+ * and the `canvas` pointer and selection (`canvasPresenceState`).
+ *
  * Logs carry connection ids, page ids, sizes and reasons; never an update, a
  * projection, a name or a token. Written fresh for Islestone.
  */
@@ -63,7 +72,7 @@ import * as Y from 'yjs';
 
 import { COLLAB_LIMITS, AuditWindow, ConnectionRate, ConnectionRegistry, WindowCounter } from './limits';
 import { logger } from '@/lib/observability/logger';
-import { recordCollabRefusal, recordCollabStore, startCollabConnectionsReporting } from '@/lib/observability/metrics';
+import { recordCanvasRecordsRefused, recordCanvasStoreRefused, recordCollabRefusal, recordCollabStore, startCollabConnectionsReporting } from '@/lib/observability/metrics';
 import { ClientClaims, mentionDelta, mentionNodesOf } from './attribution';
 import {
     parseItemDocumentName,
@@ -74,13 +83,15 @@ import {
     type CollabTokenClaims,
     type PresenceTokenClaims,
 } from '@/lib/collab/token';
-import { itemPresenceState } from '@/lib/collab/presence';
+import { canvasPresenceState, itemPresenceState } from '@/lib/collab/presence';
+import { canvasDropTotal } from '@/lib/canvas/projection';
 import { authorizeItemPresence } from '@/app-layer/usecases/work-item-presence';
 import type { ChangeNotice } from '@/lib/collab/notices';
 import type { PageVersionRequest } from '@/app-layer/domain/page-version';
 import {
     authorizeCollaboration,
     loadPageContentState,
+    storeCanvasContent,
     storePageContent,
 } from '@/app-layer/usecases/page-collaboration';
 
@@ -105,6 +116,8 @@ export interface PageConnectionContext {
     pageId: string;
     userId: string;
     socketId: string;
+    /** The page's kind as the server read it (4.2b): a canvas's awareness is kept to its pointer and selection. */
+    pageKind: 'TEXT' | 'CANVAS';
     /** Mutable: Hocuspocus copies the context object once, so refreshes write here. */
     state: {
         claims: CollabTokenClaims;
@@ -175,6 +188,8 @@ interface DocState {
     seenMentions: Set<string>;
     /** Versions asked for through the private port, for the next store (4.1e). */
     pending: PendingVersion[];
+    /** The page's kind, read on load (4.2b); a text page until then. */
+    kind: 'TEXT' | 'CANVAS';
 }
 
 /** What a requested version came to: the version the store wrote, or nothing when it failed. */
@@ -264,6 +279,8 @@ export interface CollabServer {
     requestVersion(documentName: string, request: PageVersionRequest): Promise<VersionOutcome>;
     /** Who has changed the live document since its last store (a restore's before-version names them). */
     editorsOf(documentName: string): string[];
+    /** Is a loaded document past a cap (its state's or a canvas's): it takes no further change. */
+    isOverCap(documentName: string): boolean;
 }
 
 export function createCollabServer(options: CollabServerOptions): CollabServer {
@@ -276,7 +293,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
     const docState = (name: string): DocState => {
         let s = docs.get(name);
         if (!s) {
-            s = { contributors: new Set(), lastVector: null, overCap: false, claims: new ClientClaims(), seenMentions: new Set(), pending: [] };
+            s = { contributors: new Set(), lastVector: null, overCap: false, claims: new ClientClaims(), seenMentions: new Set(), pending: [], kind: 'TEXT' };
             docs.set(name, s);
         }
         return s;
@@ -394,6 +411,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                 pageId: claims.pageId,
                 userId: claims.userId,
                 socketId,
+                pageKind: result.kind,
                 state: {
                     claims,
                     access: result.access,
@@ -451,13 +469,14 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             if (parseItemDocumentName(documentName)) return document;
             const named = parsePageDocumentName(documentName);
             if (!named) throw deny('document_name');
-            const { state, stateBytes } = await loadPageContentState(named.tenantId, named.pageId);
+            const { state, stateBytes, kind } = await loadPageContentState(named.tenantId, named.pageId);
             if (stateBytes > COLLAB_LIMITS.stateBytes || (state && state.byteLength > COLLAB_LIMITS.stateBytes)) {
                 logger.warn('collab: a stored page state is past the cap; not loaded', { component: 'collab', pageId: named.pageId, stateBytes });
                 throw deny('state_too_large');
             }
             if (state) Y.applyUpdate(document, state);
             const s = docState(documentName);
+            s.kind = kind ?? 'TEXT';
             s.lastVector = Y.encodeStateVector(document);
             // The server's own document writes for nobody (the direct connection, decision 361);
             // the mentions already stored were recorded when they were written.
@@ -528,6 +547,8 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                 const user = { id: context.userId, name: context.state.displayName, color: caretColour(context.userId) };
                 // An item's state is who, what they are doing and whether they are idle; nothing else (decision 435).
                 if (isItem(context)) states.set(clientId, itemPresenceState(state, user));
+                // A canvas's: who, idle, and where on the canvas (decision 390); nothing else.
+                else if (context.pageKind === 'CANVAS') states.set(clientId, canvasPresenceState(state, user));
                 else state.user = user;
             }
             for (const clientId of removedClients) {
@@ -571,6 +592,48 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                 return;
             }
             const contributors = [...s.contributors];
+            if (s.kind === 'CANVAS') {
+                // A canvas takes no version yet (4.2d): a request through the private port is answered unstored.
+                failPending();
+                const due = auditWindow.takeDue(named.pageId, contributors, now());
+                try {
+                    const outcome = await storeCanvasContent({
+                        tenantId: named.tenantId,
+                        pageId: named.pageId,
+                        state,
+                        auditFor: due,
+                        contentChanged: !unchanged,
+                    });
+                    if (outcome.over) {
+                        auditWindow.release(named.pageId, due);
+                        s.overCap = true;
+                        recordCollabRefusal(`canvas_${outcome.over.cap.toLowerCase()}`);
+                        recordCanvasStoreRefused(outcome.over.cap);
+                        recordCollabStore({ outcome: 'refused', durationMs: now() - started, stateBytes: state.byteLength });
+                        logger.warn('collab: canvas past a cap; not stored', { component: 'collab', pageId: named.pageId, ...outcome.over });
+                        const notice = JSON.stringify({ type: 'canvas-full', ...outcome.over });
+                        for (const connection of document.getConnections()) {
+                            connection.sendStateless(notice);
+                            connection.close(CLOSE.tooLarge);
+                        }
+                        return;
+                    }
+                    s.lastVector = vector;
+                    for (const c of contributors) s.contributors.delete(c);
+                    recordCollabStore({ outcome: outcome.stored ? 'stored' : 'refused', durationMs: now() - started, stateBytes: state.byteLength });
+                    const dropped = canvasDropTotal(outcome.drops);
+                    if (dropped > 0) {
+                        for (const [reason, count] of Object.entries(outcome.drops)) recordCanvasRecordsRefused(reason, count);
+                        logger.info('collab: stored a canvas with records the schema refused', { component: 'collab', pageId: named.pageId, ...outcome.drops });
+                    }
+                } catch (err) {
+                    auditWindow.release(named.pageId, due);
+                    recordCollabStore({ outcome: 'failed', durationMs: now() - started, stateBytes: state.byteLength });
+                    logger.error('collab: canvas store failed', { component: 'collab', pageId: named.pageId, error: err instanceof Error ? err.message : String(err) });
+                    throw err;
+                }
+                return;
+            }
             const due = auditWindow.takeDue(named.pageId, contributors, now());
             try {
                 const delta = mentionDelta(document, s.seenMentions, s.claims);
@@ -685,5 +748,9 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         return [...(docs.get(documentName)?.contributors ?? [])];
     }
 
-    return { server, hocuspocus, handleNotice, sweep, stop, requestVersion, editorsOf };
+    function isOverCap(documentName: string): boolean {
+        return docs.get(documentName)?.overCap ?? false;
+    }
+
+    return { server, hocuspocus, handleNotice, sweep, stop, requestVersion, editorsOf, isOverCap };
 }

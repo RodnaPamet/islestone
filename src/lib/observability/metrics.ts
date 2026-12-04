@@ -1073,6 +1073,8 @@ export function recordDispatchEnqueueFailed(attrs: { component: string }): void 
 let _collabRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _collabStoreDuration: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
 let _collabStoreBytes: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
+let _canvasRecordsRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _canvasStoreRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 
 /** A connection, upgrade, message or store the collaboration server refused, by reason. */
 export function recordCollabRefusal(reason: string): void {
@@ -1083,6 +1085,35 @@ export function recordCollabRefusal(reason: string): void {
         });
     }
     _collabRefusals.add(1, { reason });
+}
+
+/**
+ * Records a canvas store dropped because the canvas schema refused them
+ * (4.2b; `docs/canvas.md`, "The store path"), by reason: a record type or
+ * shape kind it does not hold, a record it refuses, a key that is not the
+ * record's id, a second page, a shape the canvas kind does not admit, an
+ * orphaned shape, a dangling binding. Never the record or the page.
+ */
+export function recordCanvasRecordsRefused(reason: string, count: number): void {
+    if (count <= 0) return;
+    if (!_canvasRecordsRefused) {
+        _canvasRecordsRefused = getMeter().createCounter('canvas.records_refused', {
+            description: 'Records a canvas store dropped because the canvas schema refused them, by reason',
+            unit: '1',
+        });
+    }
+    _canvasRecordsRefused.add(count, { reason });
+}
+
+/** A canvas store refused past a cap (decision 389), by cap: `shapes`, `bindings`, `workItemShapes`. */
+export function recordCanvasStoreRefused(cap: string): void {
+    if (!_canvasStoreRefused) {
+        _canvasStoreRefused = getMeter().createCounter('canvas.store_refused', {
+            description: 'Canvas stores refused because the canvas passed a cap, by cap',
+            unit: '1',
+        });
+    }
+    _canvasStoreRefused.add(1, { cap });
 }
 
 /** One store of a page's state: its duration and the state's size. */

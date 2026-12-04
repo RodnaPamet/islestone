@@ -8,11 +8,12 @@
  *      database's rows in bulk).
  *   2. `PageRepository` only creates the row (`pageContent.create`), never
  *      updates, upserts or deletes it.
- *   3. `PageContentRepository.store` is called by one function,
- *      `storePageContent` (`src/app-layer/usecases/page-collaboration.ts`),
- *      which the collaboration server calls from its store hook; so no route,
- *      job or usecase writes a page's state or projections (a restore goes
- *      through the server's private port, decision 361).
+ *   3. `PageContentRepository.store` is called by two functions,
+ *      `storePageContent` and, for a canvas (4.2b), `storeCanvasContent`
+ *      (`src/app-layer/usecases/page-collaboration.ts`), which only the
+ *      collaboration server calls, from its store hook; so no route, job or
+ *      usecase writes a page's state or projections (a restore goes through
+ *      the server's private port, decision 361).
  *
  * The population comes from git; the detectors prove themselves against a
  * planted repository.
@@ -86,13 +87,18 @@ describe("a page's content — one writer", () => {
         expect(creatorWrites(REPO_ROOT)).toEqual([]);
     });
 
-    it('only storePageContent stores, and only the collaboration server calls it', () => {
-        expect(storeCallers(REPO_ROOT)).toEqual(['src/app-layer/usecases/page-collaboration.ts#storePageContent']);
-        const callers = sources(REPO_ROOT).filter((rel) => {
-            const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-            return /\bstorePageContent\(/.test(src) && rel !== 'src/app-layer/usecases/page-collaboration.ts';
-        });
-        expect(callers).toEqual(['src/collab/server.ts']);
+    it('only storePageContent and storeCanvasContent store, and only the collaboration server calls them', () => {
+        expect(storeCallers(REPO_ROOT)).toEqual([
+            'src/app-layer/usecases/page-collaboration.ts#storeCanvasContent',
+            'src/app-layer/usecases/page-collaboration.ts#storePageContent',
+        ]);
+        for (const fn of ['storePageContent', 'storeCanvasContent']) {
+            const callers = sources(REPO_ROOT).filter((rel) => {
+                const src = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+                return new RegExp(`\\b${fn}\\(`).test(src) && rel !== 'src/app-layer/usecases/page-collaboration.ts';
+            });
+            expect({ fn, callers }).toEqual({ fn, callers: ['src/collab/server.ts'] });
+        }
     });
 });
 

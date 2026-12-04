@@ -9,9 +9,9 @@
  *     type's two values in order;
  *   - a canvas lives in the tree like any page (a page under a canvas, a
  *     canvas under a page) and its create is audited naming the kind;
- *   - no collaboration reaches a canvas until 4.2b: the token mint is a 409
- *     `CANVAS_NOT_EDITABLE_YET`, the server's re-check refuses it and the
- *     private write port answers nothing, while a text page still mints;
+ *   - since 4.2b collaboration reaches a canvas through the page's own token
+ *     and checks, each answer naming the page's kind (read from the page),
+ *     so the server never projects a canvas over the page schema;
  *   - the data migration of decision 377: a stored role's `canvas` grants
  *     dropped, audited by count through the outbox, idempotent;
  *   - the `CANVAS` link type's check refuses to run over a stored one;
@@ -41,16 +41,6 @@ import { DB_AVAILABLE } from './db-helper';
 
 const describeFn = DB_AVAILABLE ? describe : describe.skip;
 const TAG = `cnv${Date.now().toString(36)}`;
-
-async function reasonOf(p: Promise<unknown>): Promise<string> {
-    try {
-        await p;
-    } catch (err) {
-        const e = err as { details?: { reason?: string }; status?: number; message?: string };
-        return e.details?.reason ?? `${e.status ?? ''} ${e.message ?? ''}`.trim();
-    }
-    return 'no error';
-}
 
 /** A migration's SQL with its comment lines dropped. */
 function migrationSql(migration: string): string {
@@ -112,16 +102,16 @@ describeFn('the canvas kind', () => {
         expect((await prisma.page.findUniqueOrThrow({ where: { id: canvas.id } })).kind).toBe('CANVAS');
     });
 
-    it('no collaboration reaches a canvas yet; a text page still mints', async () => {
-        const canvas = await createPage(owner, { projectId: null, title: 'Quiet', kind: 'CANVAS' });
-        const text = await createPage(owner, { projectId: null, title: 'Loud' });
-        expect(await reasonOf(mintCollaborationToken(owner, canvas.id, session))).toBe('CANVAS_NOT_EDITABLE_YET');
+    it('collaboration reaches a canvas as a page, naming its kind (4.2b)', async () => {
+        const canvas = await createPage(owner, { projectId: null, title: 'Board', kind: 'CANVAS' });
+        const text = await createPage(owner, { projectId: null, title: 'Notes' });
+        expect((await mintCollaborationToken(owner, canvas.id, session)).access).toBe('write');
         expect((await mintCollaborationToken(owner, text.id, session)).access).toBe('write');
         const claims = { tenantId, userId: owner.userId, userSessionId: session.userSessionId, sessionVersion: 0, access: 'write' as const, issuedAt: Date.now() };
-        expect(await authorizeCollaboration({ ...claims, pageId: canvas.id })).toEqual({ ok: false, reason: 'PAGE' });
-        expect(await authorizeCollaboration({ ...claims, pageId: text.id })).toMatchObject({ ok: true, access: 'write' });
-        expect(await authorizeServerWrite({ tenantId, userId: owner.userId, pageId: canvas.id })).toBeNull();
-        expect(await authorizeServerWrite({ tenantId, userId: owner.userId, pageId: text.id })).not.toBeNull();
+        expect(await authorizeCollaboration({ ...claims, pageId: canvas.id })).toMatchObject({ ok: true, access: 'write', kind: 'CANVAS' });
+        expect(await authorizeCollaboration({ ...claims, pageId: text.id })).toMatchObject({ ok: true, access: 'write', kind: 'TEXT' });
+        expect(await authorizeServerWrite({ tenantId, userId: owner.userId, pageId: canvas.id })).toMatchObject({ kind: 'CANVAS' });
+        expect(await authorizeServerWrite({ tenantId, userId: owner.userId, pageId: text.id })).toMatchObject({ kind: 'TEXT' });
     });
 
     it("the data migration of decision 377 drops a stored role's canvas grants, audited by count, and runs twice the same", async () => {

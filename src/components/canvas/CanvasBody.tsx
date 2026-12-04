@@ -1,15 +1,32 @@
 'use client';
 
 /**
- * A canvas page's body area (sub-phase 4.2a; decision 376; `docs/canvas.md`).
+ * A canvas page's body area (sub-phase 4.2a, editing since 4.2b; decisions
+ * 376, 387 to 391; `docs/canvas.md`).
  *
- * The editor (`CanvasEditor.tsx`, the only file that loads tldraw) comes in
- * through `next/dynamic` with `ssr: false`, so none of tldraw's code is in any
- * route's first load (`scripts/first-load-js.mjs` holds that in CI), behind
- * an error boundary that says the canvas could not load. In 4.2a the canvas
- * opens empty and read-only: there is nothing to save to until 4.2b's binding
- * to the collaboration server. Under the `md` width it says so in the words
- * of decision 391 ("Open on a larger screen to edit").
+ * The canvas rides the page's collaboration document (`usePageCollaboration`,
+ * the text page's hook: the same token route, socket, reattach and access),
+ * and the editor (`CanvasEditor.tsx`, the only file that loads tldraw) binds
+ * a tldraw store to that document (`src/lib/canvas/yjs-binding.ts`). The
+ * editor comes in through `next/dynamic` with `ssr: false`, so none of
+ * tldraw's code is in any route's first load (`scripts/first-load-js.mjs`
+ * holds that in CI), behind an error boundary that says the canvas could not
+ * load and shows its text when a store has written one. It mounts once the
+ * document has synced, so the binding starts from what the server holds.
+ *
+ * The status line says what the connection and the binding are doing, in
+ * the server's words: connecting, offline, read only (the person's access),
+ * saved by another version (the document's tldraw schema or revision is not
+ * this client's), too large, "This canvas is full" with the count (the
+ * binding held a cap, or the server refused a store past one), and how many
+ * changes were not kept because the canvas schema refused them.
+ *
+ * Under the `md` width the canvas is the read-only preview (decision 391:
+ * pan and zoom, "Open on a larger screen to edit"), the adapter's
+ * `preview` variant over the same live document.
+ *
+ * The page's provider is handed up (`onProvider`), so "Here now" beside the
+ * title reads the canvas's awareness, as a text page's does (4.3c).
  *
  * The frame is a fixed height in the page's own scroll container; nothing of
  * Islestone's sits over the canvas, and its bottom-right corner, where
@@ -17,12 +34,17 @@
  *
  * Written fresh for Islestone.
  */
+import type { HocuspocusProvider } from '@hocuspocus/provider';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, useState, type ReactNode } from 'react';
+import type * as Y from 'yjs';
 
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useTheme } from '@/components/theme/ThemeProvider';
+import { usePageCollaboration } from '@/components/pages/editor/use-page-collaboration';
+import type { CanvasBindingStatus } from '@/lib/canvas/yjs-binding';
+import { useCurrentUserId } from '@/lib/tenant-context-provider';
 
 const CanvasEditor = dynamic(() => import('./CanvasEditor'), {
     ssr: false,
@@ -39,22 +61,113 @@ class CanvasBoundary extends Component<{ fallback: ReactNode; children: ReactNod
     }
 }
 
-export function CanvasBody({ pageId }: { pageId: string }) {
+/**
+ * What the error boundary shows: that the canvas could not load and, from the
+ * live document, its shapes' text in reading order (the store path's own
+ * projection, loaded on demand so it is not in the route's first load).
+ */
+function CanvasTextFallback({ doc }: { doc: Y.Doc }) {
+    const tFallback = useTranslations('pages.canvas');
+    const [texts, setTexts] = useState<string[]>([]);
+    useEffect(() => {
+        let gone = false;
+        void import('@/lib/canvas/projection').then(({ projectCanvasDoc }) => {
+            if (!gone) setTexts(projectCanvasDoc(doc).texts);
+        });
+        return () => {
+            gone = true;
+        };
+    }, [doc]);
+    return (
+        <div className="space-y-tight p-6 text-sm text-content-muted" data-testid="canvas-failed">
+            <p>{tFallback('failedToLoad')}</p>
+            {texts.length > 0 && (
+                <>
+                    <p>{tFallback('itsText')}</p>
+                    <ul className="list-disc space-y-tight pl-6 text-content-default">
+                        {texts.map((text, i) => (
+                            <li key={i} className="whitespace-pre-wrap">
+                                {text}
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+        </div>
+    );
+}
+
+/** At or above Tailwind's `md` (768px): the editor; below it, the read-only preview (decision 391). */
+const MD_QUERY = '(min-width: 768px)';
+function useAtLeastMd(): boolean {
+    const [matches, setMatches] = useState(true);
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const query = window.matchMedia(MD_QUERY);
+        const read = () => setMatches(query.matches);
+        read();
+        query.addEventListener('change', read);
+        return () => query.removeEventListener('change', read);
+    }, []);
+    return matches;
+}
+
+export function CanvasBody({ pageId, onProvider }: { pageId: string; onProvider?: (provider: HocuspocusProvider | null) => void }) {
     const t = useTranslations('pages.canvas');
     const { theme } = useTheme();
+    const userId = useCurrentUserId();
+    const wide = useAtLeastMd();
+    const { doc, provider, status, access, full: refusedFull } = usePageCollaboration(pageId);
+    const [synced, setSynced] = useState(false);
+    const [binding, setBinding] = useState<CanvasBindingStatus | null>(null);
+    const live = status === 'forbidden' || status === 'tooLarge' ? null : provider;
+
+    useEffect(() => {
+        onProvider?.(live);
+    }, [onProvider, live]);
+    useEffect(() => () => onProvider?.(null), [onProvider]);
+    // Mount the editor once the document first synced; a later disconnect keeps it.
+    if (status === 'connected' && !synced) setSynced(true);
+
+    const editable = wide && access === 'write' && (status === 'connected' || status === 'offline');
+    const full = binding?.full ?? refusedFull;
+    const notes: string[] = [];
+    if (status === 'forbidden') notes.push(t('status.forbidden'));
+    else if (status === 'tooLarge') notes.push(t('status.tooLarge'));
+    else if (status === 'offline') notes.push(t('status.offline'));
+    else if (status === 'connecting' && !synced) notes.push(t('status.connecting'));
+    if (binding?.mode === 'otherVersion') notes.push(t('status.otherVersion'));
+    else if (!wide) notes.push(t('smallScreen'));
+    else if (access === 'read' && status !== 'forbidden') notes.push(t('status.readOnly'));
+    if (full) notes.push(t('full', { count: full.count, cap: full.cap, limit: full.limit }));
+    if (binding && binding.refused > 0) notes.push(t('refused', { count: binding.refused }));
+
     return (
-        <div className="space-y-tight" data-testid="canvas-body" data-page-id={pageId}>
-            <p role="status" className="text-xs text-content-muted" data-testid="canvas-body-status">
-                <span className="hidden md:inline">{t('readOnly')}</span>
-                <span className="md:hidden">{t('smallScreen')}</span>
-            </p>
-            <section aria-label={t('label')} className="h-[65vh] min-h-[24rem] w-full rounded-md border border-border-default">
-                <CanvasBoundary
-                    fallback={<p className="p-6 text-sm text-content-muted">{t('failedToLoad')}</p>}
-                >
-                    <CanvasEditor theme={theme === 'dark' ? 'dark' : 'light'} readOnly />
-                </CanvasBoundary>
-            </section>
+        <div className="space-y-tight" data-testid="canvas-body" data-page-id={pageId} data-status={status} data-access={access ?? ''}>
+            {notes.length > 0 && (
+                <p role="status" className="text-xs text-content-muted" data-testid="canvas-body-status">
+                    {notes.join(' ')}
+                </p>
+            )}
+            {status === 'forbidden' ? null : (
+                <section aria-label={t('label')} className="h-[65vh] min-h-[24rem] w-full rounded-md border border-border-default">
+                    {synced && doc && provider ? (
+                        <CanvasBoundary fallback={<CanvasTextFallback doc={doc} />}>
+                            <CanvasEditor
+                                theme={theme === 'dark' ? 'dark' : 'light'}
+                                doc={doc}
+                                provider={provider}
+                                userId={userId}
+                                editable={editable}
+                                variant={wide ? 'editor' : 'preview'}
+                                onStatus={setBinding}
+                            />
+                        </CanvasBoundary>
+                    ) : (
+                        <Skeleton className="h-full w-full" />
+                    )}
+                </section>
+            )}
         </div>
     );
 }

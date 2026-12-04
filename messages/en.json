@@ -4084,9 +4084,19 @@
         },
         "canvas": {
             "label": "Canvas",
-            "readOnly": "Read only: a canvas cannot be edited yet.",
+            "status": {
+                "connecting": "Connecting…",
+                "offline": "Offline. Your changes are kept and sent when the connection returns.",
+                "readOnly": "Read only: you can see this canvas, not change it.",
+                "forbidden": "You can no longer open this canvas. It may have been deleted, or your access changed.",
+                "tooLarge": "This canvas is too large; changes after this point were not saved.",
+                "otherVersion": "This canvas was saved by a newer version of Islestone. Reload to keep editing."
+            },
+            "full": "This canvas is full: {count, number} {cap, select, bindings {connector ends} workItemShapes {work item shapes} other {shapes}}, and it holds at most {limit, number}. Remove some to add more.",
+            "refused": "{count, plural, one {# change was} other {# changes were}} not kept: a canvas does not take that content.",
             "smallScreen": "Read only. Open on a larger screen to edit.",
-            "failedToLoad": "The canvas could not load. Reload the page to try again."
+            "failedToLoad": "The canvas could not load. Reload the page to try again.",
+            "itsText": "Its text:"
         },
         "watch": {
             "start": "Watch",

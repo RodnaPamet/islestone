@@ -28,13 +28,22 @@
  * measured nothing blocks everywhere. Written fresh for Islestone; plain
  * Node, `undici` (already a dependency) and `perf_hooks`, no new tool
  * (decision 169).
+ *
+ * `canvas-open` (4.2b; docs/porting/maps/4.2.md, "Performance") also reaches
+ * the collaboration server, at `--collab-url` (`PERF_COLLAB_URL`, else the
+ * app's port plus one, where `serve.sh` starts it), through Hocuspocus's own
+ * provider over `ws` (both already dependencies) on one socket for the run,
+ * as a browser tab holds one (decision 434).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { Agent, request } from 'undici';
+import WS from 'ws';
+import * as Y from 'yjs';
 
 import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
@@ -70,6 +79,7 @@ const { values: args } = parseArgs({
         'concurrency-clients': { type: 'string', default: '10' },
         'skip-api': { type: 'boolean', default: false },
         'browser-runs': { type: 'string' },
+        'collab-url': { type: 'string', default: process.env.PERF_COLLAB_URL },
     },
     strict: true,
 });
@@ -136,6 +146,112 @@ function bodyOf(r) {
 const timelineSlug = `perf-${shape}-sibling`;
 const TIMELINE_PROJECT_PREFIX = 'AA';
 const api = (p, at = slug) => `/api/t/${at}${p}`;
+
+// ── The canvas (4.2b's `canvas-open`) ──────────────────────────────────
+/** The collaboration server's public port: `--collab-url`, else the app's port plus one (`serve.sh`). */
+const collabUrl = (() => {
+    if (args['collab-url']) return args['collab-url'];
+    const u = new URL(base);
+    return `ws://${u.hostname}:${Number(u.port || 80) + 1}`;
+})();
+const CANVAS_TITLE = 'Perf harness canvas';
+/** The map's canvas: 200 shapes (docs/porting/maps/4.2.md, "Performance"). */
+const CANVAS_SHAPES = 200;
+/** The canvas document's records map (`CANVAS_RECORDS_MAP` in src/lib/canvas/schema.ts). */
+const CANVAS_RECORDS = 'records';
+const INDEX_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+/** Shape `i` (1-based): a labelled rectangle on a 20-column grid, valid under tldraw 3.15.6 and the canvas schema. */
+function harnessShape(i) {
+    const text = `Card ${i}`;
+    return {
+        id: `shape:perf${String(i).padStart(3, '0')}`,
+        typeName: 'shape',
+        type: 'geo',
+        x: (i % 20) * 140,
+        y: Math.floor(i / 20) * 120,
+        rotation: 0,
+        index: `b${INDEX_DIGITS[Math.floor(i / 62)]}${INDEX_DIGITS[i % 62]}`,
+        parentId: 'page:page',
+        isLocked: false,
+        opacity: 1,
+        meta: {},
+        props: {
+            geo: 'rectangle', dash: 'draw', url: '', w: 120, h: 90, growY: 0, scale: 1, labelColor: 'black', color: 'black', fill: 'none', size: 'm',
+            font: 'draw', align: 'middle', verticalAlign: 'middle', richText: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+        },
+    };
+}
+let canvasSocket = null;
+/** The run's one socket to the collaboration server, sending the app's origin as a browser does. */
+function collabSocket() {
+    if (!canvasSocket) {
+        const origin = new URL(base).origin;
+        const Socket = class extends WS {
+            constructor(url, protocols) {
+                super(url, protocols, { headers: { origin } });
+            }
+        };
+        canvasSocket = new HocuspocusProviderWebsocket({ url: collabUrl, WebSocketPolyfill: Socket });
+    }
+    return canvasSocket;
+}
+/** Attach a document on the run's socket until its first sync: the provider, or null (refused, or 10 s). */
+function attachDocument(documentName, token, doc) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (!value) provider.destroy();
+            resolve(value);
+        };
+        const provider = new HocuspocusProvider({
+            websocketProvider: collabSocket(),
+            name: documentName,
+            document: doc,
+            token,
+            onSynced: () => done(provider),
+            onAuthenticationFailed: () => done(null),
+        });
+        const timer = setTimeout(() => done(null), 10_000);
+        provider.attach();
+    });
+}
+const shapeCount = (doc) => [...doc.getMap(CANVAS_RECORDS).values()].filter((r) => r && r.typeName === 'shape').length;
+
+/** The heavy member's own canvas of 200 shapes in the workspace's tree, made once and kept. */
+async function harnessCanvas() {
+    const found = await getJson(`/pages/search?q=${encodeURIComponent(CANVAS_TITLE)}&scope=workspace`);
+    let id = found.pages.find((p) => p.title === CANVAS_TITLE)?.id;
+    if (!id) {
+        const made = await call('POST', api('/pages'), { body: { projectId: null, title: CANVAS_TITLE, kind: 'CANVAS' } });
+        if (made.status !== 201) usage(`could not make the harness's canvas: ${made.status}`);
+        id = bodyOf(made).id;
+    }
+    const minted = await call('POST', api(`/pages/${id}/collaboration-token`));
+    if (minted.status !== 200 || bodyOf(minted).access !== 'write') usage(`could not open the harness's canvas for writing: ${minted.status}`);
+    const doc = new Y.Doc();
+    const provider = await attachDocument(bodyOf(minted).documentName, bodyOf(minted).token, doc);
+    if (!provider) usage(`the collaboration server at ${collabUrl} did not sync the harness's canvas (is it running? serve.sh starts it)`);
+    if (shapeCount(doc) < CANVAS_SHAPES) {
+        const records = doc.getMap(CANVAS_RECORDS);
+        doc.transact(() => {
+            if (!records.has('document:document')) records.set('document:document', { id: 'document:document', typeName: 'document', gridSize: 10, name: '', meta: {} });
+            if (!records.has('page:page')) records.set('page:page', { id: 'page:page', typeName: 'page', name: 'Page 1', index: 'a1', meta: {} });
+            for (let i = 1; i <= CANVAS_SHAPES; i++) {
+                const shape = harnessShape(i);
+                if (!records.has(shape.id)) records.set(shape.id, shape);
+            }
+        });
+        const until = Date.now() + 15_000;
+        while (provider.unsyncedChanges > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+        if (provider.unsyncedChanges > 0) usage("the collaboration server did not take the harness's canvas");
+    }
+    // Leaving unloads the document, and the server stores it as it unloads.
+    provider.destroy();
+    return { id };
+}
 
 async function getJson(p, at = slug) {
     const r = await call('GET', api(p, at));
@@ -357,7 +473,9 @@ async function discover(userId) {
         if (made.status !== 201) usage(`could not make the harness's dashboard: ${made.status}`);
         dashboard = bodyOf(made);
     }
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard };
+    // The canvas (4.2b's `canvas-open`), only when the run measures it: it needs the collaboration server.
+    const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas };
 }
 
 // ── Scenarios ──────────────────────────────────────────────────────────
@@ -519,6 +637,23 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
+        // A canvas opened (4.2b): its page read, the collaboration token, then the first sync of its 200 shapes, wall clock.
+        'canvas-open': async () => {
+            const started = performance.now();
+            const page = await call('GET', api(`/pages/${w.canvas.id}`));
+            if (!isOk(page.status)) return { ok: false, status: page.status, ms: NaN };
+            if (bodyOf(page)?.page?.kind !== 'CANVAS') return { ok: false, status: page.status, ms: NaN, problem: 'the page read is not a canvas' };
+            const minted = await call('POST', api(`/pages/${w.canvas.id}/collaboration-token`));
+            if (!isOk(minted.status)) return { ok: false, status: minted.status, ms: NaN };
+            const doc = new Y.Doc();
+            const provider = await attachDocument(bodyOf(minted).documentName, bodyOf(minted).token, doc);
+            const ms = performance.now() - started;
+            if (!provider) return { ok: false, status: 'error', ms: NaN, problem: 'the canvas did not sync within 10 s' };
+            const shapes = shapeCount(doc);
+            provider.destroy();
+            doc.destroy();
+            return { ok: shapes >= CANVAS_SHAPES, status: 200, ms, problem: shapes >= CANVAS_SHAPES ? null : `the canvas synced ${shapes} shapes, not ${CANVAS_SHAPES}` };
+        },
         // Live updates (4.3a, decision 440). Connect until the stream's first event (`ready`), then close.
         'stream-connect': async () => {
             const started = performance.now();
@@ -573,6 +708,10 @@ function scenarioRunners(w) {
             await Promise.all([live.delivery, ...(live.fanout ?? [])].filter(Boolean).map((st) => st.close()));
             live.delivery = null;
             live.fanout = null;
+            if (canvasSocket) {
+                canvasSocket.destroy();
+                canvasSocket = null;
+            }
         },
         _timelineExtra: () => timelineExtra,
         _roadmapExtra: () => roadmapExtra,

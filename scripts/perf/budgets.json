@@ -227,6 +227,10 @@
       "label": "Live updates: the rows read of 20 changed items (GET /work-items/rows)",
       "budgets": { "10k": { "p50": 60, "p95": 150 }, "100k": { "p50": 80, "p95": 200 } }
     },
+    "canvas-open": {
+      "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
+      "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } }
+    },
     "create": {
       "write": true,
       "label": "Write: create with a description",

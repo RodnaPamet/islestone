@@ -14,6 +14,7 @@
  *   body       {"tenantId","pageId","actorUserId","change":{"kind":"replace","contentJson":{…}}}
  *              {…,"change":{"kind":"saveVersion","name":"…"|null}}            (4.1e)
  *              {…,"change":{"kind":"restoreVersion","versionId":"…"}}         (4.1e)
+ *              {…,"change":{"kind":"canvas","operations":[…]}}               (4.2b: a canvas's operation set)
  *   answer     200 with the JSON the kind answers (`PageChangeAnswerSchema`)
  *   headers    x-islestone-collab-timestamp: <ms>
  *              x-islestone-collab-signature: base64url(HMAC-SHA256(deriveSubkey('islestone-collab-internal-v1'), `<ms>.<body>`))
@@ -25,6 +26,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
 import { env } from '@/env';
+import { CanvasOperationsSchema } from '@/lib/canvas/operations';
 import { AppError } from '@/lib/errors/types';
 import { deriveSubkey } from '@/lib/security/encryption';
 
@@ -49,6 +51,8 @@ export const PageChangeSchema = z.object({
         z.object({ kind: z.literal('saveVersion'), name: z.string().min(1).max(120).nullable() }).strict(),
         // 4.1e: record a before-restore version, then replace the live content with the version's.
         z.object({ kind: z.literal('restoreVersion'), versionId: Id }).strict(),
+        // 4.2b: add, change and remove a canvas's records (`src/lib/canvas/operations.ts`).
+        z.object({ kind: z.literal('canvas'), operations: CanvasOperationsSchema }).strict(),
     ]),
 }).strict();
 export type PageChange = z.infer<typeof PageChangeSchema>;
@@ -123,7 +127,7 @@ export async function applyPageChange(change: PageChange, fetchImpl: typeof fetc
     // A version the server cannot find, or content that does not project: refused, nothing changed.
     // Any other refusal (a signature, the actor no longer editing) reads as unavailable.
     if (res.status === 404) throw new CollaborationRefusedError('not_found');
-    if (res.status === 400) throw new CollaborationRefusedError('content');
+    if (res.status === 400 || res.status === 422) throw new CollaborationRefusedError('content');
     if (!res.ok) throw new CollaborationUnavailableError();
     let answer: unknown;
     try {

@@ -15,12 +15,11 @@
  *     in a tree the person may read), and answers the access the person has
  *     NOW, never more than the token's: a refresh or a notice may downgrade
  *     `write` to `read`, never the reverse.
- *   - A canvas (sub-phase 4.2a; decision 376) is a page whose body the text
- *     editor must never write: until 4.2b's binding and the store path's
- *     canvas branch, no collaboration reaches one. The mint is a 409
- *     `CANVAS_NOT_EDITABLE_YET`, `authorizeCollaboration` refuses it as
- *     `PAGE` and `authorizeServerWrite` answers `null`, so neither a client
- *     nor the private port can store a text document in a canvas.
+ *   - A canvas (sub-phase 4.2a; decision 376) is a page of another kind:
+ *     from 4.2b it takes collaboration through the same token and checks,
+ *     and every answer names the page's kind (`PageKind`), read from the
+ *     page, never from a client, so the server projects its document over
+ *     the canvas schema and never over the page schema (`storeCanvasContent`).
  *   - `loadPageContentState` and `storePageContent`: the store path, the one
  *     writer of `PageContent` (ADR 0005 §6.6), as the workspace's system
  *     user. A store writes the state (base64, encrypted by the manifest,
@@ -60,8 +59,9 @@ import { assertActingAsPerson } from '../policies/person-only.policies';
 import { loadReadablePage } from './page';
 import { emitPageMentionBells, recordPageMentionsInTx, type PageMentionInput, type PageMentionNotice, type PageRef } from './page-mention';
 import type { RequestContext } from '../types';
+import type { PageKind } from '@prisma/client';
 import { runInTenantContext, runInTenantReadContext } from '@/lib/db-context';
-import { ConflictError, unauthorized } from '@/lib/errors/types';
+import { unauthorized } from '@/lib/errors/types';
 import {
     COLLAB_TOKEN_REFRESH_MS,
     COLLAB_TOKEN_TTL_MS,
@@ -71,6 +71,8 @@ import {
     type CollabTokenClaims,
 } from '@/lib/collab/token';
 import type { ProjectionDrops } from '@/lib/pages/projection';
+import type { CanvasDrops, CanvasOverCap } from '@/lib/canvas/projection';
+import { sanitizePlainText } from '@/lib/security/sanitize';
 import { sessionIsLive } from '@/lib/security/session-liveness';
 
 export interface CollaborationToken {
@@ -96,8 +98,7 @@ export async function mintCollaborationToken(
     if (!session) throw unauthorized('Sign in again to open this page in the editor.');
     const access = await runInTenantReadContext(ctx, async (db) => {
         const v = await visibleProjects(ctx, db);
-        const { page, scope } = await loadReadablePage(db, ctx, v, pageId);
-        if (page.kind === 'CANVAS') throw canvasNotEditableYet();
+        const { scope } = await loadReadablePage(db, ctx, v, pageId);
         const archived = scope.kind === 'project' && scope.archived;
         return mayEditPages(ctx) && !archived ? ('write' as const) : ('read' as const);
     });
@@ -118,14 +119,9 @@ export async function mintCollaborationToken(
     };
 }
 
-/** A canvas takes no collaboration until 4.2b (see the header). */
-function canvasNotEditableYet(): ConflictError {
-    return new ConflictError('This canvas cannot be edited yet.', { reason: 'CANVAS_NOT_EDITABLE_YET' });
-}
-
 export type CollaborationRefusal = 'SESSION' | 'MEMBERSHIP' | 'PAGE';
 export type CollaborationAuthorization =
-    | { ok: true; access: CollabAccess; ctx: RequestContext; displayName: string }
+    | { ok: true; access: CollabAccess; ctx: RequestContext; displayName: string; kind: PageKind }
     | { ok: false; reason: CollaborationRefusal };
 
 /**
@@ -145,13 +141,12 @@ export async function authorizeCollaboration(claims: CollabTokenClaims): Promise
         return await runInTenantReadContext(ctx, async (db): Promise<CollaborationAuthorization> => {
             const v = await visibleProjects(ctx, db);
             const { page, scope } = await loadReadablePage(db, ctx, v, claims.pageId);
-            if (page.kind === 'CANVAS') return { ok: false as const, reason: 'PAGE' as const };
             const archived = scope.kind === 'project' && scope.archived;
             const writable = claims.access === 'write' && mayEditPages(ctx) && !archived;
             // The name carets show is read here, from the person's id, never
             // taken from what a client puts in its awareness state (ADR 0005 §5).
             const [party] = await MembershipRepository.partiesOf(db, ctx, [claims.userId]);
-            return { ok: true as const, access: writable ? ('write' as const) : ('read' as const), ctx, displayName: party?.name ?? '' };
+            return { ok: true as const, access: writable ? ('write' as const) : ('read' as const), ctx, displayName: party?.name ?? '', kind: page.kind };
         });
     } catch {
         // A deleted or invisible page (or one in an invisible project) reads as absent.
@@ -164,17 +159,17 @@ export async function authorizeCollaboration(claims: CollabTokenClaims): Promise
  * path (decision 361: a restore now, an approved proposal from 6.2)? They
  * must be an ACTIVE member holding `pages.edit` and the page must be live in
  * a tree they may write. Their context, or `null` (a refusal: never a
- * fallback to the system user).
+ * fallback to the system user), with the page's kind: a text change is never
+ * applied to a canvas, nor a canvas operation to a text page.
  */
-export async function authorizeServerWrite(input: { tenantId: string; userId: string; pageId: string }): Promise<RequestContext | null> {
+export async function authorizeServerWrite(input: { tenantId: string; userId: string; pageId: string }): Promise<{ ctx: RequestContext; kind: PageKind } | null> {
     const ctx = await resolveInitiatorContext({ tenantId: input.tenantId, userId: input.userId, requestId: `collab-apply-${input.pageId}` });
     if (!ctx || !mayEditPages(ctx)) return null;
     try {
         return await runInTenantReadContext(ctx, async (db) => {
             const v = await visibleProjects(ctx, db);
             const { page, scope } = await loadReadablePage(db, ctx, v, input.pageId);
-            if (page.kind === 'CANVAS') return null;
-            return scope.kind === 'project' && scope.archived ? null : ctx;
+            return scope.kind === 'project' && scope.archived ? null : { ctx, kind: page.kind };
         });
     } catch {
         return null;
@@ -193,12 +188,16 @@ export async function loadPageVersionForRestore(ctx: RequestContext, pageId: str
     });
 }
 
-/** The stored Yjs state of a page, decoded from base64, or `null` while it was never stored. */
-export async function loadPageContentState(tenantId: string, pageId: string): Promise<{ state: Uint8Array | null; stateBytes: number }> {
+/**
+ * The stored Yjs state of a page, decoded from base64 (`null` while it was
+ * never stored), and the page's kind (`null` when the page is gone).
+ */
+export async function loadPageContentState(tenantId: string, pageId: string): Promise<{ state: Uint8Array | null; stateBytes: number; kind: PageKind | null }> {
     const ctx = await buildTenantSystemJobContext({ tenantId, job: 'collab-load' });
     const row = await runInTenantReadContext(ctx, (db) => PageContentRepository.read(db, ctx, pageId));
-    if (!row?.state) return { state: null, stateBytes: 0 };
-    return { state: new Uint8Array(Buffer.from(row.state, 'base64')), stateBytes: row.stateBytes };
+    if (!row) return { state: null, stateBytes: 0, kind: null };
+    if (!row.state) return { state: null, stateBytes: 0, kind: row.kind };
+    return { state: new Uint8Array(Buffer.from(row.state, 'base64')), stateBytes: row.stateBytes, kind: row.kind };
 }
 
 export interface StoreOutcome {
@@ -266,7 +265,8 @@ export async function storePageContent(input: {
     const stored = await runInTenantContext(sys, async (db) => {
         // The content row first (4.1e): the versions are planned from what it holds.
         const locked = await PageContentRepository.lockForStore(db, sys, input.pageId);
-        if (!locked) return false;
+        // A canvas's document is never projected over the page schema (4.2b: `storeCanvasContent`).
+        if (!locked || locked.kind !== 'TEXT') return false;
         const newest = await PageVersionRepository.newest(db, sys, input.pageId);
         const plan = planPageVersions({
             now: at,
@@ -382,4 +382,89 @@ export async function storePageContent(input: {
     const ref = pageRef as PageRef | null;
     if (stored && ref) for (const notice of notices) await emitPageMentionBells(ref, notice);
     return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops, versions: stored ? written : [] };
+}
+
+export interface CanvasStoreOutcome {
+    /** False when the page was gone or is not a canvas, or the store was refused past a cap. */
+    stored: boolean;
+    stateBytes: number;
+    drops: CanvasDrops;
+    /** The cap the document is past: nothing was written (decision 389). */
+    over: CanvasOverCap | null;
+}
+
+/**
+ * The store path's canvas branch (sub-phase 4.2b; `docs/canvas.md`, "The
+ * store path"; ADR 0016 §3; decisions 387 to 389). The collaboration server
+ * calls it for a page whose stored kind is `CANVAS`.
+ *
+ * The document is projected over the canvas schema (`projectCanvasDoc`):
+ * records the schema refuses are dropped and counted, never stored in a
+ * projection; past a cap (2,000 shapes, 4,000 bindings) NOTHING is written
+ * and the outcome names the cap, so the server can tell the editors and
+ * refuse later changes. Otherwise one transaction, as the workspace's
+ * system user, locks the content row, re-checks that the page is a canvas,
+ * and writes the state (base64, encrypted by the manifest), `contentJson`
+ * (the validated records), `plainText` (each shape's text sanitised, in
+ * reading order) at `CANVAS_SCHEMA_REVISION`, and the page's
+ * `contentUpdatedAt` when the document changed, then one `PAGE_EDITED` per
+ * person the ten-minute window says is due, exactly as for a text page.
+ *
+ * Not yet for a canvas (4.2c and 4.2d): versions, the search vector and the
+ * item references; a canvas holds no mention, so it records none.
+ */
+export async function storeCanvasContent(input: {
+    tenantId: string;
+    pageId: string;
+    state: Uint8Array;
+    auditFor: readonly string[];
+    /** False when the document did not change since the last store: `contentUpdatedAt` is kept. */
+    contentChanged?: boolean;
+    now?: Date;
+}): Promise<CanvasStoreOutcome> {
+    const Y = await import('yjs');
+    const { projectCanvasDoc } = await import('@/lib/canvas/projection');
+    const { CANVAS_SCHEMA_REVISION } = await import('@/lib/canvas/schema');
+    const doc = new Y.Doc();
+    try {
+        Y.applyUpdate(doc, input.state);
+        const projection = projectCanvasDoc(doc);
+        if (projection.over) return { stored: false, stateBytes: input.state.byteLength, drops: projection.drops, over: projection.over };
+        const plainText = projection.texts.map((text) => sanitizePlainText(text)).filter((text) => text !== '').join('\n');
+        const contentJson = JSON.stringify(projection.content);
+        const at = input.now ?? new Date();
+        const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
+        const editors = await Promise.all(
+            [...new Set(input.auditFor)].map(async (userId) => ({
+                userId,
+                ctx: await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }),
+            })),
+        );
+        const stored = await runInTenantContext(sys, async (db) => {
+            const locked = await PageContentRepository.lockForStore(db, sys, input.pageId);
+            if (!locked || locked.kind !== 'CANVAS') return false;
+            const ok = await PageContentRepository.store(db, sys, input.pageId, {
+                state: Buffer.from(input.state).toString('base64'),
+                stateBytes: input.state.byteLength,
+                projections: { contentJson, plainText, schemaRevision: CANVAS_SCHEMA_REVISION },
+                at,
+                touchPage: input.contentChanged !== false,
+            });
+            if (!ok) return false;
+            for (const editor of editors) {
+                await logEvent(db, editor.ctx ?? sys, {
+                    action: 'PAGE_EDITED',
+                    entityType: 'Page',
+                    entityId: input.pageId,
+                    details: 'Edited the canvas',
+                    detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
+                    metadata: editor.ctx ? undefined : { editorUserId: editor.userId },
+                });
+            }
+            return true;
+        });
+        return { stored, stateBytes: input.state.byteLength, drops: projection.drops, over: null };
+    } finally {
+        doc.destroy();
+    }
 }
