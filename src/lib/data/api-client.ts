@@ -17,6 +17,7 @@
  * the same envelope.
  */
 import { noteUnauthorized } from '@/lib/auth/session-expiry';
+import { LIVE_REFETCH_HEADER, LIVE_REFETCH_MARK_MS } from '@/lib/live/refetch';
 
 /** A non-2xx answer from the API, with the envelope's fields. */
 export class ApiClientError extends Error {
@@ -75,9 +76,32 @@ async function handleErrorResponse(res: Response): Promise<never> {
     throw new ApiClientError(message, code, res.status, details, requestId, reason);
 }
 
+/** URL prefixes whose next reads a change notice caused, until the time each holds (4.3b). */
+const liveMarks = new Map<string, number>();
+
+/**
+ * The reads of `prefix` that start in the next few seconds were caused by a
+ * change notice (sub-phase 4.3b): they carry `LIVE_REFETCH_HEADER`, so the
+ * server counts them in `live.refetches`. A revalidation through SWR's
+ * `mutate` cannot pass a header of its own; this is how it is marked.
+ */
+export function markLiveRefetch(prefix: string, now: number = Date.now()): void {
+    liveMarks.set(prefix, now + LIVE_REFETCH_MARK_MS);
+}
+
+function liveMarked(url: string, now: number): boolean {
+    let marked = false;
+    for (const [prefix, until] of liveMarks) {
+        if (until < now) liveMarks.delete(prefix);
+        else if (url.startsWith(prefix)) marked = true;
+    }
+    return marked;
+}
+
 /** GET a JSON body; a non-2xx answer throws `ApiClientError`. */
 export async function apiGet<T>(url: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(url, { method: 'GET', ...init });
+    const live = liveMarks.size > 0 && liveMarked(url, Date.now());
+    const res = await fetch(url, live ? { method: 'GET', ...init, headers: { ...(init?.headers as Record<string, string> | undefined), [LIVE_REFETCH_HEADER]: '1' } } : { method: 'GET', ...init });
     if (!res.ok) await handleErrorResponse(res);
     return (await res.json()) as T;
 }

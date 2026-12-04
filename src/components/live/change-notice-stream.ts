@@ -13,9 +13,11 @@
  *   have been lost), `end` (the server ended the stream with a reason: the
  *   browser reconnects after the server's `retry:`).
  * - **Catch-up** (decision 431). No catch-up endpoint: a reconnect after more
- *   than 5 seconds down, an `end` for `access` or `resync`, and a tab shown
- *   again after its stream was closed each ask the provider to revalidate
- *   once (`onResync`).
+ *   than 5 seconds down, an `end` for `resync`, and a tab shown again after
+ *   its stream was closed each ask the provider to revalidate once
+ *   (`onResync`). An `end` for `access` asks at once (4.3b: a removed
+ *   member's reconnect is refused and would never answer `ready`) and again
+ *   when the stream is back.
  * - **Hidden tabs** (decision 425). A tab hidden for 5 minutes closes its
  *   stream (`idle`, never "down": no chip); shown again, it reopens and
  *   revalidates.
@@ -184,10 +186,18 @@ export function openChangeNoticeStream(opts: ChangeNoticeStreamOptions): ChangeN
         source.addEventListener('end', (event) => {
             if (es !== source) return;
             const reason = endReason(String(event.data));
-            // Access changed, or the server could not keep the stream whole:
-            // what is mounted is revalidated once the stream is back.
-            if (reason === 'access') pendingResync = 'access';
-            else if (reason === 'resync') pendingResync = 'reconnect';
+            // Access changed: what is mounted is revalidated at once (4.3b), so
+            // a removed member's page reaches its refusal while the reconnect
+            // is refused, and once more when the stream is back (notices sent
+            // meanwhile were missed). The server could not keep the stream
+            // whole: revalidated once it is back.
+            if (reason === 'access') {
+                pendingResync = 'reconnect';
+                markDown();
+                opts.onResync('access');
+                return;
+            }
+            if (reason === 'resync') pendingResync = 'reconnect';
             markDown();
         });
         source.onerror = () => {

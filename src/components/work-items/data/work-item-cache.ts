@@ -39,6 +39,10 @@ import { compareRows, rowBelongs, type WorkItemListFilters } from './list-filter
 
 export interface RegisteredList {
     filters: WorkItemListFilters;
+    /** The list route's tenant-relative path (`/work-items`, or an item's `/sub-items`). */
+    path: string;
+    /** The loaded pages now, or `undefined` before the first answer (4.3b's placement reads them). */
+    pages: () => WorkItemPage[] | undefined;
     /** Apply a change to the list's pages without a refetch. */
     update: (fn: (pages: WorkItemPage[]) => WorkItemPage[]) => void;
     /** Refetch the list's loaded pages. */
@@ -54,6 +58,10 @@ const lists = new Set<RegisteredList>();
  * timeline does not hold, or a bulk change, re-reads it.
  */
 export interface RegisteredTimeline {
+    /** The list filters the timeline was read with (4.3b: whether a changed row may belong). */
+    filters: WorkItemListFilters;
+    /** The cached read now, or `undefined` before the first answer. */
+    current: () => TimelineData | undefined;
     /** Apply a change to the cached timeline; `fn` answers `null` when it cannot place the change. */
     update: (fn: (current: TimelineData) => TimelineData | null) => void;
     revalidate: () => void;
@@ -77,6 +85,8 @@ export function registerWorkItemTimeline(timeline: RegisteredTimeline): () => vo
  */
 export interface RegisteredCalendar {
     filters: WorkItemListFilters;
+    /** The cached read now, or `undefined` before the first answer. */
+    current: () => CalendarResponse | undefined;
     /** Apply a change to the cached calendar; `fn` answers `null` when it cannot place the change. */
     update: (fn: (current: CalendarResponse) => CalendarResponse | null) => void;
     revalidate: () => void;
@@ -148,6 +158,20 @@ export function registerWorkItemList(list: RegisteredList): () => void {
     };
 }
 
+/**
+ * The mounted reads, for the live views' placement (4.3b,
+ * `live-work-items.ts`), which writes through each registration's own
+ * `update` and `revalidate`.
+ */
+export function liveSurfaces(): {
+    lists: ReadonlySet<RegisteredList>;
+    timelines: ReadonlySet<RegisteredTimeline>;
+    calendars: ReadonlySet<RegisteredCalendar>;
+    refs: ReadonlySet<RegisteredRefs>;
+} {
+    return { lists, timelines, calendars, refs: refReads };
+}
+
 /** The lists mounted now (tests read it). */
 export function registeredWorkItemListCount(): number {
     return lists.size;
@@ -168,9 +192,14 @@ function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[];
  * Place `row` in a list's pages (pure). A row that sorts after everything
  * loaded while more pages exist is left for the next page to bring.
  */
-export function placeRow(pages: WorkItemPage[], filters: WorkItemListFilters, row: WorkItemRow): WorkItemPage[] {
+export function placeRow(
+    pages: WorkItemPage[],
+    filters: WorkItemListFilters,
+    row: WorkItemRow,
+    /** What the caller already knows (4.3b: the list route said so); else the client's own rule. */
+    belongs: 'yes' | 'no' | 'unknown' = rowBelongs(filters, row),
+): WorkItemPage[] {
     const { pages: removed, at } = withoutRow(pages, row.id);
-    const belongs = rowBelongs(filters, row);
     if (belongs === 'no') return removed;
     // A sort the client cannot evaluate (2.4: due, priority, key, a field…)
     // keeps the row where it was; the next revalidation settles it.

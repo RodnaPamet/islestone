@@ -13,6 +13,7 @@ import { useTranslations } from 'next-intl';
 import { useCallback, useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
+import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
@@ -37,8 +38,13 @@ export interface SavedViewInput {
     config: SavedViewData['config'];
 }
 
+const SAVED_VIEW_KINDS = ['savedView'] as const;
+
 export function useSavedViews(projectId: string | null | undefined) {
     const path = savedViewsPath(projectId);
+    // A view saved, changed or deleted elsewhere (4.3b): the server filters
+    // the notice (a personal view's to its owner), the read decides the rest.
+    useLiveRevalidate(SAVED_VIEW_KINDS, () => [`${path}$`]);
     const { data, error, isLoading, mutate } = useTenantSWR<SavedViewsList>(path);
     const { mutate: mutateKey } = useSWRConfig();
     const apiUrl = useTenantApiUrl();

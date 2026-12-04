@@ -140,13 +140,15 @@ describe('the stream client', () => {
         expect(s.resyncs).toEqual(['server']);
     });
 
-    it('an `end` for access revalidates once the stream is back, however quickly', () => {
+    it('an `end` for access revalidates at once, and again once the stream is back, however quickly (4.3b)', () => {
         const s = start();
         s.source().emit('ready');
         s.source().emit('end', JSON.stringify({ reason: 'access' }));
         expect(s.statuses[s.statuses.length - 1]).toBe('down');
-        s.source().emit('ready');
+        // At once: a removed member's reconnect is refused and never answers `ready`.
         expect(s.resyncs).toEqual(['access']);
+        s.source().emit('ready');
+        expect(s.resyncs).toEqual(['access', 'reconnect']);
     });
 
     it('an `end` for restart is an ordinary reconnect: nothing to revalidate when it is quick', () => {

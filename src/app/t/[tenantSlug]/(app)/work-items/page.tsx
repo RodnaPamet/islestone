@@ -16,7 +16,7 @@ export default async function WorkItemsPage({ params }: { params: Promise<{ tena
     const { ctx, config, savedViews } = await workItemPageContext(tenantSlug);
     const t = await getTranslations('workItems');
     return (
-        <WorkConfigProvider config={config}>
+        <WorkConfigProvider live config={config}>
             <WorkItemsView scope={{}} title={t('list.title')} viewKey="workspace" savedViews={savedViews} forecast={mayViewAnalytics(ctx)} />
         </WorkConfigProvider>
     );

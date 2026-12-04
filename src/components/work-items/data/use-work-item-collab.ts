@@ -24,6 +24,7 @@ import type { WorkItemAncestry } from '@/lib/goals/types';
 import type { RecipientListWatchersResult } from '@/lib/recipient-lists/types';
 import type { CommentRow, LinkRow, RelationRow, WatcherRow, WorkItemDetailData } from '@/lib/work-items/types';
 
+import { useLiveWorkItems } from './use-live-work-items';
 import { workItemDetailPath, useWorkItemCache } from './work-item-cache';
 
 export interface CommentsPage {
@@ -51,6 +52,8 @@ export const itemPaths = (id: string) => {
 
 /** The detail read: the full page and the sheet both call it. */
 export function useWorkItem(id: string | null) {
+    // Live (4.3b): a newer version, or a part of it, is read again.
+    useLiveWorkItems(id !== null);
     return useTenantSWR<WorkItemDetailData>(id ? itemPaths(id).item : null);
 }
 

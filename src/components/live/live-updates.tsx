@@ -20,13 +20,29 @@
  *   cadence) and whether updates are paused: down for more than 30 seconds
  *   (decision 432, the "Updates paused" chip).
  *
+ * - `useLiveRevalidate(kinds, keysOf)` (4.3b) revalidates the mounted reads a
+ *   notice names, debounced 500 ms: a cycle's, a saved view's, a page's. Each
+ *   read is marked notice-driven (`markLiveRefetch`, `live.refetches`).
+ *
+ * Catch-up (decision 431, 4.3b): on every resync the provider itself
+ * revalidates every mounted read of the workspace once, jittered 0 to 3
+ * seconds (SWR's filter `mutate`, which reads only keys a component has
+ * mounted); the lists' infinite reads, which that filter does not reach, are
+ * revalidated by their own listeners in the data folder. An `access` resync
+ * also refreshes the page's server components at once (`router.refresh()`),
+ * so a changed role's affordances, or a removed member's refusal, arrive
+ * from the server.
+ *
  * Outside the provider every hook is inert and the status is `off`, so a
  * component renders and polls as before.
  *
  * Written fresh for Islestone.
  */
+import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useSWRConfig } from 'swr';
 
+import { markLiveRefetch } from '@/lib/data/api-client';
 import type { ChangeNotice, ChangeNoticeKind } from '@/lib/live/notice-schema';
 
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
@@ -40,6 +56,8 @@ export type LiveStatus = StreamStatus | 'off';
 export const PAUSED_AFTER_MS = 30_000;
 /** Resync listeners are called after a random delay up to this (decision 431). */
 export const RESYNC_JITTER_MS = 3_000;
+/** A notice's revalidations wait this long for the rest of a burst (decision 430's other kinds). */
+export const REVALIDATE_DEBOUNCE_MS = 500;
 
 type NoticeListener = (notice: ChangeNotice) => void;
 type ResyncListener = (reason: ResyncReason) => void;
@@ -70,6 +88,13 @@ export function LiveUpdatesProvider({
 }) {
     const apiUrl = useTenantApiUrl();
     const url = apiUrl('/change-notices');
+    const { mutate } = useSWRConfig();
+    const router = useRouter();
+    // What a resync reaches, held so the stream is not reopened when they change.
+    const resyncReach = useRef({ apiUrl, mutate, router });
+    useEffect(() => {
+        resyncReach.current = { apiUrl, mutate, router };
+    });
     const listeners = useRef(new Map<ChangeNoticeKind, Set<NoticeListener>>());
     const resyncListeners = useRef(new Set<ResyncListener>());
     const [status, setStatus] = useState<LiveStatus>('off');
@@ -90,6 +115,17 @@ export function LiveUpdatesProvider({
                         for (const listener of [...(listeners.current.get(notice.kind) ?? [])]) listener(notice);
                     },
                     onResync: (reason) => {
+                        const reach = resyncReach.current;
+                        // Access changed: the server's components are asked again now.
+                        if (reason === 'access') reach.router.refresh();
+                        // Every mounted read of the workspace, once (decision 431).
+                        const prefix = reach.apiUrl('/');
+                        const all = setTimeout(() => {
+                            timers.delete(all);
+                            markLiveRefetch(prefix);
+                            void reach.mutate((key) => typeof key === 'string' && key.startsWith(prefix));
+                        }, Math.floor(random() * RESYNC_JITTER_MS));
+                        timers.add(all);
                         for (const listener of [...resyncListeners.current]) {
                             const timer = setTimeout(() => {
                                 timers.delete(timer);
@@ -158,7 +194,7 @@ export function useChangeNotices(kinds: readonly ChangeNoticeKind[], handler: No
     const key = kinds.join(',');
     const subscribe = live?.subscribe;
     useEffect(() => {
-        if (!subscribe) return;
+        if (!subscribe || !key) return;
         return subscribe(key.split(',') as ChangeNoticeKind[], (n) => ref.current(n));
     }, [subscribe, key]);
 }
@@ -175,6 +211,44 @@ export function useLiveResync(handler: ResyncListener): void {
         if (!subscribeResync) return;
         return subscribeResync((reason) => ref.current(reason));
     }, [subscribeResync]);
+}
+
+/**
+ * Revalidate the mounted reads a notice names (4.3b): `keysOf` answers the
+ * tenant-relative paths to revalidate for a notice, or nothing. A path is a
+ * prefix of the reads it names (`/cycles` names `/cycles/<id>/burn-up` too);
+ * one ending in `$` names that read alone. Debounced 500 ms, so a burst of
+ * notices is one read; only a read a component has mounted is fetched, and
+ * it is marked notice-driven.
+ */
+export function useLiveRevalidate(kinds: readonly ChangeNoticeKind[], keysOf: (notice: ChangeNotice) => readonly string[] | null | undefined): void {
+    const apiUrl = useTenantApiUrl();
+    const { mutate } = useSWRConfig();
+    const pending = useRef(new Set<string>());
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(
+        () => () => {
+            if (timer.current) clearTimeout(timer.current);
+        },
+        [],
+    );
+    useChangeNotices(kinds, (notice) => {
+        const keys = keysOf(notice);
+        if (!keys || keys.length === 0) return;
+        for (const key of keys) pending.current.add(key);
+        if (timer.current) return;
+        timer.current = setTimeout(() => {
+            timer.current = null;
+            const paths = [...pending.current];
+            pending.current.clear();
+            for (const path of paths) {
+                const exact = path.endsWith('$');
+                const url = apiUrl(exact ? path.slice(0, -1) : path);
+                markLiveRefetch(url);
+                void mutate((key) => typeof key === 'string' && (exact ? key === url : key.startsWith(url)));
+            }
+        }, REVALIDATE_DEBOUNCE_MS);
+    });
 }
 
 /** The stream's status, and whether updates are paused (down for 30 seconds). */

@@ -29,7 +29,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ tenant
     // The Forecast section of the project's open items and the toolbar's action for its filters (3.6c, decision 324).
     const forecast = mayViewAnalytics(ctx);
     return (
-        <WorkConfigProvider config={config}>
+        <WorkConfigProvider live config={config}>
             <WorkItemsView
                 scope={{ projectId: project.id, teamId: project.teamId }}
                 title={project.name}

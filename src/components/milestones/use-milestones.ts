@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { useCallback, useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
+import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
@@ -25,8 +26,14 @@ export const MILESTONE_PATHS = {
     one: (projectId: string, id: string) => `/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(id)}`,
 } as const;
 
-export const useMilestones = (projectId: string, fallback?: MilestoneData[]) =>
-    useTenantSWR<MilestoneData[]>(MILESTONE_PATHS.list(projectId), fallback ? { fallbackData: fallback } : {});
+const MILESTONE_KINDS = ['milestone'] as const;
+
+/** A project's milestones, re-read when one of them changes (4.3b, decision 429). */
+export function useMilestones(projectId: string, fallback?: MilestoneData[]) {
+    const path = MILESTONE_PATHS.list(projectId);
+    useLiveRevalidate(MILESTONE_KINDS, (notice) => (notice.kind === 'milestone' && notice.projectId === projectId ? [`${path}$`] : null));
+    return useTenantSWR<MilestoneData[]>(path, fallback ? { fallbackData: fallback } : {});
+}
 
 /** The refusal a person reads: the server's sentence, or `fallback`. */
 export function milestoneRefusal(err: unknown, fallback: string): string {

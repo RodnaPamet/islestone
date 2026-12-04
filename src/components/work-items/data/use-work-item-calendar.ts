@@ -21,6 +21,7 @@ import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { CALENDAR_TOO_LARGE, type CalendarResponse, type CalendarTooLargeDetails } from '@/lib/work-items/calendar';
 
 import { listQueryString, normaliseFilters, type WorkItemListFilters } from './list-filters';
+import { useLiveWorkItems } from './use-live-work-items';
 import { registerWorkItemCalendar } from './work-item-cache';
 
 export interface WorkItemCalendarResult {
@@ -62,10 +63,15 @@ export function useWorkItemCalendar(filters: WorkItemListFilters, range: { from:
     useEffect(() => {
         mutateRef.current = mutate;
     }, [mutate]);
+    const currentRef = useRef(data);
+    useEffect(() => {
+        currentRef.current = data;
+    }, [data]);
     useEffect(() => {
         if (!enabled) return undefined;
         return registerWorkItemCalendar({
             filters,
+            current: () => currentRef.current,
             update: (fn) => {
                 let missed = false;
                 void mutateRef.current(
@@ -88,6 +94,9 @@ export function useWorkItemCalendar(filters: WorkItemListFilters, range: { from:
             },
         });
     }, [enabled, path, filters]);
+
+    // Live (4.3b): changed rows placed, or the window read again.
+    useLiveWorkItems(enabled);
 
     const tooLarge = tooLargeOf(error);
     return {
