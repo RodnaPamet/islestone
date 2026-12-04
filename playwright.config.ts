@@ -167,6 +167,10 @@ export default defineConfig({
                 // The runner's E2E_TODAY reaches every server's environment;
                 // src/env.ts admits it only beside NEXT_TEST_MODE=1.
                 NEXT_TEST_MODE: '1',
+                // Sub-phase 4.3c: every item detail opens a socket here, and every spec
+                // shares the loopback address, so the per-IP upgrade limit is lifted as
+                // the app's limits are (scripts/collab.ts; e2e-isolation rule 3).
+                AUTH_TEST_MODE: '1',
             },
         },
     ],

@@ -29,7 +29,9 @@
  *      IP; `AUTH_TEST_MODE=1` (with the `NEXT_TEST_MODE=1` that lets a
  *      production build accept it) is what keeps the specs from sharing one
  *      budget and failing by order. While the base URL is loopback, the
- *      webServer must set both.
+ *      webServer must set both; since 4.3c every webServer in a list does,
+ *      the collaboration server included (its per-IP upgrade limit, which
+ *      `scripts/collab.ts` lifts beside the same two flags).
  *
  * Copied from inflect-compliance `tests/guards/e2e-isolation.test.ts` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (BUSL-1.1) and edited: the
@@ -341,21 +343,27 @@ function bypassProblems(root: string): string[] {
     const baseURL = baseExpr ? staticText(baseExpr, parsed.checker) : null;
     if (baseURL === null) return ['use.baseURL cannot be read, so whether the specs share one address cannot be told'];
     if (!LOOPBACK.test(baseURL)) return [];
-    // One server, or a list whose first is the app's (4.1b adds the collaboration server after it).
+    // One server, or a list: the app's first, then (4.1b) the collaboration server, whose
+    // per-IP upgrade limit the same two flags lift (4.3c), so every one must set both.
     const declared = propertyOf(config, 'webServer');
-    const server = declared && ts.isArrayLiteralExpression(declared) ? declared.elements[0] : declared;
-    if (!server || !ts.isObjectLiteralExpression(server)) return [`the base URL is loopback (${baseURL.replace(/\0/g, '…')}) but there is no webServer object`];
-    const commandExpr = propertyOf(server, 'command');
-    const command = commandExpr ? (staticText(commandExpr, parsed.checker) ?? '') : '';
-    const envExpr = propertyOf(server, 'env');
-    const envValue = (key: string) => {
-        const v = envExpr && ts.isObjectLiteralExpression(envExpr) ? propertyOf(envExpr, key) : null;
-        return v ? staticText(v, parsed.checker) : null;
-    };
-    const sets = (key: string) => new RegExp(`(?:^|\\s)${key}=1(?:\\s|$)`).test(command) || envValue(key) === '1';
-    return ['AUTH_TEST_MODE', 'NEXT_TEST_MODE']
-        .filter((key) => !sets(key))
-        .map((key) => `the webServer does not set ${key}=1 while every spec reaches it from loopback`);
+    const servers = declared && ts.isArrayLiteralExpression(declared) ? [...declared.elements] : declared ? [declared] : [];
+    if (servers.length === 0 || !servers.every((s) => ts.isObjectLiteralExpression(s))) {
+        return [`the base URL is loopback (${baseURL.replace(/\0/g, '…')}) but there is no webServer object`];
+    }
+    return (servers as ts.ObjectLiteralExpression[]).flatMap((server, i) => {
+        const commandExpr = propertyOf(server, 'command');
+        const command = commandExpr ? (staticText(commandExpr, parsed.checker) ?? '') : '';
+        const envExpr = propertyOf(server, 'env');
+        const envValue = (key: string) => {
+            const v = envExpr && ts.isObjectLiteralExpression(envExpr) ? propertyOf(envExpr, key) : null;
+            return v ? staticText(v, parsed.checker) : null;
+        };
+        const sets = (key: string) => new RegExp(`(?:^|\\s)${key}=1(?:\\s|$)`).test(command) || envValue(key) === '1';
+        const which = i === 0 ? 'the webServer' : `webServer ${i + 1}`;
+        return ['AUTH_TEST_MODE', 'NEXT_TEST_MODE']
+            .filter((key) => !sets(key))
+            .map((key) => `${which} does not set ${key}=1 while every spec reaches it from loopback`);
+    });
 }
 
 // ─── The nightly isolation run ─────────────────────────────────────────────
@@ -594,10 +602,12 @@ describe('the detectors, against a planted repository', () => {
         });
 
         it('does not apply to a base URL that is not loopback, and fails closed on one it cannot read', () => {
-            // A list of servers: the first is the app's, and it must hold both.
-            plant({ 'playwright.config.ts': config("[{ command: 'AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 node s.mjs' }, { command: 'node collab.mjs' }]") });
+            // A list of servers: the app's and the collaboration server's (4.3c), each holding both.
+            plant({ 'playwright.config.ts': config("[{ command: 'AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 node s.mjs' }, { command: 'node collab.mjs', env: { AUTH_TEST_MODE: '1', NEXT_TEST_MODE: '1' } }]") });
             expect(bypassProblems(root)).toEqual([]);
-            plant({ 'playwright.config.ts': config("[{ command: 'NEXT_TEST_MODE=1 node s.mjs' }, { command: 'AUTH_TEST_MODE=1 node collab.mjs' }]") });
+            plant({ 'playwright.config.ts': config("[{ command: 'AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 node s.mjs' }, { command: 'node collab.mjs', env: { NEXT_TEST_MODE: '1' } }]") });
+            expect(bypassProblems(root)).toEqual(['webServer 2 does not set AUTH_TEST_MODE=1 while every spec reaches it from loopback']);
+            plant({ 'playwright.config.ts': config("[{ command: 'NEXT_TEST_MODE=1 node s.mjs' }, { command: 'AUTH_TEST_MODE=1 NEXT_TEST_MODE=1 node collab.mjs' }]") });
             expect(bypassProblems(root)).toEqual(['the webServer does not set AUTH_TEST_MODE=1 while every spec reaches it from loopback']);
             plant({ 'playwright.config.ts': config("{ command: 'node s.mjs' }", "const BASE_URL = 'https://staging.example.test';") });
             expect(bypassProblems(root)).toEqual([]);

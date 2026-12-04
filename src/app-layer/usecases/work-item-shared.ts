@@ -124,6 +124,17 @@ export function notificationsTz(): string {
 }
 
 /**
+ * The read gate (sub-phase 4.3c, an item's presence room): the live item,
+ * visible to the caller, archived projects' items included as the detail
+ * reads them; a missing, deleted or invisible item is a 404. One statement.
+ */
+export async function loadReadableItem(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string): Promise<WorkItemGateRow> {
+    const item = await WorkItemRepository.findVisible(db, ctx, v, id);
+    if (!item) throw notFound('Work item not found');
+    return item;
+}
+
+/**
  * The write gate: the live item, visible to the caller, in a project that is
  * not archived. A missing, deleted or invisible item (or one in a deleted
  * project) is a 404; an archived project's item is a 409.

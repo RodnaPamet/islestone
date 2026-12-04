@@ -923,6 +923,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Mint a page's 60-second collaboration token: write access only with pages.edit in a writable tree (4.1b, ADR 0005 §6.2).",
     },
     {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/presence-token$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: "Mint an item's 60-second presence token, always read, for its presence room on the collaboration server (4.3c, decision 434).",
+    },
+    {
         path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions$`),
         methods: ['GET'],
         permission: 'pages.view',

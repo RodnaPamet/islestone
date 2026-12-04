@@ -21,6 +21,7 @@
  * Written fresh for Islestone.
  */
 import dynamic from 'next/dynamic';
+import type { HocuspocusProvider } from '@hocuspocus/provider';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -33,6 +34,7 @@ import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { PageData, PageDetail } from '@/lib/pages/types';
 
 import { CanvasBody } from '@/components/canvas/CanvasBody';
+import { LazyPageHereNow } from '@/components/presence/lazy-here-now';
 
 import type { CommentBridgeSlot } from './comments/comment-bridge';
 import { PageBody } from './editor/PageBody';
@@ -100,6 +102,7 @@ export function PageView({
     const writes = usePageWrites();
     const [titleTarget, setTitleTarget] = useState<PageTitleDialogTarget | null>(null);
     const [moving, setMoving] = useState<PageData | null>(null);
+    const [provider, setProvider] = useState<HocuspocusProvider | null>(null);
     // One bridge per page between the editor and the comments panel (4.1d); a canvas has no text to anchor to.
     const bridge = useMemo<CommentBridgeSlot | null>(() => (page.kind === 'CANVAS' ? null : {}), [page.kind]);
     const tree = treeKeyOf(scope);
@@ -119,7 +122,14 @@ export function PageView({
             back={{ smart: true }}
             breadcrumbs={breadcrumbs}
             title={page.title}
-            meta={scope.kind === 'project' && scope.archived ? <span className="text-xs text-content-muted">{t('archived')}</span> : undefined}
+            meta={
+                (scope.kind === 'project' && scope.archived) || provider ? (
+                    <span className="flex flex-wrap items-center gap-tight">
+                        {scope.kind === 'project' && scope.archived && <span className="text-xs text-content-muted">{t('archived')}</span>}
+                        {provider && <LazyPageHereNow provider={provider} />}
+                    </span>
+                ) : undefined
+            }
             actions={
                 <span className="flex flex-wrap gap-tight">
                     <WatchButton pageId={page.id} />
@@ -141,7 +151,7 @@ export function PageView({
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} comments={bridge} />}
+                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} /> : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">
