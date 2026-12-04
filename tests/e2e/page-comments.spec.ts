@@ -5,7 +5,8 @@
  * and its highlight show, nothing is written to the document; an invited
  * member opens the page, sees the conversation and replies; the owner, who
  * watches the page they made, has a `PAGE_COMMENTED` bell for the reply;
- * the owner resolves the conversation and it folds away. A second test, one
+ * the reply reaches the owner's open panel without a reload (4.3b, owner
+ * decision 487); the owner resolves the conversation and it folds away. A second test, one
  * person: a comment on the whole page, edited, and deleted through the undo
  * toast; and a comment whose text is then deleted reads "removed".
  *
@@ -89,8 +90,8 @@ test.describe('comments on a page', () => {
                 .poll(async () => JSON.stringify(await (await owner.request.get(`/api/t/${slug}/notifications?view=all`)).json()), { timeout: 15_000 })
                 .toContain('PAGE_COMMENTED');
 
-            // The owner reads the reply and resolves the conversation: it folds away.
-            await owner.reload();
+            // The reply reaches the owner's open panel without a reload (4.3b,
+            // decision 487); the owner resolves the conversation: it folds away.
             await expect(commentsOf(owner).getByText('Yes, on Monday.')).toBeVisible({ timeout: 15_000 });
             await commentsOf(owner).getByRole('button', { name: /^Resolve the conversation started by/ }).click();
             await expect(commentsOf(owner).getByRole('button', { name: 'Show resolved (1)' })).toBeVisible();
