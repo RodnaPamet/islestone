@@ -54,6 +54,7 @@ tripwire.
 | `WorkItem` | `description` | A work item's description (sub-phase 2.2, ADR 0002 §11). The title stays plaintext: it is searched and quoted. |
 | `Comment` | `body` | A comment's text (2.2). |
 | `WorkItemTemplate` | `description` | An item template's description (sub-phase 2.5c, owner decision 73). Its name and title stay plaintext. |
+| `WorkItem`, `Comment`, `WorkItemTemplate` | `descriptionJson`, `bodyJson`, `descriptionJson` | The item-text document beside the plain-text projection in `description` / `body` (sub-phase 4.1g, decision 369; a page comment's `bodyJson` since 4.1d). A description or comment is two ciphertexts, written together; both key rotations re-wrap both. |
 | `CalendarConnection` | `tokenEncrypted` | A member's calendar OAuth token pair and its expiry, one JSON blob (roadmap 3.3b, owner decision 238; ADR 0011 §7): under the workspace's DEK so both key rotations re-encrypt it; NULL once revoked or torn down; never rendered, logged or audited. Not on `Account`: a calendar grant never rides on a sign-in row. |
 | `ProjectTemplate` | `contentJson` | A project template's whole content, one JSON document (fields, milestones, item templates with their descriptions, starter items), encrypted as one value (2.5c, decision 73). Its name stays plaintext. |
 
@@ -86,6 +87,35 @@ investigation needs plaintext entries. Its free-text `details` holds
 redacted, structured payloads (`docs/audit-trail.md`). Names, statuses,
 enums, dates and foreign keys stay plaintext because filters and indexes
 need them.
+
+## Raw writes
+
+The extension encrypts what goes through Prisma's query API; a raw statement
+(`$queryRaw`, `$executeRaw`) is invisible to it. Two kinds of code write a
+manifest column raw, and each encrypts the value itself, exactly as the
+extension would:
+
+- **The key rotations' sweeps** (below, "Rotating the master key" and
+  "Rotating a workspace's data key"), which re-wrap a ciphertext
+  conditionally on the one they read.
+- **The rich-text conversion** (sub-phase 4.1g, decision 373;
+  `ItemTextConversionRepository`), which writes a converted description's or
+  comment's document (and, where the whitespace changed, its projection) with
+  one conditional `UPDATE … FROM unnest(…)` per page, so that a conversion is
+  not an edit: no `version`, no `updatedAt`, and no audit-extension row per
+  row. Its values are encrypted under the workspace's current DEK (`v2:`) by
+  `tenantFieldEncrypter` (`src/lib/security/tenant-field-encryption.ts`,
+  `encryptWithKey` over `getTenantDek`); a workspace whose DEK cannot be
+  resolved stops the run, never falls back to the global key. The write is
+  conditional on the stored ciphertext the page read, so it and a rotation
+  running at the same time never overwrite each other: whichever writes second
+  finds another ciphertext and leaves the row (a rotation reads the
+  conversion's `v2:` value like any other; the conversion leaves a re-wrapped
+  row for its next run).
+
+`tests/unit/audit-trail-guardrails.test.ts` refuses a raw write to an
+interpolated table outside the sweeps; the conversion names its tables
+literally.
 
 ## `User.email` and `User.emailHash`
 
