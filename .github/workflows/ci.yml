@@ -264,6 +264,14 @@ jobs:
       - name: Stop the app
         if: always()
         run: scripts/perf/serve.sh stop
+      # The harness has written to the seed (issue #146): production looks like
+      # this seed, not the freshly made one, and a plan that holds only on a
+      # fresh seed is a plan that flips in use. Its report goes beside the first.
+      - name: Plan checks on the seed the harness wrote to (blocking)
+        env:
+          PERF_REPORT_DIR: perf-report/after-harness
+          PERF_PLAN_RUN: after the harness
+        run: npm run test:perf -- --ci tests/perf/plans.test.ts
       - name: Upload the performance report
         if: always()
         uses: actions/upload-artifact@v7

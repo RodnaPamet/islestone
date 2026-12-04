@@ -380,7 +380,8 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         await direct?.$disconnect();
         await prisma.$disconnect();
         const lines = [
-            `### Plan checks (${world?.shape ?? '?'})`,
+            // PERF_PLAN_RUN names a second run on the same job (CI's run after the harness, issue #146).
+            `### Plan checks (${world?.shape ?? '?'}${process.env.PERF_PLAN_RUN ? `, ${process.env.PERF_PLAN_RUN}` : ''})`,
             '',
             '| Query | Statements | Buffers / budget | Indexes | Seq scans |',
             '|---|---:|---:|---|---|',

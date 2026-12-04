@@ -250,7 +250,12 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // 100k: NOT MEASURED (no disk for the 100k seed here): ten times the workspace's rows, twenty times the
     // largest project's (20,000 items against the 10k seed's 1,000), each budgeted at about twice that
     // multiple; replace with about twice the nightly's first 100k measurement.
-    { name: 'analytics: completions in a window, workspace', methods: ['WorkItemTransitionRepository.completionsPerDay', 'WorkItemTransitionRepository.windowCounts'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_creations'], maxBuffers: 100000, maxBuffers100k: 1000000 },
+    // Issue #146: the later-rows probe was a NOT EXISTS, which the planner pulled up into an anti-join and, on a
+    // seed the latency harness had written to (its estimate of the window's completions past about 1,050), ran
+    // as a hash anti-join over a sequential scan of the workspace's record. It is a correlated LIMIT 1 subquery
+    // now (completionsCte), never pulled up: every completion probes its item's rows on the index, on a fresh
+    // seed (50,022 buffers) and on a written-to one (51,063; CI checks both, the second after the harness).
+    { name: 'analytics: completions in a window, workspace', methods: ['WorkItemTransitionRepository.completionsPerDay', 'WorkItemTransitionRepository.windowCounts'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_creations', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 100000, maxBuffers100k: 1000000 },
     { name: 'analytics: completions in a window, one project', methods: ['WorkItemTransitionRepository.completionsPerDay'], indexes: ['WorkItemTransition_completions'], maxBuffers: 3000, maxBuffers100k: 60000 },
     { name: 'analytics: the first start of completed items', methods: ['WorkItemTransitionRepository.completionDurations'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 5500, maxBuffers100k: 110000 },
     { name: 'analytics: flow over a project', methods: ['WorkItemTransitionRepository.flowItemIds', 'WorkItemTransitionRepository.flowDeltas'], indexes: ['WorkItemTransition_tenantId_projectId_at_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 10500, maxBuffers100k: 210000 },
