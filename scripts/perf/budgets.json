@@ -229,9 +229,7 @@
     },
     "canvas-open": {
       "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
-      "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } },
-      "enforced": false,
-      "reportedBecause": "4.2b's (docs/porting/maps/4.2.md, 'Operations'): the budget is proposed at about twice the first measurement at 10k, p50 81 and p95 114 ms (owner question 506, docs/HANDOFF.md); reported and not enforced until the owner decides it and the nightly 100k run has measured it"
+      "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } }
     },
     "create": {
       "write": true,
