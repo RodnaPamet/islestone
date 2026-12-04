@@ -35,6 +35,7 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'page-purge',
     'page-sortkey-rebalance',
     'page-version-compaction',
+    'rich-text-conversion',
     'search-index-rebuild',
     'timesheet-reminder',
     'work-item-due-notification',

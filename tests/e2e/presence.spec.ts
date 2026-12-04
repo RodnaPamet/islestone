@@ -70,7 +70,12 @@ test.describe('Here now', () => {
                 await owner.getByRole('main').getByRole('button', { name: 'Edit description' }).click();
                 await expect(hereNow(member.page).getByRole('img', { name: `${ownerName}: Editing the description` })).toBeVisible({ timeout: 15_000 });
                 await member.page.getByRole('main').getByRole('tab', { name: /Comments/ }).click();
-                await member.page.getByRole('main').getByRole('textbox', { name: 'New comment' }).fill('Thinking about it');
+                // The composer's editor loads when a person starts writing (4.1g).
+                await member.page.getByRole('main').getByRole('button', { name: 'New comment' }).click();
+                const composer = member.page.getByRole('main').getByRole('textbox', { name: 'New comment' });
+                await expect(composer).toBeVisible({ timeout: 15_000 });
+                await composer.click();
+                await member.page.keyboard.type('Thinking about it');
                 await expect(hereNow(owner).getByRole('img', { name: `${memberName}: Writing a comment` })).toBeVisible({ timeout: 15_000 });
                 // What they type never travels with presence.
                 await expect(hereNow(owner)).not.toContainText('Thinking about it');

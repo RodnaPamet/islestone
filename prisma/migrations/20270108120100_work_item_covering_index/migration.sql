@@ -1,0 +1,30 @@
+-- Sub-phase 4.1g, owner decision 499 (2026-12-04): an index-only path for a
+-- workspace's items by id, carrying the columns the list's own `where` reads
+-- beside the id (the project and the team its visibility join names), so a
+-- filter that finds its items through another table (the workspace-wide label
+-- filter of the Analytics counts, `WorkItemRepository.idsMatchingCurrentValues`)
+-- merges against the workspace's ids in order and never visits the heap.
+--
+-- Decision 369 put the item-text document (`descriptionJson`) beside the
+-- projection, doubling a work item's row: on the 10k seed the label filter's
+-- 1,280 primary-key lookups read 3,840 buffers (the plan check "analytics:
+-- counts now and a filter on current values" 4,115 against its 2,500). With
+-- this index it is a merge join over the workspace's 10,000 index entries and
+-- the label index, every heap page skipped through the visibility map: about
+-- 420 buffers for the check. docs/performance.md, "Rich text in work items
+-- (4.1g)".
+--
+-- The project and the team are INCLUDE columns, never key columns. As key
+-- columns ("tenantId", "id", "projectId", "teamId") they are index conditions
+-- a project's scan may choose: on a restored dump the planner took that index
+-- for the workload's and the time totals' items read (a nested loop over the
+-- workspace's projects), walking the workspace's whole id range once per
+-- project, 11,487 buffers where `WorkItem_tenantId_projectId_number_key` reads
+-- 2,226. As INCLUDE columns they serve an index-only scan and condition nothing.
+-- Prisma cannot declare INCLUDE, and its diff reads this index as the two key
+-- columns alone and would drop it: the index is here only, with its residue
+-- group in prisma/fresh-db-schema-drift.expected.sql, and
+-- tests/integration/rich-text-items.test.ts holds its definition in the
+-- catalogue. Tenant-leading.
+
+CREATE INDEX "WorkItem_tenantId_id_covering" ON "WorkItem"("tenantId", "id") INCLUDE ("projectId", "teamId");

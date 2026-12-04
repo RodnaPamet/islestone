@@ -733,6 +733,7 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'admin/roles/[roleId]/route.ts', method: 'PATCH', key: 'admin.manage', subject: 'a fresh custom role', fixture: 'freshCustomRole', body: () => ({ description: 'Changed by the matrix' }), expect: ADMIN },
         { route: 'admin/roles/[roleId]/route.ts', method: 'DELETE', key: 'admin.manage', subject: 'a fresh custom role', fixture: 'freshCustomRole', expect: ADMIN },
         { route: 'admin/search-index/rebuild/route.ts', method: 'POST', key: 'admin.manage', subject: 'a forced rebuild', expect: ADMIN },
+        { route: 'admin/rich-text-conversion/route.ts', method: 'POST', key: 'admin.manage', subject: 'a conversion run', expect: ADMIN },
         { route: 'admin/security-settings/route.ts', method: 'GET', key: 'admin.manage', subject: "the workspace's security settings", expect: ADMIN },
         { route: 'admin/security-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's security settings", body: () => ({ mfaFailClosed: false }), expect: ADMIN },
         { route: 'admin/sessions/route.ts', method: 'GET', key: 'admin.members', subject: "the workspace's sessions", expect: ADMIN },

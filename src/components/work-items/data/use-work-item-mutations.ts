@@ -37,6 +37,7 @@ import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { CustomFieldValueData } from '@/lib/work-items/custom-fields';
 import type { WorkItemDetailData, WorkItemRow, WorkflowStateCategory } from '@/lib/work-items/types';
 import { estimateColumnOf, type EstimateUnitValue } from '@/lib/work-items/estimate';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 
 import { useWorkConfig, type WorkConfigIndex } from './use-work-config';
 import { useWorkItemCache, type WorkItemCache } from './work-item-cache';
@@ -210,7 +211,7 @@ export function useWorkItemMutations() {
 
         return {
             /** Edit title, description, priority, type or dates (`PATCH`, `If-Match`). */
-            updateFields(item: WorkItemRow, patch: Partial<Pick<WorkItemRow, 'title' | 'priority' | 'typeId' | 'dueDate' | 'startDate'>> & { description?: string | null }) {
+            updateFields(item: WorkItemRow, patch: Partial<Pick<WorkItemRow, 'title' | 'priority' | 'typeId' | 'dueDate' | 'startDate'>> & { description?: ItemTextDocument | null }) {
                 const { description, ...rowFields } = patch;
                 // A description edit is never retried on its own: the conflict
                 // answer carries no description, so the client cannot tell

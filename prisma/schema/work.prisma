@@ -229,9 +229,14 @@ model WorkItem {
   typeId          String
   /// Plaintext: searched, shown in notifications, quoted in commits.
   title           String
-  /// ENCRYPTED (manifest `src/lib/security/encrypted-fields.ts`) and
-  /// sanitised on write. Audit entries record that it changed, never its text.
+  /// ENCRYPTED (manifest `src/lib/security/encrypted-fields.ts`): the plain-text
+  /// projection of `descriptionJson` (sub-phase 4.1g, decisions 340 and 369),
+  /// written with it. Audit entries record that it changed, never its text.
   description     String?
+  /// The description as an item-text document (JSON, ENCRYPTED; 4.1g), validated by
+  /// `sanitizeRichTextDocument`. NULL with a description only on a row not yet
+  /// converted (`rich-text-conversion`; `WorkItem_rich_text_pending`).
+  descriptionJson String?
   stateId         String
   /// Denormalised; held by the composite FK to `WorkflowState`.
   stateCategory   WorkflowStateCategory
@@ -386,6 +391,12 @@ model WorkItem {
   /// goal's progress, 3.2b) is the partial `WorkItem_progress_project_path`,
   /// in migration `20261216120000_work_item_progress_index` only: Prisma
   /// cannot declare its predicate.
+  /// A workspace's items by id, covering the project and team the list's
+  /// visibility join reads (4.1g, decision 499), is
+  /// `WorkItem_tenantId_id_covering` with `INCLUDE ("projectId", "teamId")`, in
+  /// migration `20270108120100_work_item_covering_index` only: Prisma cannot
+  /// declare INCLUDE (its residue group in
+  /// `prisma/fresh-db-schema-drift.expected.sql`).
   /// The purge sweep across every workspace (ADR 0002 §13's one exception).
   @@index([deletedAt])
 }
@@ -496,9 +507,11 @@ model Comment {
   /// A reply's root comment, on the same page (4.1d); NULL for a root.
   parentCommentId  String?
   authorUserId     String
-  /// The plain-text projection (ENCRYPTED): an item comment's text, or a page comment's document as text.
+  /// The plain-text projection (ENCRYPTED) of `bodyJson`, written with it; an item comment not yet converted holds its old text.
   body             String
-  /// A page comment's rich text (4.1d, decision 356): the item-text document as JSON, ENCRYPTED.
+  /// The rich text (4.1d, decision 356; item comments from 4.1g, decision 340): the item-text
+  /// document as JSON, ENCRYPTED, written with `body`. NULL only on an item comment not yet
+  /// converted (the `rich-text-conversion` job; `Comment_rich_text_pending`).
   bodyJson         String?
   /// The anchor's start and end (4.1d): Yjs relative positions, base64; never text.
   anchorFrom       String?
@@ -966,7 +979,10 @@ model WorkItemTemplate {
   /// Plaintext, sanitised; unique in the project.
   name                  String
   title                 String
+  /// The plain-text projection of `descriptionJson` (ENCRYPTED; sub-phase 4.1g, decision 369).
   description           String?
+  /// The description's item-text document as JSON (ENCRYPTED, manifest; 4.1g, decisions 340 and 371), written with `description`.
+  descriptionJson       String?
   typeId                String?
   priority              WorkItemPriority @default(NONE)
   /// A member's user id, checked at save and at use; no FK (a removed member is cleared, `removeTenantMember`).

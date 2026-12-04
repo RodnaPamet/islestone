@@ -68,7 +68,12 @@ test.describe('questions', () => {
         // Comment, then mark it as the answer: the item moves to Done.
         await page.goto(`/t/${slug}/work-items/${item.key}`);
         await main.getByRole('tab', { name: /Comments/ }).click();
-        await main.getByRole('textbox', { name: 'New comment' }).fill('Next Tuesday at nine.');
+        // The composer's editor loads when a person starts writing (4.1g).
+        await main.getByRole('button', { name: 'New comment' }).click();
+        const composer = main.getByRole('textbox', { name: 'New comment' });
+        await expect(composer).toBeVisible({ timeout: 15_000 });
+        await composer.click();
+        await page.keyboard.type('Next Tuesday at nine.');
         const commented = page.waitForResponse((r) => r.url().endsWith('/comments') && r.request().method() === 'POST');
         await main.getByRole('button', { name: 'Comment', exact: true }).click();
         expect((await commented).status()).toBe(201);

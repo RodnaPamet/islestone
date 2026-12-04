@@ -258,6 +258,12 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'rich-text-conversion',
+        pattern: '50 3 * * *',    // 03:50 UTC (decision 373), after the 03:10 purge
+        description: 'Convert every description, item comment and item-template description that holds text and no document to an item-text document, in each live workspace with any left, as its system user (4.1g, decisions 370 and 373): by lines only, a token a mention only where its row exists; no version, edit time, mention, bell or per-row audit; one counts-only RICH_TEXT_CONVERTED per workspace. A no-op once nothing is left.',
+        defaultPayload: {},
+    },
+    {
         name: 'search-index-rebuild',
         pattern: '40 2 * * *',    // 02:40 in NOTIFICATIONS_TZ, a quiet hour, before the 03:10 purge
         tz: env.NOTIFICATIONS_TZ,

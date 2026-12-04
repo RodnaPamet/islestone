@@ -11,8 +11,8 @@
 --  direction — a statement the diff produces that is not listed here, and
 --  a statement listed here that the diff no longer produces.
 --
---  The residue holds ONE statement, below, with its reason. Otherwise the
---  migrations reproduce the schema exactly. Adding a line here is the one edit that can hide a real defect, so a
+--  The residue holds TWO statements, below, each with its reason. Otherwise
+--  the migrations reproduce the schema exactly. Adding a line here is the one edit that can hide a real defect, so a
 --  line is added only for a divergence that is intentional, with a
 --  comment group above it saying why. Widening this file is not a way to
 --  make new drift pass.
@@ -31,3 +31,19 @@
 -- create site, a nullable column lets a row without a hash break sign-in.
 -- tests/guards/pii-hash-not-null.test.ts pins both halves.
 ALTER TABLE "User" ALTER COLUMN "emailHash" DROP NOT NULL;
+
+-- ── GROUP 2 — WorkItem_tenantId_id_covering: an INCLUDE Prisma cannot declare ──
+--
+-- Deliberate (sub-phase 4.1g, owner decision 499; migration
+-- 20270108120100_work_item_covering_index). The index is ("tenantId", "id")
+-- INCLUDE ("projectId", "teamId"): an index-only path for a filter that finds
+-- its items through another table and merges against the workspace's ids.
+-- Prisma has no INCLUDE, reads the index as its two key columns, finds no
+-- such index in the schema and would drop it. Declaring `@@index([tenantId,
+-- id])` instead is no fix: the diff then pairs the declaration with the
+-- partial `WorkItem_rich_text_pending` on the same two columns and renames it.
+-- Nor is making the two INCLUDE columns key columns: as index conditions a
+-- project's scan chose them on a restored dump and walked the whole workspace
+-- once per project. tests/integration/rich-text-items.test.ts holds the
+-- definition in the catalogue.
+DROP INDEX "WorkItem_tenantId_id_covering";

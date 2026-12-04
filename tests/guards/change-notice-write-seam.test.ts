@@ -68,6 +68,10 @@ const EXEMPT: Record<string, string> = {
         'the purge of pages soft-deleted long ago: their `page` delete notice went out with the soft delete',
     'src/app-layer/repositories/PageContentRepository.ts#store':
         "a page's content and `contentUpdatedAt`: the editor's own document carries the change to everyone in it, and the `page` kind names deletes, moves, scope and comments only (decisions 428 and 487)",
+    'src/app-layer/repositories/ItemTextConversionRepository.ts#writeDescriptions':
+        "the one-time rich-text conversion (4.1g, decision 373): a description's words and version do not change, only the column it is read from, so no view shows anything new",
+    'src/app-layer/repositories/ItemTextConversionRepository.ts#writeComments':
+        "the one-time rich-text conversion (4.1g, decision 373): a comment's words do not change, only the column it is read from, so no view shows anything new",
 };
 
 function sources(root: string): string[] {

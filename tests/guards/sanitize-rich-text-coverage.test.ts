@@ -36,6 +36,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { gitFiles } from '../helpers/git-files';
 import { codeOf } from '../helpers/source-blocks';
 
 import { ENCRYPTED_FIELDS } from '@/lib/security/encrypted-fields';
@@ -57,20 +58,34 @@ type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyC
 const RICH_TEXT_COVERAGE: Readonly<
     Record<string, { usecases: readonly string[]; sanitizer: Sanitizer; perUsecase?: Readonly<Record<string, Sanitizer>> }>
 > = {
-    // Sub-phase 2.2: the work-item description and the comment body.
-    WorkItem: { usecases: ['src/app-layer/usecases/work-item.ts'], sanitizer: 'sanitizePlainText' },
-    // Sub-phase 4.1d: a page comment is a rich-text document from the start
-    // (decision 356), validated and sanitised node by node by
-    // sanitizeRichTextDocument before `bodyJson` and its projection are stored.
-    Comment: {
-        usecases: ['src/app-layer/usecases/work-item-collab.ts', 'src/app-layer/usecases/page-comment.ts'],
+    // Sub-phase 2.2: the work-item description and the comment body; since
+    // 4.1g (decision 368) both are item-text documents, validated and
+    // sanitised node by node by sanitizeRichTextDocument in the one seam,
+    // `itemTextFromInput` (usecases/item-text.ts), which every writer of a
+    // description, a comment or a template's description calls
+    // (`ITEM_TEXT_WRITERS` below). The plain-text projection stored beside
+    // the document is derived from the sanitised document, never from input.
+    WorkItem: {
+        usecases: ['src/app-layer/usecases/work-item.ts', 'src/app-layer/usecases/item-text.ts'],
         sanitizer: 'sanitizePlainText',
-        perUsecase: { 'src/app-layer/usecases/page-comment.ts': 'sanitizeRichTextDocument' },
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
     },
+    // Sub-phase 4.1d: a page comment is a rich-text document from the start
+    // (decision 356); since 4.1g an item comment too, through the same seam.
+    Comment: { usecases: ['src/app-layer/usecases/item-text.ts'], sanitizer: 'sanitizeRichTextDocument' },
     // Sub-phase 2.5c: an item template's description, and a project
-    // template's content, sanitised field by field before it is serialised.
-    WorkItemTemplate: { usecases: ['src/app-layer/usecases/work-item-template.ts'], sanitizer: 'sanitizePlainText' },
-    ProjectTemplate: { usecases: ['src/app-layer/usecases/project-template.ts'], sanitizer: 'sanitizePlainText' },
+    // template's content, sanitised field by field before it is serialised
+    // (names as plain text; descriptions as documents since 4.1g).
+    WorkItemTemplate: {
+        usecases: ['src/app-layer/usecases/work-item-template.ts', 'src/app-layer/usecases/item-text.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
+    },
+    ProjectTemplate: {
+        usecases: ['src/app-layer/usecases/project-template.ts', 'src/app-layer/usecases/item-text.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
+    },
     // Sub-phase 2.6a: a request's text, its answers and both notes.
     IntakeRequest: { usecases: ['src/app-layer/usecases/intake-request.ts'], sanitizer: 'sanitizePlainText' },
     Goal: { usecases: ['src/app-layer/usecases/goal.ts'], sanitizer: 'sanitizePlainText' },
@@ -203,7 +218,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // The population is the two bodies sub-phase 2.2 encrypts and the
         // two template columns of 2.5c and the intake request of 2.6a; another
         // encrypted free-text model must be classified before it lands.
-        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate']);
+        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
         expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff']);
     });
 
@@ -238,4 +253,35 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
             }
         },
     );
+});
+
+/**
+ * The writers of item text (4.1g, decision 368): every usecase that stores a
+ * work item's description, an item or page comment's body, or an item or
+ * project template's description takes the text through `itemTextFromInput`
+ * (the seam that calls sanitizeRichTextDocument) and never stores the
+ * request's own string or document.
+ */
+const ITEM_TEXT_WRITERS = [
+    'src/app-layer/usecases/work-item.ts',
+    'src/app-layer/usecases/work-item-collab.ts',
+    'src/app-layer/usecases/page-comment.ts',
+    'src/app-layer/usecases/work-item-template.ts',
+    'src/app-layer/usecases/project-template.ts',
+] as const;
+
+describe('item-text writers go through the one seam (4.1g)', () => {
+    it.each(ITEM_TEXT_WRITERS)('%s imports AND calls itemTextFromInput', (relPath) => {
+        const src = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+        const importRe = /import\s+\{[^}]*\bitemTextFromInput\b[^}]*\}\s+from\s+['"]\.\/item-text['"]/;
+        expect(importRe.test(src)).toBe(true);
+        expect(/\bitemTextFromInput\s*\(/.test(readFile(relPath))).toBe(true);
+    });
+
+    it('no other usecase calls sanitizeRichTextDocument itself', () => {
+        const callers = gitFiles(REPO_ROOT)
+            .filter((f) => f.startsWith('src/app-layer/') && f.endsWith('.ts'))
+            .filter((f) => /\bsanitizeRichTextDocument\s*\(/.test(readFile(f)));
+        expect(callers).toEqual(['src/app-layer/usecases/item-text.ts']);
+    });
 });

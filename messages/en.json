@@ -838,7 +838,8 @@
             "keepEditing": "Keep editing",
             "goSettings": "Set up a project in Settings",
             "noTemplate": "No template",
-            "templateHint": "The template's sub-items and field values are added when you create the work item."
+            "templateHint": "The template's sub-items and field values are added when you create the work item.",
+            "descriptionPrompt": "Add a description…"
         },
         "detail": {
             "tabs": {
@@ -910,7 +911,9 @@
             "searchPages": "Search pages…",
             "pageNoAccess": "No access",
             "mentionedInPages": "Mentioned in pages",
-            "pagePanelFailed": "The page links could not load. Reload the page to try again."
+            "pagePanelFailed": "The page links could not load. Reload the page to try again.",
+            "commentPlaceholder": "Write a comment. Type @ to mention a member.",
+            "textLoadFailed": "This text could not load. Reload the page to try again."
         },
         "relation": {
             "blocks": "Blocks",
@@ -965,11 +968,6 @@
             "reviewersChanged": "changed the reviewers",
             "reviewerWithdrawn": "withdrew a reviewer",
             "estimateChanged": "changed the estimate"
-        },
-        "mentions": {
-            "hint": "Type @ to mention a member.",
-            "pickerLabel": "Mention a member",
-            "formerMember": "a former member"
         },
         "subItems": {
             "title": "Sub-items",
@@ -1152,7 +1150,8 @@
             "cancelEdit": "Cancel",
             "done": "Done",
             "addQuestion": "Add a Question template",
-            "estimate": "Estimate"
+            "estimate": "Estimate",
+            "descriptionPrompt": "Add a description…"
         },
         "repeat": {
             "badgeRepeats": "Repeats",

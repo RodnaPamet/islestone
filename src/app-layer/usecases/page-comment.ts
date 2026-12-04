@@ -13,7 +13,8 @@
  *     document passes `sanitizeRichTextDocument` (400 `RICH_TEXT_INVALID`
  *     naming the path), and the sanitised document and its plain-text
  *     projection are stored together, both encrypted. Nothing a client sends
- *     as the projection is taken.
+ *     as the projection is taken. From 4.1g a plain string is accepted too
+ *     (decision 372; `itemTextFromInput`).
  *   - Reads take `pages.view`; adding, replying, resolving and reopening take
  *     `pages.comment` (a reader who may comment need not edit: commenting
  *     writes nothing to the page). An archived project's pages take no
@@ -40,7 +41,6 @@
  *
  * Written fresh for Islestone.
  */
-import { mentionIdsOf } from '../domain/mention';
 import { logEvent } from '../events/audit';
 import { createPageCommentNotifications } from '../notifications/page-comment';
 import { commentDeleteBasis, mayEditComment } from '../policies/comment.policies';
@@ -52,6 +52,7 @@ import { PAGE_COMMENTS_MAX, PageCommentRepository, type PageCommentRow } from '.
 import { PageSearchVectorRepository } from '../repositories/PageSearchVectorRepository';
 import { PageWatcherRepository } from '../repositories/PageWatcherRepository';
 import type { RequestContext } from '../types';
+import { itemTextFromInput, tokenAllowance } from './item-text';
 import { writesAsPerson } from './mention';
 import { loadReadablePage } from './page';
 import { emitPageMentionBells, pageMentionableAmong, type PageMentionNotice, type PageRef } from './page-mention';
@@ -63,7 +64,6 @@ import type { CommentAnchor, PageCommentData, PageCommentsData } from '@/lib/pag
 import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { tenantPagePath } from '@/lib/pages/paths';
 import type { PageScope } from '@/lib/pages/types';
-import { sanitizeRichTextDocument } from '@/lib/security/sanitize';
 
 /** A root holds at most this many live replies; one more is refused (a delete reads them all). */
 export const PAGE_COMMENT_REPLIES_MAX = 200;
@@ -104,21 +104,17 @@ function pageRefOf(page: { id: string; projectId: string | null; title: string }
     return { id: page.id, projectId: page.projectId, title: page.title };
 }
 
-/** The sanitised document and its projection, or a 400 naming the path; an empty comment is refused. */
-function cleanDocument(raw: unknown): { document: ItemTextDocument; plainText: string; mentionIds: string[] } {
-    const result = sanitizeRichTextDocument(raw);
-    if (!result.ok) {
-        throw new ValidationError(`The comment's text is not valid at ${result.refusal.path}: ${result.refusal.problem}`, {
-            reason: 'RICH_TEXT_INVALID',
-            path: result.refusal.path,
-            problem: result.refusal.problem,
-        });
-    }
-    if (result.plainText.trim().length === 0 && result.mentionIds.length === 0) {
-        throw new ValidationError('A comment needs some text.', { reason: 'COMMENT_EMPTY' });
-    }
+/**
+ * The sanitised document and its projection, or a 400 naming the path; an
+ * empty comment is refused. From 4.1g a plain string is accepted too and
+ * converted by its lines (decision 372), its `<@userId>` tokens naming people
+ * only for a person's own write (decision 374).
+ */
+function cleanDocument(ctx: RequestContext, raw: unknown): { document: ItemTextDocument; plainText: string; mentionIds: string[] } {
+    const text = itemTextFromInput(raw, { field: 'comment', mentions: tokenAllowance(writesAsPerson(ctx)) });
+    if (!text) throw new ValidationError('A comment needs some text.', { reason: 'COMMENT_EMPTY' });
     // The ids come from the sanitised document, never from the request (one grammar: `mentionIdsOf`).
-    return { document: result.document, plainText: result.plainText, mentionIds: mentionIdsOf(result.document) };
+    return { document: text.document, plainText: text.plainText, mentionIds: text.mentionIds };
 }
 
 function refuseArchived(): never {
@@ -311,7 +307,7 @@ export interface AddPageCommentInput {
 /** Add a comment or a reply to a page. */
 export async function addPageComment(ctx: RequestContext, pageId: string, input: AddPageCommentInput): Promise<PageCommentData> {
     assertCanCommentOnPages(ctx);
-    const text = cleanDocument(input.body);
+    const text = cleanDocument(ctx, input.body);
     const parentCommentId = input.parentCommentId ?? null;
     const anchor = parentCommentId ? null : (input.anchor ?? null);
     const outcome = await runInTenantContext(ctx, async (db) => {
@@ -361,7 +357,7 @@ export async function addPageComment(ctx: RequestContext, pageId: string, input:
 /** Change a comment's text: its author only (decision 53). */
 export async function editPageComment(ctx: RequestContext, pageId: string, commentId: string, input: { body: unknown }): Promise<PageCommentData> {
     assertCanCommentOnPages(ctx);
-    const text = cleanDocument(input.body);
+    const text = cleanDocument(ctx, input.body);
     const outcome = await runInTenantContext(ctx, async (db) => {
         const { page } = await loadCommentablePage(db, ctx, pageId);
         const locked = await PageCommentRepository.lock(db, ctx, page.id, commentId);

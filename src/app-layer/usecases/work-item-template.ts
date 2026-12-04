@@ -40,6 +40,7 @@ import type { PrismaTx } from '@/lib/db-context';
 import { runInTenantContext } from '@/lib/db-context';
 import { ConflictError, badRequest, notFound } from '@/lib/errors/types';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { itemTextFromInput, itemTextFromStored, type ItemTextInput } from './item-text';
 import { TEMPLATE_LIMITS } from '@/lib/schemas/template';
 import type { WorkItemPriority, WorkItemTemplateData } from '@/lib/work-items/types';
 import { todayClock } from '@/lib/clock';
@@ -59,7 +60,8 @@ export function toWorkItemTemplateData(row: WorkItemTemplateRow): WorkItemTempla
         projectId: row.projectId,
         name: row.name,
         title: row.title,
-        description: row.description,
+        // The document while it is current, else the text converted (4.1g); templates record no mentions.
+        description: itemTextFromStored(row.description, row.descriptionJson),
         typeId: row.typeId,
         priority: row.priority,
         labelIds: row.labels.map((l) => l.labelId),
@@ -165,7 +167,8 @@ function nameTaken(name: string): never {
 export interface ItemTemplateInput {
     name?: string;
     title?: string;
-    description?: string | null;
+    /** An item-text document or a plain string (4.1g, decision 372); a template's tokens name nobody. */
+    description?: ItemTextInput;
     typeId?: string | null;
     priority?: WorkItemPriority;
     labelIds?: string[];
@@ -188,7 +191,12 @@ async function checkedColumns(
     const data: Partial<TemplateColumns> = {};
     if (input.name !== undefined) data.name = cleanName(input.name);
     if (input.title !== undefined) data.title = cleanTitle(input.title);
-    if (input.description !== undefined) data.description = input.description ? sanitizePlainText(input.description) : null;
+    if (input.description !== undefined) {
+        // A template records no mentions (decision 129): its tokens stay text.
+        const text = itemTextFromInput(input.description, { field: 'description' });
+        data.description = text?.plainText ?? null;
+        data.descriptionJson = text?.json ?? null;
+    }
     if (input.typeId !== undefined) {
         if (input.typeId) {
             const type = await WorkItemTypeRepository.getById(db, ctx, input.typeId);
@@ -270,6 +278,7 @@ export async function createWorkItemTemplate(
             name: data.name!,
             title: data.title!,
             description: data.description ?? null,
+            descriptionJson: data.descriptionJson ?? null,
             typeId: data.typeId ?? null,
             priority: data.priority ?? 'NONE',
             assigneeId: data.assigneeId ?? null,
@@ -323,7 +332,8 @@ export async function updateWorkItemTemplate(
             const neighbour = await WorkItemTemplateRepository.neighbour(db, ctx, project.id, anchor, side, row.id);
             extra.sortKey = side === 'after' ? keyBetween(anchor.sortKey, neighbour?.sortKey ?? null) : keyBetween(neighbour?.sortKey ?? null, anchor.sortKey);
         }
-        const changedFields = [...Object.keys(data), ...Object.keys(extra), ...(labelIds !== undefined ? ['labelIds'] : [])];
+        // The document and its projection are one field, named `description`.
+        const changedFields = [...Object.keys(data).filter((k) => k !== 'descriptionJson'), ...Object.keys(extra), ...(labelIds !== undefined ? ['labelIds'] : [])];
         if (changedFields.length > 0) {
             await WorkItemTemplateRepository.update(db, ctx, row.id, { ...data, ...extra }, labelIds);
             const action =

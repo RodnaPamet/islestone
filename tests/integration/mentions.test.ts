@@ -39,6 +39,7 @@ import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
 import { makeRequestContext } from '../helpers/make-context';
+import { textOf } from '../helpers/item-text';
 
 import { DB_AVAILABLE } from './db-helper';
 
@@ -199,7 +200,8 @@ describeFn('mentions', () => {
             const accepted = await acceptIntakeRequest(owner, sent.id, { typeId }, sent.version);
             const itemId = accepted.workItemId!;
             const item = await getWorkItem(owner, itemId);
-            expect(item.description).toContain(`<@${viewer.userId}>`);
+            // The requester's token stays text: an intake accept converts with no mentions.
+            expect(textOf(item.description)).toContain(`<@${viewer.userId}>`);
             expect(item.descriptionMentions).toEqual([]);
             expect(await bells(itemId)).toEqual([]);
         });

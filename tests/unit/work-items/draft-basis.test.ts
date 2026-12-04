@@ -8,19 +8,37 @@ import type { WorkItemRow } from '@/lib/work-items/types';
 
 describe('followDraft', () => {
     it('takes the server\'s first text', () => {
-        expect(followDraft(null, '', { text: 'Fix the boiler', version: 1 })).toEqual({ base: { text: 'Fix the boiler', version: 1 }, text: 'Fix the boiler' });
+        expect(followDraft(null, '', { text: 'Fix the boiler', version: 1 })).toEqual({ base: { text: 'Fix the boiler', version: 1 }, text: 'Fix the boiler', adopted: true });
     });
 
     it('follows the server while the draft is unchanged', () => {
-        expect(followDraft({ text: 'a', version: 1 }, 'a', { text: 'b', version: 2 })).toEqual({ base: { text: 'b', version: 2 }, text: 'b' });
+        expect(followDraft({ text: 'a', version: 1 }, 'a', { text: 'b', version: 2 })).toEqual({ base: { text: 'b', version: 2 }, text: 'b', adopted: true });
     });
 
     it('keeps a changed draft and the version it started from', () => {
-        expect(followDraft({ text: 'a', version: 1 }, 'a, mine', { text: 'b', version: 2 })).toEqual({ base: { text: 'a', version: 1 }, text: null });
+        expect(followDraft({ text: 'a', version: 1 }, 'a, mine', { text: 'b', version: 2 })).toEqual({ base: { text: 'a', version: 1 }, text: null, adopted: false });
     });
 
     it('a draft the server now holds (its own save) moves its base', () => {
-        expect(followDraft({ text: 'a', version: 1 }, 'mine', { text: 'mine', version: 2 })).toEqual({ base: { text: 'mine', version: 2 }, text: null });
+        expect(followDraft({ text: 'a', version: 1 }, 'mine', { text: 'mine', version: 2 })).toEqual({ base: { text: 'mine', version: 2 }, text: null, adopted: false });
+    });
+});
+
+describe('followDraft over item-text documents (4.1g)', () => {
+    type Doc = { type: 'doc'; content: Array<{ type: string; text?: string }> } | null;
+    const doc = (text: string): Doc => ({ type: 'doc', content: [{ type: 'text', text }] });
+    const same = (a: Doc, b: Doc) => JSON.stringify(a) === JSON.stringify(b);
+
+    it('compares by content, not identity: an equal document is no change', () => {
+        expect(followDraft<Doc>({ text: doc('a'), version: 1 }, doc('a'), { text: doc('a'), version: 2 }, same)).toEqual({ base: { text: doc('a'), version: 2 }, text: null, adopted: false });
+    });
+
+    it('adopts a cleared description (null) while the draft is untouched', () => {
+        expect(followDraft<Doc>({ text: doc('a'), version: 1 }, doc('a'), { text: null, version: 2 }, same)).toEqual({ base: { text: null, version: 2 }, text: null, adopted: true });
+    });
+
+    it('keeps a changed document draft on its first version', () => {
+        expect(followDraft<Doc>({ text: doc('a'), version: 1 }, doc('a, mine'), { text: doc('b'), version: 2 }, same)).toEqual({ base: { text: doc('a'), version: 1 }, text: null, adopted: false });
     });
 });
 

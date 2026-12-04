@@ -22,7 +22,13 @@
  *     write's transaction (`recordMentionsInTx`) and rung after the commit
  *     (`emitMentionBells`), before the watcher fan-out, which skips them; a
  *     page of comments carries each comment's recorded people (`mentions`),
- *     the only tokens the renderer shows as chips.
+ *     the only mentions the renderer shows as chips;
+ *   - since 4.1g (decision 340) a comment's body is an item-text document
+ *     (`bodyJson`) beside its plain-text projection (`body`), written
+ *     together; a request may send a document or a plain string, accepted
+ *     for good and converted by its lines (decision 372), its tokens
+ *     mentioning when a person writes it (decision 374); the responses carry
+ *     the document in `body` (`itemTextFromStored`).
  */
 import { logEvent } from '../events/audit';
 import { commentDeleteBasis, isMarkedAnswer, mayEditComment } from '../policies/comment.policies';
@@ -46,7 +52,8 @@ import { mayReadPages } from '../policies/page.policies';
 import { PageRepository } from '../repositories/PageRepository';
 import { assertLabelsUsable } from './work-item';
 import { assertFieldWrite } from './field-set';
-import { recordMentionsInTx } from './mention';
+import { recordMentionsInTx, writesAsPerson } from './mention';
+import { itemTextFromInput, itemTextFromStored, tokenAllowance, type ItemText, type ItemTextInput } from './item-text';
 import { loadReadablePage } from './page';
 import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem } from './work-item-shared';
 import type { RequestContext } from '../types';
@@ -100,24 +107,35 @@ export async function listComments(ctx: RequestContext, workItemId: string, quer
             if (!m.commentId) continue;
             byComment.set(m.commentId, [...(byComment.get(m.commentId) ?? []), m.mentionedUserId]);
         }
-        return { ...page, items: page.items.map((c) => ({ ...c, mentions: byComment.get(c.id) ?? [] })) };
+        return {
+            ...page,
+            items: page.items.map(({ bodyJson, ...c }) => {
+                const mentioned = byComment.get(c.id) ?? [];
+                return { ...c, body: itemTextFromStored(c.body, bodyJson, mentioned), mentions: mentioned };
+            }),
+        };
     });
 }
 
-function cleanBody(body: string): string {
-    const safe = sanitizePlainText(body).trim();
-    if (!safe) throw badRequest('A comment needs some text.');
-    return safe;
+/**
+ * A comment's text as item text (4.1g): a document validated, a plain string
+ * converted (decision 372), its tokens naming people for a person's own write
+ * (decision 374). One that holds nothing a reader would see is refused.
+ */
+function cleanBody(ctx: RequestContext, body: ItemTextInput): ItemText {
+    const text = itemTextFromInput(body, { field: 'comment', mentions: tokenAllowance(writesAsPerson(ctx)) });
+    if (!text) throw badRequest('A comment needs some text.', { reason: 'COMMENT_EMPTY' });
+    return text;
 }
 
-export async function addComment(ctx: RequestContext, workItemId: string, input: { body: string }) {
+export async function addComment(ctx: RequestContext, workItemId: string, input: { body: ItemTextInput }) {
     assertCanCommentOnWorkItems(ctx);
-    const body = cleanBody(input.body);
+    const text = cleanBody(ctx, input.body);
     const { comment, item, mentioned, mentions } = await runInTenantContext(ctx, async (db) => {
         const item = await loadWritableItem(db, ctx, await visibleProjects(ctx, db), workItemId);
-        const created = await CommentRepository.create(db, ctx, workItemId, body);
-        // Its search vector (2.7f, ADR 0008), in this transaction.
-        await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId: created.id }, body);
+        const created = await CommentRepository.create(db, ctx, workItemId, { body: text.plainText, bodyJson: text.json });
+        // Its search vector (2.7f, ADR 0008), from the projection, in this transaction.
+        await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId: created.id }, text.plainText);
         await logEvent(db, ctx, {
             action: 'COMMENT_ADDED',
             entityType: 'Comment',
@@ -126,13 +144,14 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
             detailsJson: { category: 'entity_lifecycle', entityName: 'Comment', operation: 'created' },
             metadata: { workItemId },
         });
-        const m = await recordMentionsInTx(db, ctx, { workItemId, projectId: item.projectId, key: keyOf(item), commentId: created.id }, body);
+        const m = await recordMentionsInTx(db, ctx, { workItemId, projectId: item.projectId, key: keyOf(item), commentId: created.id }, text.mentionIds);
         return { comment: created, item, mentioned: m.notify, mentions: m.recorded };
     });
     // After the commit: the mention bells, then the watchers (not the people just mentioned).
     await emitMentionBells(ctx, { id: workItemId, title: item.title, key: keyOf(item) }, { commentId: comment.id }, mentioned);
     await emitWatcherActivity(ctx, [{ workItemId, kind: 'commented', discriminator: comment.id, detail: 'new comment', skipUserIds: mentioned }]);
-    return { ...comment, workItemId, mentions };
+    const { bodyJson: _stored, ...shown } = comment;
+    return { ...shown, body: text.document, workItemId, mentions };
 }
 
 /**
@@ -162,9 +181,9 @@ async function refuseComment(ctx: RequestContext, commentId: string, verb: 'edit
     throw forbidden(message);
 }
 
-export async function editComment(ctx: RequestContext, workItemId: string, commentId: string, input: { body: string }) {
+export async function editComment(ctx: RequestContext, workItemId: string, commentId: string, input: { body: ItemTextInput }) {
     assertCanCommentOnWorkItems(ctx);
-    const body = cleanBody(input.body);
+    const text = cleanBody(ctx, input.body);
     const outcome = await runInTenantContext(ctx, async (db) => {
         // The item first: its mentions lock the people's memberships, and a
         // member's removal locks the items it writes before it deletes the
@@ -179,8 +198,8 @@ export async function editComment(ctx: RequestContext, workItemId: string, comme
             await refuseComment(ctx, commentId, 'edit', 'Only the comment\'s author can edit it.');
         }
         if (isMarkedAnswer(comment, item)) throw answerLocked('edit');
-        await CommentRepository.edit(db, ctx, workItemId, commentId, body);
-        await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId }, body);
+        await CommentRepository.edit(db, ctx, workItemId, commentId, { body: text.plainText, bodyJson: text.json });
+        await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId }, text.plainText);
         await logEvent(db, ctx, {
             action: 'COMMENT_EDITED',
             entityType: 'Comment',
@@ -191,11 +210,11 @@ export async function editComment(ctx: RequestContext, workItemId: string, comme
         });
         // Only people the edit adds are recorded and notified (2.7d).
         const source = { workItemId, projectId: item.projectId, key: keyOf(item), commentId };
-        const m = await recordMentionsInTx(db, ctx, source, body);
+        const m = await recordMentionsInTx(db, ctx, source, text.mentionIds);
         return { item, mentioned: m.notify, mentions: m.recorded };
     });
     await emitMentionBells(ctx, { id: workItemId, title: outcome.item.title, key: keyOf(outcome.item) }, { commentId }, outcome.mentioned);
-    return { id: commentId, edited: true, mentions: outcome.mentions };
+    return { id: commentId, edited: true, body: text.document, mentions: outcome.mentions };
 }
 
 export async function deleteComment(ctx: RequestContext, workItemId: string, commentId: string) {

@@ -79,9 +79,12 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // number, never the description, so `description` is safe to encrypt;
     // `title` stays plaintext (searched, shown in notifications, quoted in
     // commit messages). Both are sanitised before they are stored.
-    WorkItem: ['description'],
-    // Sub-phase 4.1d (decision 356): a page comment's rich-text document;
-    // `body` holds its plain-text projection, encrypted the same.
+    // Sub-phase 4.1g (decisions 340 and 369): the description's item-text
+    // document beside its plain-text projection, both encrypted.
+    WorkItem: ['description', 'descriptionJson'],
+    // Sub-phase 4.1d (decision 356): a page comment's rich-text document, and
+    // from 4.1g an item comment's; `body` holds its plain-text projection,
+    // encrypted the same.
     Comment: ['body', 'bodyJson'],
     // Templates (sub-phase 2.5c, owner decision 73). An item template's
     // description is the same kind of text as an item's, so it is encrypted
@@ -89,7 +92,9 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // item templates with their descriptions, starter items) is one JSON
     // document, encrypted as one value. Names and titles stay plaintext.
     // Both are sanitised before they are stored.
-    WorkItemTemplate: ['description'],
+    // From 4.1g (decision 371) the item template's description is an
+    // item-text document too (`descriptionJson`), beside its projection.
+    WorkItemTemplate: ['description', 'descriptionJson'],
     ProjectTemplate: ['contentJson'],
     // Intake requests (sub-phase 2.6a, owner decision 96): the request's text,
     // the form's answers (JSON text, each answer sanitised) and both notes.

@@ -273,9 +273,12 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             // Sub-phase 3.4c: why a week was returned (the freeze trigger watches TimeEntry, not this row).
             'Timesheet.returnExplanation',
             'WorkItem.description',
+            // Sub-phase 4.1g: a description's item-text document (decision 369).
+            'WorkItem.descriptionJson',
             // Sub-phase 2.8a: a reviewer's response text (its trigger admits the re-wrap).
             'WorkItemReviewer.responseText',
             'WorkItemTemplate.description',
+            'WorkItemTemplate.descriptionJson',
         ]);
 
         const phases = progressEvents.map((p) => p.phase);
