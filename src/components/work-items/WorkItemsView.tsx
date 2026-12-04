@@ -53,6 +53,7 @@ import { publishListOrder } from './data/list-order';
 import type { WorkItemListFilters } from './data/list-filters';
 import { useWorkConfig } from './data/use-work-config';
 import { useWorkItemList } from './data/use-work-item-list';
+import { useLiveWorkItems } from './data/use-live-work-items';
 import { RecentMatchesNote } from './RecentMatchesNote';
 import { useWorkItemMutations } from './data/use-work-item-mutations';
 import { useSavedView } from './data/use-saved-views';
@@ -168,6 +169,8 @@ function BulkBar({
 function DeletedView({ onBack }: { onBack: () => void }) {
     const tDeleted = useTranslations('workItems');
     const mutations = useWorkItemMutations();
+    // Live (4.3b): a delete or a restore elsewhere re-reads it.
+    useLiveWorkItems();
     const { data, error, isLoading } = useTenantSWR<{ rows: DeletedRow[]; truncated: boolean }>('/work-items/deleted');
     const columns = useMemo(
         () =>

@@ -9,6 +9,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { axe } from 'jest-axe';
 import * as React from 'react';
+import useSWR, { SWRConfig } from 'swr';
 
 import type { ChangeNoticeStreamOptions } from '@/components/live/change-notice-stream';
 import {
@@ -16,14 +17,17 @@ import {
     PAUSED_AFTER_MS,
     useChangeNotices,
     useLiveResync,
+    useLiveRevalidate,
     useLiveUpdatesStatus,
     type OpenStream,
 } from '@/components/live/live-updates';
 import { UpdatesPausedChip } from '@/components/live/UpdatesPausedChip';
 import type { ChangeNotice } from '@/lib/live/notice-schema';
 
+const refresh = jest.fn();
 jest.mock('next/navigation', () => ({
     useParams: () => ({ tenantSlug: 'acme' }),
+    useRouter: () => ({ refresh }),
 }));
 
 let stream: ChangeNoticeStreamOptions | null = null;
@@ -38,6 +42,7 @@ const load = async () => open;
 
 beforeEach(() => {
     jest.useFakeTimers();
+    refresh.mockClear();
     stream = null;
     opened = 0;
     closed = 0;
@@ -185,5 +190,91 @@ describe('"Updates paused"', () => {
         jest.useRealTimers();
         expect(await axe(container)).toHaveNoViolations();
         jest.useFakeTimers();
+    });
+});
+
+describe('catch-up and access (4.3b)', () => {
+    function Read({ path, fetcher }: { path: string; fetcher: (url: string) => Promise<string> }) {
+        const { data } = useSWR(path, fetcher);
+        return <span data-testid={path}>{data ?? ''}</span>;
+    }
+
+    async function mountReads(children: React.ReactNode) {
+        const view = render(
+            <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, revalidateOnFocus: false }}>
+                <LiveUpdatesProvider load={load} random={() => 0.5}>
+                    {children}
+                </LiveUpdatesProvider>
+            </SWRConfig>,
+        );
+        await act(async () => {
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        return view;
+    }
+
+    it('a reconnect revalidates every mounted read of the workspace once, after the jitter, and refreshes no page', async () => {
+        const fetcher = jest.fn(async (url: string) => url);
+        const other = jest.fn(async (url: string) => url);
+        await mountReads(
+            <>
+                <Read path="/api/t/acme/work-items/abc" fetcher={fetcher} />
+                <Read path="/api/t/other/work-items" fetcher={other} />
+            </>,
+        );
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        act(() => stream!.onResync('reconnect'));
+        await act(async () => {
+            jest.advanceTimersByTime(1_499);
+        });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            jest.advanceTimersByTime(1);
+        });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        expect(other).toHaveBeenCalledTimes(1);
+        expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it('an access change refreshes the server page at once (a removed member reaches the refusal)', async () => {
+        await mountReads(<span />);
+        act(() => stream!.onResync('access'));
+        expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    function Revalidating({ keys }: { keys: (n: ChangeNotice) => readonly string[] | null }) {
+        useLiveRevalidate(['cycle'], keys);
+        return null;
+    }
+
+    it('useLiveRevalidate re-reads the reads a notice names, once for a burst, after 500 ms', async () => {
+        const list = jest.fn(async (url: string) => url);
+        const one = jest.fn(async (url: string) => url);
+        const exactOther = jest.fn(async (url: string) => url);
+        await mountReads(
+            <>
+                <Read path="/api/t/acme/cycles" fetcher={list} />
+                <Read path="/api/t/acme/cycles/c1" fetcher={one} />
+                <Read path="/api/t/acme/cycles-x" fetcher={exactOther} />
+                <Revalidating keys={(n) => (n.kind === 'cycle' && n.id === 'c1' ? ['/cycles$', '/cycles/c1'] : null)} />
+            </>,
+        );
+        act(() => {
+            stream!.onNotice({ kind: 'cycle', op: 'upsert', id: 'c1' });
+            stream!.onNotice({ kind: 'cycle', op: 'upsert', id: 'c1' });
+            stream!.onNotice({ kind: 'cycle', op: 'upsert', id: 'c2' });
+        });
+        await act(async () => {
+            jest.advanceTimersByTime(499);
+        });
+        expect(list).toHaveBeenCalledTimes(1);
+        await act(async () => {
+            jest.advanceTimersByTime(1);
+        });
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(one).toHaveBeenCalledTimes(2);
+        // `$` names that read alone, never another that starts with it.
+        expect(exactOther).toHaveBeenCalledTimes(1);
     });
 });

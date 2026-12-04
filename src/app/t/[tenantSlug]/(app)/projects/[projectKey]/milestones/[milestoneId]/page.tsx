@@ -11,7 +11,7 @@ export default async function MilestonePage({ params }: { params: Promise<{ tena
     const prefix = decodeURIComponent(projectKey).toUpperCase();
     const { project, milestone, config, affordances, savedViews, forecast } = await milestonePageContext(tenantSlug, prefix, decodeURIComponent(milestoneId));
     return (
-        <WorkConfigProvider config={config}>
+        <WorkConfigProvider live config={config}>
             <MilestoneView project={project} initialMilestone={milestone} affordances={affordances} savedViews={savedViews} forecast={forecast} />
         </WorkConfigProvider>
     );

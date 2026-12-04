@@ -43,6 +43,8 @@ import { LiveUpdatesProvider, type OpenStream } from '@/components/live/live-upd
 
 jest.mock('next/navigation', () => ({
     useParams: () => ({ tenantSlug: 'acme' }),
+    // The provider refreshes the server page when access changes (4.3b).
+    useRouter: () => ({ refresh: jest.fn() }),
 }));
 
 // ─── fetch mock ────────────────────────────────────────────────────

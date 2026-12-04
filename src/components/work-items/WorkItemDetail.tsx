@@ -21,7 +21,7 @@
  */
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
@@ -55,6 +55,7 @@ import { RepeatControl } from './detail/RepeatControl';
 import { PinnedAnswer, useMarkAnswer } from './detail/AnswerControls';
 import { ReviewSteps, useReviewWaitingOn } from './detail/ReviewSteps';
 import { TimePanel } from './detail/TimePanel';
+import { draftBasis, followDraft, type DraftBase } from './detail/draft-basis';
 import { AssigneePicker, CyclePicker, GoalPicker, LabelsPicker, MilestonePicker, PriorityPicker, StatePicker, TypePicker, WaitingOnPicker } from './pickers';
 import { AncestryBreadcrumb } from './detail/AncestryBreadcrumb';
 
@@ -158,15 +159,32 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
     const [description, setDescription] = useState('');
     // The description is shown with its chips and key links (2.7d) and edited on request.
     const [editingDescription, setEditingDescription] = useState(false);
+    // What each draft was started from. The editable copy follows the
+    // server's text (another edit, a rollback, a change notice, 4.3b) only
+    // while it is not being changed; a draft is kept, and saving it is sent
+    // on the version it started from, so a change made meanwhile by someone
+    // else is a conflict, never overwritten (`draftBasis`).
+    const titleBase = useRef<DraftBase | null>(null);
+    const descriptionBase = useRef<DraftBase | null>(null);
+    const drafts = useRef({ title, description });
     useEffect(() => {
-        // Follow the server's text when it changes (another edit, a rollback).
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the editable copy tracks the cached item
-        setTitle(item?.title ?? '');
-    }, [item?.title]);
+        drafts.current = { title, description };
+    });
+    const serverTitle = item?.title;
+    const serverDescription = item ? (item.description ?? '') : undefined;
+    const serverVersion = item?.version;
     useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the editable copy tracks the cached item
-        setDescription(item?.description ?? '');
-    }, [item?.description]);
+        if (serverTitle === undefined || serverVersion === undefined) return;
+        const next = followDraft(titleBase.current, drafts.current.title, { text: serverTitle, version: serverVersion });
+        titleBase.current = next.base;
+        if (next.text !== null) setTitle(next.text);
+    }, [serverTitle, serverVersion]);
+    useEffect(() => {
+        if (serverDescription === undefined || serverVersion === undefined) return;
+        const next = followDraft(descriptionBase.current, drafts.current.description, { text: serverDescription, version: serverVersion });
+        descriptionBase.current = next.base;
+        if (next.text !== null) setDescription(next.text);
+    }, [serverDescription, serverVersion]);
 
     const row = useMemo<WorkItemRow | null>(() => (item ? toRow(item) : null), [item]);
     const markAnswer = useMarkAnswer(row);
@@ -194,7 +212,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
             setTitle(item.title);
             return;
         }
-        void mutations.updateFields(row, { title: next });
+        void mutations.updateFields(draftBasis(row, 'title', titleBase.current), { title: next });
     };
     const saveDescription = async () => {
         if (!row || !item) return;
@@ -202,7 +220,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
             setEditingDescription(false);
             return;
         }
-        const saved = await mutations.updateFields(row, { description: description || null });
+        const saved = await mutations.updateFields(draftBasis(row, 'description', descriptionBase.current), { description: description || null });
         if (saved) setEditingDescription(false);
     };
     const changeLabels = (next: string[]) => {

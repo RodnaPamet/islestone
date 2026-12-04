@@ -87,11 +87,16 @@ jobs:
       # dump is shared; `k1` in the cache keys names it. Never a real key.
       DATA_ENCRYPTION_KEY: ci-perf-data-encryption-key-not-a-real-secret-k1 # pragma: allowlist secret
       REDIS_URL: redis://:islestone_ci@127.0.0.1:6379
-      SEED_HASH: ${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The seed's cache key. hashFiles() is allowed only in a step, never in a
+      # job's env: there it made GitHub refuse the whole file, so from H2b
+      # (#91) until this fix the nightly ran no job at all and every push
+      # recorded a failed run with none.
+      - name: The seed's cache key
+        run: echo "SEED_HASH=${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**') }}" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc

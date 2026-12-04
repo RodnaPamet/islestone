@@ -15,8 +15,10 @@ import { useTranslations } from 'next-intl';
 import { useCallback, useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
+import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
+import type { ChangeNotice } from '@/lib/live/notice-schema';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey, PageWatchData } from '@/lib/pages/types';
@@ -53,13 +55,46 @@ export function usePageWatch(pageId: string) {
     return { data, isLoading, toggle };
 }
 
-export const usePageChildren = (tree: PageTreeKey, parentId: string | null, opts: { fallback?: PageChildren; after?: string | null } = {}) =>
-    useTenantSWR<PageChildren>(PAGE_PATHS.children(tree, parentId, opts.after), opts.fallback ? { fallbackData: opts.fallback } : {});
+/** Does a `pageTree` notice name this tree (none: the workspace's)? */
+export function pageTreeNoticeNames(notice: ChangeNotice, tree: PageTreeKey): boolean {
+    if (notice.kind !== 'pageTree') return false;
+    return tree.kind === 'workspace' ? notice.projectId === undefined : notice.projectId === tree.projectId;
+}
 
-export const usePage = (id: string, fallback?: PageDetail) => useTenantSWR<PageDetail>(PAGE_PATHS.one(id), fallback ? { fallbackData: fallback } : {});
+/** The pages notices a tree's reads re-read on (4.3b, decision 429). */
+const TREE_KINDS = ['pageTree'] as const;
+const PAGE_KINDS = ['page', 'pageTree'] as const;
 
-export const useDeletedPages = (tree: PageTreeKey, enabled: boolean) =>
-    useTenantSWR<{ pages: DeletedPageData[] }>(enabled ? PAGE_PATHS.deleted(tree) : null);
+/** A tree's children, re-read when the tree changes (4.3b). */
+export function usePageChildren(tree: PageTreeKey, parentId: string | null, opts: { fallback?: PageChildren; after?: string | null } = {}) {
+    const path = PAGE_PATHS.children(tree, parentId, opts.after);
+    useLiveRevalidate(TREE_KINDS, (notice) => (pageTreeNoticeNames(notice, tree) ? [`${path}$`] : null));
+    return useTenantSWR<PageChildren>(path, opts.fallback ? { fallbackData: opts.fallback } : {});
+}
+
+/**
+ * A page with its breadcrumb, re-read when it is deleted, moved or changes
+ * tree, and when its tree changes (a rename of it or an ancestor). Its
+ * comments re-read in their own panel; its content is the editor's.
+ */
+export function usePage(id: string, fallback?: PageDetail) {
+    const path = PAGE_PATHS.one(id);
+    const read = useTenantSWR<PageDetail>(path, fallback ? { fallbackData: fallback } : {});
+    const scope = read.data?.scope;
+    useLiveRevalidate(PAGE_KINDS, (notice) => {
+        if (notice.kind === 'page') return notice.pageId === id && notice.op !== 'comments' ? [`${path}$`] : null;
+        if (!scope) return null;
+        return pageTreeNoticeNames(notice, scope.kind === 'workspace' ? { kind: 'workspace' } : { kind: 'project', projectId: scope.projectId }) ? [`${path}$`] : null;
+    });
+    return read;
+}
+
+/** A tree's Deleted list, re-read when the tree changes (4.3b). */
+export function useDeletedPages(tree: PageTreeKey, enabled: boolean) {
+    const path = PAGE_PATHS.deleted(tree);
+    useLiveRevalidate(enabled ? TREE_KINDS : [], (notice) => (pageTreeNoticeNames(notice, tree) ? [`${path}$`] : null));
+    return useTenantSWR<{ pages: DeletedPageData[] }>(enabled ? path : null);
+}
 
 export const usePageSearch = (q: string, tree?: PageTreeKey) =>
     useTenantSWR<{ pages: Array<{ id: string; title: string; projectId: string | null }> }>(q.trim().length > 0 ? PAGE_PATHS.search(q.trim(), tree) : null);

@@ -14,6 +14,10 @@
  *      move routes; and, 2.8b, the review writes that name the round: the
  *      steps PUT, send, withdraw and skip) in the data folder passes
  *      `ifMatch`.
+ *   4. Only the data folder reaches the rows read (`GET /work-items/rows`)
+ *      and the list's internal `ids` filter (4.3b, owner decision 483): the
+ *      live views' placement re-reads under the reader's own key there, and
+ *      nowhere else in the client asks for rows by id.
  *
  * Population: tracked files (`gitFiles`); comments masked (`codeOf`). Proven
  * against a planted repository. Written fresh for Islestone; it carries the
@@ -87,6 +91,16 @@ export function unversionedWrites(root: string): string[] {
     return out;
 }
 
+/** Client files (components and pages, not route handlers) that reach the rows read or the list's `ids` filter outside the data folder. */
+export function strayRowReads(root: string): string[] {
+    return gitFiles(root)
+        .filter((rel) => (rel.startsWith('src/components/') || (rel.startsWith('src/app/') && !rel.startsWith('src/app/api/'))) && /\.tsx?$/.test(rel) && !rel.startsWith(DATA_ROOT))
+        .filter((rel) => {
+            const code = codeOf(fs.readFileSync(path.join(root, rel), 'utf8'));
+            return /\/work-items\/rows\b/.test(code) || /\/work-items\?[^'`]*\bids=/.test(code) || /listQueryString\s*\([^)]*\bids\s*:/.test(code);
+        });
+}
+
 describe('the work-item views, in this repository', () => {
     it('make no raw fetch', () => {
         expect(rawFetches(REPO_ROOT)).toEqual([]);
@@ -98,6 +112,10 @@ describe('the work-item views, in this repository', () => {
 
     it('send If-Match on every versioned write', () => {
         expect(unversionedWrites(REPO_ROOT)).toEqual([]);
+    });
+
+    it('reach the rows read and the ids filter only from the data folder', () => {
+        expect(strayRowReads(REPO_ROOT)).toEqual([]);
     });
 
     it('read a real population', () => {
@@ -138,6 +156,11 @@ describe('the detectors, against a planted repository', () => {
             'src/components/workload/data/time-off.ts': "apiSend('PUT', apiUrl('/time-off/days'), { days: rows.map((d) => ({ day: d.day })) });\n",
             'src/components/workload/data/ok.ts': "apiSend('PUT', apiUrl(`/members/${u}/capacity`), body, { ifMatch: v });\napiSend('POST', apiUrl('/time-off/days/remove'), { days: rows.map((d) => ({ day: d.day, version: d.version })) });\n",
             'src/app/t/[tenantSlug]/(app)/work-items/page.tsx': "const x = window.fetch('/y');\n",
+            'src/components/pages/rows.tsx': "const r = useTenantSWR(`/work-items/rows?ids=${ids}`);\n",
+            'src/components/board/ask.ts': "const q = listQueryString(filters, { ids: list.join(',') });\n",
+            'src/components/board/prose.ts': '// reads /work-items/rows in the data folder\nexport const p = 1;\n',
+            'src/components/work-items/data/live.ts': "get(`/work-items/rows?ids=${ids}`); get(`/work-items?${listQueryString(f, { ids: x })}`);\n",
+            'src/app/api/t/[tenantSlug]/work-items/rows/route.ts': "export const path = '/work-items/rows';\n",
         };
         for (const [rel, content] of Object.entries(plant)) {
             fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -149,6 +172,10 @@ describe('the detectors, against a planted repository', () => {
 
     it('finds a raw fetch, not prose or a member call', () => {
         expect(rawFetches(root)).toEqual(['src/components/work-items/raw.tsx']);
+    });
+
+    it('finds the rows read or the ids filter outside the data folder, not in prose, the data folder or a route', () => {
+        expect(strayRowReads(root).sort()).toEqual(['src/components/board/ask.ts', 'src/components/pages/rows.tsx']);
     });
 
     it('finds an SWR read outside the data folder', () => {

@@ -1111,6 +1111,7 @@ export function recordCollabStore(attrs: { outcome: 'stored' | 'unchanged' | 're
 let _liveNotices: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveStreamCloses: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveRefetches: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveStreamsGaugeRegistered = false;
 let _liveStreamsSource: (() => number) | null = null;
 
@@ -1152,6 +1153,22 @@ export function recordLiveStreamClose(reason: string): void {
         });
     }
     _liveStreamCloses.add(1, { reason });
+}
+
+/**
+ * A read a change notice caused (sub-phase 4.3b; ADR 0005 §7's reopen
+ * threshold: notice-driven refetches above half of API reads). Counted by
+ * `withApiErrorHandling` for a GET carrying `LIVE_REFETCH_HEADER`, by the
+ * normalised route, beside `api.request.count`.
+ */
+export function recordLiveRefetch(route: string): void {
+    if (!_liveRefetches) {
+        _liveRefetches = getMeter().createCounter('live.refetches', {
+            description: 'API reads a change notice caused, by route',
+            unit: '1',
+        });
+    }
+    _liveRefetches.add(1, { 'http.route': normalizeRoute(route) });
 }
 
 /**

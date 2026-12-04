@@ -19,6 +19,7 @@ import { WORK_ITEM_REFS_MAX, type MentioningPages, type WorkItemRef } from '@/li
 
 import { usePageSearch } from '@/components/pages/use-pages';
 
+import { useLiveWorkItems } from './use-live-work-items';
 import { registerWorkItemRefs } from './work-item-cache';
 
 /** "Link a page" (4.1c): pages by title the caller may read (`GET /pages/search`). */
@@ -59,6 +60,8 @@ function useRefChunk(ids: readonly string[] | undefined): Map<string, WorkItemRe
  */
 export function useWorkItemRefs(ids: readonly string[]): Map<string, WorkItemRef> {
     const chunks = useMemo(() => refChunks(ids), [ids]);
+    // Live (4.3b, decision 429: item chips in pages): a chip's item changed, its refs read again.
+    useLiveWorkItems(ids.length > 0);
     const a = useRefChunk(chunks[0]);
     const b = useRefChunk(chunks[1]);
     const c = useRefChunk(chunks[2]);

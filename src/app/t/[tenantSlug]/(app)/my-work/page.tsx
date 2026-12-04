@@ -24,7 +24,7 @@ export default async function MyWorkPage({ params }: { params: Promise<{ tenantS
         return <PlaceholderPage title={tNav('myWork')} emptyTitle={t('title')} body={t('body')} testId="no-access-my-work" />;
     }
     return (
-        <WorkConfigProvider config={page.config}>
+        <WorkConfigProvider live config={page.config}>
             <MyWorkView userId={page.ctx.userId} title={tNav('myWork')} showWorkload={page.workload} />
         </WorkConfigProvider>
     );

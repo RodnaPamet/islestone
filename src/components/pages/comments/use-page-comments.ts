@@ -16,6 +16,7 @@
 import { useTranslations } from 'next-intl';
 import { useCallback, useMemo } from 'react';
 
+import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
@@ -31,7 +32,17 @@ export const PAGE_COMMENT_PATHS = {
     resolution: (pageId: string, commentId: string) => `/pages/${encodeURIComponent(pageId)}/comments/${encodeURIComponent(commentId)}/resolution`,
 } as const;
 
-export const usePageComments = (pageId: string) => useTenantSWR<PageCommentsData>(PAGE_COMMENT_PATHS.list(pageId));
+const COMMENT_KINDS = ['page'] as const;
+
+/**
+ * An open comments panel's read, re-read when the page's comments change
+ * (4.3b; owner decision 487: a `page` notice of op `comments`).
+ */
+export function usePageComments(pageId: string) {
+    const path = PAGE_COMMENT_PATHS.list(pageId);
+    useLiveRevalidate(COMMENT_KINDS, (notice) => (notice.kind === 'page' && notice.op === 'comments' && notice.pageId === pageId ? [`${path}$`] : null));
+    return useTenantSWR<PageCommentsData>(path);
+}
 
 export interface NewPageComment {
     body: ItemTextDocument;
@@ -41,7 +52,8 @@ export interface NewPageComment {
 
 export function usePageCommentWrites(pageId: string) {
     const apiUrl = useTenantApiUrl();
-    const { mutate } = usePageComments(pageId);
+    // The panel's own read hears the notices; the writes only re-read it.
+    const { mutate } = useTenantSWR<PageCommentsData>(PAGE_COMMENT_PATHS.list(pageId));
     const triggerUndo = useToastWithUndo();
     const toast = useToast();
     const t = useTranslations('pages.comments');

@@ -29,7 +29,10 @@ import { apiGet, type ApiClientError } from '@/lib/data/api-client';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { WorkItemPage, WorkItemRow } from '@/lib/work-items/types';
 
+import { useLiveResync } from '@/components/live/live-updates';
+
 import { listQueryString, normaliseFilters, type WorkItemListFilters } from './list-filters';
+import { useLiveWorkItems } from './use-live-work-items';
 import { registerWorkItemList } from './work-item-cache';
 
 export interface UseWorkItemListOptions {
@@ -113,12 +116,21 @@ export function useWorkItemList(filters: WorkItemListFilters, options: UseWorkIt
         if (!enabled) return undefined;
         return registerWorkItemList({
             filters: normalised,
+            path,
+            pages: () => (infiniteKey ? (cache.get(infiniteKey)?.data as WorkItemPage[] | undefined) : undefined),
             update: (fn) => apply(fn),
             revalidate: () => {
                 void mutateRef.current();
             },
         });
-    }, [enabled, normalised, apply]);
+    }, [enabled, normalised, apply, path, infiniteKey, cache]);
+    // Live (4.3b): its rows placed on a change notice; after a gap, read again
+    // (the provider's catch-up does not reach an infinite read's pages).
+    useLiveWorkItems(enabled);
+    useLiveResync(() => {
+        if (enabled) void mutateRef.current();
+    });
+
     // The first answer is in: apply what was held for it.
     useEffect(() => {
         if (data !== undefined && held.current.length > 0) apply();

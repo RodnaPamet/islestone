@@ -1,6 +1,6 @@
 # Live updates
 
-Sub-phase 4.3a (`docs/porting/maps/4.3.md`; ADR 0005 §3 to §5 as amended for 4.3; ADR 0006, "Live words of sub-phase 4.3"; owner decisions 421 to 442). What is built: content-free change notices recorded by every writer of a table a live view shows and published after the commit, the change-notice stream that carries them to the browser filtered per subscriber, the bell folded into it, the client that holds the tab's stream with its "Updates paused" chip, and the rows read and the list's `ids` filter the live views of 4.3b place items with. What 4.3b and 4.3c add (the views' placement and presence) is at the end.
+Sub-phases 4.3a and 4.3b (`docs/porting/maps/4.3.md`; ADR 0005 §3 to §5 as amended for 4.3; ADR 0006, "Live words of sub-phase 4.3"; owner decisions 421 to 442, 482, 483 and 487). What is built: content-free change notices recorded by every writer of a table a live view shows and published after the commit, the change-notice stream that carries them to the browser filtered per subscriber, the bell folded into it, the client that holds the tab's stream with its "Updates paused" chip, and the rows read and the list's `ids` filter (4.3a); and the live views that place or re-read on them, with the catch-up and the `live.refetches` counter (4.3b, "The live views" below). What 4.3c adds (presence) is at the end.
 
 The words are ADR 0006's: a **change notice**, the **change-notice stream** (`ChangeNoticeStream`, route `/change-notices`, never shown in the UI). "Live updates" is prose and copy ("Updates paused"), never a status value.
 
@@ -85,6 +85,60 @@ A signed-in page holds a change-notice stream open, so its network is never idle
 
 Since 4.3a every seeded account carries the seed's password, so the fan-out signs in as the owner and the first 29 members other than the heavy member, whose own sessions already count against its cap. Measured through the built app on a fresh 10k seed (the development machine, 4 CPUs; p50 / p95): `stream-connect` 9.7 / 14.9 ms, `notice-place` 22.3 / 34.5, `notice-delivery` 24.0 / 31.9, `notice-fanout` 32.6 / 41.8 (30 samples). The rows read and the list's `ids` filter each run 8 statements and read 73 and 68 buffers on that seed, whose newest rows sit together on its last pages, and 851 and 560 once the harness's writes had spread the 100 newest over the table, as a live batch is (budgets 1,700, twice the spread measurement; 1,900 at 100k).
 
+## The live views (4.3b; decisions 429 to 431)
+
+Every view decision 429 names hears its notices through `useChangeNotices`, and reads what changed again through its own route under the reader's own key and visibility: a notice is never data. Roadmap, Goals and Initiatives, analytics, workload, time and Settings are not live views and refresh on focus as before.
+
+| View | Hears | Does |
+|---|---|---|
+| Lists (Work items, a project's, a cycle's, a milestone's, My Work's sections, sub-items), every board column, the timeline, the calendar, the detail (page and sheet), a page's item chips | `workItem`, `workItemOrder`, `workItemPart`, `resync`, `project`, `cycle`, `milestone` | placed through the work-item cache (below) |
+| The Deleted view | the same | read again on a delete, on a restore of an item it shows, and on a `resync` |
+| The view configuration of a live page (projects, cycles, milestones, states, lanes: `WorkConfigProvider live`) | `project`, `cycle`, `milestone` | the server page refreshed (`router.refresh()`), once a second at most; workload, analytics and intake pages read it once |
+| Cycles (the list, a cycle, its counts and burn-up) | `cycle` | the named read again; not on an item change (decision 498) |
+| A project's milestones and a milestone's counts | `milestone` of the project | read again; not on an item change (decision 498) |
+| Saved views (the views menu, the Views page) | `savedView` (a personal view's reaches only its owner) | read again |
+| The pages tree, a tree's Deleted list | `pageTree` of its tree | read again |
+| A page (its title, breadcrumb, affordances) | `page` (`delete`, `move`, `scope`) of the page, `pageTree` of its tree | read again; its content is the editor's own document |
+| An open page's comments panel | `page` of op `comments` of the page (decision 487) | read again |
+| The bell (4.3a) and the Inbox | `notification` (the person's own) | read again; a row in its undo window stays hidden |
+
+A cycle's and a milestone's counts and burn-up follow their own notice and the catch-up, never every change to an item in them (decision 498): the items list under them is live, and the counts catch up on the next notice of their own, a resync or focus. The command palette's search (`/search`, and 4.1f's Pages group, `/search/pages`) is not a live view: decision 429 does not name it, and an open palette reads as the person types, outside SWR.
+
+Each re-read of the rows above goes through `useLiveRevalidate(kinds, keysOf)` (`live-updates.tsx`): the hook names the reads a notice concerns (a path ending `$` names that read alone; otherwise a prefix), and they are revalidated once for a burst, 500 ms after the first notice. SWR fetches only a read a component has mounted. The infinite reads (the lists, the Inbox) hear `useLiveResync` themselves.
+
+### Placing work items (decision 430)
+
+`useLiveWorkItems` (`src/components/work-items/data/use-live-work-items.ts`) is called by every work-item read while mounted (`useWorkItemList`, `useWorkItem`, `useWorkItemTimeline`, `useWorkItemCalendar`, `useWorkItemRefs`, the Deleted view) and hands each notice to `live-work-items.ts`, loaded with a dynamic `import()` the first time one arrives. It takes each notice once, however many reads heard it, and works over the work-item cache's registries (`liveSurfaces()`: each mounted list's filters and loaded pages, each timeline's and calendar's filters and cached read, each chips read) and the SWR cache:
+
+1. **Echoes are dropped.** A `workItem` notice whose version is at most every copy the tab holds (a list row, a timeline or calendar row, the detail) is the tab's own write or one already placed.
+2. **A write in flight waits.** A notice for an item this tab is writing (`item-write-queue.ts`, the per-item queue `versionedWrite` uses) is judged again when the write settles, against the answer it placed.
+3. **Ids are batched.** Ids are collected for 250 ms (at most 100 a read) and read once, `GET /work-items/rows?ids=`, only when a mounted list, timeline or calendar holds the item or may hold its project (a move: either project); a list of other projects never asks. One batch is read at a time.
+4. **Each row is placed** by the pure `live-place.ts`: in a list (and every board column, which is a list) by `rowBelongs` and the list's order where the client can compare it (manual and updated, 2.3's rule), where it was where it cannot (a row the list did not hold then reads the list again); out of every read on `access: 'none'` (missing, deleted or invisible alike) or when it no longer belongs; in a timeline (a new row reads it again, since it draws relations and context rows around its rows) and a calendar by 3.1b's and 3.3a's placement. The property test (`tests/unit/work-items/live-place.test.ts`) holds what a list shows after a placement to the loaded prefix of what a refetch of it would show.
+5. **The list route is asked** where only the server can tell whether a row belongs (`rowBelongs` answers `unknown`: free text, a due window, watching, waiting on me, to review, a goal or initiative, custom-field filters, the current cycle): `GET /work-items?<the list's own filters>&ids=<the batch's undecided ids>`, once per distinct set of filters per batch (order and direction set aside), and the change is placed with its answer, which wins over the client's rule. A list read from another route (an item's sub-items) is read again instead.
+6. **The detail** (page and sheet) is read again when its version is older than the notice's or a part on it changed; a page's chips holding the item read their refs again.
+7. **A delete** takes the row out of every mounted read at once and reads the Deleted view again.
+8. **Other kinds.** `workItemOrder` reads the row and places it at the same version (its `sortKey` moved outside the version). `workItemPart` re-reads the mounted detail's sections, debounced 500 ms (`PART_SECTIONS`: comments the comments panel and the Activity, review the review section and the item, relations the relations panel and the timelines holding the item, sub-items the item and its sub-items table, …); a part shown on the row (labels, review, fields, watchers, sub-items) also reads the row. `resync` re-reads every mounted list, timeline, calendar, chips read and detail that may hold the project, after a random 0 to 2 seconds. `project` re-reads the reads that may hold the project; `milestone` the milestone-filtered ones of its project; `cycle` the cycle-filtered ones.
+
+Nothing here writes to the server, and nothing in the client asks for rows by id outside the data folder (`tests/guards/work-item-views-shared-query.test.ts`, "reach the rows read and the ids filter only from the data folder"). `tests/unit/work-items/live-work-items.test.ts` drives the handler.
+
+### A draft beside a live item
+
+The detail's title and description follow the server's text only while they are not being changed (`detail/draft-basis.ts`): a draft is kept when someone else's change arrives, and saving it is sent on the version it started from, so the other change comes back as the versioned write's conflict, "changed by someone else", and is never overwritten.
+
+### Catch-up and access (decision 431)
+
+On a reconnect after more than 5 seconds down, the server's `resync-all` and a hidden tab shown again, the provider revalidates every mounted read of the workspace once (an SWR filter over the workspace's API prefix), jittered 0 to 3 seconds, and calls each `useLiveResync` listener (the infinite reads). No catch-up endpoint: the reads are the catch-up.
+
+An `end` for `access` asks at once (the reconnect of a removed member is refused and never answers `ready`) and again when the stream is back. On `access` the provider also refreshes the server page (`router.refresh()`): the workspace layout's `getTenantServerContext` runs again, so a removed member's open page is taken to the refusal (the 404), and a changed role's affordances, which the server computes, are recomputed.
+
+### `live.refetches` (ADR 0005 §7)
+
+A read a notice caused is marked: the client marks the read's path for 3 seconds (`markLiveRefetch`, `src/lib/data/api-client.ts`; a revalidation through SWR's `mutate` cannot pass a header of its own) and `apiGet` sends `x-islestone-live: 1` on a marked read; the handler's own reads send it directly. `withApiErrorHandling` counts a GET carrying it in `live.refetches` by route, beside `api.request.count` (`recordLiveRefetch`). The count is close, not exact: a read of the same path a person starts within those 3 seconds is counted too. ADR 0005 §7's reopen thresholds read it: notice-driven refetches above half of all API reads, or a p75 from a write to another client above 2 seconds (`docs/performance.md`, "Live updates").
+
+### End-to-end (decision 441)
+
+`tests/e2e/live-views.spec.ts`: two browser contexts in one isolated workspace, the owner and an invited member; a card the owner moves moves on the member's board, a title the owner edits changes in the member's open sheet and a comment the owner adds appears in its comments panel, without a reload; the member the owner removes is refused a stream opened again and is taken to the refusal. `tests/e2e/page-comments.spec.ts` holds the page comments panel's re-read (the reply reaches the owner's open panel without a reload). The bell's is `live-updates.spec.ts` (4.3a).
+
 ## Not built yet
 
-4.3b, the live views: the work-item cache's placement for lists, boards, My Work, the detail, timeline and calendar (the handlers that read the rows read and ask a list with `ids`), the other kinds' revalidation in the views, and their end-to-end specs. Until then only the bell hears notices, and every other view revalidates on focus as before. 4.3c, presence: the shared socket per tab, the item room and its token, and "Here now".
+4.3c, presence: the shared socket per tab, the item room and its token, and "Here now".

@@ -336,10 +336,19 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 12000,
         conditions: [{ index: 'PageSearchVector_search_lexemes', operator: '@@' }],
     },
+    // A body's probe takes either (tenantId, pageId) index: the partial unique `PageSearchVector_one_per_body`
+    // or the plain `PageSearchVector_tenantId_pageId_idx` with `commentId IS NULL` as a filter. On the 10k seed
+    // the two cost exactly the same (0.28..8.31 a probe; 23 pages for 2,160 bodies against 24 deduplicated
+    // pages for all 2,809 vectors), so the planner keeps the index it considers first, the one with the higher
+    // OID: a fresh seed creates the unique one last and uses it, while `pg_restore --jobs=4` creates them in no
+    // fixed order (CI's restored dump on PR #152 used the plain one). Measured 2026-12-04: fresh, the unique
+    // index, 500 probes, 1,500 buffers, 3,006 for the check; restored with the plain index made last, the plain
+    // index, 500 probes, 1,514 buffers, 3,017 for the check. Either is one probe of the page's own key (a body
+    // and that page's comments' vectors at most), never a scan (issue #79's rule), so either is accepted.
     {
         name: 'job: the search-index rebuild (pages)',
         methods: ['PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
-        indexes: ['PageContent_tenantId_pageId_idx', 'PageSearchVector_one_per_body', 'Comment_page_search_live_ids', 'PageSearchVector_one_per_comment'],
+        indexes: ['PageContent_tenantId_pageId_idx', 'PageSearchVector_one_per_body|PageSearchVector_tenantId_pageId_idx', 'Comment_page_search_live_ids', 'PageSearchVector_one_per_comment'],
         maxBuffers: 6000,
         maxBuffers100k: 6000,
     },

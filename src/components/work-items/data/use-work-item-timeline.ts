@@ -29,6 +29,7 @@ import { scheduleTimeline, TIMELINE_TOO_LARGE, type ScheduledTimeline, type Time
 import { decodeTimeline, type TimelineWire } from '@/lib/work-items/timeline-wire';
 
 import { listQueryString, normaliseFilters, type WorkItemListFilters } from './list-filters';
+import { useLiveWorkItems } from './use-live-work-items';
 import { registerWorkItemTimeline } from './work-item-cache';
 
 export interface WorkItemTimelineResult {
@@ -60,6 +61,9 @@ function tooLargeOf(error: unknown): TimelineTooLargeDetails | null {
 export function useWorkItemTimeline(filters: WorkItemListFilters, options: { enabled?: boolean } = {}): WorkItemTimelineResult {
     const { enabled = true } = options;
     const path = useMemo(() => timelinePath(filters), [filters]);
+    // The scope's filters, stable while the read's path is (4.3b's placement reads them).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the path is the filters' identity
+    const scopeFilters = useMemo(() => normaliseFilters(filters), [path]);
     const { data: read, error, isLoading, mutate } = useTenantSWR<TimelineData, TimelineWire>(
         enabled ? path : null,
         {
@@ -72,12 +76,18 @@ export function useWorkItemTimeline(filters: WorkItemListFilters, options: { ena
     );
 
     const mutateRef = useRef(mutate);
+    const currentRef = useRef(read);
+    useEffect(() => {
+        currentRef.current = read;
+    }, [read]);
     useEffect(() => {
         mutateRef.current = mutate;
     }, [mutate]);
     useEffect(() => {
         if (!enabled) return undefined;
         return registerWorkItemTimeline({
+            filters: scopeFilters,
+            current: () => currentRef.current,
             update: (fn) => {
                 let missed = false;
                 void mutateRef.current(
@@ -99,7 +109,10 @@ export function useWorkItemTimeline(filters: WorkItemListFilters, options: { ena
                 void mutateRef.current();
             },
         });
-    }, [enabled, path]);
+    }, [enabled, path, scopeFilters]);
+
+    // Live (4.3b): changed rows placed, a gained one read again.
+    useLiveWorkItems(enabled);
 
     // Once per answer: a placed change is a new answer, and runs it again.
     const data = useMemo(() => (read ? scheduleTimeline(read) : undefined), [read]);
