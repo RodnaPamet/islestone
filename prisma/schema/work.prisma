@@ -350,6 +350,8 @@ model WorkItem {
   timeEntries       TimeEntry[]
   /// The pages whose bodies name it (4.1c, decision 353).
   pageMentions      PageItemMention[]
+  /// Its attachments, and its comments' (4.4a, ADR 0017).
+  attachments       Attachment[]
 
   @@unique([tenantId, projectId, number])
   @@unique([id, tenantId])
@@ -525,25 +527,28 @@ model Comment {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  workItem      WorkItem?      @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workItem          WorkItem?          @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
   /// The page (4.1d); a purged page takes its comments with it.
-  page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  page              Page?              @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
   /// A reply's root, on the same page (4.1d).
-  parent        Comment?       @relation("CommentReplies", fields: [parentCommentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
-  replies       Comment[]      @relation("CommentReplies")
-  author        User           @relation("CommentAuthor", fields: [authorUserId], references: [id])
+  parent            Comment?           @relation("CommentReplies", fields: [parentCommentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
+  replies           Comment[]          @relation("CommentReplies")
+  author            User               @relation("CommentAuthor", fields: [authorUserId], references: [id])
   /// The item that marks this comment as its answer (2.4b-c); at most one,
   /// and only the comment's own item (the FK names the item's id).
-  answerOf      WorkItem[]     @relation("WorkItemAnswer")
+  answerOf          WorkItem[]         @relation("WorkItemAnswer")
   /// The people this comment mentions (2.7d).
-  mentions      Mention[]      @relation("MentionItemComment")
+  mentions          Mention[]          @relation("MentionItemComment")
   /// The people this page comment mentions (4.1d).
-  pageMentions  Mention[]      @relation("MentionPageComment")
+  pageMentions      Mention[]          @relation("MentionPageComment")
   /// Its search vector (2.7f), removed when it is deleted.
-  searchVectors SearchVector[]
+  searchVectors     SearchVector[]
   /// A page comment's search vector (4.1f, decision 347), removed when it is deleted.
   pageSearchVectors PageSearchVector[]
+  /// Its attachments (4.4a, ADR 0017), by its item's or its page's key.
+  itemAttachments   Attachment[]       @relation("AttachmentItemComment")
+  pageAttachments   Attachment[]       @relation("AttachmentPageComment")
 
   /// Target of the answer link: another item's comment cannot be stored.
   @@unique([id, workItemId, tenantId])

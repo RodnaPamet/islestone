@@ -1103,6 +1103,24 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Change the default weekly capacity, a person only.',
     },
     {
+        path: new RegExp(`^${T}\\/file-settings$`),
+        methods: ['GET'],
+        permission: 'admin.view',
+        note: "Settings → Files: the workspace's file limits and switch (4.4a, decision 453).",
+    },
+    {
+        path: new RegExp(`^${T}\\/file-settings$`),
+        methods: ['PUT'],
+        permission: 'admin.manage',
+        note: "Change the workspace's file limits and switch, each under the deployment's ceiling (decision 453).",
+    },
+    {
+        path: new RegExp(`^${T}\\/file-usage$`),
+        methods: ['GET'],
+        permission: 'admin.view',
+        note: "The workspace's stored and reserved file bytes (4.4a, decision 453).",
+    },
+    {
         path: new RegExp(`^${T}\\/members\\/[^\\/]+\\/capacity$`),
         methods: ['GET'],
         permission: 'workload.view',

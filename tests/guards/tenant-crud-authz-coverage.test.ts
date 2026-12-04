@@ -20,7 +20,7 @@ import { gitFiles } from '../helpers/git-files';
 
 const ROOT = path.resolve(__dirname, '../..');
 const T = 'src/app/api/t/[tenantSlug]';
-const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards'].map((r) => `${T}/${r}/`);
+const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage'].map((r) => `${T}/${r}/`);
 
 type Spec = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', string>>;
 const W = `${T}/work-items`;
@@ -118,6 +118,8 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/workload/members/route.ts`]: { GET: 'workload.manage' },
     [`${T}/workload/cell/route.ts`]: { GET: 'workload.view' },
     [`${T}/workload-settings/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
+    [`${T}/file-settings/route.ts`]: { GET: 'admin.view', PUT: 'admin.manage' },
+    [`${T}/file-usage/route.ts`]: { GET: 'admin.view' },
     [`${T}/members/[userId]/capacity/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
     [`${T}/members/[userId]/capacity/[capacityId]/route.ts`]: { DELETE: 'workload.manage' },
     [`${T}/time-off/route.ts`]: { GET: 'workload.view' },

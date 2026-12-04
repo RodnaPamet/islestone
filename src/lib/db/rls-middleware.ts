@@ -110,6 +110,15 @@ export type RlsBypassReason =
      * `src/app-layer/usecases/intake-public.ts`.
      */
     | 'public-intake-resolve'
+    /**
+     * The `file-removal` job's drain of `StoredFileRemoval` rows whose
+     * workspace is gone (sub-phase 4.4a; docs/porting/maps/4.4.md,
+     * "StoredFileRemoval"): the rows have no FK, so they outlive the
+     * workspace, and no workspace context exists to read them in. Reads and
+     * deletes removal rows only; its only site is
+     * `src/app-layer/usecases/file-removal.ts`.
+     */
+    | 'file-removal-orphans'
     /** Seed scripts (prisma/seed.ts and friends). */
     | 'seed'
     /** One-off admin / maintenance script. */
@@ -173,6 +182,7 @@ const KNOWN_REASONS: ReadonlySet<RlsBypassReason> = new Set<RlsBypassReason>([
     'webhook-ingest',
     'cross-tenant-sweep',
     'public-intake-resolve',
+    'file-removal-orphans',
     'seed',
     'admin-script',
     'test',

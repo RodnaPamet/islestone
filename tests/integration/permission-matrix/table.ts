@@ -871,6 +871,10 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'workload/members/route.ts', method: 'GET', key: 'workload.manage', subject: "Settings → Workload's members", expect: WORKLOAD_MANAGE },
         { route: 'workload-settings/route.ts', method: 'GET', key: 'workload.view', subject: 'the default weekly capacity', expect: WORKLOAD },
         { route: 'workload-settings/route.ts', method: 'PUT', key: 'workload.manage', subject: 'the default weekly capacity, changed', body: () => ({ defaultWeeklyMinutes: 2400 }), expect: WORKLOAD_MANAGE },
+        // Sub-phase 4.4a: Settings → Files (decision 453), `admin.view` and `admin.manage`: OWNER and ADMIN.
+        { route: 'file-settings/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file settings", expect: ADMIN },
+        { route: 'file-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's file settings, changed", body: () => ({ maxFileBytes: null, maxWorkspaceBytes: null, attachmentsOn: true, intakeEmailAttachments: true }), expect: ADMIN },
+        { route: 'file-usage/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file usage", expect: ADMIN },
         { route: 'members/[userId]/capacity/route.ts', method: 'GET', key: 'workload.view', subject: "a member's capacity rows", params: (s) => ({ userId: s.annId! }), expect: WORKLOAD },
         {
             route: 'members/[userId]/capacity/route.ts', method: 'PUT', key: 'workload.manage', subject: "a member's capacity from a Monday",

@@ -147,6 +147,14 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // audited, logged, indexed, searched or notified, and CHECKed to a
     // ciphertext shape. Dates and minutes stay plaintext (capacity sums them).
     TimeOff: ['type'],
+    // Files (sub-phase 4.4a; ADR 0017; docs/porting/maps/4.4.md, "Encryption"
+    // and "PII"): a file's name can name a person ("passport-ivan-petrov.pdf"),
+    // so it is encrypted, sanitised, CHECKed to a ciphertext shape, and never
+    // in a log line, an audit entry, a notice, an email or a storage key. An
+    // Owner's reason for allowing a held file (decisions 462 and 463, 4.4b)
+    // likewise. The bytes are not encrypted by the app (decision 451).
+    StoredFile: ['fileName', 'allowReason'],
+    FileUpload: ['fileName'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

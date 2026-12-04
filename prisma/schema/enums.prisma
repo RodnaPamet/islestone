@@ -524,3 +524,51 @@ enum PageVersionOrigin {
   SAVED
   BEFORE_RESTORE
 }
+
+/// Where a stored file's bytes live (sub-phase 4.4a; ADR 0017; owner decision
+/// 449): the provider that wrote the object, so a later change of the
+/// configured provider still reads old objects through `getProviderByName`.
+enum StorageProvider {
+  LOCAL
+  S3
+}
+
+/// A stored file's malware check (sub-phase 4.4a; ADR 0006 "File check";
+/// owner decisions 450, 462 and 463). PENDING while it is being checked;
+/// CLEAN when clamd found nothing; QUARANTINED when it found malware (kept
+/// under the held prefix, never served); UNCHECKED when the check gave no
+/// answer (encrypted, over the scanner's limits, or failed after the retries).
+enum FileCheck {
+  PENDING
+  CLEAN
+  QUARANTINED
+  UNCHECKED
+}
+
+/// What an attachment is placed on (sub-phase 4.4a; ADR 0017; ADR 0002: an
+/// attachment is a sub-resource of its parent). A CHECK names the parent
+/// columns each kind sets. 4.5 widens it with a check result.
+enum AttachmentParent {
+  WORK_ITEM
+  COMMENT
+  PAGE
+  INTAKE_REQUEST
+}
+
+/// How an attachment is shown (ADR 0017): LISTED under its parent, or
+/// EMBEDDED in a page's or canvas's content (never listed, kept with the
+/// content; 4.4c).
+enum AttachmentPlacement {
+  LISTED
+  EMBEDDED
+}
+
+/// Why an upload ended without a file (sub-phase 4.4a; a closed set).
+enum FileUploadFailure {
+  TOO_LARGE
+  LIMIT_REACHED
+  TYPE_REFUSED
+  PARENT_GONE
+  QUARANTINED
+  UNCHECKED
+}

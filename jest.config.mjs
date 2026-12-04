@@ -112,6 +112,14 @@ const ESM_PACKAGES = [
     // extension is listed too or the pattern stops at its node_modules).
     '@tiptap/extension-table-of-contents',
     'uuid',
+    // The file check's type detection (4.4a, src/lib/files/detect.ts):
+    // file-type and the tokenizers it reaches ship ESM only.
+    'file-type',
+    'strtok3',
+    'token-types',
+    '@tokenizer/inflate',
+    'uint8array-extras',
+    '@borewit/text-codec',
 ];
 
 const moduleNameMapper = {

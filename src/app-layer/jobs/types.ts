@@ -342,6 +342,31 @@ export interface CalendarSyncConnectionPayload {
     tenantId: string;
     connectionId: string;
 }
+/**
+ * One upload's malware check, detection, hash and promotion (sub-phase 4.4a;
+ * docs/porting/maps/4.4.md, "The upload path", step 4). Enqueued when an
+ * upload finishes (4.4b), by its own retry and by `file-check-sweep`.
+ */
+export interface FileCheckPayload {
+    tenantId: string;
+    uploadId: string;
+}
+
+/** Every 15 minutes: re-queue unclaimed finished uploads and PENDING files due a retry (4.4a). No `tenantId` sweeps every live workspace. */
+export interface FileCheckSweepPayload {
+    tenantId?: string;
+}
+
+/** Every 15 minutes: drain `StoredFileRemoval` into the store (4.4a). No `tenantId` drains every workspace and the orphans. */
+export interface FileRemovalPayload {
+    tenantId?: string;
+}
+
+/** Nightly: held files after 30 days, attachments past `ATTACHMENT_PURGE_DAYS`, then unattached stored files (4.4a). */
+export interface AttachmentPurgePayload {
+    tenantId?: string;
+}
+
 export interface CalendarTeardownPayload {
     tenantId: string;
     connectionId: string;
@@ -401,6 +426,10 @@ export interface JobPayloadMap {
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
     'calendar-sync-connection': CalendarSyncConnectionPayload;
     'calendar-teardown': CalendarTeardownPayload;
+    'file-check': FileCheckPayload;
+    'file-check-sweep': FileCheckSweepPayload;
+    'file-removal': FileRemovalPayload;
+    'attachment-purge': AttachmentPurgePayload;
 }
 
 /** Union of all valid job names */
@@ -644,6 +673,38 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'exponential', delay: 60_000 },
         removeOnComplete: 200,
         removeOnFail: 500,
+    },
+    'file-check': {
+        // Three attempts for a crash or a database error; a check that gave
+        // no answer is not a failure here: it records its own retry by
+        // `nextCheckAt` (1, 5, 30 minutes, 2 and 6 hours) and returns.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 500,
+        removeOnFail: 500,
+    },
+    'file-check-sweep': {
+        // One attempt: the next quarter hour is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'file-removal': {
+        // One attempt: the next quarter hour is the retry, and every row it
+        // drained is already gone.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'attachment-purge': {
+        // One attempt: the next nightly run is the retry, and every page it
+        // finished is already committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
     },
 };
 

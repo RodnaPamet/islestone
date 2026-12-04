@@ -115,6 +115,28 @@ async function refuseUnsafeProductionStart(env: ServerEnv): Promise<void> {
         process.exit(1);
     }
 
+    // ── Sub-phase 4.4a: files need a store chosen on purpose and a scanner ──
+    const { checkProductionFileStorage, checkProductionFakeScanner } = await import('@/lib/security/startup-file-storage-check');
+    const fileEnv = {
+        NODE_ENV: env.NODE_ENV,
+        NEXT_TEST_MODE: env.NEXT_TEST_MODE,
+        STORAGE_PROVIDER: env.STORAGE_PROVIDER,
+        FILE_STORAGE_LOCAL_IN_PRODUCTION: env.FILE_STORAGE_LOCAL_IN_PRODUCTION,
+        S3_ENDPOINT: env.S3_ENDPOINT,
+        S3_REGION: env.S3_REGION,
+        S3_BUCKET: env.S3_BUCKET,
+        S3_ACCESS_KEY_ID: env.S3_ACCESS_KEY_ID,
+        S3_SECRET_ACCESS_KEY: env.S3_SECRET_ACCESS_KEY,
+        CLAMAV_HOST: env.CLAMAV_HOST,
+        FILE_CHECK_FAKE_SCANNER: env.FILE_CHECK_FAKE_SCANNER,
+    };
+    for (const outcome of [checkProductionFileStorage(fileEnv), checkProductionFakeScanner(fileEnv)]) {
+        if (!outcome.ok) {
+            console.error('[startup] FATAL: ' + outcome.reason);
+            process.exit(1);
+        }
+    }
+
     // ── GAP-03: DATA_ENCRYPTION_KEY is required in production ──
     // The config check catches a missing, short or dev-fallback key; the
     // sentinel round-trips a fixed plaintext so a key that is structurally

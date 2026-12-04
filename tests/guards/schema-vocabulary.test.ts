@@ -271,6 +271,7 @@ describe('the schema speaks ADR 0006', () => {
         const ids = schemaIdentifiers(schema);
         expect(ids.filter((i) => i.kind === 'model').map((i) => i.name).sort()).toEqual([
             'Account',
+            'Attachment',
             'AuditLog',
             'AuditOutbox',
             'BillableRate',
@@ -284,6 +285,7 @@ describe('the schema speaks ADR 0006', () => {
             'CycleSchedule',
             'Dashboard',
             'DashboardWidget',
+            'FileUpload',
             'Goal',
             'Initiative',
             'IntakeBlockedSender',
@@ -319,10 +321,14 @@ describe('the schema speaks ADR 0006', () => {
             'RecipientListMember',
             'SavedView',
             'SearchVector',
+            'StoredFile',
+            'StoredFileRemoval',
             'Team',
             'Tenant',
             'TenantCalendarSettings',
             'TenantCustomRole',
+            'TenantFileSettings',
+            'TenantFileUsage',
             'TenantInvite',
             'TenantMembership',
             'TenantNotificationSettings',
@@ -358,7 +364,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(46);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(51);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

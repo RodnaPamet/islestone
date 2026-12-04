@@ -129,6 +129,7 @@ export const SUBPAGES: readonly string[] = [
     '/settings/time-tracking',
     // Sub-phase 3.5a: the default capacity, members' capacity and time off.
     '/settings/workload',
+    '/settings/files',
     // Sub-phase 3.6d: one dashboard (decision 326).
     '/analytics/dashboards/[dashboardId]',
     // Sub-phase 4.1a: a page (either tree), and a project's Pages.

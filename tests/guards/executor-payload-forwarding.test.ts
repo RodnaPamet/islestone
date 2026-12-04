@@ -52,11 +52,15 @@ describe('GUARD: executors read their payload', () => {
         // cannot read would otherwise escape the check.
         const calls = code.match(/executorRegistry\.register\(/g) ?? [];
         expect(regs.map((r) => r.job).sort()).toEqual([
+            'attachment-purge',
             'audit-outbox-flush',
             'calendar-sync-connection',
             'calendar-sync-dispatch',
             'calendar-teardown',
             'cycle-rollover',
+            'file-check',
+            'file-check-sweep',
+            'file-removal',
             'goal-purge',
             'health-check',
             'intake-email-fetch',
