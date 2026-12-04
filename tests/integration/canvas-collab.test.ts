@@ -315,7 +315,7 @@ describeFn('editing a canvas (4.2b)', () => {
         expect(ids).not.toEqual(expect.arrayContaining(['shape:evil']));
         expect(ids).not.toContain('shape:script');
         expect(ids).not.toContain('shape:mismatch');
-        expect((await content(page.id)).contentJson).not.toMatch(/javascript:|<script>/);
+        expect((await content(page.id)).contentJson).not.toMatch(/javascript:|<\s*script\b/i);
         await waitFor(() => a.store.has(TEXT.id), 'the good record');
         expect(a.store.has('shape:evil' as never)).toBe(false);
         expect(a.store.has('shape:script' as never)).toBe(false);
