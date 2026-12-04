@@ -352,10 +352,24 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // index, 500 probes, 1,500 buffers, 3,006 for the check; restored with the plain index made last, the plain
     // index, 500 probes, 1,514 buffers, 3,017 for the check. Either is one probe of the page's own key (a body
     // and that page's comments' vectors at most), never a scan (issue #79's rule), so either is accepted.
+    // Since 4.2b the walk reads text pages only (`PageContentRepository.storedTextPage`): each content row's
+    // page is probed for its kind by a correlated scalar subquery, never a join (PR #157's perf job: through
+    // Prisma's join the planner flipped to a hash join over every page and a sequential scan of the content once
+    // the harness had written a canvas, leaving `PageContent_tenantId_pageId_idx`). The probe is one row by the
+    // page's own key; the three unique indexes leading on `id` serve it alike (the planner chose
+    // `Page_id_projectId_tenantId_key` on both passes, 2026-12-04), and which one wins a tie depends on the order
+    // a restore creates them, as above, so any of the three is accepted. Measured on a fresh 10k seed and again
+    // after the harness: 4,506 buffers (the page's 500 probes; the join read every page of the workspace).
     {
         name: 'job: the search-index rebuild (pages)',
-        methods: ['PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
-        indexes: ['PageContent_tenantId_pageId_idx', 'PageSearchVector_one_per_body|PageSearchVector_tenantId_pageId_idx', 'Comment_page_search_live_ids', 'PageSearchVector_one_per_comment'],
+        methods: ['PageContentRepository.storedTextPage', 'PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
+        indexes: [
+            'PageContent_tenantId_pageId_idx',
+            'Page_id_projectId_tenantId_key|Page_id_tenantId_key|Page_pkey',
+            'PageSearchVector_one_per_body|PageSearchVector_tenantId_pageId_idx',
+            'Comment_page_search_live_ids',
+            'PageSearchVector_one_per_comment',
+        ],
         maxBuffers: 6000,
         maxBuffers100k: 6000,
     },

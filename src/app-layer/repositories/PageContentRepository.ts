@@ -149,19 +149,36 @@ export class PageContentRepository {
      * deleted pages included (a restore needs no rebuild), and the cursor of
      * the next page (null when the walk is over). Ids only. Text pages only:
      * a canvas's text joins search with 4.2d (ADR 0016's amendment of ADR 0008).
+     *
+     * The page's kind is a correlated scalar subquery on the page's own key,
+     * never a join or `EXISTS` (the pattern of issue #146). Through Prisma's
+     * join the kind arrived as a bound parameter cast to the enum, which the
+     * planner cannot match to the column's statistics, so it guessed one row
+     * in n_distinct: every page while the workspace held text pages only,
+     * half of them once it held a canvas. At half it costed a hash join over
+     * every page and a sequential scan of the content, sorted, below walking
+     * `PageContent_tenantId_pageId_idx` (CI, after the latency harness wrote
+     * its canvas). A scalar subquery is never pulled up, so the content rows
+     * are read on that index whatever the statistics say, each row's page
+     * probed by its primary key. The subquery is the whole condition (it
+     * answers the boolean), not compared with a value: the planner gives a
+     * subquery clause one half, so while more than twice `size` rows remain
+     * it walks the index in key order and stops at `size` (a page reads its
+     * own rows, as issue #79 asks), where `(SELECT kind) = 'TEXT'` took the
+     * default equality's 0.5 % and read and sorted every remaining row. The
+     * answer is the same: a content row always has its page (the composite
+     * key), whose kind is one value.
      */
     static async storedTextPage(db: PrismaTx, ctx: Ctx, afterPageId: string | null, size: number): Promise<{ ids: string[]; next: string | null }> {
-        const rows = await db.pageContent.findMany({
-            where: {
-                tenantId: ctx.tenantId,
-                plainText: { not: null },
-                page: { kind: 'TEXT' },
-                ...(afterPageId === null ? {} : { pageId: { gt: afterPageId } }),
-            },
-            orderBy: { pageId: 'asc' },
-            take: size,
-            select: { pageId: true },
-        });
+        const rows = await db.$queryRaw<Array<{ pageId: string }>>(Prisma.sql`
+            SELECT c."pageId"
+              FROM "PageContent" c
+             WHERE c."tenantId" = ${ctx.tenantId}
+               AND c."plainText" IS NOT NULL
+               ${afterPageId === null ? Prisma.empty : Prisma.sql`AND c."pageId" > ${afterPageId}`}
+               AND (SELECT p."kind" = 'TEXT' FROM "Page" p WHERE p."id" = c."pageId" AND p."tenantId" = c."tenantId")
+             ORDER BY c."pageId" ASC
+             LIMIT ${size}`);
         const ids = rows.map((r) => r.pageId);
         return { ids, next: ids.length === size ? ids[ids.length - 1]! : null };
     }
