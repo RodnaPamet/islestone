@@ -69,5 +69,36 @@ export const BINDING_END = {
     props: { ...BINDING_START.props, terminal: 'end' },
 };
 
+const para = (text: string, marks?: ReadonlyArray<{ type: string }>) => ({
+    type: 'paragraph', attrs: { dir: 'auto' }, content: [marks ? { type: 'text', text, marks } : { type: 'text', text }],
+});
+const item = (text: string, ...nested: ReadonlyArray<Record<string, unknown>>) => ({ type: 'listItem', content: [para(text), ...nested] });
+/**
+ * Rich text with lists as tldraw 3.15.6's Tiptap 2 writes them (owner
+ * decision 505): a bullet list holding an ordered list holding a bullet list,
+ * the deepest the canvas schema admits (`CANVAS_LIST_DEPTH`, 3).
+ */
+export const LISTS_RICH_TEXT = {
+    type: 'doc',
+    content: [
+        para('Plan'),
+        {
+            type: 'bulletList',
+            content: [
+                item('First', {
+                    type: 'orderedList',
+                    attrs: { start: 1, type: null },
+                    content: [item('One', { type: 'bulletList', content: [item('Deep')] }), { type: 'listItem', content: [para('Two', [{ type: 'bold' }])] }],
+                }),
+                item('Second'),
+            ],
+        },
+    ],
+};
+/** The plain text the projection reads from `LISTS_RICH_TEXT`. */
+export const LISTS_PLAIN_TEXT = 'Plan\n- First\n  1. One\n    - Deep\n  2. Two\n- Second';
+/** A sticky whose text holds lists. */
+export const LISTS_NOTE = { ...NOTE, id: 'shape:lists1', x: 800, y: 300, index: 'a9', props: { ...NOTE.props, richText: LISTS_RICH_TEXT } };
+
 export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE] as const;
 export const ALL_RECORDS = [DOCUMENT, PAGE, ...SHAPES, BINDING_START, BINDING_END] as const;

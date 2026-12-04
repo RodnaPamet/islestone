@@ -22,7 +22,8 @@
  *     record); positions and sizes finite within ±10,000,000; styles from
  *     tldraw's own closed lists; `meta` empty (Islestone writes none).
  *   - Text: tldraw's rich text (Tiptap JSON) restricted to paragraphs, hard
- *     breaks, bold, italic, code, highlight and links whose target passes
+ *     breaks, bullet and ordered lists nested at most three deep (owner
+ *     decision 505), bold, italic, code, highlight and links whose target passes
  *     4.1's rule (`isAllowedPageUri`: `http`, `https`, `mailto`, `tel`, a
  *     path); a shape's `url` the same rule within tldraw's own `linkUrl`,
  *     which refuses `tel` (`isAllowedCanvasUrl`); at most 2,000
@@ -68,6 +69,8 @@ export const CANVAS_LIMITS = {
     workItemShapes: 500,
     textPerShape: 2_000,
 } as const;
+/** How deep lists in a shape's text may nest: a list inside a list inside a list (owner decision 505). */
+export const CANVAS_LIST_DEPTH = 3;
 export type CanvasCap = 'shapes' | 'bindings' | 'workItemShapes';
 
 /** The canvas kinds (decision 401). 4.6a adds `electricalDesign`. */
@@ -176,21 +179,84 @@ const paragraph = z.object({
     attrs: z.object({ dir: z.enum(['auto', 'ltr', 'rtl']).optional() }).strict().optional(),
     content: z.array(inline).max(CANVAS_LIMITS.textPerShape).optional(),
 }).strict();
+type CanvasParagraph = z.infer<typeof paragraph>;
+
+/**
+ * Lists (owner decision 505): tldraw 3.15.6's Tiptap 2 bullet and ordered
+ * lists of list items, each item a paragraph then paragraphs or lists
+ * (Tiptap's `paragraph block*`), nested at most `CANVAS_LIST_DEPTH` lists
+ * deep. Built level by level, so a deeper list has no schema to parse it.
+ */
+export type CanvasListItem = { type: 'listItem'; content: [CanvasParagraph, ...CanvasBlock[]] };
+export type CanvasList =
+    | { type: 'bulletList'; content: CanvasListItem[] }
+    | { type: 'orderedList'; attrs?: { start?: number; type?: string | null }; content: CanvasListItem[] };
+export type CanvasBlock = CanvasParagraph | CanvasList;
+
+function listsAtLevel(level: number): z.ZodType<CanvasList> {
+    const deeper: z.ZodType<CanvasBlock> = level < CANVAS_LIST_DEPTH ? z.union([paragraph, listsAtLevel(level + 1)]) : paragraph;
+    const item = z.object({
+        type: z.literal('listItem'),
+        // A paragraph first, then paragraphs or deeper lists. An array with a
+        // refinement, not `z.tuple(…, rest)`: the tuple pulls Zod's classic
+        // tuple into the shared Zod chunk every route loads (+381 gzip bytes).
+        content: z.array(deeper).min(1).max(CANVAS_LIMITS.textPerShape).refine((c) => c[0]?.type === 'paragraph'),
+    }).strict();
+    const items = z.array(item).min(1).max(CANVAS_LIMITS.textPerShape);
+    return z.union([
+        z.object({ type: z.literal('bulletList'), content: items }).strict(),
+        z.object({
+            type: z.literal('orderedList'),
+            attrs: z.object({
+                start: z.number().int().min(0).max(1_000_000).optional(),
+                // Tiptap 2's list-style attribute; tldraw's editor writes `null`.
+                type: z.enum(['1', 'a', 'A', 'i', 'I']).nullable().optional(),
+            }).strict().optional(),
+            content: items,
+        }).strict(),
+    ]) as unknown as z.ZodType<CanvasList>;
+}
+const block = z.union([paragraph, listsAtLevel(1)]);
 const richTextDoc = z.object({
     type: z.literal('doc'),
     attrs: noAttrs,
-    content: z.array(paragraph).max(CANVAS_LIMITS.textPerShape),
+    content: z.array(block).max(CANVAS_LIMITS.textPerShape),
 }).strict();
-export type CanvasRichText = z.infer<typeof richTextDoc>;
+export type CanvasRichText = { type: 'doc'; attrs?: Record<string, never>; content: CanvasBlock[] };
 
-/** A rich text's plain text: paragraphs on their own lines, a hard break a line break. */
-export function richTextPlainText(doc: CanvasRichText): string {
-    return doc.content
-        .map((p) => (p.content ?? []).map((n) => (n.type === 'text' ? n.text : '\n')).join(''))
-        .join('\n');
+function paragraphText(p: CanvasParagraph): string {
+    return (p.content ?? []).map((n) => (n.type === 'text' ? n.text : '\n')).join('');
 }
-/** Rich text bounded by the per-shape text cap (decision 389). */
-const richText = richTextDoc.refine((doc) => richTextPlainText(doc).length <= CANVAS_LIMITS.textPerShape);
+/** Every line of a block: a paragraph's, or each list item's, `marked` with its bullet or number and indented two spaces a level. */
+function blockLines(b: CanvasBlock, marked: boolean, indent: string): string[] {
+    if (b.type === 'paragraph') return [indent + paragraphText(b)];
+    const out: string[] = [];
+    const start = b.type === 'orderedList' ? (b.attrs?.start ?? 1) : 1;
+    b.content.forEach((item, n) => {
+        const [first, ...rest] = item.content;
+        const marker = !marked ? '' : b.type === 'bulletList' ? '- ' : `${start + n}. `;
+        out.push(indent + marker + paragraphText(first));
+        const inner = marked ? `${indent}  ` : indent;
+        for (const child of rest) out.push(...blockLines(child, marked, inner));
+    });
+    return out;
+}
+
+/**
+ * A rich text's plain text, the projection's and the fallback's (decision
+ * 505): paragraphs on their own lines, a hard break a line break, and each
+ * list item on its own line with its bullet (`- `) or number (`1. `),
+ * indented two spaces for each level it is nested.
+ */
+export function richTextPlainText(doc: CanvasRichText): string {
+    return doc.content.flatMap((b) => blockLines(b, true, '')).join('\n');
+}
+/** The characters a shape's text holds, the cap's count: its lines without list markers or indentation. */
+export function richTextLength(doc: CanvasRichText): number {
+    return doc.content.flatMap((b) => blockLines(b, false, '')).join('\n').length;
+}
+/** Rich text bounded by the per-shape text cap (decision 389), lists included. */
+const richText = richTextDoc.refine((doc) => richTextLength(doc as CanvasRichText) <= CANVAS_LIMITS.textPerShape);
 const plainShapeText = z.string().max(CANVAS_LIMITS.textPerShape);
 
 // ─── Records ──────────────────────────────────────────────────────────────

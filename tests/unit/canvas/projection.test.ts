@@ -8,7 +8,7 @@ import * as Y from 'yjs';
 import { applyCanvasOperations, CanvasOperationsSchema } from '@/lib/canvas/operations';
 import { projectCanvasDoc } from '@/lib/canvas/projection';
 import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
-import { ALL_RECORDS, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, NOTE, PAGE, richText, TEXT } from '../../fixtures/canvas/records';
+import { ALL_RECORDS, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT } from '../../fixtures/canvas/records';
 
 function docWith(records: ReadonlyArray<Record<string, unknown>>, extra: Record<string, unknown> = {}): Y.Doc {
     const doc = new Y.Doc();
@@ -50,6 +50,12 @@ describe('projectCanvasDoc', () => {
         const inFrame = { ...NOTE, id: 'shape:inframe', parentId: FRAME.id, x: 5, y: 5, props: { ...NOTE.props, richText: richText('Inside') } };
         const projection = projectCanvasDoc(docWith([DOCUMENT, PAGE, TEXT, NOTE, GEO, FRAME, ARROW, inFrame]));
         expect(projection.texts).toEqual(['Hello', 'A sticky', 'Box', 'Plan', 'Inside', 'next']);
+    });
+
+    it("projects a list's text a line an item, with its bullets, numbers and indentation (decision 505)", () => {
+        const projection = projectCanvasDoc(docWith([DOCUMENT, PAGE, TEXT, LISTS_NOTE]));
+        expect(projection.texts).toEqual(['Hello', LISTS_PLAIN_TEXT]);
+        expect(projection.content.records.map((r) => r.id)).toContain(LISTS_NOTE.id);
     });
 
     it('counts the caps over the raw entries, so a refused record still counts', () => {

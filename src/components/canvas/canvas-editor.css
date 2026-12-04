@@ -18,13 +18,3 @@
   --tl-font-serif: var(--font-serif, ui-serif, Georgia, serif);
   --tl-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
 }
-
-/*
- * Rich text in shapes (4.2b; `docs/canvas.md`, "The schema"): the canvas
- * schema holds no lists, so the adapter's Tiptap has no list extension and
- * the rich-text toolbar's bullet-list button, which would call a command
- * that does not exist, is not shown.
- */
-.isl-canvas .tlui-rich-text__toolbar [data-testid='rich-text.bulletList'] {
-  display: none;
-}

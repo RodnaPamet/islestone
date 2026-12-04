@@ -3,7 +3,7 @@
  * isolated workspace: create a canvas from the workspace's tree, land on it,
  * see the editor load on demand and draw on it; then two people on one
  * canvas see each other's shapes and each other in "Here now", and what they
- * drew is there after a reload.
+ * drew is there after a reload; a shape takes a list three deep and keeps it.
  *
  * Outbound requests (decisions 382 and 383): every request the canvas page
  * makes is recorded, and any host but the app's own fails the spec, so a
@@ -210,6 +210,39 @@ test.describe('canvas', () => {
         } finally {
             await member.context.close();
         }
+    });
+
+    test('a shape takes a list three deep and keeps it (decision 505)', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(120_000);
+        const slug = isolatedTenant.tenantSlug;
+        const created = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId: null, title: 'Lists', kind: 'CANVAS' } });
+        expect(created.status()).toBe(201);
+        const pageId = ((await created.json()) as { id: string }).id;
+        await page.goto(`/t/${slug}/pages/${pageId}`);
+        await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+
+        // "- " starts a bullet list; Tab nests an item, and no deeper than three lists.
+        await regionOf(page).locator('.tl-canvas').dblclick({ position: { x: 220, y: 160 } });
+        await page.keyboard.type('- one');
+        for (const word of ['two', 'three', 'four']) {
+            await page.keyboard.press('Enter');
+            await page.keyboard.press('Tab');
+            await page.keyboard.type(word);
+        }
+        await page.keyboard.press('Escape');
+        const shape = regionOf(page).locator('.tl-shape').filter({ hasText: 'four' });
+        const checkLists = async () => {
+            await expect(shape).toHaveCount(1, { timeout: 10_000 });
+            await expect(shape.locator('ul ul ul li')).toHaveText(['three', 'four']);
+            await expect(shape.locator('ul ul ul ul')).toHaveCount(0);
+        };
+        await checkLists();
+        await expect(page.getByTestId('canvas-body-status')).toHaveCount(0);
+        // Stored: a reload shows the same lists (the store debounces, at most ten seconds).
+        await expect(async () => {
+            await page.reload();
+            await checkLists();
+        }).toPass({ timeout: 45_000 });
     });
 
     test('a viewer opens a canvas read only', async ({ authedPage: owner, isolatedTenant, browser, request }) => {

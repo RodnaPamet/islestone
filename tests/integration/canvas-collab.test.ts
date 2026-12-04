@@ -38,7 +38,7 @@ import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARROW, BINDING_END, BINDING_START, FRAME, GEO, NOTE, richText, TEXT } from '../fixtures/canvas/records';
+import { ARROW, BINDING_END, BINDING_START, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, richText, TEXT } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -319,6 +319,40 @@ describeFn('editing a canvas (4.2b)', () => {
         await waitFor(() => a.store.has(TEXT.id), 'the good record');
         expect(a.store.has('shape:evil' as never)).toBe(false);
         expect(a.store.has('shape:script' as never)).toBe(false);
+    });
+
+    it("a sticky's lists cross between editors and are stored with their text; a list nested past three is refused everywhere (decision 505)", async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Lists', kind: 'CANVAS' });
+        const a = await canvasClient('mia', page.id);
+        const b = await canvasClient('max', page.id);
+        put(a, LISTS_NOTE);
+        await waitFor(() => b.store.has(LISTS_NOTE.id), 'the lists at the other editor');
+        expect(b.store.get(LISTS_NOTE.id)).toEqual(a.store.get(LISTS_NOTE.id));
+        await waitFor(async () => (await storedIds(page.id)).includes(LISTS_NOTE.id), 'the store');
+        expect((await content(page.id)).plainText).toBe(LISTS_PLAIN_TEXT);
+
+        // Four lists deep: the server refuses the operation, and a forged client's record is dropped.
+        const p = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+        const nest = (levels: number): Record<string, unknown> =>
+            ({ type: 'bulletList', content: [{ type: 'listItem', content: levels > 1 ? [p(`level ${levels}`), nest(levels - 1)] : [p('leaf')] }] });
+        const tooDeep = { ...NOTE, id: 'shape:toodeep', props: { ...NOTE.props, richText: { type: 'doc', content: [nest(4)] } } };
+        const res = await post(page.id, {
+            tenantId, pageId: page.id, actorUserId: people.max!.ctx.userId,
+            change: { kind: 'canvas', operations: [{ op: 'add', records: [tooDeep] }] },
+        });
+        expect(res.status).toBe(422);
+        expect(await res.json()).toMatchObject({ reason: 'INVALID_RECORD' });
+        const f = raw('max', page.id);
+        await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(LISTS_NOTE.id), 'the forger synced');
+        f.doc.transact(() => {
+            const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+            map.set(tooDeep.id, tooDeep);
+            map.set(TEXT.id, TEXT);
+        });
+        await waitFor(async () => (await storedIds(page.id)).includes(TEXT.id), 'the next store');
+        expect(await storedIds(page.id)).not.toContain(tooDeep.id);
+        await waitFor(() => a.store.has(TEXT.id), 'the good record');
+        expect(a.store.has(tooDeep.id as never)).toBe(false);
     });
 
     it('a client on a different tldraw schema cannot write, and says so', async () => {

@@ -23,8 +23,9 @@
  *     bookmark). A pasted or dropped URL becomes a text shape holding it,
  *     linked when it passes the canvas's link rule, and nothing is fetched.
  *   - Rich text in shapes is tldraw's Tiptap restricted to what the canvas
- *     schema holds (paragraphs, hard breaks, bold, italic, code, highlight,
- *     links): the starter kit's headings, lists and strike are off, and the
+ *     schema holds (paragraphs, hard breaks, bullet and ordered lists three
+ *     deep, bold, italic, code, highlight, links): the starter kit's headings
+ *     and strike are off, Tab goes no deeper than three lists, and the
  *     link extension takes only 4.1's link rule (`isAllowedPageUri`).
  *   - Presence (decision 390): this client's pointer and selection go into the
  *     awareness (`canvas`, at most ten times a second), and every other
@@ -75,6 +76,7 @@ import {
     FrameToolbarItem,
     HandToolbarItem,
     InstancePresenceRecordType,
+    KeyboardShiftEnterTweakExtension,
     LineToolbarItem,
     NoteToolbarItem,
     react,
@@ -97,7 +99,7 @@ import type * as Y from 'yjs';
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
 
 import { CANVAS_ASSET_BASE, TLDRAW_VERSION } from '@/lib/canvas/assets';
-import { isAllowedCanvasUrl } from '@/lib/canvas/schema';
+import { CANVAS_LIST_DEPTH, isAllowedCanvasUrl } from '@/lib/canvas/schema';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
@@ -160,10 +162,38 @@ const ASSET_URLS: TLUiAssetUrlOverrides = {
 };
 
 /**
- * tldraw's Tiptap, restricted to the canvas schema's rich text: no headings,
- * lists or strike (the rest of the starter kit's blocks are already off in
- * tldraw), and links only where 4.1's rule allows them. Tiptap 2's
- * `configure` merges these options with tldraw's own.
+ * Lists nest at most `CANVAS_LIST_DEPTH` deep (decision 505): Tab in a list
+ * item already that deep does nothing, so the editor never makes a list the
+ * schema would refuse (a deeper one pasted in is refused by the binding and
+ * counted among the changes not kept). An extension of tldraw's own Tiptap 2
+ * (made from one it exports, so no second Tiptap is loaded), ahead of the
+ * list item's own Tab.
+ */
+type TiptapLike = { state: { selection: { $from: { depth: number; node(depth: number): { type: { name: string } } } } } };
+const LIST_DEPTH_GUARD = (KeyboardShiftEnterTweakExtension as unknown as { extend(config: Record<string, unknown>): unknown }).extend({
+    name: 'canvasListDepth',
+    priority: 1000,
+    addKeyboardShortcuts(this: { editor: TiptapLike }) {
+        return {
+            Tab: () => {
+                const { $from } = this.editor.state.selection;
+                let lists = 0;
+                for (let d = $from.depth; d > 0; d--) {
+                    const name = $from.node(d).type.name;
+                    if (name === 'bulletList' || name === 'orderedList') lists++;
+                }
+                return lists >= CANVAS_LIST_DEPTH;
+            },
+        };
+    },
+});
+
+/**
+ * tldraw's Tiptap, restricted to the canvas schema's rich text: no headings
+ * or strike (the rest of the starter kit's blocks are already off in
+ * tldraw), lists kept to three deep by `LIST_DEPTH_GUARD`, and links only
+ * where 4.1's rule allows them. Tiptap 2's `configure` merges these options
+ * with tldraw's own.
  */
 type Configurable = { name: string; configure(options: Record<string, unknown>): unknown };
 const TEXT_OPTIONS: TLTextOptions = {
@@ -171,12 +201,12 @@ const TEXT_OPTIONS: TLTextOptions = {
     tipTapConfig: {
         extensions: tipTapDefaultExtensions.map((extension) => {
             const ext = extension as unknown as Configurable;
-            if (ext.name === 'starterKit') return ext.configure({ heading: false, bulletList: false, orderedList: false, listItem: false, strike: false });
+            if (ext.name === 'starterKit') return ext.configure({ heading: false, strike: false });
             if (ext.name === 'link') {
                 return ext.configure({ isAllowedUri: (url: string) => isAllowedPageUri(url), shouldAutoLink: (url: string) => isAllowedPageUri(url) });
             }
             return extension;
-        }) as typeof tipTapDefaultExtensions,
+        }).concat(LIST_DEPTH_GUARD) as typeof tipTapDefaultExtensions,
     },
 };
 

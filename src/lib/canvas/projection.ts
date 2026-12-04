@@ -20,7 +20,9 @@
  *   - `texts` are the shapes' texts in reading order, for `plainText`: each
  *     top-level shape by its position (top to bottom, then left to right),
  *     a frame followed by what it holds in the same order, then the
- *     connectors' labels. The store path sanitises each before joining them.
+ *     connectors' labels; a list in a shape's text is a line an item with
+ *     its bullet or number, indented by level (`richTextPlainText`, decision
+ *     505). The store path sanitises each before joining them.
  *
  * Pure: a Yjs document in, data out. The collaboration server and the tests
  * call it; the browser does not (the binding parses records one at a time).
