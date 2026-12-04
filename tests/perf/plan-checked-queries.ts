@@ -325,7 +325,9 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // source's vector probed by its own key. Measured on a fresh 10k seed (2026-12-04): 571 to 583 and 3,006 buffers;
     // each 10k budget is about twice that. 100k: NOT MEASURED (no disk for the seed here); the content search
     // keeps the items' 10k-to-100k ratio (about 10), the rebuild reads its own rows only and keeps its 10k
-    // budget, as the items' does; replace them with about twice the nightly's first 100k measurement.
+    // budget, as the items' does. Decision 496: both 100k budgets are set ONCE from the nightly 100k run's
+    // first measurement (about twice it), even if that is above these estimates, recorded with its figures;
+    // after that they only go down. (PageContent's (tenantId, pageId) index the rebuild walks: decision 495.)
     {
         name: 'search: page contents and snippets',
         methods: ['PageSearchVectorRepository.matchPages', 'PageRepository.findSearchRows', 'PageCommentRepository.searchSnippetBodies'],
