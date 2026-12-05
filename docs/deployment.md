@@ -897,6 +897,16 @@ streamed the layout's shell with the person's name and email (10044). Run
 locally against the built app on 2026-11-26 (ZAP 2.16.1, the action's
 arguments): no alert but the excused ones.
 
+Rule 10110 (Dangerous JS Functions) is excused by owner decision 515 (issue
+#47). Its one match is `mexp.eval()` in the chart chunk:
+math-expression-evaluator 1.4.0, reached through @visx/text 4.0.0 and
+reduce-css-calc 1.3.0 to work out CSS `calc()`. That library parses arithmetic
+itself and never calls JavaScript `eval` or `Function`. Two checks keep the
+excuse true of Islestone's own code. The production `script-src` refuses
+`'unsafe-eval'` (`tests/unit/csp.test.ts`). ESLint refuses `eval`, implied
+eval and `new Function` in `src/` (`no-eval`, `no-implied-eval`,
+`no-new-func`).
+
 `tests/guards/security-scan-deferral.test.ts` keeps them blocking: a workflow
 that holds a non-blocking scan (Trivy `exit-code` other than `"1"`, ZAP
 `fail_action` off, or `continue-on-error` on a scan or the HIGH+ step) fails
