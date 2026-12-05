@@ -11,6 +11,14 @@
  * before any key, and `keyBetween(a, b)` always finds a key strictly between
  * `a` and `b` (either may be `null`, an open end).
  *
+ * An append (`keyBetween(last, null)`) steps the last digit by one, or adds a
+ * `1` after a final `z`, instead of halving the room above the last key
+ * (owner decision 514, issue #160): halving grew a key by a digit about every
+ * five appends, so a project with no rebalance between them reached the
+ * length ceiling after about 1,275 appends and every create failed; stepping
+ * grows it by a digit about every sixty, about 15,000 appends. `keysBetween`
+ * keeps the midpoint split, so a run of keys (the rebalance) stays short.
+ *
  * The algorithm is the well-known midpoint over digit strings described in
  * public writing on fractional indexing; written in-house, no code copied
  * (ADR 0002 F1, owner decision 2026-11-19).
@@ -47,6 +55,16 @@ export function isValidSortKey(key: string): boolean {
 /** True when the key has grown past the rebalance bound. */
 export function needsRebalance(key: string): boolean {
     return key.length > SORT_KEY_REBALANCE_LENGTH;
+}
+
+/**
+ * The next key after `a` with nothing above it: `a` with its last digit
+ * stepped by one, or with a `1` appended after a final `z`. Never ends in `0`.
+ */
+function stepAfter(a: string): string {
+    const last = SORT_KEY_DIGITS.indexOf(a[a.length - 1]!);
+    if (last < BASE - 1) return a.slice(0, -1) + SORT_KEY_DIGITS[last + 1]!;
+    return a + SORT_KEY_DIGITS[1]!;
 }
 
 function digitAt(s: string, i: number): number {
@@ -86,12 +104,17 @@ function midpoint(a: string, b: string | null): string {
  * first)` prepends.
  */
 export function keyBetween(a: string | null, b: string | null): string {
+    return between(a, b, true);
+}
+
+/** `keyBetween`, with an append either stepped (`step`) or split at the midpoint. */
+function between(a: string | null, b: string | null, step: boolean): string {
     if (a !== null && !isValidSortKey(a)) throw new InvalidSortKeyError(`Invalid sort key "${a}".`);
     if (b !== null && !isValidSortKey(b)) throw new InvalidSortKeyError(`Invalid sort key "${b}".`);
     if (a !== null && b !== null && !(a < b)) {
         throw new InvalidSortKeyError(`Sort keys out of order: "${a}" is not before "${b}".`);
     }
-    const key = midpoint(a ?? '', b);
+    const key = step && a !== null && b === null ? stepAfter(a) : midpoint(a ?? '', b);
     if (key.length > SORT_KEY_MAX_LENGTH) {
         throw new InvalidSortKeyError('The sort key gap is exhausted; rebalance the list first.');
     }
@@ -106,8 +129,8 @@ export function keyBetween(a: string | null, b: string | null): string {
 export function keysBetween(a: string | null, b: string | null, n: number): string[] {
     if (!Number.isInteger(n) || n < 0) throw new InvalidSortKeyError(`Cannot generate ${n} keys.`);
     if (n === 0) return [];
-    if (n === 1) return [keyBetween(a, b)];
-    const mid = keyBetween(a, b);
+    if (n === 1) return [between(a, b, false)];
+    const mid = between(a, b, false);
     const left = Math.floor((n - 1) / 2);
     return [...keysBetween(a, mid, left), mid, ...keysBetween(mid, b, n - 1 - left)];
 }

@@ -45,6 +45,8 @@ ADR 0002's sketch declares `@@unique([tenantId, type, fromId, toId])` and `@@ind
 
 `sortKey` is a fractional index written in-house (`src/app-layer/domain/fractional-index.ts`, ADR 0002 F1) with property tests. The server computes every key from "after X" or "before Y". Every placement in a project first locks the project's key-sequence row, so two writers never mint the same key into one gap. A key past 64 characters asks the daily `work-item-sortkey-rebalance` to rewrite the project's keys: every row of the project, deleted ones included, in their `(sortKey, id)` order, so a deleted row keeps its place among its neighbours and a project stops being selected once one run has rewritten it (issue #110). `sortKey` is not part of `version`.
 
+An append ("after the last key", nothing after it) steps the last key's final digit, or adds a `1` after a final `z`, instead of halving the room above it (owner decision 514, issue #160): a key grows one digit about every 61 appends, so one project takes about 15,000 appends between rebalances before the 255-character ceiling, where halving reached it after 1,275. Every other placement, and the rebalance's run of keys (`keysBetween`), still splits at the midpoint. A key the order cannot take (the ceiling, or neighbours that moved under the request) is `InvalidSortKeyError`, answered 409 `SORT_ORDER_FULL` by `toApiErrorResponse`, never a server error; the caller may retry after the nightly rebalance.
+
 ### The graph
 
 Every write to the BLOCKS graph or to `parentId` takes `lockWorkItemGraph` (`pg_advisory_xact_lock(hashtext('work-item-graph:<tenantId>'))`) FIRST, then checks:

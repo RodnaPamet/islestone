@@ -204,6 +204,15 @@ export function toApiErrorResponse(error: unknown, requestId?: string): { payloa
         payload.error.code = error.code;
         payload.error.message = error.expose ? error.message : 'An error occurred';
         if (error.details) payload.error.details = error.details;
+    } else if (error instanceof Error && error.name === 'InvalidSortKeyError') {
+        // A fractional sort key the list's order cannot take (owner decision
+        // 514, issue #160): the gap is exhausted until the nightly rebalance
+        // rewrites the keys, or the neighbours moved under the request. A
+        // conflict the caller can retry, never a 500. Detected by name: the
+        // domain module is pure and imports nothing.
+        status = 409;
+        payload.error.code = 'SORT_ORDER_FULL';
+        payload.error.message = 'The list order cannot take this position right now; try again later.';
     } else if (error instanceof ZodError) {
         status = 400;
         payload.error.code = 'VALIDATION_ERROR';
