@@ -318,6 +318,13 @@
       "enforced": false,
       "reportedBecause": "3.6d's write (docs/porting/maps/3.6.md, 'Performance'), at the other writes' 400 ms: reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios"
     },
+    "canvas-create-items-10": {
+      "write": true,
+      "label": "Write: \"Create work items\" from ten canvas shapes, one all-or-nothing create (POST /pages/:id/canvas/work-items)",
+      "budgets": { "10k": { "p95": 1000 }, "100k": { "p95": 1000 } },
+      "enforced": false,
+      "reportedBecause": "4.2c's write (docs/porting/maps/4.2.md, \"Performance\"), proposed from its first measurement and put to the owner as question 511: reported and not enforced until the owner settles it, as canvas-open was until decision 506"
+    },
     "notice-delivery": {
       "write": true,
       "label": "Live updates: a write until a second session's open stream receives its notice",

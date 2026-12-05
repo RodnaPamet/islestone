@@ -210,6 +210,39 @@ async function perfLayoutDashboard(direct: PrismaClient, w: PerfWorld): Promise<
     await direct.dashboard.create({ data: { id: PERF_LAYOUT_DASHBOARD_ID, tenantId: w.tenantId, name: 'Perf layout', visibility: 'PERSONAL', createdByUserId: w.heavyUserId } });
 }
 
+/** A workspace canvas for "Create work items" (4.2c), written once on the direct connection: the route reads the page alone. */
+const PERF_CANVAS_ID = 'perf-canvas-items';
+async function perfCanvas(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    await direct.page.upsert({
+        where: { id: PERF_CANVAS_ID },
+        update: {},
+        create: { id: PERF_CANVAS_ID, tenantId: w.tenantId, projectId: null, parentId: null, sortKey: 'zzzzzz', title: 'Perf canvas', kind: 'CANVAS', createdByUserId: w.heavyUserId },
+    });
+}
+/** "Create work items" from `n` shapes, each run its own shape ids. */
+function canvasItems(n: number): Scenario {
+    return {
+        name: `canvas: create work items from ${n} shape${n === 1 ? '' : 's'}`,
+        file: `${ROUTES}/pages/[pageId]/canvas/work-items/route.ts`,
+        method: 'POST',
+        setup: perfCanvas,
+        path: () => `/pages/${PERF_CANVAS_ID}/canvas/work-items`,
+        params: () => ({ pageId: PERF_CANVAS_ID }),
+        body: (w, run) => ({
+            projectId: w.projectId,
+            typeId: w.typeId,
+            items: Array.from({ length: n }, (_, i) => ({ shapeId: `shape:perf${n}_${run + 1}_${i}`, title: `Perf shape ${i + 1}` })),
+        }),
+        budget: CANVAS_ITEMS_BUDGET[n]!,
+        answers: (b) => (JSON.parse(b) as { items: unknown[] }).items.length === n,
+    };
+}
+/**
+ * 4.2c's create from shapes (docs/porting/maps/4.2.md, "Operations": a
+ * constant plus the per-item create's own count), as measured on the 10k seed.
+ */
+const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 1_000, 10: 1_000, 100: 10_000 };
+
 const SCENARIOS: Scenario[] = [
     { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 8 },
     { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 8 },
@@ -385,6 +418,11 @@ const SCENARIOS: Scenario[] = [
         body: () => ({ widgets: PERF_WIDGETS }),
         budget: 15,
     },
+    // "Create work items" from a canvas's shapes (4.2c): the page, the project's queue, one create per shape in one
+    // transaction, the act's audit entry, then each item's bells after the commit.
+    canvasItems(1),
+    canvasItems(10),
+    canvasItems(100),
     // Time off (3.5a): one's own date recorded, a write of its own (the person's lock, the membership FOR KEY SHARE,
     // the dates it names, the insert and two hash-chained audit entries). Each run a date of its own.
     {

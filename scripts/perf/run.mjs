@@ -253,6 +253,23 @@ async function harnessCanvas() {
     return { id };
 }
 
+/**
+ * The heavy member's own empty canvas for "Create work items" (4.2c's
+ * `canvas-create-items-10`), made once and kept. The route changes no canvas
+ * content (the person's editor converts the shapes), so no collaboration
+ * server is needed and no shape exists: each run names ten shape ids of its
+ * own.
+ */
+const ITEMS_CANVAS_TITLE = 'Perf harness items canvas';
+async function harnessItemsCanvas() {
+    const found = await getJson(`/pages/search?q=${encodeURIComponent(ITEMS_CANVAS_TITLE)}&scope=workspace`);
+    const id = found.pages.find((p) => p.title === ITEMS_CANVAS_TITLE)?.id;
+    if (id) return { id };
+    const made = await call('POST', api('/pages'), { body: { projectId: null, title: ITEMS_CANVAS_TITLE, kind: 'CANVAS' } });
+    if (made.status !== 201) usage(`could not make the harness's items canvas: ${made.status}`);
+    return { id: bodyOf(made).id };
+}
+
 async function getJson(p, at = slug) {
     const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
@@ -475,7 +492,9 @@ async function discover(userId) {
     }
     // The canvas (4.2b's `canvas-open`), only when the run measures it: it needs the collaboration server.
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas };
+    // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
+    const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas() : null;
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas, itemsCanvas };
 }
 
 // ── Scenarios ──────────────────────────────────────────────────────────
@@ -636,6 +655,15 @@ function scenarioRunners(w) {
             (run) => ({ path: api(`/dashboards/${w.dashboard.id}/widgets`), body: { widgets: dashboardWidgets.map((x, i) => (i === 0 ? { ...x, size: { w: 12, h: 3 + (run % 2) } } : x)) }, headers: { 'if-match': `"${dashboardVersion}"` } }),
             null,
             { after: (b) => (dashboardVersion = b.version) },
+        ),
+        // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in the sized project, as the dialog sends it.
+        'canvas-create-items-10': single(
+            'POST',
+            (run) => ({
+                path: api(`/pages/${w.itemsCanvas.id}/canvas/work-items`),
+                body: { projectId: p, typeId: w.typeId, items: Array.from({ length: 10 }, (_, i) => ({ shapeId: `shape:perf_${process.pid}_${run}_${i}`, title: `Perf harness canvas item ${run}.${i + 1}` })) },
+            }),
+            (b) => (Array.isArray(b?.items) && b.items.length === 10 ? null : 'the create answered fewer than ten items'),
         ),
         // A canvas opened (4.2b): its page read, the collaboration token, then the first sync of its 200 shapes, wall clock.
         'canvas-open': async () => {
