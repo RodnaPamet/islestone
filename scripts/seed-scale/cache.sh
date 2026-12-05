@@ -38,8 +38,16 @@ case "$action" in
             "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'app_search_definer') THEN CREATE ROLE app_search_definer NOLOGIN; END IF; END \$\$; ALTER ROLE app_search_definer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION BYPASSRLS CONNECTION LIMIT 0;"
         docker exec "$container" pg_restore --jobs=4 --exit-on-error -U "$user" -d "$db" "$inside"
         docker exec "$container" rm -f "$inside"
-        # Planner statistics are not in a dump.
-        docker exec "$container" psql -q -U "$user" -d "$db" -c 'ANALYZE'
+        # Planner statistics are not in a dump. VACUUM too, not ANALYZE alone:
+        # the restore's COPY extends a table in batches and leaves
+        # never-initialised pages at its end (Page: 136 blocks for 73 pages of
+        # rows), which only a VACUUM truncates. Left to autovacuum, a row
+        # written first (the statements suite's canvas, 4.2c) can land on the
+        # last of them and pin them; VACUUM never marks a new page all-visible,
+        # so the plan checks then cost an index-only scan as a heap read and
+        # flipped `search_page_contents` to a sequential scan of Page (perf.yml
+        # on main, 2026-12-05; docs/performance.md, "A restored seed").
+        docker exec "$container" psql -q -U "$user" -d "$db" -c 'VACUUM (ANALYZE)'
         echo "cache.sh: restored $file into $db"
         ;;
     *)
