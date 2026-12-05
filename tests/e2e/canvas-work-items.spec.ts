@@ -129,10 +129,12 @@ test.describe('work items on a canvas', () => {
             if (!from || !to) throw new Error('the item shapes have no boxes');
             await page.keyboard.press('Escape');
             await page.keyboard.press('a');
-            await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+            // Each card's lower right, clear of its link (whose pointer-down is the link's own).
+            const at = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width * 0.85, y: b.y + b.height * 0.85 });
+            await page.mouse.move(at(from).x, at(from).y);
             await page.mouse.down();
-            await page.mouse.move((from.x + to.x) / 2 + 10, (from.y + to.y) / 2 + 10, { steps: 5 });
-            await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 5 });
+            await page.mouse.move((at(from).x + at(to).x) / 2 + 10, (at(from).y + at(to).y) / 2 + 10, { steps: 5 });
+            await page.mouse.move(at(to).x, at(to).y, { steps: 5 });
             await page.mouse.up();
             await page.getByRole('button', { name: 'Make it a dependency' }).click();
             const dialog = page.getByRole('dialog', { name: 'Add dependency' });

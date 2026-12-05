@@ -548,7 +548,11 @@ function CanvasEditorBody({
         [tItems, toast],
     );
 
-    /** A pasted or dropped key or item URL to an item shape, when the item is one the person may see. */
+    /**
+     * A pasted or dropped key or item URL to an item shape, when the item is one
+     * the person may see: at the drop's point, else (a paste) at the pointer's
+     * last place on the canvas, so pasted items do not stack at the centre.
+     */
     const placePasted = useCallback(
         async (hit: PastedItem, point: VecLike | undefined): Promise<void> => {
             const id = hit.kind === 'key' ? await resolver.byKey(hit.key) : await resolver.byId(hit.id);
@@ -556,7 +560,8 @@ function CanvasEditorBody({
                 toast.error(tItems('pasteUnknown', { key: hit.kind === 'key' ? hit.key : hit.id }));
                 return;
             }
-            placeItems([id], point);
+            const editor = editorRef.current;
+            placeItems([id], point ?? (editor ? { x: editor.inputs.currentPagePoint.x, y: editor.inputs.currentPagePoint.y } : undefined));
         },
         [placeItems, resolver, tItems, toast],
     );
