@@ -150,6 +150,7 @@ test.describe('work items on a canvas', () => {
         await test.step('the item\'s page lists the canvas under "Mentioned in pages and canvases"', async () => {
             await expect(async () => {
                 await page.goto(`/t/${slug}/work-items/${seeded.survey.key}`);
+                await page.getByRole('main').getByRole('tab', { name: /Links/ }).click();
                 const panel = page.getByRole('region', { name: 'Mentioned in pages and canvases' });
                 await expect(panel.getByRole('list', { name: 'Canvases' }).getByRole('link', { name: 'Bridge board' })).toBeVisible({ timeout: 10_000 });
             }).toPass({ timeout: 45_000 });
