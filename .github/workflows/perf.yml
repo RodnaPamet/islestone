@@ -206,6 +206,12 @@ jobs:
       DIRECT_DATABASE_URL: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_e2e
       REDIS_URL: redis://:islestone_ci@127.0.0.1:6379
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100
+      # Inlined into the client bundle, as ci.yml's Build job sets it: the
+      # collaboration server playwright.config.ts starts beside the app (its
+      # public port is the app's plus one). Without it the browser looked for
+      # the server on the app's own origin and every page, canvas and presence
+      # spec failed (issue #165). The e2e-isolation guard holds the two equal.
+      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
