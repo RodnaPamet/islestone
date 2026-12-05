@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { DEV_FALLBACK_DATA_ENCRYPTION_KEY } from './lib/security/encryption-constants';
 import { parseCidr } from './lib/security/cidr';
 import { isCalendarDate } from './lib/calendar-date';
+import { fileStorageRefusal } from './lib/files/storage-config';
 
 import { skipEnvValidation } from './env-skip';
 
@@ -216,6 +217,82 @@ export const env = createEnv({
                     code: 'custom',
                     message: `INTAKE_EMAIL=1 needs ${missing.join(' and ')}: without them inbound email can neither be verified nor fetched.`,
                 });
+            }),
+        // ─── Files (sub-phase 4.4a; ADR 0017; docs/files.md) ─────────
+        /**
+         * Where stored files live (owner decision 449): `s3` (an S3-compatible
+         * store; production is a Google Cloud Storage bucket through its XML
+         * API) or `local` (a directory, `FILE_STORAGE_PATH`). Unset: no file
+         * storage, so nothing can be uploaded and the file jobs do nothing.
+         * Production refuses `local` unless FILE_STORAGE_LOCAL_IN_PRODUCTION=1
+         * says so on purpose, `s3` without all five S3 values, and either
+         * without CLAMAV_HOST: here and again at startup
+         * (src/lib/security/startup-file-storage-check.ts).
+         */
+        STORAGE_PROVIDER: z
+            .enum(['s3', 'local'])
+            .optional()
+            .superRefine((val, ctx) => {
+                if (process.env.NODE_ENV !== 'production') return;
+                if (process.env.NEXT_TEST_MODE === '1') return;
+                if (val === undefined) return;
+                const refusal = fileStorageRefusal(process.env);
+                if (refusal) ctx.addIssue({ code: 'custom', message: refusal });
+            }),
+        /** The local provider's root directory (decision 449); a volume in production. */
+        FILE_STORAGE_PATH: z.string().min(1).default('.data/files'),
+        /** "1": production may use the local provider on purpose (decision 449; inflect only warned). */
+        FILE_STORAGE_LOCAL_IN_PRODUCTION: z.enum(['0', '1']).optional(),
+        /** The S3-compatible endpoint, e.g. `https://storage.googleapis.com` for GCS (decision 449). */
+        S3_ENDPOINT: z.url({ protocol: /^https?$/ }).optional(),
+        /** The bucket's region, e.g. `europe-west1`. */
+        S3_REGION: z.string().min(1).optional(),
+        /** The bucket, e.g. `islestone-files-<project>`. */
+        S3_BUCKET: z.string().min(1).optional(),
+        /** The HMAC key's access ID of the bucket's dedicated service account. */
+        S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+        /** The HMAC key's secret. A secret: never logged, never in the compose file. */
+        S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+        /** "1": path-style addressing (a local S3-compatible store); GCS takes virtual hosts. */
+        S3_FORCE_PATH_STYLE: z.enum(['0', '1']).optional(),
+        /**
+         * Where uploads are staged before their check (the `islestone-uploads`
+         * volume, shared by the one app container and the worker; ADR 0017).
+         */
+        FILE_UPLOAD_STAGING_PATH: z.string().min(1).default('.data/uploads'),
+        /** The deployment's per-file ceiling in bytes (decision 453: 100 MB). */
+        FILE_MAX_BYTES: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(104_857_600),
+        /** The deployment's per-workspace ceiling in bytes (decision 453: 10 GB). */
+        FILE_WORKSPACE_MAX_BYTES: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(10_737_418_240),
+        /** Checks the worker runs at once (decision 450: 2, within its 768 MB). */
+        FILE_CHECK_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
+        /** Days a removed attachment stays restorable before `attachment-purge` (30). */
+        ATTACHMENT_PURGE_DAYS: z.coerce.number().int().min(1).default(30),
+        /** The ClamAV daemon, `host:port` (decision 450): `islestone-clamav:3310` in production. */
+        CLAMAV_HOST: z
+            .string()
+            .regex(/^[A-Za-z0-9.-]+(:[0-9]{1,5})?$/)
+            .optional(),
+        /**
+         * "1": an in-process scanner stands in for clamd (ADR 0017 "one mode,
+         * strict": development and E2E only). Honoured only beside
+         * NEXT_TEST_MODE=1; refused in production unless NEXT_TEST_MODE is "1",
+         * here and again at startup.
+         */
+        FILE_CHECK_FAKE_SCANNER: z
+            .enum(['0', '1'])
+            .optional()
+            .superRefine((val, ctx) => {
+                if (process.env.NODE_ENV !== 'production') return;
+                if (process.env.NEXT_TEST_MODE === '1') return;
+                if (val === '1') {
+                    ctx.addIssue({
+                        code: 'custom',
+                        message:
+                            'FILE_CHECK_FAKE_SCANNER must not be "1" in production. It marks files ' +
+                            'clean without a malware check. Remove it from the production environment.',
+                    });
+                }
             }),
         /** The domain of the projects' intake addresses (2.6c); `in.islestone.cloud` when unset. */
         INTAKE_EMAIL_DOMAIN: z
@@ -526,6 +603,22 @@ export const env = createEnv({
         AUTH_PUBLIC_SIGNUP: process.env.AUTH_PUBLIC_SIGNUP,
         INTAKE_PUBLIC_FORMS: process.env.INTAKE_PUBLIC_FORMS,
         INTAKE_EMAIL: process.env.INTAKE_EMAIL,
+        STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+        FILE_STORAGE_PATH: process.env.FILE_STORAGE_PATH,
+        FILE_STORAGE_LOCAL_IN_PRODUCTION: process.env.FILE_STORAGE_LOCAL_IN_PRODUCTION,
+        S3_ENDPOINT: process.env.S3_ENDPOINT,
+        S3_REGION: process.env.S3_REGION,
+        S3_BUCKET: process.env.S3_BUCKET,
+        S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
+        S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
+        S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE,
+        FILE_UPLOAD_STAGING_PATH: process.env.FILE_UPLOAD_STAGING_PATH,
+        FILE_MAX_BYTES: process.env.FILE_MAX_BYTES,
+        FILE_WORKSPACE_MAX_BYTES: process.env.FILE_WORKSPACE_MAX_BYTES,
+        FILE_CHECK_CONCURRENCY: process.env.FILE_CHECK_CONCURRENCY,
+        ATTACHMENT_PURGE_DAYS: process.env.ATTACHMENT_PURGE_DAYS,
+        CLAMAV_HOST: process.env.CLAMAV_HOST,
+        FILE_CHECK_FAKE_SCANNER: process.env.FILE_CHECK_FAKE_SCANNER,
         INTAKE_EMAIL_DOMAIN: process.env.INTAKE_EMAIL_DOMAIN,
         RESEND_API_KEY: process.env.RESEND_API_KEY,
         RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,

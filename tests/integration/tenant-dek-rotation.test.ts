@@ -248,6 +248,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'Comment.body',
             // Sub-phase 4.1d: a page comment's item-text document.
             'Comment.bodyJson',
+            // Sub-phase 4.4a: a file's name while it uploads.
+            'FileUpload.fileName',
             // Sub-phase 3.2a: goals' and initiatives' descriptions.
             'Goal.description',
             'Initiative.description',
@@ -265,6 +267,9 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             // Sub-phase 4.1e: a page version's content (decision 348).
             'PageVersion.contentJson',
             'ProjectTemplate.contentJson',
+            // Sub-phase 4.4a: a stored file's name and why it was allowed (the write-once trigger freezes neither).
+            'StoredFile.allowReason',
+            'StoredFile.fileName',
             'TenantSecuritySettings.auditStreamSecretEncrypted',
             // Sub-phase 3.4b: a time entry's description.
             'TimeEntry.description',

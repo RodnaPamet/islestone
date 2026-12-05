@@ -84,6 +84,13 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
         'A pointer to the comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative SearchVector.lexemes.',
     'PageSearchVector.commentId':
         'A pointer to the page comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative PageSearchVector.lexemes.',
+    // ── Files (sub-phase 4.4a, ADR 0017) ───────────────────────────────
+    'StoredFile.contentType':
+        'The DETECTED type, a closed set of MIME strings file-type returns (or application/octet-stream, text/plain); never what a person typed, and it decides the download headers (decision 454).',
+    'Attachment.commentId':
+        'A pointer to the comment the file is attached to (a cuid, FK-checked to the comment\'s own item or page); the comment\'s text is Comment.body, encrypted.',
+    'FileUpload.commentId':
+        'A pointer to the comment an upload in flight is meant for (a cuid, checked again when the upload is claimed); the comment\'s text is Comment.body, encrypted.',
     // ── Recipient lists (sub-phase 2.7e) ───────────────────────────────
     'RecipientList.description':
         'Workspace configuration (what a named set of people is for), shown wherever the list is offered, sanitised on write (recipient-list.ts); like a custom role\'s description, not business content.',

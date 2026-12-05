@@ -73,6 +73,11 @@ const RICH_TEXT_COVERAGE: Readonly<
     // Sub-phase 4.1d: a page comment is a rich-text document from the start
     // (decision 356); since 4.1g an item comment too, through the same seam.
     Comment: { usecases: ['src/app-layer/usecases/item-text.ts'], sanitizer: 'sanitizeRichTextDocument' },
+    // Sub-phase 4.4a: a file's name, cleaned once when its upload is recorded
+    // (`cleanFileName`) and copied to its stored file by the check. Plain
+    // text (decision 451). The allowance's reason (4.4b) joins this entry.
+    FileUpload: { usecases: ['src/app-layer/usecases/file-upload.ts'], sanitizer: 'sanitizePlainText' },
+    StoredFile: { usecases: ['src/app-layer/usecases/file-upload.ts'], sanitizer: 'sanitizePlainText' },
     // Sub-phase 2.5c: an item template's description, and a project
     // template's content, sanitised field by field before it is serialised
     // (names as plain text; descriptions as documents since 4.1g).
@@ -218,7 +223,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // The population is the two bodies sub-phase 2.2 encrypts and the
         // two template columns of 2.5c and the intake request of 2.6a; another
         // encrypted free-text model must be classified before it lands.
-        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
+        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
         expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff']);
     });
 

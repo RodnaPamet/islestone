@@ -21,7 +21,7 @@ import type { WorkConfigAffordances } from '@/lib/work-items/types';
 
 import { useLabels, useProjects, useProjectTemplates, useTeams, useWorkItemTypes } from './settings-data';
 
-const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload'] as const;
+const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload', 'files'] as const;
 type SectionKey = (typeof SECTIONS)[number];
 
 const SECTION_PATH: Record<SectionKey, string> = {
@@ -37,6 +37,7 @@ const SECTION_PATH: Record<SectionKey, string> = {
     calendarSync: '/settings/calendar-sync',
     timeTracking: '/settings/time-tracking',
     workload: '/settings/workload',
+    files: '/settings/files',
 };
 
 export function SettingsOverview({ title, affordances }: { title: string; affordances: WorkConfigAffordances }) {
@@ -62,6 +63,7 @@ export function SettingsOverview({ title, affordances }: { title: string; afford
         calendarSync: undefined,
         timeTracking: undefined,
         workload: undefined,
+        files: undefined,
     };
     const readOnly = !affordances.manageWorkConfig && !affordances.createProject;
     const hasTeam = (counts.teams ?? 0) > 0;

@@ -111,6 +111,16 @@ if (process.env.NODE_ENV === 'production') {
             process.exit(1);
         }
 
+        // ── Sub-phase 4.4a: the file check needs the store and the scanner ──
+        // The worker checks and stores every file; the same refusals as the app.
+        const { checkProductionFileStorage, checkProductionFakeScanner } = await import('../src/lib/security/startup-file-storage-check');
+        for (const outcome of [checkProductionFileStorage(process.env), checkProductionFakeScanner(process.env)]) {
+            if (!outcome.ok) {
+                log.fatal('[startup] FATAL: ' + outcome.reason);
+                process.exit(1);
+            }
+        }
+
         // ── Sub-phase 2.7f: the full-text configuration (ADR 0008 D2) ──
         // The worker writes search vectors (the rebuild job, repeat copies,
         // intake accepts); without Islestone's Postgres image and the

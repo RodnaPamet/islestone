@@ -797,3 +797,47 @@ executorRegistry.register('intake-purge', async (payload) => {
     const r = await processIntakePurge(forwarded);
     return makeResult('intake-purge', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, { purged: r.count });
 });
+
+// ── Files (sub-phase 4.4a) ──────────────────────────────────────────
+
+executorRegistry.register('file-check', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileCheck } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, uploadId: payload.uploadId };
+    const outcome = await processFileCheck(forwarded);
+    return makeResult('file-check', startedAt, startMs, 1, outcome === 'RETRY' ? 0 : 1, outcome === 'RETRY' ? 1 : 0, { outcome });
+});
+
+executorRegistry.register('file-check-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileCheckSweep } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileCheckSweep(forwarded);
+    return makeResult('file-check-sweep', startedAt, startMs, r.queued, r.queued, 0, { queued: r.queued });
+});
+
+executorRegistry.register('file-removal', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileRemoval } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileRemoval(forwarded);
+    return makeResult('file-removal', startedAt, startMs, r.removed + r.kept, r.removed, r.kept, { workspaces: r.workspaces, removed: r.removed, kept: r.kept });
+});
+
+executorRegistry.register('attachment-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAttachmentPurge } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAttachmentPurge(forwarded);
+    return makeResult('attachment-purge', startedAt, startMs, r.files, r.files, 0, {
+        tenants: r.tenants,
+        heldAttachments: r.heldAttachments,
+        deletedAttachments: r.deletedAttachments,
+        files: r.files,
+        bytes: r.bytes,
+    });
+});

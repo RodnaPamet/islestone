@@ -1724,6 +1724,11 @@
                 "title": "Workload",
                 "body": "The default hours a week a member can work, each member's capacity and its changes, and anyone's time off.",
                 "open": "Open workload settings"
+            },
+            "files": {
+                "title": "Files",
+                "body": "Storage used, the File limits for one file and for the workspace, and whether files can be attached.",
+                "open": "Open file settings"
             }
         },
         "firstProject": {
@@ -2309,6 +2314,32 @@
                 "member": "Member",
                 "unnamed": "Unnamed member"
             }
+        },
+        "files": {
+            "title": "Files",
+            "description": "How much the workspace stores, its File limits, and whether files can be attached.",
+            "readOnly": "Only an Owner or Admin changes these settings.",
+            "loadFailed": "The file settings could not be loaded.",
+            "saved": "File settings saved.",
+            "failed": "The file settings could not be saved.",
+            "usageHeading": "Storage used",
+            "usageLine": "{used} of {total} used.",
+            "reservedLine": "{reserved} more is reserved by uploads in progress.",
+            "noStorage": "This deployment has no file storage, so nothing can be attached yet.",
+            "noScanner": "This deployment has no malware scanner, so new files are marked \"Could not be checked\".",
+            "limitsHeading": "File limits",
+            "limitsHelp": "Each limit is in megabytes. Leave one empty to use this deployment's own limit; neither may be higher. A lower limit refuses new uploads only: nothing stored is removed.",
+            "maxFile": "Largest file (MB)",
+            "maxWorkspace": "Workspace total (MB)",
+            "ceilingHint": "This deployment allows at most {ceiling}. In force now: {inForce}.",
+            "useCeiling": "This deployment's limit",
+            "limitInvalid": "Enter a whole number of megabytes, at least 1, or leave the field empty.",
+            "saveLimits": "Save limits",
+            "switchHeading": "Attachments",
+            "attachmentsOn": "Allow new attachments",
+            "attachmentsOnHelp": "Off stops new uploads. Everything already stored stays readable.",
+            "intakeEmailAttachments": "Keep attachments of intake email",
+            "intakeEmailAttachmentsHelp": "Whether files attached to an email a project's intake receives are kept with its request."
         }
     },
     "views": {

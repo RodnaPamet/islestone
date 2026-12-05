@@ -171,10 +171,12 @@ model IntakeRequest {
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project   Project          @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  form      IntakeForm?      @relation(fields: [formId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  followUps IntakeFollowUp[]
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project     Project          @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  form        IntakeForm?      @relation(fields: [formId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  followUps   IntakeFollowUp[]
+  /// Its attachments (4.4a; 4.4d writes them).
+  attachments Attachment[]
 
   @@unique([id, tenantId])
   @@unique([tenantId, formTokenNonce])

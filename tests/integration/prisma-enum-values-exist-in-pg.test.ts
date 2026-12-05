@@ -160,6 +160,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // ratcheted as enums land.
         const enums = schemaEnums();
         expect(enums.map((e) => e.name).sort()).toEqual([
+            // Sub-phase 4.4a: files.
+            'AttachmentParent',
+            'AttachmentPlacement',
             'AuditOutboxStatus',
             'BillableRateLevel',
             'CalendarConnectionState',
@@ -175,6 +178,8 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'EmailOutboxStatus',
             'EstimateUnit',
             'FieldRequirement',
+            'FileCheck',
+            'FileUploadFailure',
             'GoalStatus',
             'Health',
             'InitiativeStatus',
@@ -200,6 +205,7 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'ReviewStepStatus',
             'Role',
             'SavedViewVisibility',
+            'StorageProvider',
             'TimeEntrySource',
             'TimesheetStatus',
             'ViewLayout',
@@ -236,8 +242,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // NotificationType +4, EmailNotificationType +1 and TimesheetStatus 4 (3.4c); NotificationType +1 (3.5a);
         // BillableRateLevel 3 (3.4d); DashboardVisibility 2 and DashboardWidgetType 8 (3.6d);
         // PageKind 2 (4.2a); NotificationType +1 and EmailNotificationType +1 (4.1c); NotificationType +1 (4.1d);
-        // PageVersionOrigin 3 (4.1e).
-        expect(values).toBe(197);
+        // PageVersionOrigin 3 (4.1e); StorageProvider 2, FileCheck 4, AttachmentParent 4,
+        // AttachmentPlacement 2 and FileUploadFailure 6 (4.4a).
+        expect(values).toBe(215);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

@@ -54,10 +54,10 @@ model Page {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project       Project?          @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  parent        Page?             @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  children      Page[]            @relation("PageTree")
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?           @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  parent        Page?              @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  children      Page[]             @relation("PageTree")
   content       PageContent?
   /// The people its body mentions (4.1c, decision 354).
   mentions      Mention[]
@@ -72,6 +72,8 @@ model Page {
   versions      PageVersion[]
   /// Its body's and its comments' search vectors (4.1f, decision 347).
   searchVectors PageSearchVector[]
+  /// Its attachments and embedded images (4.4a, ADR 0017).
+  attachments   Attachment[]
 
   @@unique([id, tenantId])
   /// Target for comments and mentions that must match a page's tree (4.1c, 4.1d).

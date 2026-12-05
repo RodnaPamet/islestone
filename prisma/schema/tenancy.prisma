@@ -127,6 +127,12 @@ model Tenant {
   pageItemMentions                PageItemMention[]
   // Sub-phase 4.1e: page versions (ADR 0015 §4).
   pageVersions                    PageVersion[]
+  // Sub-phase 4.4a: files (ADR 0017).
+  storedFiles                     StoredFile[]
+  attachments                     Attachment[]
+  fileUploads                     FileUpload[]
+  fileUsage                       TenantFileUsage?
+  fileSettings                    TenantFileSettings?
 
   teams                  Team[]
   workflowStates         WorkflowState[]

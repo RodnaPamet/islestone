@@ -53,6 +53,9 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'calendar-teardown':
         "One connection's teardown (decision 239): dispatched by enqueueTeardowns after a disconnect, " +
         'a member removal, the switch turned off or the consent withdrawn, and by the dispatcher (roadmap 3.3b).',
+    'file-check':
+        "One upload's malware check (sub-phase 4.4a): dispatched by processFileCheckSweep every quarter hour " +
+        "and by the check's own retry (processFileCheck); 4.4b's upload finish enqueues it too.",
 };
 
 function registeredExecutorJobsIn(src: string): string[] {

@@ -264,6 +264,24 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'file-check-sweep',
+        pattern: '7,22,37,52 * * * *',  // every 15 minutes, off the calendar dispatcher's quarter hours
+        description: 'Queue a file check for every upload finished more than 10 minutes ago that no check claimed, and every PENDING file whose next attempt or lapsed lease is due (sub-phase 4.4a). Idempotent: a check that is not due does nothing.',
+        defaultPayload: {},
+    },
+    {
+        name: 'file-removal',
+        pattern: '11,26,41,56 * * * *', // every 15 minutes, after the sweep
+        description: 'Delete from the store every object a deleted stored file left in StoredFileRemoval, in pages of 200, per live workspace and then for workspaces that are gone (sub-phase 4.4a). A missing object counts as removed.',
+        defaultPayload: {},
+    },
+    {
+        name: 'attachment-purge',
+        pattern: '25 3 * * *',    // 03:25 UTC, after the 03:10 notification purge
+        description: 'Remove held files nobody allowed 30 days after their check, attachments soft-deleted more than ATTACHMENT_PURGE_DAYS (30) ago, then stored files no attachment names (their objects queued for file-removal), usage decreased; counts-only FILES_REMOVED per workspace (sub-phase 4.4a).',
+        defaultPayload: {},
+    },
+    {
         name: 'search-index-rebuild',
         pattern: '40 2 * * *',    // 02:40 in NOTIFICATIONS_TZ, a quiet hour, before the 03:10 purge
         tz: env.NOTIFICATIONS_TZ,

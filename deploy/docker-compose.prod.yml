@@ -27,9 +27,9 @@
 #
 # ── NETWORKS AND NAMES ───────────────────────────────────────────────
 # Every service is on `islestone_internal`, a plain bridge with no published
-# port (it keeps outbound access: the worker sends mail). Only `app` and
-# `collab` also join `agrent_internal`, the external network of the shared
-# Caddy (`agrent-caddy`), which proxies islestone.cloud to `islestone-app:3000`
+# port (it keeps outbound access: the worker sends mail, freshclam downloads
+# signatures). Only `app` and `collab` also join `agrent_internal`, the
+# external network of the shared Caddy (`agrent-caddy`), which proxies islestone.cloud to `islestone-app:3000`
 # and its WebSocket upgrades under /collab to `islestone-collab:1234`
 # (deploy/caddy/islestone.caddy, owner decision 358). Every container has an `islestone-` name and
 # the app reaches its dependencies by those names, never by a bare service
@@ -57,10 +57,11 @@
 #
 # ── RESOURCES ────────────────────────────────────────────────────────
 # The VM has 16 GB and about 11 GB free beside Agrent and Playerz. Every
-# service states `mem_limit` and `cpus`; the long-running services sum to
-# 4.5 GB (`tests/unit/deploy/compose-prod.test.ts` holds the ceiling; raised
-# from 4 GB for the 384 MB collaboration server, owner decision 357), so this
-# stack never takes much more than a quarter of the host. Node's heap ceiling is
+# service states `mem_limit` and `cpus`; the long-running services sum to at
+# most 6 GB (`tests/unit/deploy/compose-prod.test.ts` holds the ceiling;
+# raised from 4 GB for the 384 MB collaboration server, owner decision 357,
+# then from 4.5 GB for ClamAV's 1.5 GB, decision 450), so this stack never
+# takes much more than a third of the host. Node's heap ceiling is
 # stated beside each Node service's limit, below it, because Node sizes its
 # default heap from the cgroup limit and a heap abort (exit 134) is recorded
 # nowhere an OOM kill would be.
@@ -133,6 +134,30 @@ x-runtime-env: &runtime-env
   COLLAB_PORT: "1234"
   COLLAB_INTERNAL_PORT: "1235"
   COLLAB_INTERNAL_URL: http://islestone-collab:1235
+  # Files (4.4a; docs/files.md, docs/deployment.md "The file bucket"). Empty
+  # STORAGE_PROVIDER: no store, so nothing can be uploaded. `s3` (decision 449:
+  # Google Cloud Storage through its S3-compatible XML API, HMAC keys of a
+  # dedicated service account) needs the five S3_ values; the app and the
+  # worker refuse to start with `s3` and any of them missing, or with `local`
+  # in production (src/lib/security/startup-file-storage-check.ts).
+  STORAGE_PROVIDER: "${STORAGE_PROVIDER:-}"
+  S3_ENDPOINT: "${S3_ENDPOINT:-}"
+  S3_REGION: "${S3_REGION:-}"
+  S3_BUCKET: "${S3_BUCKET:-}"
+  S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-}"
+  S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)
+  S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-}"
+  # The deployment's ceilings (decision 453); empty is 100 MB a file and 10 GB
+  # a workspace. clamd's own limits below follow the per-file ceiling.
+  FILE_MAX_BYTES: "${FILE_MAX_BYTES:-}"
+  FILE_WORKSPACE_MAX_BYTES: "${FILE_WORKSPACE_MAX_BYTES:-}"
+  # Days a removed attachment stays restorable (empty is 30).
+  ATTACHMENT_PURGE_DAYS: "${ATTACHMENT_PURGE_DAYS:-}"
+  # Where uploads wait for their file check: the islestone-uploads volume,
+  # shared by the one app container and the worker (decision 50).
+  FILE_UPLOAD_STAGING_PATH: /var/lib/islestone/uploads
+  # The malware check (decision 450): clamd on islestone_internal, by name.
+  CLAMAV_HOST: islestone-clamav:3310
 
 # Watchtower follows the images that carry both labels; no other Watchtower
 # on the host may touch them (each product runs its own, scoped).
@@ -324,6 +349,8 @@ services:
       <<: *runtime-env
       # The heap ceiling, stated, and below mem_limit (change one, change both).
       NODE_OPTIONS: "--max-old-space-size=640"
+    volumes:
+      - uploads:/var/lib/islestone/uploads
     networks:
       - islestone_internal
       - agrent_internal
@@ -366,6 +393,10 @@ services:
     environment:
       <<: *runtime-env
       NODE_OPTIONS: "--max-old-space-size=512"
+      # At most two file checks at once (decision 450), streamed, within 768 MB.
+      FILE_CHECK_CONCURRENCY: "2"
+    volumes:
+      - uploads:/var/lib/islestone/uploads
     networks:
       - islestone_internal
     labels:
@@ -430,6 +461,46 @@ services:
     cap_drop:
       - ALL
 
+  # ── ClamAV (the file check, decision 450) ─────────────────────────────
+  # The upstream image, run as its own container and spoken to over TCP
+  # (GPL-2.0, neither linked nor shipped by Islestone). Concurrent signature
+  # reload off, so one database is held at a time: about 1.5 GB instead of
+  # inflect's measured 2,123 MiB peak, and checks wait for the minute or so of
+  # each reload. clamd's stream and file limits are the per-file ceiling
+  # (100 MB), its scan limit four times it; an archive past them, or an
+  # encrypted one, is reported (Heuristics.Limits / Heuristics.Encrypted) and
+  # the file ends "Could not be checked". freshclam downloads the signatures
+  # from database.clamav.net (no data leaves) into clamav-db, so a restart
+  # does not fetch them again. Never rolled by Watchtower: the signatures
+  # update themselves, and the image moves by a change of this digest.
+  clamav:
+    image: clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    container_name: islestone-clamav
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 1536m
+    cpus: 0.5
+    environment:
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+      CLAMD_CONF_StreamMaxLength: 100M
+      CLAMD_CONF_MaxFileSize: 100M
+      CLAMD_CONF_MaxScanSize: 400M
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
+    volumes:
+      - clamav-db:/var/lib/clamav
+    networks:
+      - islestone_internal
+    labels: *pinned
+    # The image's own probe (clamd's PING). The first start downloads the
+    # whole database before clamd listens.
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
   # ── Watchtower (scoped to this project) ───────────────────────────────
   watchtower:
     image: containrrr/watchtower:1.7.1
@@ -463,6 +534,12 @@ services:
 volumes:
   pgdata:
   redisdata:
+  # Uploads waiting for their file check (4.4a; app and worker).
+  uploads:
+    name: islestone-uploads
+  # ClamAV's signature database.
+  clamav-db:
+    name: islestone-clamav-db
 
 networks:
   islestone_internal:

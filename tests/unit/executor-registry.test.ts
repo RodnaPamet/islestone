@@ -42,11 +42,15 @@ const reg = executorRegistry as unknown as {
 describe('executorRegistry — default registrations', () => {
     it('auto-registers exactly the built-in executors at import time', () => {
         expect(reg.listRegistered().sort()).toEqual([
+            'attachment-purge',
             'audit-outbox-flush',
             'calendar-sync-connection',
             'calendar-sync-dispatch',
             'calendar-teardown',
             'cycle-rollover',
+            'file-check',
+            'file-check-sweep',
+            'file-removal',
             'goal-purge',
             'health-check',
             'intake-email-fetch',

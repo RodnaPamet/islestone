@@ -394,6 +394,9 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
  * "too hard to set up".
  */
 export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
+    'FileRepository.workItemIsLive': 'one item by primary key (the file check\'s claim, 4.4a)',
+    'FileRepository.pageIsLive': 'one page by primary key (the file check\'s claim, 4.4a)',
+    'FileRepository.commentIsLive': 'one comment by primary key (the file check\'s claim, 4.4a)',
     'CalendarSyncRepository.connectedOfAssignees': 'the named items by primary key (at most 500, after a change to them), joined to their assignees\' calendar connections (3.3b)',
     'WorkItemRepository.findVisible': 'one item by primary key (the write gate)',
     'WorkItemRepository.findDeletedForRestore': 'one item by primary key',

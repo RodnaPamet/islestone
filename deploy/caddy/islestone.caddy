@@ -32,9 +32,11 @@ islestone.cloud {
 	@compressible not path_regexp changeNotices ^/api/t/[^/]+/change-notices$
 	encode @compressible zstd gzip
 
-	# No upload feature exists yet; the largest body the app takes is a JSON
-	# request, and the CSP report sink caps its own at 16 KB. Raise this with
-	# the feature that needs it.
+	# The largest body any request carries. Files (4.4) do not raise it: an
+	# upload arrives in resumable chunks of 5 MB (the tus protocol, 4.4b),
+	# each its own request, so a 100 MB file never crosses Caddy as one body.
+	# Everything else is a JSON request, and the CSP report sink caps its own
+	# at 16 KB.
 	request_body {
 		max_size 10MB
 	}

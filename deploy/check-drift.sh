@@ -80,7 +80,7 @@ fi
 
 # Running containers against the declared services: one container per
 # long-running service, and nothing else in the project.
-declared="islestone-app islestone-collab islestone-pgbouncer islestone-postgres islestone-redis islestone-watchtower islestone-worker"
+declared="islestone-app islestone-clamav islestone-collab islestone-pgbouncer islestone-postgres islestone-redis islestone-watchtower islestone-worker"
 running="$("$DOCKER" ps --filter "label=com.docker.compose.project=${COMPOSE_PROJECT}" --format '{{.Names}}' | grep -v '^islestone-migrate$' | sort | tr '\n' ' ' | sed 's/ $//')"
 if [ "$running" = "$declared" ]; then
     ok "running: ${running}"
