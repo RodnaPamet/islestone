@@ -34,6 +34,7 @@ const DATA: PageVersionsData = {
     ],
     truncated: false,
     people: { 'u-ada': 'Ada Lovelace', 'u-bob': 'Bob Byte' },
+    readsWorkItems: true,
     affordances: { save: true, restore: true },
 };
 

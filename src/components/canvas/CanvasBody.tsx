@@ -33,6 +33,10 @@
  * The page's provider is handed up (`onProvider`), so "Here now" beside the
  * title reads the canvas's awareness, as a text page's does (4.3c).
  *
+ * Since 4.2d the editor's tools offer "Tidy up" and PNG and SVG export where
+ * `canvasAffordances` says so (to a reader of no work items too), and the
+ * error boundary links to the canvas's versions beside its text.
+ *
  * The frame is a fixed height in the page's own scroll container; nothing of
  * Islestone's sits over the canvas, and its bottom-right corner, where
  * tldraw's watermark is, is never covered or clipped (ADR 0001 D3).
@@ -45,13 +49,15 @@ import { useTranslations } from 'next-intl';
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 
+import Link from 'next/link';
+
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { usePageCollaboration } from '@/components/pages/editor/use-page-collaboration';
 import type { CanvasAffordances } from '@/lib/canvas/work-items';
 import type { CanvasBindingStatus } from '@/lib/canvas/yjs-binding';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
-import { useCurrentUserId } from '@/lib/tenant-context-provider';
+import { useCurrentUserId, useTenantHref } from '@/lib/tenant-context-provider';
 
 const CanvasEditor = dynamic(() => import('./CanvasEditor'), {
     ssr: false,
@@ -73,7 +79,7 @@ class CanvasBoundary extends Component<{ fallback: ReactNode; children: ReactNod
  * live document, its shapes' text in reading order (the store path's own
  * projection, loaded on demand so it is not in the route's first load).
  */
-function CanvasTextFallback({ doc }: { doc: Y.Doc }) {
+function CanvasTextFallback({ doc, versionsHref }: { doc: Y.Doc; versionsHref: string }) {
     const tFallback = useTranslations('pages.canvas');
     const [texts, setTexts] = useState<string[]>([]);
     useEffect(() => {
@@ -88,6 +94,11 @@ function CanvasTextFallback({ doc }: { doc: Y.Doc }) {
     return (
         <div className="space-y-tight p-6 text-sm text-content-muted" data-testid="canvas-failed">
             <p>{tFallback('failedToLoad')}</p>
+            <p>
+                <Link href={versionsHref} prefetch={false} className="underline" data-testid="canvas-failed-versions">
+                    {tFallback('openVersions')}
+                </Link>
+            </p>
             {texts.length > 0 && (
                 <>
                     <p>{tFallback('itsText')}</p>
@@ -125,12 +136,15 @@ export function CanvasBody({
     work,
     affordances,
     projectId = null,
+    title = '',
 }: {
     pageId: string;
+    /** The canvas's title: an export's file name (4.2d). */
+    title?: string;
     onProvider?: (provider: HocuspocusProvider | null) => void;
     /** The view configuration, for a reader of work items (4.2c); `null` otherwise: every item shape reads "No access". */
     work?: { config: WorkItemViewConfig } | null;
-    /** What the canvas offers with work items (`canvasAffordances`, asked on the server). */
+    /** What the canvas offers (`canvasAffordances`, asked on the server): its work-item acts, Tidy up and export. */
     affordances?: CanvasAffordances | null;
     /** A project canvas's project. */
     projectId?: string | null;
@@ -138,6 +152,7 @@ export function CanvasBody({
     const t = useTranslations('pages.canvas');
     const { theme } = useTheme();
     const userId = useCurrentUserId();
+    const tenantHref = useTenantHref();
     const wide = useAtLeastMd();
     const { doc, provider, status, access, full: refusedFull } = usePageCollaboration(pageId);
     const [synced, setSynced] = useState(false);
@@ -174,7 +189,7 @@ export function CanvasBody({
             {status === 'forbidden' ? null : (
                 <section aria-label={t('label')} className="h-[65vh] min-h-[24rem] w-full rounded-md border border-border-default">
                     {synced && doc && provider ? (
-                        <CanvasBoundary fallback={<CanvasTextFallback doc={doc} />}>
+                        <CanvasBoundary fallback={<CanvasTextFallback doc={doc} versionsHref={tenantHref(`/pages/${encodeURIComponent(pageId)}/versions`)} />}>
                             <CanvasEditor
                                 theme={theme === 'dark' ? 'dark' : 'light'}
                                 doc={doc}
@@ -184,6 +199,7 @@ export function CanvasBody({
                                 variant={wide ? 'editor' : 'preview'}
                                 onStatus={setBinding}
                                 items={work && affordances ? { config: work.config, affordances, pageId, projectId } : null}
+                                tools={affordances ? { tidyUp: affordances.tidyUp, export: affordances.export, title } : null}
                             />
                         </CanvasBoundary>
                     ) : (

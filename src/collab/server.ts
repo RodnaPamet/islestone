@@ -61,7 +61,9 @@
  * (projected over the canvas schema, refused past a canvas cap, when the
  * editors are sent `canvas-full` with the cap and the count, then closed as
  * `page-too-large`), and its awareness states are kept to the user, `idle`
- * and the `canvas` pointer and selection (`canvasPresenceState`).
+ * and the `canvas` pointer and selection (`canvasPresenceState`). Since 4.2d
+ * a canvas's store also writes its versions, answering a version request from
+ * the private port as a text page's store does.
  *
  * Logs carry connection ids, page ids, sizes and reasons; never an update, a
  * projection, a name or a token. Written fresh for Islestone.
@@ -600,8 +602,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             }
             const contributors = [...s.contributors];
             if (s.kind === 'CANVAS') {
-                // A canvas takes no version yet (4.2d): a request through the private port is answered unstored.
-                failPending();
+                // A canvas's versions are planned and written by its store, as a text page's (4.2d).
                 const due = auditWindow.takeDue(named.pageId, contributors, now());
                 try {
                     const outcome = await storeCanvasContent({
@@ -609,9 +610,12 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                         pageId: named.pageId,
                         state,
                         auditFor: due,
+                        contributors,
+                        versionRequests: pending.map((p) => p.request),
                         contentChanged: !unchanged,
                     });
                     if (outcome.over) {
+                        failPending();
                         auditWindow.release(named.pageId, due);
                         s.overCap = true;
                         recordCollabRefusal(`canvas_${outcome.over.cap.toLowerCase()}`);
@@ -625,6 +629,10 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                         }
                         return;
                     }
+                    pending.forEach((p, i) => {
+                        const version = outcome.versions.find((v) => v.request === i);
+                        p.resolve({ stored: outcome.stored, version: version ? { id: version.id, number: version.number } : null });
+                    });
                     s.lastVector = vector;
                     for (const c of contributors) s.contributors.delete(c);
                     recordCollabStore({ outcome: outcome.stored ? 'stored' : 'refused', durationMs: now() - started, stateBytes: state.byteLength });
@@ -634,6 +642,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
                         logger.info('collab: stored a canvas with records the schema refused', { component: 'collab', pageId: named.pageId, ...outcome.drops });
                     }
                 } catch (err) {
+                    failPending();
                     auditWindow.release(named.pageId, due);
                     recordCollabStore({ outcome: 'failed', durationMs: now() - started, stateBytes: state.byteLength });
                     logger.error('collab: canvas store failed', { component: 'collab', pageId: named.pageId, error: err instanceof Error ? err.message : String(err) });

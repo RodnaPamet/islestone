@@ -65,6 +65,18 @@
  * shapes at their place and size, their connectors rebound. Every one of
  * these is the person's own edit in their session, through the binding.
  *
+ * Since 4.2d (decisions 381, 384 and 395; `docs/canvas.md`, "Tidy up",
+ * "Export" and "Versions"): the canvas's own tools (`CanvasTools.tsx`) ask
+ * for "Tidy up" (`auto-layout-host.ts` and dagre, loaded on demand, the
+ * shapes moved in one editor batch) and PNG or SVG export
+ * (`export/canvas-export.ts`, loaded on demand); a work item shape exports
+ * as a card drawn in SVG with the key and title this reader sees
+ * (`WorkItemShapeUtil.toSvg`, never the HTML card, whose providers an
+ * export's render does not have); and the versions view mounts the preview
+ * over a version's records with no provider (no presence) and, comparing,
+ * an outline round each added, moved or changed shape (`overlay`, drawn on
+ * the canvas by `OnTheCanvas`).
+ *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
  * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
  * the options, the tool and action overrides, the toolbar, the empty
@@ -77,7 +89,7 @@ import './canvas-editor.css';
 
 import type { HocuspocusProvider } from '@hocuspocus/provider';
 import { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowToolbarItem,
     atom,
@@ -115,7 +127,9 @@ import {
     type TLUiOverrides,
     type TLUserPreferences,
     toRichText,
+    useEditor,
     useTldrawUser,
+    useValue,
     type VecLike,
 } from 'tldraw';
 import type * as Y from 'yjs';
@@ -128,6 +142,7 @@ import { WorkConfigProvider } from '@/components/work-items/data/use-work-config
 import { AddDependencyDialog } from '@/components/work-items/timeline/TimelineDependencies';
 import { ApiClientError } from '@/lib/data/api-client';
 import { CANVAS_ASSET_BASE, TLDRAW_VERSION } from '@/lib/canvas/assets';
+import type { DiffClass } from '@/lib/canvas/diff';
 import {
     CANVAS_LIMITS,
     CANVAS_LIST_DEPTH,
@@ -158,6 +173,8 @@ import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import { useTenantContext } from '@/lib/tenant-context-provider';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
+import { CanvasTools, type TidyUpDirection } from './CanvasTools';
+import type { CanvasExportFormat, CanvasExportTheme } from './export/canvas-export';
 import {
     AddWorkItemDialog,
     CanvasItemsBar,
@@ -204,7 +221,48 @@ function CanvasToolbar() {
         </DefaultToolbar>
     );
 }
-const TLDRAW_COMPONENTS: TLComponents = { Toolbar: CanvasToolbar };
+/**
+ * A compare's outlines (4.2d): the class of each shape the newer version
+ * added, moved or changed, read by `DiffOutlines` on the canvas. Module scope
+ * holds the components; the classes come through this context.
+ */
+const DiffOverlayContext = createContext<ReadonlyMap<string, DiffClass> | null>(null);
+const DIFF_STROKE: Partial<Record<DiffClass, string>> = { added: 'var(--canvas-diff-added)', moved: 'var(--canvas-diff-moved)', modified: 'var(--canvas-diff-modified)' };
+function DiffOutlines() {
+    const overlay = useContext(DiffOverlayContext);
+    const editor = useEditor();
+    const boxes = useValue(
+        'canvas diff outlines',
+        () => {
+            if (!overlay) return [];
+            const out: Array<{ id: string; cls: DiffClass; x: number; y: number; w: number; h: number }> = [];
+            for (const [id, cls] of overlay) {
+                if (!DIFF_STROKE[cls]) continue;
+                const b = editor.getShapePageBounds(id as TLShapeId);
+                if (b) out.push({ id, cls, x: b.x, y: b.y, w: b.w, h: b.h });
+            }
+            return out;
+        },
+        [editor, overlay],
+    );
+    if (boxes.length === 0) return null;
+    return (
+        <svg className="isl-canvas-diff" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
+            {boxes.map((b) => (
+                <rect key={b.id} x={b.x - 6} y={b.y - 6} width={b.w + 12} height={b.h + 12} rx={8} fill="none" stroke={DIFF_STROKE[b.cls]} strokeWidth={3} data-diff={b.cls} />
+            ))}
+        </svg>
+    );
+}
+const TLDRAW_COMPONENTS: TLComponents = { Toolbar: CanvasToolbar, OnTheCanvas: DiffOutlines };
+
+/**
+ * What an exported work item shape shows (4.2d): the key and title this
+ * reader sees, by item id, written by the mounted editors from their refs
+ * read; an item they do not see exports as "No access".
+ */
+const EXPORT_LABELS = new Map<string, { key: string; title: string } | null>();
+const EXPORT_NO_ACCESS = { label: 'No access' };
 
 /**
  * The work item shape (4.2c, decision 392): a box holding an item id and its
@@ -232,6 +290,24 @@ class WorkItemShapeUtil extends BaseBoxShapeUtil<WorkItemShape> {
     }
     override indicator(shape: WorkItemShape) {
         return <rect width={shape.props.w} height={shape.props.h} rx={6} ry={6} />;
+    }
+    /** The exported card (4.2d): a box with the key and title this reader sees, in SVG (no HTML). */
+    override toSvg(shape: WorkItemShape) {
+        const label = EXPORT_LABELS.get(shape.props.workItemId);
+        const title = label ? (label.title.length > 40 ? `${label.title.slice(0, 39)}…` : label.title) : EXPORT_NO_ACCESS.label;
+        return (
+            <g>
+                <rect width={shape.props.w} height={shape.props.h} rx={6} ry={6} fill="var(--color-background, #ffffff)" stroke="var(--color-text-3, #9ca3af)" strokeWidth={1} />
+                {label && (
+                    <text x={10} y={22} fontSize={12} fontWeight={600} fill="var(--color-text-1, #1d1d1d)">
+                        {label.key}
+                    </text>
+                )}
+                <text x={10} y={label ? 42 : 22} fontSize={12} fill="var(--color-text-1, #1d1d1d)">
+                    {title}
+                </text>
+            </g>
+        );
     }
 }
 const SHAPE_UTILS = [WorkItemShapeUtil];
@@ -445,8 +521,8 @@ export interface CanvasEditorProps {
     theme: 'light' | 'dark';
     /** The canvas's collaboration document, already synced (`usePageCollaboration`). */
     doc: Y.Doc;
-    /** Its provider: the awareness carries presence. */
-    provider: HocuspocusProvider;
+    /** Its provider: the awareness carries presence; `null` for a version's records (4.2d: no presence). */
+    provider: HocuspocusProvider | null;
     /** The person, so tldraw leaves their own other tabs out of the collaborators. */
     userId: string;
     /** May the person change the canvas now (their access, the connection, the width)? */
@@ -456,6 +532,12 @@ export interface CanvasEditorProps {
     onStatus: (status: CanvasBindingStatus) => void;
     /** What the canvas offers with work items (4.2c); `null` for a reader of no work items (every card reads "No access"). */
     items?: CanvasEditorItems | null;
+    /** Tidy up and export (4.2d, `canvasAffordances`), with the canvas's title for the file name; `null`: neither. */
+    tools?: { tidyUp: boolean; export: boolean; title: string } | null;
+    /** A compare's classes by shape id (4.2d): an outline round each added, moved or changed shape. */
+    overlay?: ReadonlyMap<string, DiffClass> | null;
+    /** With no `items` (a version's preview, 4.2d): read the item shapes' cards anyway, for a reader of work items. */
+    readsItems?: boolean;
 }
 
 const NO_SELECTION: CanvasItemsSelection = { convertible: [], connector: null };
@@ -471,10 +553,14 @@ type Dialog =
 export default function CanvasEditor(props: CanvasEditorProps) {
     const { items } = props;
     const [itemIds, setItemIds] = useState<string[]>([]);
-    const body = <CanvasEditorBody {...props} onItemIds={setItemIds} />;
+    const body = (
+        <DiffOverlayContext.Provider value={props.overlay ?? null}>
+            <CanvasEditorBody {...props} onItemIds={setItemIds} />
+        </DiffOverlayContext.Provider>
+    );
     if (!items) {
         return (
-            <CanvasItemsProvider ids={itemIds} readsItems={false}>
+            <CanvasItemsProvider ids={itemIds} readsItems={props.readsItems ?? false}>
                 {body}
             </CanvasItemsProvider>
         );
@@ -497,9 +583,11 @@ function CanvasEditorBody({
     variant,
     onStatus,
     items,
+    tools,
     onItemIds,
 }: CanvasEditorProps & { onItemIds: (ids: string[]) => void }) {
     const tItems = useTranslations('pages.canvas.items');
+    const tTools = useTranslations('pages.canvas.tools');
     const toast = useToast();
     const { tenantSlug } = useTenantContext();
     const preferences = useMemo(
@@ -517,8 +605,13 @@ function CanvasEditorBody({
     const [mode, setMode] = useState<CanvasBindingStatus['mode'] | null>(null);
     const [selection, setSelection] = useState<CanvasItemsSelection>(NO_SELECTION);
     const [itemShapeCount, setItemShapeCount] = useState(0);
+    const [selectedShapes, setSelectedShapes] = useState(0);
     const [dialog, setDialog] = useState<Dialog>(null);
     const refs = useCanvasItemRefs();
+    // What an exported item shape shows: the key and title this reader sees (4.2d).
+    useEffect(() => {
+        for (const ref of refs.values()) EXPORT_LABELS.set(ref.id, ref.access === 'read' ? { key: ref.key, title: ref.title } : null);
+    }, [refs]);
     const resolver = useCanvasItemResolver();
     const writes = useCanvasItemWrites(items?.pageId ?? '');
 
@@ -631,23 +724,76 @@ function CanvasEditorBody({
         if (editor) editor.updateInstanceState({ isReadonly: bindingRef.current?.status().mode !== 'editing' });
     }, [editable]);
 
+    /** "Tidy up" (decision 381): dagre and the host load now, never with the page. */
+    const tidyUp = useCallback(
+        async (direction: TidyUpDirection) => {
+            const editor = editorRef.current;
+            if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+            try {
+                const { runTidyUp } = await import('./auto-layout-host');
+                const moved = runTidyUp(editor as unknown as Parameters<typeof runTidyUp>[0], direction);
+                if (moved === 0) toast.success(tTools('tidyNothing'));
+            } catch {
+                toast.error(tTools('tidyFailed'));
+            }
+        },
+        [tTools, toast],
+    );
+    /** PNG or SVG (decision 384), made here and downloaded; nothing is sent or audited. */
+    const exportTitle = tools?.title ?? '';
+    const exportImage = useCallback(
+        async (format: CanvasExportFormat, theme: CanvasExportTheme) => {
+            const editor = editorRef.current;
+            if (!editor) return;
+            try {
+                const { exportCanvas, EmptyCanvasExportError } = await import('./export/canvas-export');
+                try {
+                    await exportCanvas(editor as unknown as Parameters<typeof exportCanvas>[0], {
+                        format,
+                        theme,
+                        scope: editor.getSelectedShapeIds().length > 0 ? 'selection' : 'canvas',
+                        title: exportTitle,
+                    });
+                } catch (err) {
+                    toast.error(err instanceof EmptyCanvasExportError ? tTools('exportEmpty') : tTools('exportFailed'));
+                }
+            } catch {
+                toast.error(tTools('exportFailed'));
+            }
+        },
+        [exportTitle, tTools, toast],
+    );
+
     const showBar = variant === 'editor' && !!items;
+    const showTools = variant === 'editor' && !!tools && (tools.tidyUp || tools.export);
     const room = itemShapeRoom(itemShapeCount);
     const from = dialog?.kind === 'dependency' ? refs.get(dialog.fromItemId) : undefined;
     const to = dialog?.kind === 'dependency' ? refs.get(dialog.toItemId) : undefined;
 
     return (
         <div className="isl-canvas flex h-full w-full flex-col" data-tldraw-version={TLDRAW_VERSION} data-variant={variant}>
-            {showBar && items && (
-                <div className="border-b border-border-subtle p-2">
-                    <CanvasItemsBar
-                        affordances={items.affordances}
-                        editable={mode === 'editing'}
-                        selection={selection}
-                        onAdd={() => setDialog({ kind: 'add' })}
-                        onCreate={() => setDialog({ kind: 'create', shapes: selection.convertible })}
-                        onDependency={() => selection.connector && setDialog({ kind: 'dependency', ...selection.connector })}
-                    />
+            {(showBar || showTools) && (
+                <div className="flex flex-wrap items-center gap-tight border-b border-border-subtle p-2">
+                    {showBar && items && (
+                        <CanvasItemsBar
+                            affordances={items.affordances}
+                            editable={mode === 'editing'}
+                            selection={selection}
+                            onAdd={() => setDialog({ kind: 'add' })}
+                            onCreate={() => setDialog({ kind: 'create', shapes: selection.convertible })}
+                            onDependency={() => selection.connector && setDialog({ kind: 'dependency', ...selection.connector })}
+                        />
+                    )}
+                    {showTools && tools && (
+                        <CanvasTools
+                            tidyUp={tools.tidyUp}
+                            exportable={tools.export}
+                            editable={mode === 'editing'}
+                            selectedShapes={selectedShapes}
+                            onTidyUp={(direction) => void tidyUp(direction)}
+                            onExport={(format, theme) => void exportImage(format, theme)}
+                        />
+                    )}
                 </div>
             )}
             <div className="min-h-0 w-full flex-1">
@@ -692,8 +838,9 @@ function CanvasEditorBody({
                         bindingRef.current = binding;
                         setMode(binding.status().mode);
                         editor.updateInstanceState({ isReadonly: binding.status().mode !== 'editing' });
-                        const stopOwn = variant === 'editor' ? shareOwnPresence(editor, provider) : () => undefined;
-                        const stopPeers = showPeers(editor, provider);
+                        // Presence rides the live document's provider; a version's records have none (4.2d).
+                        const stopOwn = variant === 'editor' && provider ? shareOwnPresence(editor, provider) : () => undefined;
+                        const stopPeers = provider ? showPeers(editor, provider) : () => undefined;
                         // The work items the canvas holds (the refs read) and how many item shapes (the cap's room).
                         let idsKey = '';
                         const stopItems = react('canvas work items', () => {
@@ -710,6 +857,7 @@ function CanvasEditorBody({
                         let selKey = selectionKey(NO_SELECTION);
                         const stopSelection = react('canvas item selection', () => {
                             const selected = editor.getSelectedShapes();
+                            setSelectedShapes(selected.filter((s) => s.type !== 'arrow').length);
                             const convertible = selected
                                 .filter((s) => isConvertibleShapeType(s.type))
                                 .map((s) => ({ shapeId: s.id as string, title: proposedTitle(convertibleText(s)) }))

@@ -194,9 +194,15 @@ model PageVersion {
   /// NULL for the others and for a saved version without one.
   name            String?
   /// The page's ProseMirror JSON projection at that moment, schema-validated,
-  /// ENCRYPTED (manifest, decision 346).
+  /// ENCRYPTED (manifest, decision 346); a canvas's validated projection (its
+  /// records, sorted) since 4.2d.
   contentJson     String
-  /// `PAGE_SCHEMA_REVISION` the content was projected with.
+  /// A canvas version's Yjs document at that moment, base64, ENCRYPTED
+  /// (manifest; sub-phase 4.2d, decision 395): what a restore applies. NULL on
+  /// a text page's versions, whose projection is all a restore needs.
+  state           String?
+  /// `PAGE_SCHEMA_REVISION` the content was projected with (a canvas's:
+  /// `CANVAS_SCHEMA_REVISION`).
   schemaRevision  Int
   /// The person who saved or restored; NULL for an automatic version. An
   /// actor stamp, like an audit row's user id: a plain column, no FK.

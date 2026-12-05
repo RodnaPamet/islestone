@@ -93,22 +93,20 @@ export async function pagePageContext(
         if (!mayReadPages(ctx)) notFound();
         const detail = await getPage(ctx, pageId);
         const work = mayReadWorkItems(ctx) ? { config: await getWorkItemViewConfig(ctx), createItems: mayCreateWorkItems(ctx) } : null;
-        // A canvas's work-item writes (4.2c), asked here with the predicates the routes assert.
-        const canvas = detail.page.kind === 'CANVAS' && work
+        // What a canvas offers (4.2c's work-item writes, 4.2d's Tidy up and export), asked here with the predicates the routes assert.
+        const canvas = detail.page.kind === 'CANVAS'
             ? canvasAffordances(ctx, { archived: detail.scope.kind === 'project' && detail.scope.archived })
             : null;
         return { detail, trees: await moveTrees(ctx, workspaceLabel), work, canvas };
     });
 }
 
-/** A text page's versions (4.1e): a canvas has none yet (4.2d), so its versions page is a 404. */
+/** A page's versions (4.1e; a canvas's since 4.2d). */
 export async function pageVersionsPageContext(tenantSlug: string, pageId: string): Promise<PageVersionsData> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
-        const data = await listPageVersions(ctx, pageId);
-        if (data.page.kind === 'CANVAS') notFound();
-        return data;
+        return listPageVersions(ctx, pageId);
     });
 }
 

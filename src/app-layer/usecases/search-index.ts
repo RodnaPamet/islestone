@@ -103,7 +103,7 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
     // Pages (4.1f, decision 347): bodies from `PageContent.plainText`, live
     // page comments from their plain-text projection, the same walk.
     const pageBodies = await walkKind(ctx, async (db, cursor) => {
-        const page = await PageContentRepository.storedTextPage(db, ctx, cursor, REBUILD_PAGE_SIZE);
+        const page = await PageContentRepository.storedBodyPage(db, ctx, cursor, REBUILD_PAGE_SIZE);
         const stale = await PageSearchVectorRepository.staleBodies(db, ctx, page.ids, { force });
         const texts = await PageContentRepository.plainTexts(db, ctx, stale);
         for (const id of stale) {

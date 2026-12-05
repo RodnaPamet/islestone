@@ -237,18 +237,18 @@ describeFn('search over pages (4.1f)', () => {
             expect(forced.pageBodies).toBeGreaterThanOrEqual(1);
             expect((await vectors(page.id)).map((r) => r.updatedAt.getTime())).toEqual(before.map((r) => r.updatedAt.getTime()));
         });
-        it("walks text pages only, in id order, page by page: a canvas's stored text is never read (4.2b)", async () => {
+        it("walks every stored body in id order, page by page: a text page's and, since 4.2d, a canvas's (decision 396)", async () => {
             const owner = ctx('olive');
             const texts = [await createPage(owner, { projectId: null, title: 'Walk one' }), await createPage(owner, { projectId: null, title: 'Walk two' })];
             const canvas = await createPage(owner, { projectId: null, title: 'Walk board', kind: 'CANVAS' });
             for (const p of texts) await store(p.id, 'Tide tables');
-            // A canvas's projection holds its shapes' text (4.2b); the walk leaves it to 4.2d.
-            await prisma.$executeRaw`UPDATE "PageContent" SET "plainText" = 'not read' WHERE "pageId" = ${canvas.id}`;
+            // A canvas's projection holds its shapes' text (4.2b); since 4.2d the walk reads it as the canvas's body.
+            await prisma.$executeRaw`UPDATE "PageContent" SET "plainText" = 'read' WHERE "pageId" = ${canvas.id}`;
             const walk = async (size: number) => {
                 const seen: string[] = [];
                 let after: string | null = 'c';
                 while (after !== null) {
-                    const page: { ids: string[]; next: string | null } = await runInTenantContext(owner, (db) => PageContentRepository.storedTextPage(db, owner, after, size));
+                    const page: { ids: string[]; next: string | null } = await runInTenantContext(owner, (db) => PageContentRepository.storedBodyPage(db, owner, after, size));
                     expect(page.ids.length).toBeLessThanOrEqual(size);
                     seen.push(...page.ids);
                     after = page.next;
@@ -258,7 +258,7 @@ describeFn('search over pages (4.1f)', () => {
             const all = await walk(500);
             expect(all).toEqual([...all].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
             expect(all).toEqual(expect.arrayContaining(texts.map((p) => p.id)));
-            expect(all).not.toContain(canvas.id);
+            expect(all).toContain(canvas.id);
             expect(await walk(1)).toEqual(all);
         });
 

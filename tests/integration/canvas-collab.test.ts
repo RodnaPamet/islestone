@@ -15,8 +15,8 @@
  *     forged record never reaches a projection;
  *   - a server-side write (the private port's `canvas` change, as the acting
  *     person) reaches a live editor and survives the next store; a refused
- *     operation set changes nothing; a canvas takes no text change and a text
- *     page no canvas change;
+ *     operation set changes nothing; a canvas takes no text change (a save
+ *     since 4.2d) and a text page no canvas change;
  *   - a client on a different tldraw schema cannot write;
  *   - a canvas past its shapes cap is not stored: its editors are told
  *     (`canvas-full`) and closed;
@@ -225,7 +225,7 @@ describeFn('editing a canvas (4.2b)', () => {
         const entries = await prisma.auditLog.findMany({ where: { tenantId, action: 'PAGE_EDITED', entityId: page.id } });
         expect(entries.map((e) => e.userId).sort()).toEqual([people.max!.ctx.userId, people.mia!.ctx.userId].sort());
         for (const e of entries) expect(JSON.stringify(e)).not.toMatch(/Sticky|Plan|Hello/);
-        // A canvas takes no version until 4.2d.
+        // One session: the quiet version waits for the next session to start (4.2d, as a text page's).
         expect(await prisma.pageVersion.count({ where: { pageId: page.id } })).toBe(0);
         expect((await verifyAuditChain(tenantId)).valid).toBe(true);
     });
@@ -298,7 +298,8 @@ describeFn('editing a canvas (4.2b)', () => {
         expect(a.store.has(GEO.id)).toBe(false);
 
         expect((await post(page.id, { ...base, change: { kind: 'replace', contentJson: { type: 'doc', content: [] } } })).status).toBe(400);
-        expect((await post(page.id, { ...base, change: { kind: 'saveVersion', name: null } })).status).toBe(400);
+        // Since 4.2d a canvas takes a save (decision 395; `canvas-versions.test.ts`).
+        expect((await post(page.id, { ...base, change: { kind: 'saveVersion', name: null } })).status).toBe(200);
         const text = await createPage(people.olive!.ctx, { projectId: null, title: 'A text page' });
         expect((await post(text.id, { ...base, pageId: text.id, change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }] } })).status).toBe(400);
         expect((await post(page.id, { ...base, actorUserId: people.vic!.ctx.userId, change: { kind: 'canvas', operations: [{ op: 'add', records: [GEO] }] } })).status).toBe(403);

@@ -183,7 +183,7 @@ export class PageSearchVectorRepository {
 
     /**
      * Of `pageIds` (one page of the rebuild's walk over the pages that hold a
-     * plain-text projection, `PageContentRepository.storedTextPage`), the
+     * plain-text projection, `PageContentRepository.storedBodyPage`), the
      * ones whose body vector is missing, older than the revision or of another
      * configuration (all of them when `force`), each probed by its own key
      * (`PageSearchVector_one_per_body`).

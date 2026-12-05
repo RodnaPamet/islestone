@@ -3,9 +3,10 @@
  * writes"; ADR 0005 §6.6; owner decisions 361 and 397): the changes the
  * collaboration server's private port applies to a canvas as the acting
  * person. Add shapes (and the bindings that join them), set a shape's props,
- * remove shapes or bindings. A version restore (4.2d) and an approved
- * canvas-edit proposal (6.2, decision 397) arrive through it; an agent never
- * connects or writes a canvas any other way.
+ * remove shapes or bindings. An approved canvas-edit proposal (6.2,
+ * decision 397) arrives through it; an agent never connects or writes a
+ * canvas any other way. A version restore (4.2d) is not an operation set: it
+ * puts the whole record map back in one transaction (`restore.ts`).
  *
  * `applyCanvasOperations` checks the whole set before it writes anything:
  * every record it would leave behind parses through the canvas schema, an

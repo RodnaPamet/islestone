@@ -8,6 +8,7 @@
  * Written fresh for Islestone.
  */
 import type { SanitizedHtml } from '@/lib/security/sanitized-html';
+import type { CanvasRecord } from '@/lib/canvas/schema';
 
 import type { PageData } from './types';
 
@@ -39,7 +40,9 @@ export interface PageVersionsData {
     truncated: boolean;
     /** The names of the people the list names, for a reader of work items (4.1c rule 8); empty otherwise. */
     people: Record<string, string>;
-    /** Asked on the server: a person who edits the page, a text page in a writable tree. */
+    /** A reader of work items (4.2d): a canvas version's item shapes read their cards; otherwise they read "No access". */
+    readsWorkItems: boolean;
+    /** Asked on the server: a person who edits the page, in a writable tree (a canvas's since 4.2d). */
     affordances: { save: boolean; restore: boolean };
 }
 
@@ -51,6 +54,8 @@ export interface PageVersionContentData {
     markdown: string;
     /** `sanitizeRichTextHtml`'s output (decision 492): `PageDocument` inserts it. */
     html: SanitizedHtml;
+    /** A canvas's content (4.2d, decision 395): its validated records, sorted by id; absent for a text page. */
+    canvas?: { records: CanvasRecord[] };
 }
 
 /** What a save or a restore answered. */

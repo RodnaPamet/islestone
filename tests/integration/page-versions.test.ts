@@ -9,8 +9,9 @@
  *     what the page held as a before-restore version, then replaces the live
  *     document, which an open editor sees and the next store keeps;
  *   - the store path's quiet and hourly versions, dated as the rule says;
- *   - who may: a viewer reads and exports but neither saves nor restores, a
- *     canvas is refused, another workspace's page and version are 404;
+ *   - who may: a viewer reads and exports but neither saves nor restores,
+ *     another workspace's page and version are 404 (a canvas's versions since
+ *     4.2d: `canvas-versions.test.ts`);
  *   - the audit names ids, never text; the export and the print view are
  *     audited by format;
  *   - the table: write-once (every change refused but the key rotations'
@@ -195,16 +196,13 @@ describeFn('page versions, export and print', () => {
             expect(JSON.stringify([entry!.details, entry!.detailsJson, entry!.metadataJson])).not.toMatch(/version one|later text/);
         });
 
-        it('refuses a viewer, a canvas, a name too long, and another page or workspace', async () => {
+        it('refuses a viewer, a name too long, and another page or workspace', async () => {
             const page = await createPage(ctx('olive'), { projectId: null, title: 'Refusals' });
             const v = await savePageVersion(ctx('max'), page.id, {});
             await expect(savePageVersion(ctx('vic'), page.id, {})).rejects.toMatchObject({ status: 403 });
             await expect(restorePageVersion(ctx('vic'), page.id, v.version!.id)).rejects.toMatchObject({ status: 403 });
             expect((await listPageVersions(ctx('vic'), page.id)).affordances).toEqual({ save: false, restore: false });
             await expect(savePageVersion(ctx('max'), page.id, { name: 'x'.repeat(121) })).rejects.toMatchObject({ status: 400 });
-
-            const canvas = await createPage(ctx('olive'), { projectId: null, title: 'A canvas', kind: 'CANVAS' });
-            await expect(savePageVersion(ctx('max'), canvas.id, {})).rejects.toMatchObject({ status: 409 });
 
             const other = await createPage(ctx('olive'), { projectId: null, title: 'Other' });
             await expect(restorePageVersion(ctx('max'), other.id, v.version!.id)).rejects.toMatchObject({ status: 404 });
