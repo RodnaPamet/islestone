@@ -410,8 +410,10 @@ export interface CanvasStoreOutcome {
  * `contentUpdatedAt` when the document changed, then one `PAGE_EDITED` per
  * person the ten-minute window says is due, exactly as for a text page.
  *
- * Not yet for a canvas (4.2c and 4.2d): versions, the search vector and the
- * item references; a canvas holds no mention, so it records none.
+ * Since 4.2c the same transaction writes the work items its work item shapes
+ * name as `PageItemMention` rows (decision 392), as a text page's store does.
+ * Not yet for a canvas (4.2d): versions and the search vector; a canvas holds
+ * no person mention, so it records none.
  */
 export async function storeCanvasContent(input: {
     tenantId: string;
@@ -451,6 +453,12 @@ export async function storeCanvasContent(input: {
                 touchPage: input.contentChanged !== false,
             });
             if (!ok) return false;
+            // The work items its work item shapes name (4.2c, decision 392): 4.1c's
+            // projection behind an item's "Mentioned in pages and canvases",
+            // exactly as a text page's mentions. A deleted canvas keeps its rows
+            // for a restore, as a deleted page does.
+            const page = await PageRepository.getAny(db, sys, input.pageId);
+            if (page && !page.deletedAt) await PageItemMentionRepository.replaceForPage(db, sys, page.id, projection.workItemIds);
             for (const editor of editors) {
                 await logEvent(db, editor.ctx ?? sys, {
                     action: 'PAGE_EDITED',

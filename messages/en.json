@@ -910,7 +910,9 @@
             "linkPage": "Link a page",
             "searchPages": "Search pages…",
             "pageNoAccess": "No access",
-            "mentionedInPages": "Mentioned in pages",
+            "mentionedInPages": "Mentioned in pages and canvases",
+            "mentionedInTextPages": "Pages",
+            "mentionedInCanvases": "Canvases",
             "pagePanelFailed": "The page links could not load. Reload the page to try again.",
             "commentPlaceholder": "Write a comment. Type @ to mention a member.",
             "textLoadFailed": "This text could not load. Reload the page to try again."

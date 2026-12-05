@@ -2,8 +2,9 @@
 
 /**
  * An item's two page panels (sub-phase 4.1c; decision 353): "Link a page",
- * a picker over the pages the caller may read, and "Mentioned in pages", the
- * pages whose text names the item. `lazy-page-panels.tsx` loads this module
+ * a picker over the pages the caller may read, and "Mentioned in pages and
+ * canvases" (4.2c), the pages whose text names the item and the canvases that
+ * hold a work item shape of it. `lazy-page-panels.tsx` loads this module
  * on demand, so the work-item routes' first load does not carry it or the
  * reads it makes (decision 481).
  *
@@ -43,26 +44,41 @@ export function PageLinkPicker({ workItemId }: { workItemId: string }) {
     );
 }
 
-/** "Mentioned in pages" (4.1c, decision 353): the pages the reader may read whose text names this item. */
+/**
+ * "Mentioned in pages and canvases" (4.1c, decision 353; 4.2c, decision 392):
+ * the pages whose text names this item and the canvases that hold a work item
+ * shape of it, the reader may read, grouped by kind.
+ */
 export function MentionedInPagesPanel({ workItemId }: { workItemId: string }) {
     const tMentioned = useTranslations('workItems');
     const tenantHref = useTenantHref();
     const { data } = useMentioningPages(workItemId);
     if (!data || !data.readsPages || data.pages.length === 0) return null;
+    const groups = (['TEXT', 'CANVAS'] as const)
+        .map((kind) => ({ kind, pages: data.pages.filter((p) => p.kind === kind) }))
+        .filter((g) => g.pages.length > 0);
     return (
         <section aria-labelledby={`mentioned-in-pages-${workItemId}`} className="space-y-tight" data-testid="mentioned-in-pages">
             <h2 id={`mentioned-in-pages-${workItemId}`} className="text-sm font-semibold text-content-emphasis">
                 {tMentioned('detail.mentionedInPages')}
             </h2>
-            <ul className="space-y-tight" aria-label={tMentioned('detail.mentionedInPages')}>
-                {data.pages.map((p) => (
-                    <li key={p.id} className="text-sm">
-                        <NextLink href={tenantHref(pagePath(p.id))} className="text-content-info underline">
-                            {p.title}
-                        </NextLink>
-                    </li>
-                ))}
-            </ul>
+            {groups.map((group) => {
+                const label = group.kind === 'CANVAS' ? tMentioned('detail.mentionedInCanvases') : tMentioned('detail.mentionedInTextPages');
+                return (
+                    <div key={group.kind} className="space-y-tight" data-testid={`mentioned-in-${group.kind.toLowerCase()}`}>
+                        <h3 className="text-xs font-medium text-content-muted">{label}</h3>
+                        <ul className="space-y-tight" aria-label={label}>
+                            {group.pages.map((p) => (
+                                <li key={p.id} className="text-sm">
+                                    <NextLink href={tenantHref(pagePath(p.id))} className="text-content-info underline">
+                                        {p.title}
+                                    </NextLink>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                );
+            })}
         </section>
     );
 }

@@ -8,10 +8,12 @@
  *     each id answered with its current key, title, state, assignee, due date
  *     and review mark, or `{ id, access: 'none' }` alike for a missing,
  *     deleted or invisible item.
- *   - `listPagesMentioningItem`: "Mentioned in pages" (`GET
- *     /work-items/:id/pages`): the live pages the caller may read that name
- *     the item (`PageItemMention`), newest first, at most 50; empty, with
- *     `readsPages: false`, for a caller without `pages.view`.
+ *   - `listPagesMentioningItem`: "Mentioned in pages and canvases" (`GET
+ *     /work-items/:id/pages`): the live pages and canvases the caller may read
+ *     that name the item (`PageItemMention`: a text page's mention, a
+ *     canvas's work item shape since 4.2c), each with its kind, newest first,
+ *     at most 50; empty, with `readsPages: false`, for a caller without
+ *     `pages.view`.
  *
  * Nothing stored or audited (reads). Written fresh for Islestone.
  */
@@ -70,7 +72,7 @@ export async function listPagesMentioningItem(ctx: RequestContext, workItemId: s
         if (!mayReadPages(ctx)) return { pages: [], readsPages: false };
         const rows = await PageItemMentionRepository.pagesNaming(db, ctx, v, workItemId, MENTIONING_PAGES_MAX);
         return {
-            pages: rows.map((r) => ({ id: r.page.id, title: r.page.title, projectId: r.page.projectId, firstSeenAt: r.firstSeenAt.toISOString() })),
+            pages: rows.map((r) => ({ id: r.page.id, title: r.page.title, kind: r.page.kind, projectId: r.page.projectId, firstSeenAt: r.firstSeenAt.toISOString() })),
             readsPages: true,
         };
     });

@@ -55,8 +55,11 @@ function useRefChunk(ids: readonly string[] | undefined): Map<string, WorkItemRe
 
 /**
  * Every chip's answer for `ids`, by id; an id not answered yet is absent
- * (the chip shows it loading). Three chunks of 100 are read; a page naming
- * more than 300 items shows the rest loading until 4.3 (a bound, not a cut).
+ * (the chip shows it loading). Five chunks of 100 are read (4.2c: a canvas
+ * holds at most 500 item shapes, decision 389, and a page's projection names
+ * at most 500 items, `MAX_PAGE_ITEM_MENTIONS`), so every item a page or
+ * canvas can name is read; past that the rest show loading (a bound, not a
+ * cut).
  */
 export function useWorkItemRefs(ids: readonly string[]): Map<string, WorkItemRef> {
     const chunks = useMemo(() => refChunks(ids), [ids]);
@@ -65,7 +68,9 @@ export function useWorkItemRefs(ids: readonly string[]): Map<string, WorkItemRef
     const a = useRefChunk(chunks[0]);
     const b = useRefChunk(chunks[1]);
     const c = useRefChunk(chunks[2]);
-    return useMemo(() => new Map([...a, ...b, ...c]), [a, b, c]);
+    const d = useRefChunk(chunks[3]);
+    const e = useRefChunk(chunks[4]);
+    return useMemo(() => new Map([...a, ...b, ...c, ...d, ...e]), [a, b, c, d, e]);
 }
 
 /** "Mentioned in pages" of an item: the pages the caller may read that name it. */
