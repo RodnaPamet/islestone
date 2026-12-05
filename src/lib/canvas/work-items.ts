@@ -155,3 +155,56 @@ export function connectorItems(
     if (!fromItemId || !toItemId || fromItemId === toItemId) return null;
     return { fromItemId, toItemId };
 }
+
+/** What a canvas offers its viewer with work items (`canvasAffordances`, asked on the server). */
+export interface CanvasAffordances {
+    /** "Add work item" and a pasted or dropped key or item URL. */
+    placeItems: boolean;
+    /** "Create work items" from selected shapes. */
+    createWorkItems: boolean;
+    /** "Make it a dependency" on a connector between two item shapes. */
+    addDependencies: boolean;
+}
+
+/** A pasted text that names an item: its key, or the id or key in an item page's URL. */
+export type PastedItem = { kind: 'key'; key: string } | { kind: 'id'; id: string };
+
+/** A key as text names one (decision 131): upper case, a prefix of two to ten, a number. */
+const PASTED_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,10}$/;
+const ITEM_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The item a pasted text names, or `null`: a key on its own (`ISL-123`, upper
+ * case, as decision 131 links keys in text), or an Islestone item page's URL
+ * on this origin in this workspace (`/t/<slug>/work-items/<key or id>`, any
+ * query or fragment ignored). Whether the key's prefix is known, and the item
+ * one the person may see, is the server's answer (`by-key`, the refs read),
+ * never this function's.
+ */
+export function pastedItem(text: string, here: { origin: string; tenantSlug: string }): PastedItem | null {
+    const trimmed = text.trim();
+    if (trimmed.length === 0 || trimmed.length > 2_000) return null;
+    if (PASTED_KEY.test(trimmed)) return { kind: 'key', key: trimmed };
+    let url: URL;
+    try {
+        url = new URL(trimmed);
+    } catch {
+        return null;
+    }
+    if (url.origin !== here.origin) return null;
+    const parts = url.pathname.split('/');
+    // ['', 't', slug, 'work-items', segment] and nothing after but an empty part.
+    if (parts.length < 5 || parts.length > 6 || parts[0] !== '' || parts[1] !== 't' || parts[3] !== 'work-items') return null;
+    if (parts.length === 6 && parts[5] !== '') return null;
+    let slug: string;
+    let segment: string;
+    try {
+        slug = decodeURIComponent(parts[2]!);
+        segment = decodeURIComponent(parts[4]!);
+    } catch {
+        return null;
+    }
+    if (slug !== here.tenantSlug) return null;
+    if (/^[A-Za-z][A-Za-z0-9]{1,9}-\d{1,10}$/.test(segment)) return { kind: 'key', key: segment.toUpperCase() };
+    return ITEM_ID.test(segment) ? { kind: 'id', id: segment } : null;
+}

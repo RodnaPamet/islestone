@@ -11,12 +11,13 @@ import { pagePageContext } from '@/lib/server/page-pages.server';
  * view configuration is handed to the editor, which loads it with its own
  * chunk, so "Create work item" opens the create dialog (4.1c; decision 481).
  * A text page's header also links to its versions, its Markdown export and
- * its print view (4.1e), rendered here so they add no client code.
+ * its print view (4.1e), rendered here so they add no client code. A canvas
+ * is handed what it offers with work items (4.2c, `canvasAffordances`).
  */
 export default async function PagePage({ params }: { params: Promise<{ tenantSlug: string; pageId: string }> }) {
     const { tenantSlug, pageId } = await params;
     const t = await getTranslations('pages');
-    const { detail, trees, work } = await pagePageContext(tenantSlug, decodeURIComponent(pageId), t('workspaceTitle'));
+    const { detail, trees, work, canvas } = await pagePageContext(tenantSlug, decodeURIComponent(pageId), t('workspaceTitle'));
     const documentLinks = detail.page.kind === 'TEXT' ? <PageDocumentLinks tenantSlug={tenantSlug} pageId={detail.page.id} /> : null;
-    return <PageView initialDetail={detail} trees={trees} work={work ? { createItems: work.createItems, config: work.config } : null} documentLinks={documentLinks} />;
+    return <PageView initialDetail={detail} trees={trees} work={work ? { createItems: work.createItems, config: work.config } : null} canvas={canvas} documentLinks={documentLinks} />;
 }
