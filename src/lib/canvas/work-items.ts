@@ -156,7 +156,7 @@ export function connectorItems(
     return { fromItemId, toItemId };
 }
 
-/** What a canvas offers its viewer with work items (`canvasAffordances`, asked on the server). */
+/** What a canvas offers its viewer (`canvasAffordances`, asked on the server): its work-item acts (4.2c), Tidy up and export (4.2d). */
 export interface CanvasAffordances {
     /** "Add work item" and a pasted or dropped key or item URL. */
     placeItems: boolean;
@@ -164,6 +164,10 @@ export interface CanvasAffordances {
     createWorkItems: boolean;
     /** "Make it a dependency" on a connector between two item shapes. */
     addDependencies: boolean;
+    /** "Tidy up" (4.2d, decision 381): an edit of the canvas's layout. */
+    tidyUp: boolean;
+    /** PNG and SVG export (4.2d, decision 384). */
+    export: boolean;
 }
 
 /** A pasted text that names an item: its key, or the id or key in an item page's URL. */

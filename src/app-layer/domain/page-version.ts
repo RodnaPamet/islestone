@@ -61,6 +61,8 @@ export type PageVersionRequest =
           actorUserId: string;
           /** The page's content just before the restore replaced it. */
           beforeContentJson: string;
+          /** A canvas's Yjs state (base64) just before the restore (4.2d); absent on a text page. */
+          beforeState?: string;
           /** Who had edited the live document since its last store, before the restore. */
           editorsBefore: readonly string[];
           /** The version the page was restored to. */
@@ -94,6 +96,12 @@ export interface PlannedPageVersion {
     name: string | null;
     /** The index in `requests` this version answers; absent for an automatic one. */
     request?: number;
+    /**
+     * Whose state a canvas version keeps (4.2d, decision 395): the previous
+     * store's, this store's, or the request's `beforeState`. A text page's
+     * store keeps none and ignores it.
+     */
+    stateFrom: 'previous' | 'new' | 'request';
 }
 
 export interface PageVersionPlan {
@@ -144,7 +152,7 @@ export function planPageVersions(input: PageVersionPlanInput): PageVersionPlan {
         // A restore's own version records the same content.
         restore?.beforeContentJson !== input.prevContentJson
     ) {
-        push({ origin: 'AUTOMATIC', contentJson: input.prevContentJson, createdAt: input.prevStoreAt, createdByUserId: null, contributorIds: accumulated, name: null });
+        push({ origin: 'AUTOMATIC', contentJson: input.prevContentJson, createdAt: input.prevStoreAt, createdByUserId: null, contributorIds: accumulated, name: null, stateFrom: 'previous' });
         accumulated = [];
     }
 
@@ -160,6 +168,7 @@ export function planPageVersions(input: PageVersionPlanInput): PageVersionPlan {
                 contributorIds: union(accumulated, r.editorsBefore),
                 name: null,
                 request,
+                stateFrom: 'request',
             });
             // What follows the restore is the restorer's change.
             accumulated = [r.actorUserId];
@@ -172,6 +181,7 @@ export function planPageVersions(input: PageVersionPlanInput): PageVersionPlan {
                 contributorIds: union(accumulated, input.storeContributors),
                 name: r.name,
                 request,
+                stateFrom: input.newContentJson !== null ? 'new' : 'previous',
             });
             accumulated = [];
         }
@@ -183,7 +193,7 @@ export function planPageVersions(input: PageVersionPlanInput): PageVersionPlan {
         // At most hourly while a session goes on.
         const since = Math.max(editingSince?.getTime() ?? now.getTime(), (newestAt as Date | null)?.getTime() ?? 0);
         if (!quiet && changed && input.newContentJson !== newestContent && now.getTime() - since >= PAGE_VERSION_HOURLY_MS) {
-            push({ origin: 'AUTOMATIC', contentJson: input.newContentJson as string, createdAt: now, createdByUserId: null, contributorIds: accumulated, name: null });
+            push({ origin: 'AUTOMATIC', contentJson: input.newContentJson as string, createdAt: now, createdByUserId: null, contributorIds: accumulated, name: null, stateFrom: 'new' });
             accumulated = [];
         }
     }

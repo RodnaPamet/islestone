@@ -124,8 +124,10 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // ProseMirror JSON at one moment, written by the store path alone, under
     // the workspace's DEK so both key rotations re-wrap it (the write-once
     // trigger admits only that re-wrap). A saved version's name stays
-    // plaintext: a label, sanitised, never audited.
-    PageVersion: ['contentJson'],
+    // plaintext: a label, sanitised, never audited. Since 4.2d a canvas
+    // version also keeps the canvas's Yjs state (decision 395), re-wrapped
+    // the same way.
+    PageVersion: ['contentJson', 'state'],
     // Calendar sync (roadmap 3.3b, owner decision 238; ADR 0011 §7): a member's
     // OAuth token pair and its expiry, as one JSON blob, under the workspace's
     // DEK so both key rotations re-encrypt it. A secret, never rendered,

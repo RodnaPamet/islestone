@@ -51,6 +51,8 @@ const META = {
 export interface PageVersionInsert {
     origin: PageVersionOrigin;
     contentJson: string;
+    /** A canvas version's Yjs state, base64 (4.2d, decision 395); `null` on a text page's. */
+    state: string | null;
     schemaRevision: number;
     name: string | null;
     createdByUserId: string | null;
@@ -86,6 +88,7 @@ export class PageVersionRepository {
                     origin: v.origin,
                     name: v.name,
                     contentJson: v.contentJson,
+                    state: v.state,
                     schemaRevision: v.schemaRevision,
                     createdByUserId: v.createdByUserId,
                     contributorIds: v.contributorIds,
@@ -111,6 +114,17 @@ export class PageVersionRepository {
     /** How many versions a page holds. */
     static async count(db: PrismaTx, ctx: Ctx, pageId: string): Promise<number> {
         return db.pageVersion.count({ where: { tenantId: ctx.tenantId, pageId } });
+    }
+
+    /**
+     * One version of a canvas, with its content and its Yjs state (4.2d): what
+     * a restore applies. The state is `null` on a version written without one.
+     */
+    static async getWithState(db: PrismaTx, ctx: Ctx, pageId: string, versionId: string): Promise<(PageVersionMeta & { contentJson: string; state: string | null }) | null> {
+        return db.pageVersion.findFirst({
+            where: { tenantId: ctx.tenantId, pageId, id: versionId },
+            select: { ...META, contentJson: true, state: true },
+        });
     }
 
     /** One version of a page, with its content. */

@@ -30,7 +30,7 @@ import type { CanvasAffordances } from '@/lib/canvas/work-items';
 
 import { CONFIG, MEMBERS, PROJECT, installFetch, renderWorkspace } from '../helpers/work-items-harness';
 
-const ALL: CanvasAffordances = { placeItems: true, createWorkItems: true, addDependencies: true };
+const ALL: CanvasAffordances = { placeItems: true, createWorkItems: true, addDependencies: true, tidyUp: true, export: true };
 
 const REFS = {
     refs: [
@@ -90,7 +90,7 @@ describe('the canvas\'s work item bar', () => {
         renderWorkspace(
             <CanvasItemsProvider ids={[]} readsItems>
                 <CanvasItemsBar
-                    affordances={{ placeItems: true, createWorkItems: false, addDependencies: false }}
+                    affordances={{ placeItems: true, createWorkItems: false, addDependencies: false, tidyUp: false, export: true }}
                     editable
                     selection={noSelection}
                     onAdd={jest.fn()}

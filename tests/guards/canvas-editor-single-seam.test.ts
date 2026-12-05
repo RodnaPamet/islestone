@@ -5,7 +5,8 @@
  *   1. In `src/` and `scripts/`, only `src/components/canvas/CanvasEditor.tsx`
  *      imports `tldraw`, `@tldraw/*` or tldraw's stylesheet (any specifier
  *      that names the package, a side-effect CSS import included).
- *   2. The adapter is reached only through `next/dynamic`: every file that
+ *   2. The adapter is reached only through `next/dynamic` (from the canvas
+ *      body and, since 4.2d, the versions view): every file that
  *      names it does so with `import('./CanvasEditor')` (or `import type`),
  *      never a static value import, so tldraw is never in a route's first
  *      load (`scripts/first-load-js.mjs` checks the built result too).
@@ -102,10 +103,15 @@ describe('GUARD: the canvas editor is the one door to tldraw', () => {
         expect(tldrawImporters(REPO_ROOT, ADAPTER)).toEqual([]);
     });
 
-    it('the adapter is loaded only through next/dynamic, by the canvas body', () => {
-        expect(staticAdapterImporters(REPO_ROOT, ADAPTER)).toEqual([{ file: 'src/components/canvas/CanvasBody.tsx', dynamic: true }]);
-        const body = codeOf(fs.readFileSync(path.join(REPO_ROOT, 'src/components/canvas/CanvasBody.tsx'), 'utf8'));
-        expect(body).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(\s*'\.\/CanvasEditor'\s*\)\s*,\s*\{\s*ssr:\s*false/);
+    it('the adapter is loaded only through next/dynamic, by the canvas body and the versions view (4.2d)', () => {
+        expect(staticAdapterImporters(REPO_ROOT, ADAPTER)).toEqual([
+            { file: 'src/components/canvas/CanvasBody.tsx', dynamic: true },
+            { file: 'src/components/canvas/CanvasVersionView.tsx', dynamic: true },
+        ]);
+        for (const file of ['src/components/canvas/CanvasBody.tsx', 'src/components/canvas/CanvasVersionView.tsx']) {
+            const body = codeOf(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8'));
+            expect(body).toMatch(/dynamic\(\s*\(\)\s*=>\s*import\(\s*'\.\/CanvasEditor'\s*\)\s*,\s*\{\s*ssr:\s*false/);
+        }
     });
 
     it('nothing the worker or the collaboration server bundles reaches tldraw', () => {

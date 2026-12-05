@@ -11,6 +11,12 @@
  * named only for a reader of work items (the server leaves `people` empty
  * otherwise, 4.1c rule 8).
  *
+ * A canvas's versions (4.2d, decision 395) are listed, saved and restored
+ * the same way; a version is drawn read-only from its records
+ * (`CanvasVersionPreview`) and two are compared on the drawing with a list
+ * of changes (`CanvasVersionCompare`), both loaded on demand with the
+ * editor, so neither tldraw nor the diff is in the page's first load.
+ *
  * Written fresh for Islestone.
  */
 import dynamic from 'next/dynamic';
@@ -33,6 +39,14 @@ import { PageDocument } from './PageDocument';
 import { usePageVersionContent, usePageVersions, usePageVersionWrites } from './use-page-versions';
 
 const PageVersionDiff = dynamic(() => import('./PageVersionDiff'), { ssr: false, loading: () => <Skeleton className="h-24 w-full" /> });
+const CanvasVersionPreview = dynamic(() => import('@/components/canvas/CanvasVersionView').then((m) => m.CanvasVersionPreview), {
+    ssr: false,
+    loading: () => <Skeleton className="h-40 w-full" />,
+});
+const CanvasVersionCompare = dynamic(() => import('@/components/canvas/CanvasVersionView').then((m) => m.CanvasVersionCompare), {
+    ssr: false,
+    loading: () => <Skeleton className="h-24 w-full" />,
+});
 
 function SaveVersionDialog({ open, onClose, onSave }: { open: boolean; onClose: () => void; onSave: (name: string | null) => Promise<void> }) {
     const tSave = useTranslations('pages.versions');
@@ -81,6 +95,7 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
     const [saving, setSaving] = useState(false);
     const content = usePageVersionContent(pageId, selected);
     const pageHref = tenantHref(`/pages/${encodeURIComponent(pageId)}`);
+    const canvas = list.page.kind === 'CANVAS';
 
     const originLabel = { AUTOMATIC: t('origin.automatic'), SAVED: t('origin.saved'), BEFORE_RESTORE: t('origin.beforeRestore') } as const;
     const labelOf = (v: PageVersionData) => (v.name ? t('namedLabel', { number: v.number, name: v.name }) : t('label', { number: v.number }));
@@ -116,7 +131,11 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
                         </h2>
                         <Button variant="secondary" text={t('closeCompare')} onClick={() => setComparing(false)} />
                     </div>
-                    <PageVersionDiff pageId={pageId} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} />
+                    {canvas ? (
+                        <CanvasVersionCompare pageId={pageId} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} readsItems={list.readsWorkItems} />
+                    ) : (
+                        <PageVersionDiff pageId={pageId} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} />
+                    )}
                 </section>
             ) : null}
             <div className="grid gap-default md:grid-cols-[minmax(14rem,18rem)_1fr]">
@@ -185,6 +204,16 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
                         <p className="text-sm text-content-error">{pageRefusal(content.error, t('loadFailed'))}</p>
                     ) : !content.data ? (
                         <Skeleton className="h-40 w-full" />
+                    ) : canvas && content.data.canvas ? (
+                        content.data.canvas.records.some((r) => r.typeName === 'shape') ? (
+                            <CanvasVersionPreview
+                                records={content.data.canvas.records}
+                                readsItems={list.readsWorkItems}
+                                label={selected === CURRENT_VERSION_ID ? t('current') : chosen ? labelOf(chosen) : t('noneChosen')}
+                            />
+                        ) : (
+                            <p className="text-sm text-content-muted">{t('empty')}</p>
+                        )
                     ) : content.data.html.length === 0 ? (
                         <p className="text-sm text-content-muted">{t('empty')}</p>
                     ) : (

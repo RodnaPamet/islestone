@@ -50,6 +50,14 @@ export interface PerfWorld {
     pageLeafId: string;
     /** Sub-phase 4.3a: the workspace's 100 most recently changed live items (a rows read's and an `ids` filter's batch). */
     changedItemIds: string[];
+    /** Issue #137: the item the most pages and canvases name ("Mentioned in pages and canvases"). */
+    mentionedItemId: string;
+    /** Issue #137: 100 items the workspace's pages name, as a page's chips ask for them (the refs read). */
+    namedItemIds: string[];
+    /** Issue #137: 100 live pages and canvases that name items (page links' chips, the refs read). */
+    namingPageIds: string[];
+    /** Issue #137: the project's live page with the most live comments (the comments panel). */
+    commentedPageId: string;
 }
 
 export function perfShape(): string {
@@ -141,6 +149,29 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
     );
     if (changed.length === 0) throw new Error('perf: the workspace holds no live items');
+    // Issue #137: the seed's page references and canvases.
+    const mentioned = await one<{ id: string }>(
+        db,
+        `SELECT "workItemId" AS "id" FROM "PageItemMention" WHERE "tenantId" = $1 GROUP BY "workItemId" ORDER BY count(*) DESC, "workItemId" LIMIT 1`,
+        tenantId,
+    );
+    const named = await db.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT DISTINCT "workItemId" AS "id" FROM "PageItemMention" WHERE "tenantId" = $1 ORDER BY "workItemId" LIMIT 100`,
+        tenantId,
+    );
+    const naming = await db.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT DISTINCT m."pageId" AS "id" FROM "PageItemMention" m JOIN "Page" p ON p."id" = m."pageId" AND p."deletedAt" IS NULL
+          WHERE m."tenantId" = $1 ORDER BY m."pageId" LIMIT 100`,
+        tenantId,
+    );
+    if (named.length < 100 || naming.length < 100) throw new Error('perf: the seed holds fewer than 100 named items or naming pages (issue #137)');
+    const commented = await one<{ id: string }>(
+        db,
+        `SELECT c."pageId" AS "id" FROM "Comment" c JOIN "Page" p ON p."id" = c."pageId" AND p."projectId" = $2
+          WHERE c."tenantId" = $1 AND c."deletedAt" IS NULL GROUP BY c."pageId" ORDER BY count(*) DESC, c."pageId" LIMIT 1`,
+        tenantId,
+        project.id,
+    );
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -173,5 +204,9 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         pageParentId: pageParent.id,
         pageLeafId: pageLeaf.id,
         changedItemIds: changed.map((r) => r.id),
+        mentionedItemId: mentioned.id,
+        namedItemIds: named.map((r) => r.id),
+        namingPageIds: naming.map((r) => r.id),
+        commentedPageId: commented.id,
     };
 }

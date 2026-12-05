@@ -47,12 +47,12 @@
 import { logEvent } from '../events/audit';
 import { buildTenantSystemJobContext, resolveInitiatorContext, resolveMemberContext } from '../context-system';
 import { MembershipRepository } from '../repositories/MembershipRepository';
-import { PageContentRepository } from '../repositories/PageContentRepository';
+import { PageContentRepository, type LockedPageContent } from '../repositories/PageContentRepository';
 import { PageItemMentionRepository } from '../repositories/PageItemMentionRepository';
 import { PageRepository } from '../repositories/PageRepository';
 import { PageSearchVectorRepository } from '../repositories/PageSearchVectorRepository';
 import { PageVersionRepository } from '../repositories/PageVersionRepository';
-import { planPageVersions, type PageVersionRequest } from '../domain/page-version';
+import { planPageVersions, type PageVersionPlan, type PageVersionRequest, type PlannedPageVersion } from '../domain/page-version';
 import { visibleProjects } from '../policies/project-visibility';
 import { assertCanReadPages, mayEditPages, mayReadPages } from '../policies/page.policies';
 import { assertActingAsPerson } from '../policies/person-only.policies';
@@ -60,7 +60,7 @@ import { loadReadablePage } from './page';
 import { emitPageMentionBells, recordPageMentionsInTx, type PageMentionInput, type PageMentionNotice, type PageRef } from './page-mention';
 import type { RequestContext } from '../types';
 import type { PageKind } from '@prisma/client';
-import { runInTenantContext, runInTenantReadContext } from '@/lib/db-context';
+import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { unauthorized } from '@/lib/errors/types';
 import {
     COLLAB_TOKEN_REFRESH_MS,
@@ -178,13 +178,19 @@ export async function authorizeServerWrite(input: { tenantId: string; userId: st
 
 /**
  * The version a restore puts back (4.1e), read as the person restoring (whose
- * context `authorizeServerWrite` answered): its id, number and content JSON,
- * or `null` when the page holds no such version.
+ * context `authorizeServerWrite` answered): its id, number, content JSON and,
+ * for a canvas's version, its Yjs state (4.2d), or `null` when the page holds
+ * no such version.
  */
-export async function loadPageVersionForRestore(ctx: RequestContext, pageId: string, versionId: string): Promise<{ id: string; number: number; contentJson: string } | null> {
+export async function loadPageVersionForRestore(
+    ctx: RequestContext,
+    pageId: string,
+    versionId: string,
+): Promise<{ id: string; number: number; contentJson: string; state: string | null } | null> {
     return runInTenantReadContext(ctx, async (db) => {
-        const v = await PageVersionRepository.get(db, ctx, pageId, versionId);
-        return v ? { id: v.id, number: v.number, contentJson: v.contentJson } : null;
+        // A canvas's version carries its Yjs state (4.2d); a text page's is `null`.
+        const v = await PageVersionRepository.getWithState(db, ctx, pageId, versionId);
+        return v ? { id: v.id, number: v.number, contentJson: v.contentJson, state: v.state } : null;
     });
 }
 
@@ -297,55 +303,16 @@ export async function storePageContent(input: {
         if (projection.ok && newContentJson !== null && newContentJson !== locked.contentJson) {
             await PageSearchVectorRepository.replaceForSource(db, sys, { pageId: input.pageId, commentId: null }, projection.plainText);
         }
-        const rows = await PageVersionRepository.insert(
-            db,
-            sys,
-            input.pageId,
-            newest?.number ?? 0,
-            plan.versions.map((v) => ({
-                origin: v.origin,
-                contentJson: v.contentJson,
-                // What the previous store left keeps its own revision; everything else was projected now.
-                schemaRevision: v.origin === 'AUTOMATIC' && v.contentJson === locked.contentJson && locked.schemaRevision > 0 ? locked.schemaRevision : PAGE_SCHEMA_REVISION,
-                name: v.name,
-                createdByUserId: v.createdByUserId,
-                contributorIds: v.contributorIds,
-                createdAt: v.createdAt,
-            })),
-        );
-        written = plan.versions.map((v, i) => ({ id: rows[i]!.id, number: rows[i]!.number, origin: v.origin, ...(v.request !== undefined ? { request: v.request } : {}) }));
-        for (const version of written) {
-            if (version.request === undefined) continue;
-            const request = requests[version.request]!;
-            const actor = requesters.get(request.actorUserId) ?? null;
-            // A person who no longer resolves is named by id in the system user's entry, never made the actor.
-            const metadata = actor ? {} : { requestedByUserId: request.actorUserId };
-            if (request.origin === 'SAVED') {
-                await logEvent(db, actor ?? sys, {
-                    action: 'PAGE_VERSION_SAVED',
-                    entityType: 'Page',
-                    entityId: input.pageId,
-                    details: `Saved version ${version.number}`,
-                    detailsJson: { category: 'entity_lifecycle', entityName: 'PageVersion', operation: 'created' },
-                    metadata: { ...metadata, versionId: version.id, versionNumber: version.number, named: request.name !== null },
-                });
-            } else {
-                await logEvent(db, actor ?? sys, {
-                    action: 'PAGE_VERSION_RESTORED',
-                    entityType: 'Page',
-                    entityId: input.pageId,
-                    details: `Restored version ${request.restored.number}`,
-                    detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
-                    metadata: {
-                        ...metadata,
-                        versionId: request.restored.id,
-                        versionNumber: request.restored.number,
-                        beforeRestoreVersionId: version.id,
-                        beforeRestoreVersionNumber: version.number,
-                    },
-                });
-            }
-        }
+        written = await writePlannedVersions(db, sys, {
+            pageId: input.pageId,
+            plan,
+            requests,
+            requesters,
+            locked,
+            after: newest?.number ?? 0,
+            revision: PAGE_SCHEMA_REVISION,
+            newState: null,
+        });
         // The projections the validated content names (4.1c): the items behind
         // "Mentioned in pages", and the person mentions. A content that did not
         // validate leaves both as stored; a deleted page keeps them for a restore.
@@ -384,6 +351,89 @@ export async function storePageContent(input: {
     return { stored, projected: projection.ok, stateBytes: input.state.byteLength, drops: projection.drops, versions: stored ? written : [] };
 }
 
+/**
+ * Write the versions a store planned and audit the requested ones (4.1e; the
+ * canvas's since 4.2d). A text page's versions keep no state; a canvas's keep
+ * the Yjs state each one names (`stateFrom`, decision 395): the previous
+ * store's, this store's (`newState`) or the restore request's.
+ */
+async function writePlannedVersions(
+    db: PrismaTx,
+    sys: RequestContext,
+    input: {
+        pageId: string;
+        plan: PageVersionPlan;
+        requests: readonly PageVersionRequest[];
+        requesters: ReadonlyMap<string, RequestContext | null>;
+        locked: LockedPageContent;
+        after: number;
+        revision: number;
+        /** This store's state, base64, for a canvas; `null` on a text page. */
+        newState: string | null;
+    },
+): Promise<StoreOutcome['versions']> {
+    const { plan, requests, requesters, locked } = input;
+    const canvas = locked.kind === 'CANVAS';
+    const stateOf = (v: PlannedPageVersion): string | null => {
+        if (!canvas) return null;
+        if (v.stateFrom === 'new') return input.newState;
+        if (v.stateFrom === 'previous') return locked.state;
+        const request = v.request === undefined ? undefined : requests[v.request];
+        return request?.origin === 'BEFORE_RESTORE' ? (request.beforeState ?? null) : null;
+    };
+    const rows = await PageVersionRepository.insert(
+        db,
+        sys,
+        input.pageId,
+        input.after,
+        plan.versions.map((v) => ({
+            origin: v.origin,
+            contentJson: v.contentJson,
+            state: stateOf(v),
+            // What the previous store left keeps its own revision; everything else was projected now.
+            schemaRevision: v.origin === 'AUTOMATIC' && v.contentJson === locked.contentJson && locked.schemaRevision > 0 ? locked.schemaRevision : input.revision,
+            name: v.name,
+            createdByUserId: v.createdByUserId,
+            contributorIds: v.contributorIds,
+            createdAt: v.createdAt,
+        })),
+    );
+    const written: StoreOutcome['versions'] = plan.versions.map((v, i) => ({ id: rows[i]!.id, number: rows[i]!.number, origin: v.origin, ...(v.request !== undefined ? { request: v.request } : {}) }));
+    for (const version of written) {
+        if (version.request === undefined) continue;
+        const request = requests[version.request]!;
+        const actor = requesters.get(request.actorUserId) ?? null;
+        // A person who no longer resolves is named by id in the system user's entry, never made the actor.
+        const metadata = actor ? {} : { requestedByUserId: request.actorUserId };
+        if (request.origin === 'SAVED') {
+            await logEvent(db, actor ?? sys, {
+                action: 'PAGE_VERSION_SAVED',
+                entityType: 'Page',
+                entityId: input.pageId,
+                details: `Saved version ${version.number}`,
+                detailsJson: { category: 'entity_lifecycle', entityName: 'PageVersion', operation: 'created' },
+                metadata: { ...metadata, versionId: version.id, versionNumber: version.number, named: request.name !== null },
+            });
+        } else {
+            await logEvent(db, actor ?? sys, {
+                action: 'PAGE_VERSION_RESTORED',
+                entityType: 'Page',
+                entityId: input.pageId,
+                details: `Restored version ${request.restored.number}`,
+                detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
+                metadata: {
+                    ...metadata,
+                    versionId: request.restored.id,
+                    versionNumber: request.restored.number,
+                    beforeRestoreVersionId: version.id,
+                    beforeRestoreVersionNumber: version.number,
+                },
+            });
+        }
+    }
+    return written;
+}
+
 export interface CanvasStoreOutcome {
     /** False when the page was gone or is not a canvas, or the store was refused past a cap. */
     stored: boolean;
@@ -391,6 +441,8 @@ export interface CanvasStoreOutcome {
     drops: CanvasDrops;
     /** The cap the document is past: nothing was written (decision 389). */
     over: CanvasOverCap | null;
+    /** The versions this store wrote (4.2d), as a text page's store answers them. */
+    versions: StoreOutcome['versions'];
 }
 
 /**
@@ -412,8 +464,14 @@ export interface CanvasStoreOutcome {
  *
  * Since 4.2c the same transaction writes the work items its work item shapes
  * name as `PageItemMention` rows (decision 392), as a text page's store does.
- * Not yet for a canvas (4.2d): versions and the search vector; a canvas holds
- * no person mention, so it records none.
+ *
+ * Since 4.2d (decisions 395 and 396) the same transaction also plans and
+ * writes the canvas's versions exactly as a text page's (`planPageVersions`
+ * over the canvas's `contentJson`; the quiet, hourly, saved and
+ * before-restore versions), each keeping the Yjs state it names beside the
+ * projection, and, when the content changed, the canvas's plain text as the
+ * page body's search vector (`PageSearchVectorRepository.replaceForSource`).
+ * A canvas holds no person mention, so it records none.
  */
 export async function storeCanvasContent(input: {
     tenantId: string;
@@ -422,6 +480,10 @@ export async function storeCanvasContent(input: {
     auditFor: readonly string[];
     /** False when the document did not change since the last store: `contentUpdatedAt` is kept. */
     contentChanged?: boolean;
+    /** Who changed the document since the last store (a version's contributors, 4.2d). */
+    contributors?: readonly string[];
+    /** Versions a person asked for through the private port (4.2d). */
+    versionRequests?: readonly PageVersionRequest[];
     now?: Date;
 }): Promise<CanvasStoreOutcome> {
     const Y = await import('yjs');
@@ -431,7 +493,7 @@ export async function storeCanvasContent(input: {
     try {
         Y.applyUpdate(doc, input.state);
         const projection = projectCanvasDoc(doc);
-        if (projection.over) return { stored: false, stateBytes: input.state.byteLength, drops: projection.drops, over: projection.over };
+        if (projection.over) return { stored: false, stateBytes: input.state.byteLength, drops: projection.drops, over: projection.over, versions: [] };
         const plainText = projection.texts.map((text) => sanitizePlainText(text)).filter((text) => text !== '').join('\n');
         const contentJson = JSON.stringify(projection.content);
         const at = input.now ?? new Date();
@@ -442,17 +504,54 @@ export async function storeCanvasContent(input: {
                 ctx: await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }),
             })),
         );
+        const requests = input.versionRequests ?? [];
+        const requesters = new Map<string, RequestContext | null>();
+        for (const userId of new Set(requests.map((r) => r.actorUserId))) {
+            // guardrail-allow: n+1 — one resolve per person who asked for a version (at most a few a store).
+            requesters.set(userId, await resolveMemberContext({ tenantId: input.tenantId, userId, job: 'collab-store', discriminator: input.pageId }));
+        }
+        const state = Buffer.from(input.state).toString('base64');
+        let written: StoreOutcome['versions'] = [];
         const stored = await runInTenantContext(sys, async (db) => {
             const locked = await PageContentRepository.lockForStore(db, sys, input.pageId);
             if (!locked || locked.kind !== 'CANVAS') return false;
+            const newest = await PageVersionRepository.newest(db, sys, input.pageId);
+            const plan = planPageVersions({
+                now: at,
+                prevStoreAt: locked.prevStoreAt,
+                prevContentJson: locked.contentJson,
+                newContentJson: contentJson,
+                editingSince: locked.editingSince,
+                accumulated: locked.contributorIds,
+                storeContributors: input.contributors ?? input.auditFor,
+                newest: newest ? { contentJson: newest.contentJson, createdAt: newest.createdAt } : null,
+                requests,
+            });
             const ok = await PageContentRepository.store(db, sys, input.pageId, {
-                state: Buffer.from(input.state).toString('base64'),
+                state,
                 stateBytes: input.state.byteLength,
                 projections: { contentJson, plainText, schemaRevision: CANVAS_SCHEMA_REVISION },
                 at,
                 touchPage: input.contentChanged !== false,
+                versioning: { editingSince: plan.editingSince, contributorIds: plan.contributorIds },
             });
             if (!ok) return false;
+            // The canvas's text as the page body's search vector (4.2d, decision
+            // 396): in the store's transaction, only when the content changed, so
+            // its time stays when a person last wrote on the canvas (decision 250).
+            if (contentJson !== locked.contentJson) {
+                await PageSearchVectorRepository.replaceForSource(db, sys, { pageId: input.pageId, commentId: null }, plainText);
+            }
+            written = await writePlannedVersions(db, sys, {
+                pageId: input.pageId,
+                plan,
+                requests,
+                requesters,
+                locked,
+                after: newest?.number ?? 0,
+                revision: CANVAS_SCHEMA_REVISION,
+                newState: state,
+            });
             // The work items its work item shapes name (4.2c, decision 392): 4.1c's
             // projection behind an item's "Mentioned in pages and canvases",
             // exactly as a text page's mentions. A deleted canvas keeps its rows
@@ -471,7 +570,7 @@ export async function storeCanvasContent(input: {
             }
             return true;
         });
-        return { stored, stateBytes: input.state.byteLength, drops: projection.drops, over: null };
+        return { stored, stateBytes: input.state.byteLength, drops: projection.drops, over: null, versions: stored ? written : [] };
     } finally {
         doc.destroy();
     }

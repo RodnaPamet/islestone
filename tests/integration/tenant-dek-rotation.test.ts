@@ -266,6 +266,7 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'PageContent.state',
             // Sub-phase 4.1e: a page version's content (decision 348).
             'PageVersion.contentJson',
+            'PageVersion.state',
             'ProjectTemplate.contentJson',
             // Sub-phase 4.4a: a stored file's name and why it was allowed (the write-once trigger freezes neither).
             'StoredFile.allowReason',

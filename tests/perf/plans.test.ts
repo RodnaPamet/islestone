@@ -24,8 +24,9 @@ import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
-import { PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
+import { PAGE_COMMENTS_MAX, PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
 import { PageContentRepository } from '@/app-layer/repositories/PageContentRepository';
+import { PageItemMentionRepository } from '@/app-layer/repositories/PageItemMentionRepository';
 import { PageRepository } from '@/app-layer/repositories/PageRepository';
 import { PageSearchVectorRepository } from '@/app-layer/repositories/PageSearchVectorRepository';
 import { ProjectRepository } from '@/app-layer/repositories/ProjectRepository';
@@ -43,6 +44,7 @@ import { runInTenantContext } from '@/lib/db-context';
 import { prisma } from '@/lib/prisma';
 import { sortValuesOf, type SortCursor } from '@/lib/pagination';
 import type { ListSort } from '@/lib/work-items/list-sorts';
+import { MENTIONING_PAGES_MAX } from '@/lib/work-items/refs';
 
 import { conditionMisses, GUARDED_TABLES, judgePlans, type CapturedPlan, type PlanVerdict } from './plan-capture';
 import { bufferBudgetAt, PLAN_CHECKED_QUERIES, type PlanCheckedQuery } from './plan-checked-queries';
@@ -160,6 +162,14 @@ const RUNNERS: Record<string, Runner> = {
         const hits = await PageRepository.searchTitleIds(db, ctx, v, 'проект', { limit: 100 });
         return PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.id));
     },
+    // Issue #137 (decisions 447 and 512): the seed's page references and canvases.
+    'pages: "Mentioned in pages and canvases" (the most named item)': (w, db, ctx, v) => PageItemMentionRepository.pagesNaming(db, ctx, v, w.mentionedItemId, MENTIONING_PAGES_MAX),
+    'refs: work items (100 ids)': (w, db, ctx, v) => WorkItemRepository.refsByIds(db, ctx, v, w.namedItemIds),
+    'refs: pages (100 ids) and the digest re-check': async (w, db, ctx, v) => {
+        await PageRepository.refsByIds(db, ctx, v, w.namingPageIds);
+        return PageRepository.liveForDigest(db, ctx.tenantId, w.namingPageIds);
+    },
+    "pages: a page's comments": (w, db, ctx) => PageCommentRepository.listForPage(db, ctx, w.commentedPageId, PAGE_COMMENTS_MAX + 1),
     "job: the goal purge's unlinked items": (w, db, ctx) => WorkItemRepository.lockItemsNamingGoals(db, ctx, ['no-such-goal']),
     // The project and the big project (initiatives' projects); the seed holds no goals, so the direct path names one no item names.
     'counts: progress, the project path': (w, db, ctx, v) => WorkItemRepository.countsByProjects(db, ctx, v, [w.projectId, w.bigProjectId]),
@@ -367,7 +377,7 @@ const RUNNERS: Record<string, Runner> = {
     'job: the search-index rebuild (pages)': async (w, db, ctx) => {
         // One page of each kind (4.1f): the stored bodies' page ids, checked against their vectors, and the
         // page comments through the keyset; a page reads its own rows only.
-        const bodies = await PageContentRepository.storedTextPage(db, ctx, 'c', 500);
+        const bodies = await PageContentRepository.storedBodyPage(db, ctx, 'c', 500);
         await PageSearchVectorRepository.staleBodies(db, ctx, bodies.ids, { force: false });
         return PageSearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: false });
     },

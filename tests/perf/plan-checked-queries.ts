@@ -310,8 +310,13 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // to its 10k budget that 4.1a's estimate assumed (the tree reads about three to four times, the breadcrumb
     // flat, a subtree and the Deleted list ten times, the title search as estimated); replace them with about
     // twice the nightly's first 100k measurement (docs/performance.md, "Plan checks").
-    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 30, maxBuffers100k: 120 },
-    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 40, maxBuffers100k: 120 },
+    // Either index for a project tree's children (4.2d, on the restored 10k dump): the partial `Page_live_project_tree`
+    // and the plain `Page_tenantId_projectId_parentId_sortKey_idx` (with `deletedAt IS NULL` as a filter) cost exactly
+    // the same for one parent's range (15.44 at 10k, a few deleted leaves), so the planner keeps the one with the higher
+    // OID: a fresh seed creates the partial one last and uses it, `pg_restore --jobs=4` in no fixed order. Both are one
+    // index range on the parent's key, never a scan (docs/performance.md, "Either index for a tree's children").
+    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 30, maxBuffers100k: 120 },
+    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 40, maxBuffers100k: 120 },
     { name: "pages: the workspace's tree, top level", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_workspace_tree'], maxBuffers: 35, maxBuffers100k: 105 },
     { name: 'pages: the breadcrumb (one statement)', methods: ['PageRepository.chainUp'], indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'], maxBuffers: 30, maxBuffers100k: 30 },
     { name: 'pages: a subtree (delete, move)', methods: ['PageRepository.subtree'], indexes: ['Page_tenantId_parentId_idx'], maxBuffers: 100, maxBuffers100k: 1000 },
@@ -352,20 +357,17 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // index, 500 probes, 1,500 buffers, 3,006 for the check; restored with the plain index made last, the plain
     // index, 500 probes, 1,514 buffers, 3,017 for the check. Either is one probe of the page's own key (a body
     // and that page's comments' vectors at most), never a scan (issue #79's rule), so either is accepted.
-    // Since 4.2b the walk reads text pages only (`PageContentRepository.storedTextPage`): each content row's
-    // page is probed for its kind by a correlated scalar subquery, never a join (PR #157's perf job: through
-    // Prisma's join the planner flipped to a hash join over every page and a sequential scan of the content once
-    // the harness had written a canvas, leaving `PageContent_tenantId_pageId_idx`). The probe is one row by the
-    // page's own key; the three unique indexes leading on `id` serve it alike (the planner chose
-    // `Page_id_projectId_tenantId_key` on both passes, 2026-12-04), and which one wins a tie depends on the order
-    // a restore creates them, as above, so any of the three is accepted. Measured on a fresh 10k seed and again
-    // after the harness: 4,506 buffers (the page's 500 probes; the join read every page of the workspace).
+    // From 4.2b to 4.2d the walk read text pages only, probing each content row's page for its kind by a
+    // correlated scalar subquery (PR #157's perf job: Prisma's join had flipped the plan to a hash join over every
+    // page and a sequential scan of the content). Since 4.2d a canvas's body is indexed too (decision 396), so
+    // the walk (`PageContentRepository.storedBodyPage`) reads the content rows alone on
+    // `PageContent_tenantId_pageId_idx` and never the page: its 500 probes of the page are gone, and so is the method
+    // from `methods` (it reads no guarded table); the runner still runs it, so its plan is still judged.
     {
         name: 'job: the search-index rebuild (pages)',
-        methods: ['PageContentRepository.storedTextPage', 'PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
+        methods: ['PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
         indexes: [
             'PageContent_tenantId_pageId_idx',
-            'Page_id_projectId_tenantId_key|Page_id_tenantId_key|Page_pkey',
             'PageSearchVector_one_per_body|PageSearchVector_tenantId_pageId_idx',
             'Comment_page_search_live_ids',
             'PageSearchVector_one_per_comment',
@@ -386,6 +388,45 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 100,
     },
     // ── end of the 4.1g block ──
+    // ── issue #137: page references at scale (decisions 447 and 512) ──
+    // The seed holds page references since issue #137 (`scripts/seed-scale/references.ts`): about 30 % of the
+    // live text pages name one to four items, and 50 canvases per 10,000 items name 20 each, every canvas naming
+    // the workspace's "hot" item, so "Mentioned in pages and canvases" is checked on the item the most pages name.
+    // The refs reads take 100 ids, the chips' batch (decision 353); the comments panel the project's most
+    // commented page, which the seed makes the panel's worst case (decision 525: 1,020 live comments, past
+    // PAGE_COMMENTS_MAX, so the read takes its whole bound plus one). Measured on a fresh 10k seed (160, 131, 60
+    // and 186 buffers), the 10k budgets about twice that. The 100k budgets are estimates (decision 524): the first
+    // nightly 100k run measures them, and each is then set to about twice its measurement, as decision 496 did,
+    // and only goes down (docs/performance.md, "Page references and canvases (issue #137)").
+    {
+        name: 'pages: "Mentioned in pages and canvases" (the most named item)',
+        methods: ['PageItemMentionRepository.pagesNaming'],
+        indexes: ['PageItemMention_tenantId_workItemId_idx'],
+        maxBuffers: 350,
+        maxBuffers100k: 2000,
+    },
+    {
+        name: 'refs: work items (100 ids)',
+        methods: ['WorkItemRepository.refsByIds'],
+        indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key'],
+        maxBuffers: 300,
+        maxBuffers100k: 400,
+    },
+    {
+        name: 'refs: pages (100 ids) and the digest re-check',
+        methods: ['PageRepository.refsByIds', 'PageRepository.liveForDigest'],
+        indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'],
+        maxBuffers: 150,
+        maxBuffers100k: 200,
+    },
+    {
+        name: "pages: a page's comments",
+        methods: ['PageCommentRepository.listForPage'],
+        indexes: ['Comment_tenantId_pageId_createdAt_idx'],
+        maxBuffers: 400,
+        maxBuffers100k: 450,
+    },
+    // ── end of the issue #137 block ──
 ];
 
 /**
@@ -437,13 +478,7 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     // ── 4.1b collaboration ──
     'PageRepository.idsInProject': "one project's live page ids after its archive, delete or restore (the collaboration server's scope notices, 4.1b), on Page_live_project_tree, at most NOTICE_BATCH_MAX",
     // ── end of the 4.1b exemptions ──
-    // ── 4.1c mentions, embeds and links ──
-    'WorkItemRepository.refsByIds': "at most 100 given ids by primary key (a page's work-item chips, the refs read, decision 353); decision 447 keeps it exempt until issue #137 seeds page references and adds the check",
-    'PageRepository.refsByIds': "at most 100 given ids by primary key (page links' chips, and an item's page links); decision 447 keeps it exempt until issue #137 seeds page references and adds the check",
-    'PageRepository.liveForDigest': 'the given ids by primary key (the daily digest re-checks its page rows, 4.1c); decision 447 keeps it exempt until issue #137 seeds page references and adds the check',
-    // ── end of the 4.1c exemptions ──
     // ── 4.1d page comments ──
-    'PageCommentRepository.listForPage': "one page's live comments on Comment_tenantId_pageId_createdAt_idx, oldest first, at most PAGE_COMMENTS_MAX + 1; decision 447 keeps it exempt until issue #137 adds its check (the seed holds page comments since 4.1f)",
     'PageCommentRepository.get': 'one comment by primary key, narrowed to its page (a write re-reads the row it changed)',
     'PageCommentRepository.lock': 'one comment by primary key, narrowed to its page, locked FOR UPDATE (a reply locks its root; an edit, delete or resolution the comment)',
     'PageCommentRepository.liveReplyIds': "one root's live replies on Comment_tenantId_parentCommentId_idx, at most PAGE_COMMENT_REPLIES_MAX + 1",

@@ -42,7 +42,7 @@ jest.mock('@/app-layer/repositories/SearchVectorRepository', () => ({
 
 jest.mock('@/app-layer/repositories/PageContentRepository', () => ({
     PageContentRepository: {
-        storedTextPage: jest.fn(async (_db: unknown, _ctx: unknown, after: string | null) => {
+        storedBodyPage: jest.fn(async (_db: unknown, _ctx: unknown, after: string | null) => {
             calls.push(`page bodies after ${after}`);
             return pageBodyPages.shift() ?? { ids: [], next: null };
         }),

@@ -15,9 +15,9 @@
  *      `PageSearchVectorRepository.replaceForSource`; a page comment's soft
  *      delete (`PageCommentRepository.softDelete`) must call `removeForComments`.
  *      The writers found are pinned, so a new one is a reviewed change here.
- *      One writer is named here as not indexed yet (`NOT_INDEXED_YET`, with
- *      its reason): a canvas's store (4.2b), whose text joins the vectors
- *      with 4.2d (decision 396); it must then call the seam like the rest.
+ *      A canvas's store (`storeCanvasContent`) calls it like the rest since
+ *      4.2d (decision 396); `NOT_INDEXED_YET` is empty, and a writer named
+ *      there must be a writer that does not call the seam.
  *   3. The seam's bulk path, `insertBulkForSeed`, has one caller, the scale
  *      seeder's pages (`scripts/seed-scale/pages.ts`), and nothing under
  *      `scripts/` writes the table any other way.
@@ -74,11 +74,7 @@ const TEXT_WRITES = ['PageContentRepository.store', 'PageCommentRepository.creat
  * Writers of a page body that do not call the seam yet, each with its reason.
  * Shrink it; never grow it without the decision that says so.
  */
-const NOT_INDEXED_YET: Record<string, string> = {
-    // A canvas's store path (4.2b): a canvas's shape texts become its page body's vector with 4.2d
-    // (decision 396, docs/canvas.md "The store path"); the rebuild's page walk reads text pages only.
-    'src/app-layer/usecases/page-collaboration.ts#storeCanvasContent': '4.2d indexes a canvas (decision 396)',
-};
+const NOT_INDEXED_YET: Record<string, string> = {};
 const COMMENT_DELETE = 'PageCommentRepository.softDelete';
 
 interface Writer {

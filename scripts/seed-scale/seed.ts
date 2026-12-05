@@ -12,6 +12,7 @@ import { planProject } from './plan';
 import { stream } from './random';
 import { seedHistory } from './history';
 import { seedPages } from './pages';
+import { seedPageReferences } from './references';
 import { seedTimeEntries } from './time';
 import { seedCapacityAndTimeOff } from './workload';
 import { seedProjectSample } from './sample';
@@ -102,6 +103,8 @@ export async function seedScale(opts: {
             await seedCapacityAndTimeOff(env, bulk, ws);
             // Sub-phase 4.1a: each project's page tree and the workspace's.
             await seedPages(env, bulk, ws);
+            // Issue #137 (decisions 447 and 512): text pages' references and mentions, and canvases with item shapes.
+            await seedPageReferences(env, bulk, ws);
             // Sub-phase 3.6a: the record's back-dated year, ending on every item's current picture.
             await seedHistory(env, bulk, ws.tenantId, slug);
             seededSlugs.push(slug);

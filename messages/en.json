@@ -4168,6 +4168,25 @@
                 "pasteUnknown": "{key} is not a work item you can see.",
                 "full": "This canvas already holds {limit} work item shapes.",
                 "dependencyFailed": "The dependency could not be added."
+            },
+            "openVersions": "Open its versions",
+            "tools": {
+                "toolbar": "Canvas tools",
+                "tidyUp": "Tidy up",
+                "tidySelection": "Tidies the {count} selected shapes",
+                "tidyCanvas": "Tidies the whole canvas",
+                "leftToRight": "Left to right",
+                "topToBottom": "Top to bottom",
+                "tidyNothing": "Nothing to tidy: the shapes are already in place.",
+                "tidyFailed": "The canvas could not be tidied. Try again.",
+                "export": "Export",
+                "exportSelection": "{count, plural, one {Exports the selected shape} other {Exports the # selected shapes}}",
+                "exportCanvas": "Exports the whole canvas",
+                "exportAs": "{format}, {theme}",
+                "light": "light",
+                "dark": "dark",
+                "exportEmpty": "There is nothing on this canvas to export.",
+                "exportFailed": "The canvas could not be exported. Try again."
             }
         },
         "watch": {
@@ -4273,6 +4292,36 @@
                 "bodyLabel": "Changes from {from} to {to}",
                 "added": "Added",
                 "removed": "Removed"
+            },
+            "canvas": {
+                "previewFailed": "This version could not be drawn. Its changes are listed beside it.",
+                "compareDrawing": "{to}, with its changes outlined",
+                "legend": "Changes by kind",
+                "changes": "Changes",
+                "noChanges": "These two versions draw the same canvas.",
+                "class": {
+                    "added": "{count} added",
+                    "removed": "{count} removed",
+                    "moved": "{count} moved",
+                    "modified": "{count} changed"
+                },
+                "row": {
+                    "added": "Added",
+                    "removed": "Removed",
+                    "moved": "Moved",
+                    "modified": "Changed"
+                },
+                "kind": {
+                    "TEXT": "Text",
+                    "STICKY": "Sticky note",
+                    "GEO": "Shape",
+                    "FRAME": "Frame",
+                    "CONNECTOR": "Connector",
+                    "FREEHAND": "Drawing",
+                    "LINE": "Line",
+                    "WORK_ITEM": "Work item",
+                    "SHAPE": "Shape"
+                }
             }
         },
         "print": {

@@ -23,7 +23,7 @@
  *
  * From 4.1f search reads the body's plain-text projection here (never
  * writes it): the rebuild's walk over the pages that hold one
- * (`storedTextPage`, `plainTexts`) and a search's snippets
+ * (`storedBodyPage`, `plainTexts`) and a search's snippets
  * (`searchSnippetTexts`, under the caller's visibility).
  *
  * Written fresh for Islestone.
@@ -69,6 +69,8 @@ export interface LockedPageContent {
     prevStoreAt: Date | null;
     /** The page's kind (4.2b), read under the lock: never changes (`page_kind_immutable`). */
     kind: PageKind;
+    /** The previous store's Yjs state, base64, for a canvas (4.2d: an automatic version keeps it); `null` on a text page. */
+    state: string | null;
 }
 
 export class PageContentRepository {
@@ -104,6 +106,11 @@ export class PageContentRepository {
             select: { contentJson: true, schemaRevision: true, editingSince: true, contributorIds: true, page: { select: { contentUpdatedAt: true, kind: true } } },
         });
         if (!row) return null;
+        // A canvas's versions keep its state (4.2d); a text page's never read it.
+        const state =
+            row.page.kind === 'CANVAS'
+                ? ((await db.pageContent.findFirst({ where: { pageId, tenantId: ctx.tenantId }, select: { state: true } }))?.state ?? null)
+                : null;
         return {
             contentJson: row.contentJson,
             schemaRevision: row.schemaRevision,
@@ -111,6 +118,7 @@ export class PageContentRepository {
             contributorIds: row.contributorIds,
             prevStoreAt: row.page.contentUpdatedAt,
             kind: row.page.kind,
+            state,
         };
     }
 
@@ -147,36 +155,19 @@ export class PageContentRepository {
      * One page of the search rebuild's walk: the next `size` pages after
      * `afterPageId` (in id order) whose content holds a plain-text projection,
      * deleted pages included (a restore needs no rebuild), and the cursor of
-     * the next page (null when the walk is over). Ids only. Text pages only:
-     * a canvas's text joins search with 4.2d (ADR 0016's amendment of ADR 0008).
-     *
-     * The page's kind is a correlated scalar subquery on the page's own key,
-     * never a join or `EXISTS` (the pattern of issue #146). Through Prisma's
-     * join the kind arrived as a bound parameter cast to the enum, which the
-     * planner cannot match to the column's statistics, so it guessed one row
-     * in n_distinct: every page while the workspace held text pages only,
-     * half of them once it held a canvas. At half it costed a hash join over
-     * every page and a sequential scan of the content, sorted, below walking
-     * `PageContent_tenantId_pageId_idx` (CI, after the latency harness wrote
-     * its canvas). A scalar subquery is never pulled up, so the content rows
-     * are read on that index whatever the statistics say, each row's page
-     * probed by its primary key. The subquery is the whole condition (it
-     * answers the boolean), not compared with a value: the planner gives a
-     * subquery clause one half, so while more than twice `size` rows remain
-     * it walks the index in key order and stops at `size` (a page reads its
-     * own rows, as issue #79 asks), where `(SELECT kind) = 'TEXT'` took the
-     * default equality's 0.5 % and read and sorted every remaining row. The
-     * answer is the same: a content row always has its page (the composite
-     * key), whose kind is one value.
+     * the next page (null when the walk is over). Ids only. Text pages and,
+     * since 4.2d, canvases (ADR 0016's amendment of ADR 0008, decision 396: a
+     * canvas's plain text is its body), so the walk reads the content rows
+     * alone, on `PageContent_tenantId_pageId_idx`, and never the page (4.2b's
+     * correlated probe of the kind is gone with the kind's condition).
      */
-    static async storedTextPage(db: PrismaTx, ctx: Ctx, afterPageId: string | null, size: number): Promise<{ ids: string[]; next: string | null }> {
+    static async storedBodyPage(db: PrismaTx, ctx: Ctx, afterPageId: string | null, size: number): Promise<{ ids: string[]; next: string | null }> {
         const rows = await db.$queryRaw<Array<{ pageId: string }>>(Prisma.sql`
             SELECT c."pageId"
               FROM "PageContent" c
              WHERE c."tenantId" = ${ctx.tenantId}
                AND c."plainText" IS NOT NULL
                ${afterPageId === null ? Prisma.empty : Prisma.sql`AND c."pageId" > ${afterPageId}`}
-               AND (SELECT p."kind" = 'TEXT' FROM "Page" p WHERE p."id" = c."pageId" AND p."tenantId" = c."tenantId")
              ORDER BY c."pageId" ASC
              LIMIT ${size}`);
         const ids = rows.map((r) => r.pageId);

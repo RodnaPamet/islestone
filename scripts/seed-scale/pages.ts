@@ -19,6 +19,12 @@
  *     the seam's bulk path (`PageSearchVectorRepository.insertBulkForSeed`),
  *     so the page search's plan checks meet real volume. The seed writes no
  *     Yjs state: a seeded page opens empty in the editor.
+ *   - **A busy page** (owner decision 525): the first project's first live
+ *     page (by id) carries `PAGE_COMMENTS_MAX` + 20 more live comments, past
+ *     what the comments read returns, each with its search vector, so "a
+ *     page's comments" is plan-checked at the panel's bound. They come from a
+ *     random stream of their own, so every other row is the one 4.1a and 4.1f
+ *     seeded.
  *
  * Written as the database superuser in bulk, as the bulk half writes items:
  * no audit entry (the usecases' rows are the integration suite's).
@@ -28,6 +34,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 import { keysBetween } from '../../src/app-layer/domain/fractional-index';
+import { PAGE_COMMENTS_MAX } from '../../src/app-layer/repositories/PageCommentRepository';
 import { PageSearchVectorRepository } from '../../src/app-layer/repositories/PageSearchVectorRepository';
 import { SEED_BULK_MAX } from '../../src/app-layer/repositories/SearchVectorRepository';
 import { encryptWithKey } from '../../src/lib/security/encryption';
@@ -52,6 +59,8 @@ export const PAGE_RATIOS = {
     deletedLeaves: 0.03,
     /** Share of live pages with comments (4.1f), one or two each. */
     commented: 0.2,
+    /** Comments added to the busy page (decision 525): past the comments read's bound. */
+    busyPageComments: PAGE_COMMENTS_MAX + 20,
 } as const;
 
 /** One text paragraph as the item-text document a page comment stores (4.1d). */
@@ -184,6 +193,47 @@ export async function seedPages(env: SeedEnv, bulk: PrismaClient, ws: SeedWorksp
         total += pages.length;
         comments += texts.comments.length;
     }
-    env.log(`${ws.slug}: ${total} pages, ${comments} page comments, ${vectors} page search vectors`);
+    const busy = await seedBusyPage(env, bulk, ws);
+    env.log(`${ws.slug}: ${total} pages, ${comments + busy} page comments (${busy} on the busy page), ${vectors + busy} page search vectors`);
     return total;
+}
+
+/** The busy page's comments (module docblock; decision 525), from a stream of their own. */
+async function seedBusyPage(env: SeedEnv, bulk: PrismaClient, ws: SeedWorkspace): Promise<number> {
+    const rng = stream(env.seed, `${ws.slug}:busy-page`);
+    const [page] = await bulk.$queryRaw<Array<{ id: string; createdAt: Date }>>`
+        SELECT "id", "createdAt" FROM "Page" WHERE "tenantId" = ${ws.tenantId} AND "projectId" = ${ws.projects[0]!.id} AND "deletedAt" IS NULL
+        ORDER BY "id" LIMIT 1`;
+    if (!page) throw new Error('seed: the first project has no live page for the busy page');
+    const dek = await getTenantDek(ws.tenantId);
+    const enc = (text: string) => encryptWithKey(dek, text);
+    const comments: Prisma.CommentCreateManyInput[] = [];
+    const sources: Array<{ pageId: string; commentId: string; plaintext: string }> = [];
+    for (let i = 0; i < PAGE_RATIOS.busyPageComments; i++) {
+        const id = rng.id();
+        const text = sanitizePlainText(commentBody(rng));
+        // A comment a few minutes after the last, from the page's creation on, never after the anchor.
+        const at = new Date(Math.min(env.anchor.getTime() - 1_000, page.createdAt.getTime() + (i + 1) * 7 * 60_000));
+        comments.push({
+            id,
+            tenantId: ws.tenantId,
+            pageId: page.id,
+            authorUserId: rng.pick(ws.writers).userId,
+            body: enc(text),
+            bodyJson: enc(itemTextDocument(text)),
+            createdAt: at,
+            updatedAt: at,
+        });
+        sources.push({ pageId: page.id, commentId: id, plaintext: text });
+    }
+    await bulk.$transaction(
+        async (tx) => {
+            await tx.comment.createMany({ data: comments });
+            for (let i = 0; i < sources.length; i += SEED_BULK_MAX) {
+                await PageSearchVectorRepository.insertBulkForSeed(tx, { tenantId: ws.tenantId }, sources.slice(i, i + SEED_BULK_MAX));
+            }
+        },
+        { timeout: 120_000 },
+    );
+    return comments.length;
 }

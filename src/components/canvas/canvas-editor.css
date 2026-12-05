@@ -18,3 +18,14 @@
   --tl-font-serif: var(--font-serif, ui-serif, Georgia, serif);
   --tl-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
 }
+
+/*
+ * A compare's outlines (4.2d, decision 395): added, moved and changed shapes,
+ * in the theme's own success, info and warning colours (the legend beside
+ * the canvas names them with the same tokens).
+ */
+.isl-canvas {
+  --canvas-diff-added: var(--content-success);
+  --canvas-diff-moved: var(--content-info);
+  --canvas-diff-modified: var(--content-warning);
+}

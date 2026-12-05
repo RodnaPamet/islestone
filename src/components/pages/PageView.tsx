@@ -93,7 +93,7 @@ export function PageView({
     initialDetail: PageDetail;
     trees: readonly PageTreeOption[];
     work: PageViewWork | null;
-    /** What a canvas offers with work items (4.2c), asked on the server; `null` on a text page or for a reader of none. */
+    /** What a canvas offers (4.2c's work-item acts, 4.2d's Tidy up and export), asked on the server; `null` on a text page. */
     canvas?: CanvasAffordances | null;
     /** A text page's links to its versions, export and print view (4.1e), rendered on the server. */
     documentLinks?: ReactNode;
@@ -157,7 +157,7 @@ export function PageView({
                     {t('bodyHeading')}
                 </h2>
                 {page.kind === 'CANVAS' ? (
-                    <CanvasBody pageId={page.id} onProvider={setProvider} work={work} affordances={canvas} projectId={page.projectId} />
+                    <CanvasBody pageId={page.id} title={page.title} onProvider={setProvider} work={work} affordances={canvas} projectId={page.projectId} />
                 ) : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">

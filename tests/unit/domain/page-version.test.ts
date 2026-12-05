@@ -42,7 +42,7 @@ describe('planPageVersions', () => {
 
     it('a store ten minutes after the last records what the last session left, dated then', () => {
         const plan = planPageVersions(input({ now: at(30), prevStoreAt: at(5), prevContentJson: 'A', newContentJson: 'B', editingSince: at(0), accumulated: ['ann'], storeContributors: ['bob'] }));
-        expect(plan.versions).toEqual([{ origin: 'AUTOMATIC', contentJson: 'A', createdAt: at(5), createdByUserId: null, contributorIds: ['ann'], name: null }]);
+        expect(plan.versions).toEqual([{ origin: 'AUTOMATIC', contentJson: 'A', createdAt: at(5), createdByUserId: null, contributorIds: ['ann'], name: null, stateFrom: 'previous' }]);
         expect(plan.editingSince).toEqual(at(30));
         expect(plan.contributorIds).toEqual(['bob']);
     });
@@ -56,7 +56,7 @@ describe('planPageVersions', () => {
         const going = { prevContentJson: 'A', newContentJson: 'B', editingSince: at(0), accumulated: ['ann'] };
         expect(planPageVersions(input({ ...going, now: at(59), prevStoreAt: at(58) })).versions).toEqual([]);
         const hourly = planPageVersions(input({ ...going, now: at(60), prevStoreAt: at(58) }));
-        expect(hourly.versions).toEqual([{ origin: 'AUTOMATIC', contentJson: 'B', createdAt: at(60), createdByUserId: null, contributorIds: ['ann'], name: null }]);
+        expect(hourly.versions).toEqual([{ origin: 'AUTOMATIC', contentJson: 'B', createdAt: at(60), createdByUserId: null, contributorIds: ['ann'], name: null, stateFrom: 'new' }]);
         expect(hourly.contributorIds).toEqual([]);
         // The hour counts from the newest version when it is later than the session's start.
         expect(planPageVersions(input({ ...going, now: at(100), prevStoreAt: at(99), newest: { contentJson: 'Z', createdAt: at(60) } })).versions).toEqual([]);
@@ -65,7 +65,7 @@ describe('planPageVersions', () => {
 
     it("a saved version records this store's content with its name and the people who edited", () => {
         const plan = planPageVersions(input({ now: at(3), prevStoreAt: at(2), prevContentJson: 'A', newContentJson: 'A', editingSince: at(0), accumulated: ['ann'], storeContributors: [], requests: [{ origin: 'SAVED', actorUserId: 'cy', name: 'Draft 1' }] }));
-        expect(plan.versions).toEqual([{ origin: 'SAVED', contentJson: 'A', createdAt: at(3), createdByUserId: 'cy', contributorIds: ['ann'], name: 'Draft 1', request: 0 }]);
+        expect(plan.versions).toEqual([{ origin: 'SAVED', contentJson: 'A', createdAt: at(3), createdByUserId: 'cy', contributorIds: ['ann'], name: 'Draft 1', request: 0, stateFrom: 'new' }]);
         expect(plan.contributorIds).toEqual([]);
         // An empty page saves the empty projection.
         expect(planPageVersions(input({ newContentJson: null, requests: [{ origin: 'SAVED', actorUserId: 'cy', name: null }] })).versions[0]!.contentJson).toBe(EMPTY_PAGE_CONTENT_JSON);
@@ -84,7 +84,7 @@ describe('planPageVersions', () => {
             }),
         );
         // The quiet version would hold the same content as the restore's own: only the restore's is written.
-        expect(plan.versions).toEqual([{ origin: 'BEFORE_RESTORE', contentJson: 'A', createdAt: at(40), createdByUserId: 'cy', contributorIds: ['ann', 'bob'], name: null, request: 0 }]);
+        expect(plan.versions).toEqual([{ origin: 'BEFORE_RESTORE', contentJson: 'A', createdAt: at(40), createdByUserId: 'cy', contributorIds: ['ann', 'bob'], name: null, request: 0, stateFrom: 'request' }]);
         expect(plan.contributorIds).toEqual(['cy']);
         expect(plan.editingSince).toEqual(at(40));
     });
@@ -136,5 +136,15 @@ describe('automaticVersionsToDelete', () => {
         expect(isoWeekKey(new Date('2027-01-01T00:00:00Z'))).toBe('2026-W53');
         expect(isoWeekKey(new Date('2027-01-04T00:00:00Z'))).toBe('2027-W01');
         expect(isoWeekKey(new Date('2026-12-31T23:59:59Z'))).toBe('2026-W53');
+    });
+
+    it('names whose Yjs state a canvas version keeps (4.2d): the previous store\'s, this store\'s or the restore\'s', () => {
+        // A save whose state did not project keeps the previous store's state with the previous content.
+        const unprojected = planPageVersions(input({ newContentJson: null, prevContentJson: 'A', requests: [{ origin: 'SAVED', actorUserId: 'cy', name: null }] }));
+        expect(unprojected.versions.map((v) => [v.contentJson, v.stateFrom])).toEqual([['A', 'previous']]);
+        const restore = planPageVersions(
+            input({ now: at(40), prevStoreAt: at(39), prevContentJson: 'A', newContentJson: 'B', requests: [{ origin: 'BEFORE_RESTORE', actorUserId: 'cy', beforeContentJson: 'A', beforeState: 'c3RhdGU=', editorsBefore: [], restored: { id: 'v1', number: 1 } }] }),
+        );
+        expect(restore.versions.map((v) => v.stateFrom)).toEqual(['request']);
     });
 });

@@ -121,7 +121,7 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
     PageContent:
         'state is the encoded Yjs state (base64) and contentJson and plainText its projections, built by the collaboration server\'s store path through the shared page schema, which drops what it does not know (4.1b, decision 345); HTML is rendered at use through sanitizeRichTextHtml (ADR 0015 §2); src/lib/pages/projection.ts drops every link outside the sanitiser\'s schemes.',
     PageVersion:
-        'contentJson is a copy of PageContent.contentJson taken by the collaboration server\'s store path (4.1e, decision 348): the shared page schema\'s projection, never a person\'s markup; it is rendered only through the export\'s Markdown escaping or sanitizeRichTextHtml (src/lib/pages/page-html.ts).',
+        'contentJson is a copy of PageContent.contentJson taken by the collaboration server\'s store path (4.1e, decision 348): the shared page schema\'s projection, never a person\'s markup; it is rendered only through the export\'s Markdown escaping or sanitizeRichTextHtml (src/lib/pages/page-html.ts). A canvas version (4.2d, decision 395) holds the canvas schema\'s projection of its records in contentJson and the encoded Yjs state (base64) in state, both built by the store path through the canvas schema, which refuses what it does not know; the records are drawn by tldraw, never set as markup.',
     TimeOff:
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
 };
