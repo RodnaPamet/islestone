@@ -323,9 +323,7 @@
       "label": "Write: \"Create work items\" from ten canvas shapes, one all-or-nothing create (POST /pages/:id/canvas/work-items)",
       "budgets": { "10k": { "p95": 1000 }, "100k": { "p95": 1000 } },
       "samples": 50,
-      "warmup": 5,
-      "enforced": false,
-      "reportedBecause": "4.2c's write (docs/porting/maps/4.2.md, \"Performance\"), proposed from its first measurement and put to the owner as question 511: reported and not enforced until the owner settles it, as canvas-open was until decision 506"
+      "warmup": 5
     },
     "notice-delivery": {
       "write": true,
