@@ -377,7 +377,42 @@ function nightlyProblems(root: string): string[] {
         problems.push('no `playwright test --repeat-each=2 --retries=0 --workers=4` step');
     }
     if (!/playwright test "\$spec"[^\n]*--retries=0/.test(text)) problems.push('no step running each spec file alone with --retries=0');
+    problems.push(...publicEnvProblems(root, text));
     return problems;
+}
+
+/** The lines of one job's block: from `  <job>:` to the next job key at the same indent. */
+function jobBlock(text: string, job: string): string | null {
+    const lines = text.split('\n');
+    const start = lines.findIndex((l) => l === `  ${job}:`);
+    if (start < 0) return null;
+    const end = lines.findIndex((l, i) => i > start && /^  [A-Za-z0-9_-]+:\s*$/.test(l));
+    return lines.slice(start, end < 0 ? undefined : end).join('\n');
+}
+
+/** Every `NEXT_PUBLIC_*: value` a block sets, by name. */
+function publicEnvOf(block: string): Map<string, string> {
+    const found = new Map<string, string>();
+    for (const m of block.matchAll(/^\s+(NEXT_PUBLIC_[A-Z0-9_]+):\s*(\S+)\s*$/gm)) found.set(m[1]!, m[2]!);
+    return found;
+}
+
+/**
+ * The nightly run builds the app itself, so it must inline the same public
+ * variables as ci.yml's Build job, whose build the E2E job runs (issue #165:
+ * without `NEXT_PUBLIC_COLLAB_URL` every collaboration spec failed only at night).
+ */
+function publicEnvProblems(root: string, perfText: string): string[] {
+    const ciFile = path.join(root, '.github/workflows/ci.yml');
+    if (!fs.existsSync(ciFile)) return ['.github/workflows/ci.yml is missing'];
+    const ciBuild = jobBlock(fs.readFileSync(ciFile, 'utf8'), 'build');
+    const nightly = jobBlock(perfText, 'e2e-isolation');
+    if (!ciBuild) return ["ci.yml has no build job to read the E2E build's public variables from"];
+    if (!nightly) return ['perf.yml has no e2e-isolation job'];
+    const want = publicEnvOf(ciBuild);
+    if (want.size === 0) return ["ci.yml's build job sets no NEXT_PUBLIC_ variable, so there is nothing to compare"];
+    const have = publicEnvOf(nightly);
+    return [...want].filter(([k, v]) => have.get(k) !== v).map(([k, v]) => `the e2e-isolation job does not set ${k}: ${v} as ci.yml's build job does`);
 }
 
 // ─── This repository ───────────────────────────────────────────────────────
@@ -617,13 +652,30 @@ describe('the detectors, against a planted repository', () => {
     });
 
     it('the nightly check fails without the repeat run or the one-file runs', () => {
-        plant({ '.github/workflows/perf.yml': 'jobs:\n  e2e:\n    steps:\n      - run: npx playwright test --retries=0\n' });
+        const ci = 'jobs:\n  build:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n    steps: []\n';
+        plant({
+            '.github/workflows/ci.yml': ci,
+            '.github/workflows/perf.yml': 'jobs:\n  e2e-isolation:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n    steps:\n      - run: npx playwright test --retries=0\n',
+        });
         expect(nightlyProblems(root)).toHaveLength(2);
         plant({
+            '.github/workflows/ci.yml': ci,
             '.github/workflows/perf.yml':
-                'jobs:\n  e2e:\n    steps:\n      - run: npx playwright test --repeat-each=2 --retries=0 --workers=4\n' +
+                'jobs:\n  e2e-isolation:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n    steps:\n      - run: npx playwright test --repeat-each=2 --retries=0 --workers=4\n' +
                 '      - run: for spec in a; do npx playwright test "$spec" --retries=0 --workers=1; done\n',
         });
+        expect(nightlyProblems(root)).toEqual([]);
+    });
+
+    it("the nightly check fails when the isolation job's build misses or changes a public variable ci.yml's build sets (issue #165)", () => {
+        const steps = '    steps:\n      - run: npx playwright test --repeat-each=2 --retries=0 --workers=4\n' +
+            '      - run: for spec in a; do npx playwright test "$spec" --retries=0 --workers=1; done\n';
+        const ci = 'jobs:\n  build:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101\n    steps: []\n  e2e:\n    env:\n      NEXT_PUBLIC_OTHER: x\n';
+        plant({ '.github/workflows/ci.yml': ci, '.github/workflows/perf.yml': `jobs:\n  perf:\n    env:\n      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101\n  e2e-isolation:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n${steps}` });
+        expect(nightlyProblems(root)).toEqual(["the e2e-isolation job does not set NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101 as ci.yml's build job does"]);
+        plant({ '.github/workflows/ci.yml': ci, '.github/workflows/perf.yml': `jobs:\n  e2e-isolation:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:9999\n${steps}` });
+        expect(nightlyProblems(root)).toEqual(["the e2e-isolation job does not set NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101 as ci.yml's build job does"]);
+        plant({ '.github/workflows/ci.yml': ci, '.github/workflows/perf.yml': `jobs:\n  e2e-isolation:\n    env:\n      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3100\n      NEXT_PUBLIC_COLLAB_URL: ws://127.0.0.1:3101\n${steps}` });
         expect(nightlyProblems(root)).toEqual([]);
     });
 });
