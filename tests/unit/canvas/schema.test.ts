@@ -19,6 +19,8 @@ import {
     tldrawSchemaKey,
     TldrawStoreSchemaSchema,
     type CanvasShapeRecord,
+    WORK_ITEM_SHAPE_PROPS,
+    WORK_ITEM_SHAPE_TYPE,
 } from '@/lib/canvas/schema';
 import {
     ALL_RECORDS,
@@ -33,9 +35,11 @@ import {
     richText,
     SHAPES,
     TEXT,
+    WORK_ITEM,
 } from '../../fixtures/canvas/records';
 
-const tl = createTLSchema({ shapes: defaultShapeSchemas, bindings: defaultBindingSchemas });
+// The editor registers the work item shape (4.2c) with tldraw beside its own shapes.
+const tl = createTLSchema({ shapes: { ...defaultShapeSchemas, [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS } }, bindings: defaultBindingSchemas });
 /**
  * tldraw's own Tiptap 2 schema (the nested packages tldraw 3.15.6 carries, as
  * its `tipTapDefaultExtensions` configure the starter kit): rich text a shape
@@ -154,6 +158,23 @@ describe('the canvas schema', () => {
         expect(richTextPlainText(from(4) as never)).toBe('4. a\n5. ');
     });
 
+    it("holds a work item shape to the item's id and its size, under tldraw and under Islestone (4.2c)", () => {
+        const bad = [
+            { ...WORK_ITEM, props: { ...WORK_ITEM.props, workItemId: '' } },
+            { ...WORK_ITEM, props: { ...WORK_ITEM.props, workItemId: 'ISL-1 <b>' } },
+            { ...WORK_ITEM, props: { ...WORK_ITEM.props, workItemId: 'x'.repeat(65) } },
+            { ...WORK_ITEM, props: { ...WORK_ITEM.props, w: 0 } },
+            { ...WORK_ITEM, props: { workItemId: WORK_ITEM.props.workItemId, w: 240 } },
+            { ...WORK_ITEM, props: { ...WORK_ITEM.props, title: 'a cached title' } },
+        ];
+        for (const record of bad) {
+            expect(() => tlValidate(record)).toThrow();
+            expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+        }
+        expect(WORK_ITEM_SHAPE_PROPS.workItemId.validate('cmitem1')).toBe('cmitem1');
+        expect(() => WORK_ITEM_SHAPE_PROPS.h.validate(-1)).toThrow('Expected a height');
+    });
+
     it('refuses non-finite and out-of-bounds numbers', () => {
         for (const x of [Number.NaN, Number.POSITIVE_INFINITY, 1e9]) expect(parseCanvasRecord({ ...TEXT, x })).toMatchObject({ ok: false });
         expect(parseCanvasRecord({ ...GEO, props: { ...GEO.props, w: 0 } })).toMatchObject({ ok: false });
@@ -175,7 +196,7 @@ describe('the canvas schema', () => {
 
     it('reads each shape kind\'s text', () => {
         const texts = Object.fromEntries(SHAPES.map((s) => [s.type, shapeText(parseCanvasRecord(s).ok ? (s as unknown as CanvasShapeRecord) : (null as never))]));
-        expect(texts).toEqual({ text: 'Hello', note: 'A sticky', geo: 'Box', frame: 'Plan', arrow: ARROW.props.text, draw: '', line: '' });
+        expect(texts).toEqual({ text: 'Hello', note: 'A sticky', geo: 'Box', frame: 'Plan', arrow: ARROW.props.text, draw: '', line: '', workItem: '' });
     });
 
     it('reads tldraw 3.15.6\'s serialised store schema and spells it one way', () => {

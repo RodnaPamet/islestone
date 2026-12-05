@@ -8,7 +8,7 @@ import * as Y from 'yjs';
 import { applyCanvasOperations, CanvasOperationsSchema } from '@/lib/canvas/operations';
 import { projectCanvasDoc } from '@/lib/canvas/projection';
 import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
-import { ALL_RECORDS, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT } from '../../fixtures/canvas/records';
+import { ALL_RECORDS, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT, WORK_ITEM } from '../../fixtures/canvas/records';
 
 function docWith(records: ReadonlyArray<Record<string, unknown>>, extra: Record<string, unknown> = {}): Y.Doc {
     const doc = new Y.Doc();
@@ -63,6 +63,31 @@ describe('projectCanvasDoc', () => {
         expect(projectCanvasDoc(docWith([DOCUMENT, PAGE, ...many])).over).toBeNull();
         const past = projectCanvasDoc(docWith([DOCUMENT, PAGE, ...many], { 'shape:junk': { typeName: 'shape' } }));
         expect(past.over).toEqual({ cap: 'shapes', count: CANVAS_LIMITS.shapes + 1, limit: CANVAS_LIMITS.shapes });
+    });
+
+    it('names the items the kept work item shapes name, sorted and each once (4.2c, decision 392)', () => {
+        const again = { ...WORK_ITEM, id: 'shape:item2', x: 900 };
+        const other = { ...WORK_ITEM, id: 'shape:item3', props: { ...WORK_ITEM.props, workItemId: 'cmaaa' } };
+        const orphan = { ...WORK_ITEM, id: 'shape:item4', parentId: 'shape:gone', props: { ...WORK_ITEM.props, workItemId: 'cmorphan' } };
+        const projection = projectCanvasDoc(docWith([DOCUMENT, PAGE, TEXT, WORK_ITEM, again, other, orphan]));
+        expect(projection.workItemIds).toEqual(['cmaaa', WORK_ITEM.props.workItemId]);
+        // An item shape holds no text of its own.
+        expect(projection.texts).toEqual(['Hello']);
+        expect(projection.counts).toEqual({ shapes: 5, bindings: 0, workItemShapes: 4 });
+        expect(projectCanvasDoc(docWith([DOCUMENT, PAGE, TEXT])).workItemIds).toEqual([]);
+    });
+
+    it('holds 500 work item shapes, counted among the shapes and on their own (decision 389)', () => {
+        const items = (n: number) => Array.from({ length: n }, (_, i) => ({ ...WORK_ITEM, id: `shape:wi${i}`, props: { ...WORK_ITEM.props, workItemId: `cm${i}` } }));
+        expect(projectCanvasDoc(docWith([DOCUMENT, PAGE, ...items(CANVAS_LIMITS.workItemShapes)])).over).toBeNull();
+        expect(projectCanvasDoc(docWith([DOCUMENT, PAGE, ...items(CANVAS_LIMITS.workItemShapes + 1)])).over).toEqual({
+            cap: 'workItemShapes', count: CANVAS_LIMITS.workItemShapes + 1, limit: CANVAS_LIMITS.workItemShapes,
+        });
+        // A forged item shape the schema refuses still counts against the cap.
+        const forged = { ...WORK_ITEM, id: 'shape:forged', props: { workItemId: '<x>' } };
+        const past = projectCanvasDoc(docWith([DOCUMENT, PAGE, ...items(CANVAS_LIMITS.workItemShapes), forged]));
+        expect(past.over).toMatchObject({ cap: 'workItemShapes', count: CANVAS_LIMITS.workItemShapes + 1 });
+        expect(past.drops.invalid).toBe(1);
     });
 
     it('reads the meta the binding wrote', () => {

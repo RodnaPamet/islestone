@@ -17,6 +17,8 @@
  *   - `content` is the content projection (`PageContent.contentJson`): the
  *     revision, tldraw's store schema as the document's `meta` holds it, and
  *     the validated records sorted by id.
+ *   - `workItemIds` are the work items the kept work item shapes name (4.2c,
+ *     decision 392), sorted and each once, for `PageItemMention`.
  *   - `texts` are the shapes' texts in reading order, for `plainText`: each
  *     top-level shape by its position (top to bottom, then left to right),
  *     a frame followed by what it holds in the same order, then the
@@ -41,6 +43,7 @@ import {
     parseCanvasRecord,
     shapeText,
     TldrawStoreSchemaSchema,
+    WORK_ITEM_SHAPE_TYPE,
     type CanvasBindingRecord,
     type CanvasCap,
     type CanvasContent,
@@ -65,6 +68,11 @@ export interface CanvasProjection {
     drops: CanvasDrops;
     /** The raw counts the caps are measured on. */
     counts: { shapes: number; bindings: number; workItemShapes: number };
+    /**
+     * The work items the kept work item shapes name (4.2c, decision 392),
+     * sorted, each once: what the store path writes as `PageItemMention`.
+     */
+    workItemIds: string[];
     /** The first cap the document is past, or `null`. */
     over: CanvasOverCap | null;
     /** The revision the document's `meta` names (`null` when unset or unreadable). */
@@ -89,13 +97,16 @@ export function canvasOverCap(counts: CanvasProjection['counts']): CanvasOverCap
 export function rawCanvasCounts(entries: Iterable<unknown>): CanvasProjection['counts'] {
     let shapes = 0;
     let bindings = 0;
+    let workItemShapes = 0;
     for (const value of entries) {
         const typeName = value && typeof value === 'object' ? (value as { typeName?: unknown }).typeName : undefined;
-        if (typeName === 'shape') shapes += 1;
-        else if (typeName === 'binding') bindings += 1;
+        if (typeName === 'shape') {
+            shapes += 1;
+            // A work item shape counts among the shapes and against its own cap (4.2c).
+            if ((value as { type?: unknown }).type === WORK_ITEM_SHAPE_TYPE) workItemShapes += 1;
+        } else if (typeName === 'binding') bindings += 1;
     }
-    // Item shapes arrive with 4.2c; until then none can be stored.
-    return { shapes, bindings, workItemShapes: 0 };
+    return { shapes, bindings, workItemShapes };
 }
 
 function readMeta(doc: Y.Doc): { schema: TldrawStoreSchema | null; revision: number | null } {
@@ -184,6 +195,7 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): C
     return {
         content: { revision: CANVAS_SCHEMA_REVISION, schema, records },
         texts: canvasTexts(kept, page?.id ?? null),
+        workItemIds: [...new Set([...kept.values()].flatMap((s) => (s.type === WORK_ITEM_SHAPE_TYPE ? [s.props.workItemId] : [])))].sort(),
         drops,
         counts,
         over: canvasOverCap(counts),
