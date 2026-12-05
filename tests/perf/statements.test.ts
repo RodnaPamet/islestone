@@ -55,6 +55,8 @@ interface Scenario {
     as?: 'approver';
     /** Rows a write needs, written on the direct connection before the scenario is warmed (never measured). */
     setup?: (direct: PrismaClient, w: PerfWorld) => Promise<void>;
+    /** Rows the scenario wrote that the suites after it must not read, removed on the direct connection once it is counted, pass or fail. */
+    teardown?: (direct: PrismaClient, w: PerfWorld) => Promise<void>;
     /** The most statements one request may run (docs/performance.md, "Statements per request"). */
     budget: number;
     /** What the answer must hold, so the scenario measures the path it names (read once more, never counted). */
@@ -224,10 +226,14 @@ async function perfLayoutDashboard(direct: PrismaClient, w: PerfWorld): Promise<
 const PERF_CANVAS_ID = 'perf-canvas-items';
 /**
  * The items are made in a project of their own, made once per test run through
- * the usecase, so the 666 items the three scenarios make never sit in a
- * project the plan checks read, and a project's appended sort keys (about
- * 1,500 before the nightly rebalance must run) are never exhausted by
- * running the suite again on the same seed.
+ * the usecase, so the items the three scenarios make (111 a run) never sit in
+ * a project the other scenarios read, and a project's appended sort keys (1,275
+ * appends before the nightly rebalance must run) are never exhausted by
+ * running the suite again on the same seed. They are made as the workspace's
+ * owner (`as: 'approver'`), never the heavy member whose My Work the plan
+ * checks read, and deleted once each scenario is counted (`removeCanvasItems`),
+ * so the plan checks, which run after this suite in CI, read the seed's newest
+ * live items and the seed's open items, not these.
  */
 const PERF_CANVAS_PROJECT_PREFIX = `PC${Date.now().toString(36).toUpperCase().slice(-8)}`;
 let perfCanvasProjectId: string | null = null;
@@ -240,13 +246,18 @@ async function perfCanvas(direct: PrismaClient, w: PerfWorld): Promise<void> {
     if (perfCanvasProjectId) return;
     perfCanvasProjectId = (await createProject(w.ctx, { teamId: w.teamId, name: `Perf canvas items ${PERF_CANVAS_PROJECT_PREFIX}`, keyPrefix: PERF_CANVAS_PROJECT_PREFIX })).id;
 }
+async function removeCanvasItems(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    if (perfCanvasProjectId) await direct.$executeRawUnsafe(`DELETE FROM "WorkItem" WHERE "tenantId" = $1 AND "projectId" = $2`, w.tenantId, perfCanvasProjectId);
+}
 /** "Create work items" from `n` shapes, each run its own shape ids. */
 function canvasItems(n: number): Scenario {
     return {
         name: `canvas: create work items from ${n} shape${n === 1 ? '' : 's'}`,
         file: `${ROUTES}/pages/[pageId]/canvas/work-items/route.ts`,
         method: 'POST',
+        as: 'approver',
         setup: perfCanvas,
+        teardown: removeCanvasItems,
         path: () => `/pages/${PERF_CANVAS_ID}/canvas/work-items`,
         params: () => ({ pageId: PERF_CANVAS_ID }),
         body: (w, run) => ({
@@ -262,9 +273,12 @@ function canvasItems(n: number): Scenario {
 /**
  * 4.2c's create from shapes (docs/porting/maps/4.2.md, "Operations": a
  * constant plus the per-item create's own count), as measured on a fresh 10k
- * seed (2026-12-05, each run settled): 36, 296 and 2,906, about 7 for the
- * request and 29 for each item (the create path's own, with its three
- * hash-chained audit entries), the stream's flush once per 100 entries.
+ * seed (2026-12-05, each run settled, as the owner): 36, 296 and 2,906,
+ * about 7 for the request and 29 for each item (the create path's own, with
+ * its three hash-chained audit entries), the stream's flush once per 100
+ * entries. One row counts 35 when the whole suite runs, after the approver's
+ * scenarios have run as the same caller in the process, and 36 alone; the
+ * budget is the larger.
  */
 const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 36, 10: 296, 100: 2_906 };
 
@@ -540,14 +554,19 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             await s.setup?.(direct, world);
             const ctx = s.as === 'approver' ? world.approverCtx : world.ctx;
             getTenantCtxMock.mockImplementation(async () => ({ ...ctx, requestId: `perf-${Math.random()}` }));
-            const perRequest = await statementsPer((run) =>
-                handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
-                { settleEachRun: s.settleEachRun },
-            );
-            measured.push({ name: s.name, perRequest, budget: s.budget });
-            if (s.answers) {
-                const res = await handler(request(world, s.method, s.path(world, 0), s.body?.(world, 0), s.headers?.(world, 0)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, 0) ?? {}) }) });
-                expect({ name: s.name, answers: s.answers(await res.text()) }).toEqual({ name: s.name, answers: true });
+            let perRequest: number;
+            try {
+                perRequest = await statementsPer((run) =>
+                    handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
+                    { settleEachRun: s.settleEachRun },
+                );
+                measured.push({ name: s.name, perRequest, budget: s.budget });
+                if (s.answers) {
+                    const res = await handler(request(world, s.method, s.path(world, 0), s.body?.(world, 0), s.headers?.(world, 0)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, 0) ?? {}) }) });
+                    expect({ name: s.name, answers: s.answers(await res.text()) }).toEqual({ name: s.name, answers: true });
+                }
+            } finally {
+                await s.teardown?.(direct, world);
             }
             getTenantCtxMock.mockImplementation(async () => ({ ...world.ctx, requestId: `perf-${Math.random()}` }));
             // A whole number: every request ran the same statements.
