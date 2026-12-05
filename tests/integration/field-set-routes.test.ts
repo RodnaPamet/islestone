@@ -48,6 +48,7 @@ import { sendIntakeRequest } from '@/app-layer/usecases/intake-request';
 import { setProjectIntake } from '@/app-layer/usecases/intake-settings';
 import { createLabel } from '@/app-layer/usecases/label';
 import { createMilestone } from '@/app-layer/usecases/milestone';
+import { createPage } from '@/app-layer/usecases/page';
 import { createGoal } from '@/app-layer/usecases/goal';
 import { createProject } from '@/app-layer/usecases/project';
 import { setTypeReviewSteps } from '@/app-layer/usecases/review-defaults';
@@ -170,6 +171,13 @@ const ROWS: readonly Row[] = [
         // The request carries no text, so its description is missing too.
         expect: unmet(...STRICT_FIELDS, 'cf'),
     },
+    {
+        // 4.2c (decision 393): every row of a canvas's "Create work items" is a create; the request carries no
+        // description, so it is missing with the rest, and the refusal names the row and its shape.
+        name: 'POST /pages/:id/canvas/work-items onto the strict type, giving none of them', route: `${T}/pages/[pageId]/canvas/work-items/route.ts`, method: 'POST',
+        params: (i) => ({ pageId: i.canvas! }), body: (i) => ({ projectId: i.project, typeId: i.strictType, items: [{ shapeId: 'shape:fsr1', title: 'From a sticky' }] }),
+        expect: unmet(...STRICT_FIELDS, 'cf'),
+    },
     // ── A write that sets a hidden field ──
     ...([
         ['description', { description: 'hidden text' }],
@@ -210,6 +218,11 @@ const ROWS: readonly Row[] = [
     { name: 'PUT /work-items/:id/custom-fields/:fieldId on the hiding type', route: `${W}/custom-fields/[fieldId]/route.ts`, method: 'PUT', fixture: 'hiding', params: (i) => ({ workItemId: i.item!, fieldId: i.field! }), body: () => ({ value: 7 }), expect: hidden('cf') },
     { name: 'PUT /work-items/:id/answer on a type that hides the answer', route: `${W}/answer/route.ts`, method: 'PUT', fixture: 'hiding', params: item, body: (i) => ({ commentId: i.comment }), expect: hidden('answer') },
     // ── Every HTTP state path into Done, while a required review has not completed (2.8c) ──
+    {
+        name: 'POST /pages/:id/canvas/work-items of the hiding type naming a due date (4.2c)', route: `${T}/pages/[pageId]/canvas/work-items/route.ts`, method: 'POST',
+        params: (i) => ({ pageId: i.canvas! }), body: (i) => ({ projectId: i.project, typeId: i.hidingType, dueDate: '2049-02-10', items: [{ shapeId: 'shape:fsr2', title: 'From a sticky' }] }),
+        expect: hidden('dueDate'),
+    },
     { name: 'POST /work-items/:id/state into Done', route: `${W}/state/route.ts`, method: 'POST', fixture: 'held', params: item, body: (i) => ({ stateId: i.doneState }), expect: held },
     { name: 'POST /work-items/bulk/state into Done', route: `${T}/work-items/bulk/state/route.ts`, method: 'POST', fixture: 'held', params: () => ({}), body: (i) => ({ workItemIds: [i.item], stateCategory: 'DONE' }), expect: held },
     { name: 'POST /work-items/:id/move dropped in the Done column', route: `${W}/move/route.ts`, method: 'POST', fixture: 'held', params: item, body: (i) => ({ stateId: i.doneState, position: { afterId: i.anchor } }), expect: held },
@@ -274,6 +287,7 @@ describeFn('required and hidden fields, and the Done check, at the route (H2 par
         w.template = (await createWorkItemTemplate(owner, project.id, { name: 'Bare', title: 'From a bare template', typeId: w.strictType })).id;
         w.anchor = (await createWorkItem(owner, { projectId: project.id, typeId: w.plainType, title: 'an anchor' })).id;
         await setProjectIntake(owner, project.id, { enabled: true });
+        w.canvas = (await createPage(owner, { projectId: project.id, title: 'Fields canvas', kind: 'CANVAS' })).id;
         w.form = (await createIntakeForm(owner, { projectId: project.id, name: 'Fields form', definition: { fields: [] }, published: true })).id;
     });
 

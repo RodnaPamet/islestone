@@ -467,6 +467,8 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             if (name === 'deletedPage') await deletePage(owner, p.id);
             return { pageId: p.id, version: String(p.version) };
         }
+        case 'canvasPage':
+            return { pageId: (await createPage(owner, { projectId: null, title: `Canvas ${nextSeq()}`, kind: 'CANVAS' })).id };
         case 'ownPageComment': {
             // Written while the caller could comment (a MEMBER context with their id), on a fresh workspace page.
             const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });
