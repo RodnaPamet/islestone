@@ -4,14 +4,14 @@
  * and the item detail's "Mentioned in pages". Client-safe shapes and limits.
  * Written fresh for Islestone.
  */
-import type { WorkflowStateCategory } from '@prisma/client';
+import type { PageKind, WorkflowStateCategory } from '@prisma/client';
 
 import type { ReviewSummary } from '@/app-layer/domain/review-steps';
 
 /** At most this many ids in one refs read (`GET /work-items/refs?ids=`). */
 export const WORK_ITEM_REFS_MAX = 100;
 
-/** At most this many pages in "Mentioned in pages" (`GET /work-items/:id/pages`). */
+/** At most this many pages and canvases in "Mentioned in pages and canvases" (`GET /work-items/:id/pages`). */
 export const MENTIONING_PAGES_MAX = 50;
 
 /**
@@ -34,10 +34,12 @@ export type WorkItemRef =
       }
     | { id: string; access: 'none' };
 
-/** A page that names an item, as the caller may read it. */
+/** A page or canvas that names an item, as the caller may read it. */
 export interface MentioningPage {
     id: string;
     title: string;
+    /** A text page names the item in its text; a canvas holds a work item shape of it (4.2c). */
+    kind: PageKind;
     projectId: string | null;
     /** When the page first named the item (ISO). */
     firstSeenAt: string;

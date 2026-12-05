@@ -1,5 +1,6 @@
 /**
- * Canvas records as tldraw 3.15.6 writes them, one per shape kind, a binding,
+ * Canvas records as tldraw 3.15.6 writes them, one per shape kind (the work
+ * item shape Islestone's own, registered with tldraw as a custom shape), a binding,
  * the document and the page. Each is valid under tldraw's own validators
  * (`@tldraw/tlschema`) and under Islestone's canvas schema
  * (`tests/unit/canvas/schema.test.ts` asserts both), so the two allowlists are
@@ -100,5 +101,11 @@ export const LISTS_PLAIN_TEXT = 'Plan\n- First\n  1. One\n    - Deep\n  2. Two\n
 /** A sticky whose text holds lists. */
 export const LISTS_NOTE = { ...NOTE, id: 'shape:lists1', x: 800, y: 300, index: 'a9', props: { ...NOTE.props, richText: LISTS_RICH_TEXT } };
 
-export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE] as const;
+/** A work item shape (4.2c, revision 2): the item's id and the shape's size, nothing else (decision 392). */
+export const WORK_ITEM = {
+    ...base, id: 'shape:item1', typeName: 'shape', type: 'workItem', x: 600, y: 300, index: 'a8',
+    props: { workItemId: 'cmitem000000000000000001', w: 240, h: 96 },
+};
+
+export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE, WORK_ITEM] as const;
 export const ALL_RECORDS = [DOCUMENT, PAGE, ...SHAPES, BINDING_START, BINDING_END] as const;

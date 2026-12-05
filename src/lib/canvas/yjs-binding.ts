@@ -27,7 +27,9 @@
  *   - The schema check (decision 387): the first writer stores its tldraw
  *     schema and the revision in `meta`; a client whose own differ is
  *     read-only (`otherVersion`) and writes nothing, so a document is never
- *     written by two tldraw schemas.
+ *     written by two tldraw schemas. A document at this client's revision
+ *     with no tldraw schema stated is one the server carried forward
+ *     (`schema-upgrade.ts`, 4.2c): the first writer states its schema.
  *   - Read-only (`readOnly`): the connection's access is `read`. A change
  *     the person makes anyway is put back from the document.
  *
@@ -136,8 +138,13 @@ export function bindCanvas(options: {
         const storedSchema = meta.get(CANVAS_META_TLDRAW_SCHEMA);
         const storedRevision = meta.get(CANVAS_META_REVISION);
         if (storedSchema === undefined && storedRevision === undefined) return false;
+        if (storedRevision !== CANVAS_SCHEMA_REVISION) return true;
+        // At this revision with no tldraw schema stated: a document the server
+        // carried here (`upgradeCanvasDoc`, 4.2c); this client states its own
+        // schema with its first write, and every client of the revision shares it.
+        if (storedSchema === undefined) return false;
         const parsed = TldrawStoreSchemaSchema.safeParse(storedSchema);
-        return ourSchemaKey === null || !parsed.success || tldrawSchemaKey(parsed.data) !== ourSchemaKey || storedRevision !== CANVAS_SCHEMA_REVISION;
+        return ourSchemaKey === null || !parsed.success || tldrawSchemaKey(parsed.data) !== ourSchemaKey;
     };
     let mode: CanvasBindingMode = 'readOnly';
     const status = (): CanvasBindingStatus => ({ mode, refused, full });

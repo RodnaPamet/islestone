@@ -1075,6 +1075,7 @@ let _collabStoreDuration: ReturnType<ReturnType<typeof getMeter>['createHistogra
 let _collabStoreBytes: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
 let _canvasRecordsRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _canvasStoreRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _canvasItemsCreated: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 
 /** A connection, upgrade, message or store the collaboration server refused, by reason. */
 export function recordCollabRefusal(reason: string): void {
@@ -1114,6 +1115,21 @@ export function recordCanvasStoreRefused(cap: string): void {
         });
     }
     _canvasStoreRefused.add(1, { cap });
+}
+
+/**
+ * Work items made from a canvas's shapes ("Create work items", 4.2c, decision
+ * 393), counted once their transaction commits. Never the page or the person.
+ */
+export function recordCanvasItemsCreated(count: number): void {
+    if (count <= 0) return;
+    if (!_canvasItemsCreated) {
+        _canvasItemsCreated = getMeter().createCounter('canvas.items_created', {
+            description: 'Work items made from a canvas\'s shapes',
+            unit: '1',
+        });
+    }
+    _canvasItemsCreated.add(count);
 }
 
 /** One store of a page's state: its duration and the state's size. */

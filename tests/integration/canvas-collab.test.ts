@@ -21,24 +21,32 @@
  *   - a canvas past its shapes cap is not stored: its editors are told
  *     (`canvas-full`) and closed;
  *   - a canvas's awareness carries the person, idle, and a sanitised pointer
- *     and selection only.
+ *     and selection only;
+ *   - (4.2c) the items its item shapes name are recorded on each store
+ *     (`PageItemMention`) and listed on the item as canvases, and a document
+ *     stored at revision 1 is carried to revision 2 on load.
  */
 import type { PrismaClient } from '@prisma/client';
 
 import type { RequestContext } from '@/app-layer/types';
 import { createPage } from '@/app-layer/usecases/page';
+import { createProject } from '@/app-layer/usecases/project';
+import { createTeam } from '@/app-layer/usecases/team';
+import { createWorkItem } from '@/app-layer/usecases/work-item';
+import { listPagesMentioningItem } from '@/app-layer/usecases/work-item-refs';
+import { createWorkItemType } from '@/app-layer/usecases/work-item-type';
 import { mintCollaborationToken } from '@/app-layer/usecases/page-collaboration';
 import { createCollabServer, type CollabServer } from '@/collab/server';
 import { createInternalServer } from '@/collab/internal-server';
 import { verifyAuditChain } from '@/lib/audit';
-import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
+import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_META_TLDRAW_SCHEMA, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasRecordLike, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import { signInternalRequest } from '@/lib/collab/internal';
 import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARROW, BINDING_END, BINDING_START, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, richText, TEXT } from '../fixtures/canvas/records';
+import { ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT, WORK_ITEM } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -415,5 +423,64 @@ describeFn('editing a canvas (4.2b)', () => {
         expect(Object.keys(state).sort()).toEqual(['canvas', 'idle', 'user']);
         expect((state.user as { id: string }).id).toBe(people.max!.ctx.userId);
         expect(state.canvas).toEqual({ cursor: { x: 10, y: 20 }, selected: ['shape:note1', 'shape:geo1'] });
+    });
+
+    it('the work items its item shapes name are recorded on each store and listed on the item as canvases (4.2c, decision 392)', async () => {
+        const olive = people.olive!.ctx;
+        const team = await createTeam(olive, { name: `Canvas ${TAG}` });
+        const project = await createProject(olive, { teamId: team.id, name: 'Canvas items', keyPrefix: 'CVI' });
+        const type = await createWorkItemType(olive, { name: `Task ${TAG}` });
+        const one = await createWorkItem(olive, { projectId: project.id, typeId: type.id, title: 'On the canvas' });
+        const two = await createWorkItem(olive, { projectId: project.id, typeId: type.id, title: 'Also on it' });
+        const page = await createPage(olive, { projectId: project.id, title: 'With items', kind: 'CANVAS' });
+        const a = await canvasClient('max', page.id);
+        const shapeOf = (id: string, workItemId: string, x: number) => ({ ...WORK_ITEM, id, x, props: { ...WORK_ITEM.props, workItemId } });
+        put(a, shapeOf('shape:one', one.id, 0), shapeOf('shape:onetoo', one.id, 300), shapeOf('shape:two', two.id, 600), NOTE);
+        const named = async () => (await prisma.pageItemMention.findMany({ where: { pageId: page.id }, orderBy: { workItemId: 'asc' } })).map((r) => r.workItemId);
+        await waitFor(async () => (await named()).length === 2, 'the mentions');
+        expect(await named()).toEqual([one.id, two.id].sort());
+        // The item lists the canvas, by kind; a reader of the item sees it.
+        const listed = await listPagesMentioningItem(people.mia!.ctx, one.id);
+        expect(listed.pages).toEqual([expect.objectContaining({ id: page.id, kind: 'CANVAS', projectId: project.id })]);
+        // The item shape holds no text: the canvas's plain text never names the item.
+        expect((await content(page.id)).plainText).toBe('A sticky');
+        // Removing an item's last shape removes its row on the next store; an item still shown keeps its first sighting.
+        const firstSeen = (await prisma.pageItemMention.findFirstOrThrow({ where: { pageId: page.id, workItemId: one.id } })).firstSeenAt;
+        a.store.remove(['shape:two' as never, 'shape:onetoo' as never]);
+        await waitFor(async () => JSON.stringify(await named()) === JSON.stringify([one.id]), 'the removal');
+        expect((await prisma.pageItemMention.findFirstOrThrow({ where: { pageId: page.id, workItemId: one.id } })).firstSeenAt).toEqual(firstSeen);
+        expect((await listPagesMentioningItem(people.mia!.ctx, two.id)).pages).toEqual([]);
+        // A shape naming an item the editor cannot see is stored as an id (its viewers see "No access"); a deleted
+        // item's shape stays. Neither is ever removed by the server.
+        put(a, shapeOf('shape:ghost', 'cmnosuchitem0000000000000', 900));
+        await waitFor(async () => (await storedIds(page.id)).includes('shape:ghost'), 'the ghost stored');
+        expect(await named()).toEqual([one.id]);
+    });
+
+    it('a document stored at revision 1 is carried to revision 2 when the server loads it, and edits on (decision 387)', async () => {
+        const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Upgrade', kind: 'CANVAS' });
+        // A 4.2b client's document: its records and revision 1 with that client's tldraw schema.
+        const old = raw('max', page.id);
+        await waitFor(() => old.provider.isSynced, 'the old client synced');
+        old.doc.transact(() => {
+            const records = old.doc.getMap(CANVAS_RECORDS_MAP);
+            for (const r of [DOCUMENT, PAGE, NOTE]) records.set(r.id, r);
+            const meta = old.doc.getMap(CANVAS_META_MAP);
+            meta.set(CANVAS_META_REVISION, 1);
+            meta.set(CANVAS_META_TLDRAW_SCHEMA, { schemaVersion: 2, sequences: { 'com.tldraw.shape.note': 9 } });
+        });
+        await waitFor(async () => (await storedIds(page.id)).includes(NOTE.id), 'the old store');
+        for (const c of clients.splice(0)) c.destroy();
+        await waitFor(() => !collab.hocuspocus.documents.has(pageDocumentName(tenantId, page.id)), 'the unload');
+
+        const a = await canvasClient('mia', page.id);
+        expect(a.doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(2);
+        await waitFor(() => a.store.has(NOTE.id), 'the records');
+        expect(a.status()?.mode).toBe('editing');
+        put(a, GEO);
+        await waitFor(async () => (await storedIds(page.id)).includes(GEO.id), 'the store at revision 2');
+        const json = JSON.parse((await content(page.id)).contentJson!) as { revision: number; schema: { sequences: Record<string, number> } };
+        expect(json.revision).toBe(2);
+        expect(json.schema.sequences['com.tldraw.shape.workItem']).toBeDefined();
     });
 });

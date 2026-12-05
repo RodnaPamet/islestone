@@ -916,6 +916,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Move a page with its subtree, within its tree or to another (decision 341).',
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/canvas\\/work-items$`),
+        methods: ['POST'],
+        permission: 'work_items.create',
+        note: "Create work items from a canvas's shapes (4.2c, decision 393); the usecase also asks pages.edit and projects.view.",
+    },
+    {
         path: new RegExp(`^${T}\\/pages\\/[^\\/]+$`),
         methods: ['DELETE'],
         permission: 'pages.delete',

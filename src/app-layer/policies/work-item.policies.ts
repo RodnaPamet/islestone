@@ -67,8 +67,13 @@ export function mayReadWorkItems(ctx: RequestContext): boolean {
 }
 
 /** OWNER, ADMIN and MEMBER can create work items. */
+/** The predicate {@link assertCanCreateWorkItem} asserts, for a page that offers a create (a canvas's "Create work items", 4.2c). */
+export function mayCreateWorkItem(ctx: RequestContext): boolean {
+    return ctx.permissions.canWrite && !granularWorkItemsDenied(ctx, 'create');
+}
+
 export function assertCanCreateWorkItem(ctx: RequestContext) {
-    if (!ctx.permissions.canWrite || granularWorkItemsDenied(ctx, 'create')) {
+    if (!mayCreateWorkItem(ctx)) {
         throw forbidden('You do not have permission to create work items.');
     }
 }

@@ -1,0 +1,58 @@
+/**
+ * The canvas schema's upgrade path (sub-phase 4.2c; decision 387: "an upgrade
+ * carries a tested transform run by the server"; ADR 0005, Consequences;
+ * `docs/canvas.md`, "Revisions").
+ *
+ * The collaboration server runs `upgradeCanvasDoc` on every canvas document
+ * it loads, before any client syncs it, so a document is never written by two
+ * revisions. Each step is a transform from one revision to the next:
+ *
+ *   - 1 → 2 (4.2c): revision 2 adds the work item shape and changes nothing
+ *     else, so every revision-1 record is a revision-2 record as it stands.
+ *     tldraw's serialised store schema changes with it (the new shape type is
+ *     one more migration sequence), and this module holds no tldraw code to
+ *     state it, so the step removes the stored tldraw schema and writes the
+ *     new revision; the first client of revision 2 to write states its own
+ *     (`yjs-binding.ts`), and every client of a revision shares one tldraw
+ *     schema while tldraw is pinned (decision 379). A client still on
+ *     revision 1 sees revision 2 and opens read-only ("saved by a newer
+ *     version of Islestone. Reload to keep editing.").
+ *
+ * A document with no revision (empty, never written) is left alone, and so is
+ * one at a revision this code does not know (a later one): its clients read it
+ * read-only until they are reloaded. Pure: a Yjs document in, changed in one
+ * transaction with the caller's origin. Written fresh for Islestone.
+ */
+import type * as Y from 'yjs';
+
+import { CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_META_TLDRAW_SCHEMA, CANVAS_SCHEMA_REVISION } from './schema';
+
+export interface CanvasUpgrade {
+    from: number;
+    to: number;
+}
+
+/** The steps, by the revision they start from. Each must leave every record of the old revision valid at the new one. */
+const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
+    1: (meta) => {
+        meta.delete(CANVAS_META_TLDRAW_SCHEMA);
+        meta.set(CANVAS_META_REVISION, 2);
+    },
+};
+
+/** Carry a canvas document to `CANVAS_SCHEMA_REVISION`; `null` when it was there, empty, or past what this code knows. */
+export function upgradeCanvasDoc(doc: Y.Doc, origin?: unknown): CanvasUpgrade | null {
+    const meta = doc.getMap<unknown>(CANVAS_META_MAP);
+    const stored = meta.get(CANVAS_META_REVISION);
+    if (typeof stored !== 'number' || !Number.isInteger(stored) || stored >= CANVAS_SCHEMA_REVISION) return null;
+    let at = stored;
+    doc.transact(() => {
+        while (at < CANVAS_SCHEMA_REVISION) {
+            const step = STEPS[at];
+            if (!step) return;
+            step(meta);
+            at += 1;
+        }
+    }, origin);
+    return at === stored ? null : { from: stored, to: at };
+}

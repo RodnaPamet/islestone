@@ -118,6 +118,7 @@ export type FixtureName =
     | 'deletedGoal'
     | 'freshPage'
     | 'deletedPage'
+    | 'canvasPage'
     | 'ownPageComment'
     | 'othersPageComment'
     | 'freshInitiative'
@@ -994,6 +995,14 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/route.ts', method: 'DELETE', key: 'pages.delete', subject: 'a fresh page', fixture: 'freshPage', expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/move/route.ts', method: 'POST', key: 'pages.edit', subject: 'a fresh page', fixture: 'freshPage', body: (s) => ({ projectId: s.projectId, parentId: null }), expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/restore/route.ts', method: 'POST', key: 'pages.delete', subject: 'a fresh deleted page', fixture: 'deletedPage', expect: MEMBER_WRITE },
+        // 4.2c (decision 393): "Create work items" from a canvas's shapes takes work_items.create at the route and
+        // pages.edit and projects.view in the usecase. OWNER, ADMIN, MEMBER and the narrowed member hold all three
+        // (the narrowed member loses work_items.edit only); a VIEWER and the widened viewer lack work_items.create.
+        {
+            route: 'pages/[pageId]/canvas/work-items/route.ts', method: 'POST', key: 'work_items.create', subject: "a fresh canvas's shapes made items",
+            fixture: 'canvasPage', body: (s) => ({ projectId: s.projectId, typeId: s.typeId, items: [{ shapeId: `shape:m${s.seq}`, title: `From a sticky ${s.seq}` }] }),
+            expect: MEMBER_WRITE,
+        },
         // 4.1b: a collaboration token for every reader of the page (a Viewer's says `read`).
         { route: 'pages/[pageId]/collaboration-token/route.ts', method: 'POST', key: 'pages.view', subject: 'a workspace page', expect: WS_READ },
         // 4.1c (decision 364): page links' chips, and watching a page, for every reader of it.

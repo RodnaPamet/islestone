@@ -24,6 +24,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { flushAllAuditStreams } from '@/app-layer/events/audit-stream';
 import type { RequestContext } from '@/app-layer/types';
+import { createProject } from '@/app-layer/usecases/project';
 
 const getTenantCtxMock = jest.fn<Promise<RequestContext>, [unknown, unknown]>();
 jest.mock('@/app-layer/context', () => ({
@@ -31,6 +32,7 @@ jest.mock('@/app-layer/context', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { clearTenantPreviousDekCache } from '@/lib/security/tenant-key-manager';
 
 import { directClient, loadPerfWorld, type PerfWorld } from './perf-world';
 
@@ -53,10 +55,20 @@ interface Scenario {
     as?: 'approver';
     /** Rows a write needs, written on the direct connection before the scenario is warmed (never measured). */
     setup?: (direct: PrismaClient, w: PerfWorld) => Promise<void>;
+    /** Rows the scenario wrote that the suites after it must not read, removed on the direct connection once it is counted, pass or fail. */
+    teardown?: (direct: PrismaClient, w: PerfWorld) => Promise<void>;
     /** The most statements one request may run (docs/performance.md, "Statements per request"). */
     budget: number;
     /** What the answer must hold, so the scenario measures the path it names (read once more, never counted). */
     answers?: (body: string) => boolean;
+    /**
+     * Start every request from the same caches, inside the count: the workspace's "no previous data key" answer
+     * forgotten before it (`getTenantPreviousDek`, cached for 30 s, read once again), and the audit stream's
+     * buffer flushed after it (one read of the stream settings). A write of many audited rows fills the stream's
+     * 100-event buffer, and its five runs outlast that cache, so either would otherwise land in some runs and not
+     * others; settled each time, every run reads the same statements.
+     */
+    settleEachRun?: boolean;
 }
 
 /**
@@ -209,6 +221,66 @@ async function perfLayoutDashboard(direct: PrismaClient, w: PerfWorld): Promise<
     await direct.dashboard.deleteMany({ where: { id: PERF_LAYOUT_DASHBOARD_ID } });
     await direct.dashboard.create({ data: { id: PERF_LAYOUT_DASHBOARD_ID, tenantId: w.tenantId, name: 'Perf layout', visibility: 'PERSONAL', createdByUserId: w.heavyUserId } });
 }
+
+/** A workspace canvas for "Create work items" (4.2c), written once on the direct connection: the route reads the page alone. */
+const PERF_CANVAS_ID = 'perf-canvas-items';
+/**
+ * The items are made in a project of their own, made once per test run through
+ * the usecase, so the items the three scenarios make (111 a run) never sit in
+ * a project the other scenarios read, and a project's appended sort keys (1,275
+ * appends before the nightly rebalance must run) are never exhausted by
+ * running the suite again on the same seed. They are made as the workspace's
+ * owner (`as: 'approver'`), never the heavy member whose My Work the plan
+ * checks read, and deleted once each scenario is counted (`removeCanvasItems`),
+ * so the plan checks, which run after this suite in CI, read the seed's newest
+ * live items and the seed's open items, not these.
+ */
+const PERF_CANVAS_PROJECT_PREFIX = `PC${Date.now().toString(36).toUpperCase().slice(-8)}`;
+let perfCanvasProjectId: string | null = null;
+async function perfCanvas(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    await direct.page.upsert({
+        where: { id: PERF_CANVAS_ID },
+        update: {},
+        create: { id: PERF_CANVAS_ID, tenantId: w.tenantId, projectId: null, parentId: null, sortKey: 'zzzzzz', title: 'Perf canvas', kind: 'CANVAS', createdByUserId: w.heavyUserId },
+    });
+    if (perfCanvasProjectId) return;
+    perfCanvasProjectId = (await createProject(w.ctx, { teamId: w.teamId, name: `Perf canvas items ${PERF_CANVAS_PROJECT_PREFIX}`, keyPrefix: PERF_CANVAS_PROJECT_PREFIX })).id;
+}
+async function removeCanvasItems(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    if (perfCanvasProjectId) await direct.$executeRawUnsafe(`DELETE FROM "WorkItem" WHERE "tenantId" = $1 AND "projectId" = $2`, w.tenantId, perfCanvasProjectId);
+}
+/** "Create work items" from `n` shapes, each run its own shape ids. */
+function canvasItems(n: number): Scenario {
+    return {
+        name: `canvas: create work items from ${n} shape${n === 1 ? '' : 's'}`,
+        file: `${ROUTES}/pages/[pageId]/canvas/work-items/route.ts`,
+        method: 'POST',
+        as: 'approver',
+        setup: perfCanvas,
+        teardown: removeCanvasItems,
+        path: () => `/pages/${PERF_CANVAS_ID}/canvas/work-items`,
+        params: () => ({ pageId: PERF_CANVAS_ID }),
+        body: (w, run) => ({
+            projectId: perfCanvasProjectId!,
+            typeId: w.typeId,
+            items: Array.from({ length: n }, (_, i) => ({ shapeId: `shape:perf${n}_${run + 1}_${i}`, title: `Perf shape ${i + 1}` })),
+        }),
+        budget: CANVAS_ITEMS_BUDGET[n]!,
+        answers: (b) => (JSON.parse(b) as { items: unknown[] }).items.length === n,
+        settleEachRun: true,
+    };
+}
+/**
+ * 4.2c's create from shapes (docs/porting/maps/4.2.md, "Operations": a
+ * constant plus the per-item create's own count), as measured on a fresh 10k
+ * seed (2026-12-05, each run settled, as the owner): 36, 296 and 2,906,
+ * about 7 for the request and 29 for each item (the create path's own, with
+ * its three hash-chained audit entries), the stream's flush once per 100
+ * entries. One row counts 35 when the whole suite runs, after the approver's
+ * scenarios have run as the same caller in the process, and 36 alone; the
+ * budget is the larger.
+ */
+const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 36, 10: 296, 100: 2_906 };
 
 const SCENARIOS: Scenario[] = [
     { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 8 },
@@ -385,6 +457,11 @@ const SCENARIOS: Scenario[] = [
         body: () => ({ widgets: PERF_WIDGETS }),
         budget: 15,
     },
+    // "Create work items" from a canvas's shapes (4.2c): the page, the project's queue, one create per shape in one
+    // transaction, the act's audit entry, then each item's bells after the commit.
+    canvasItems(1),
+    canvasItems(10),
+    canvasItems(100),
     // Time off (3.5a): one's own date recorded, a write of its own (the person's lock, the membership FOR KEY SHARE,
     // the dates it names, the insert and two hash-chained audit entries). Each run a date of its own.
     {
@@ -418,7 +495,7 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
     const measured: Array<{ name: string; perRequest: number; budget: number }> = [];
 
     /** Run `fn` RUNS times and return the statements per run, with every response a success. */
-    async function statementsPer(fn: (run: number) => Promise<Response>): Promise<number> {
+    async function statementsPer(fn: (run: number) => Promise<Response>, opts: { settleEachRun?: boolean } = {}): Promise<number> {
         // Warm once (the Prisma client's first connection, cached reads), then count.
         expect((await fn(-1)).status).toBeLessThan(300);
         // An audited request leaves its entry in the audit stream's buffer, flushed five seconds later with a read
@@ -427,8 +504,10 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
         await flushAllAuditStreams();
         await direct.$queryRawUnsafe('SELECT pg_stat_statements_reset()');
         for (let run = 0; run < RUNS; run++) {
+            if (opts.settleEachRun) clearTenantPreviousDekCache(world.tenantId);
             const res = await fn(run);
             expect(res.status).toBeLessThan(300);
+            if (opts.settleEachRun) await flushAllAuditStreams();
         }
         const rows = await direct.$queryRawUnsafe<Array<{ calls: bigint | null }>>(
             `SELECT sum(s."calls") AS "calls"
@@ -475,13 +554,19 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             await s.setup?.(direct, world);
             const ctx = s.as === 'approver' ? world.approverCtx : world.ctx;
             getTenantCtxMock.mockImplementation(async () => ({ ...ctx, requestId: `perf-${Math.random()}` }));
-            const perRequest = await statementsPer((run) =>
-                handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
-            );
-            measured.push({ name: s.name, perRequest, budget: s.budget });
-            if (s.answers) {
-                const res = await handler(request(world, s.method, s.path(world, 0), s.body?.(world, 0), s.headers?.(world, 0)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, 0) ?? {}) }) });
-                expect({ name: s.name, answers: s.answers(await res.text()) }).toEqual({ name: s.name, answers: true });
+            let perRequest: number;
+            try {
+                perRequest = await statementsPer((run) =>
+                    handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
+                    { settleEachRun: s.settleEachRun },
+                );
+                measured.push({ name: s.name, perRequest, budget: s.budget });
+                if (s.answers) {
+                    const res = await handler(request(world, s.method, s.path(world, 0), s.body?.(world, 0), s.headers?.(world, 0)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, 0) ?? {}) }) });
+                    expect({ name: s.name, answers: s.answers(await res.text()) }).toEqual({ name: s.name, answers: true });
+                }
+            } finally {
+                await s.teardown?.(direct, world);
             }
             getTenantCtxMock.mockImplementation(async () => ({ ...world.ctx, requestId: `perf-${Math.random()}` }));
             // A whole number: every request ran the same statements.

@@ -73,6 +73,9 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     'notice-fanout': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
     // Decision 506 (4.2b; docs/porting/maps/4.2.md, "Decided by the owner (4.2b)"): about twice its first measurement.
     'canvas-open': { '10k': { p50: 150, p95: 300 }, '100k': { p50: 150, p95: 300 } },
+    // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
+    // its first measurement and reported, not enforced, until the owner settles question 511.
+    'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
@@ -162,7 +165,7 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));

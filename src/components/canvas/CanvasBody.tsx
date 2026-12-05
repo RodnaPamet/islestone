@@ -25,6 +25,11 @@
  * pan and zoom, "Open on a larger screen to edit"), the adapter's
  * `preview` variant over the same live document.
  *
+ * Since 4.2c the page hands down, for a reader of work items, the view
+ * configuration and what the canvas offers with them (`canvasAffordances`,
+ * asked on the server); the editor's own chunk loads the work item cards,
+ * the bar and its dialogs, so none of them is in the route's first load.
+ *
  * The page's provider is handed up (`onProvider`), so "Here now" beside the
  * title reads the canvas's awareness, as a text page's does (4.3c).
  *
@@ -43,7 +48,9 @@ import type * as Y from 'yjs';
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { usePageCollaboration } from '@/components/pages/editor/use-page-collaboration';
+import type { CanvasAffordances } from '@/lib/canvas/work-items';
 import type { CanvasBindingStatus } from '@/lib/canvas/yjs-binding';
+import type { WorkItemViewConfig } from '@/lib/work-items/types';
 import { useCurrentUserId } from '@/lib/tenant-context-provider';
 
 const CanvasEditor = dynamic(() => import('./CanvasEditor'), {
@@ -112,7 +119,22 @@ function useAtLeastMd(): boolean {
     return matches;
 }
 
-export function CanvasBody({ pageId, onProvider }: { pageId: string; onProvider?: (provider: HocuspocusProvider | null) => void }) {
+export function CanvasBody({
+    pageId,
+    onProvider,
+    work,
+    affordances,
+    projectId = null,
+}: {
+    pageId: string;
+    onProvider?: (provider: HocuspocusProvider | null) => void;
+    /** The view configuration, for a reader of work items (4.2c); `null` otherwise: every item shape reads "No access". */
+    work?: { config: WorkItemViewConfig } | null;
+    /** What the canvas offers with work items (`canvasAffordances`, asked on the server). */
+    affordances?: CanvasAffordances | null;
+    /** A project canvas's project. */
+    projectId?: string | null;
+}) {
     const t = useTranslations('pages.canvas');
     const { theme } = useTheme();
     const userId = useCurrentUserId();
@@ -161,6 +183,7 @@ export function CanvasBody({ pageId, onProvider }: { pageId: string; onProvider?
                                 editable={editable}
                                 variant={wide ? 'editor' : 'preview'}
                                 onStatus={setBinding}
+                                items={work && affordances ? { config: work.config, affordances, pageId, projectId } : null}
                             />
                         </CanvasBoundary>
                     ) : (

@@ -1,6 +1,8 @@
 /**
  * The work items a page's body names (sub-phase 4.1c; ADR 0006 "Item
- * mention"; owner decision 353): the projection behind "Mentioned in pages".
+ * mention"; owner decision 353), and since 4.2c the work items a canvas's
+ * work item shapes name (decision 392): the projection behind "Mentioned in
+ * pages and canvases".
  * Written only by the collaboration server's store path from the validated
  * content (`replaceForPage`); read by `GET /work-items/:id/pages`
  * (`pagesNaming`). Every query filters by `tenantId`. Written fresh for
@@ -41,9 +43,10 @@ export class PageItemMentionRepository {
     }
 
     /**
-     * The live pages that name a work item and the caller may read (decision
-     * 342: a workspace page, or a page of a visible live project), newest
-     * first, at most `take`. Served by `PageItemMention_tenantId_workItemId_idx`.
+     * The live pages and canvases that name a work item and the caller may
+     * read (decision 342: a workspace page, or a page of a visible live
+     * project), newest first, at most `take`, each with its kind (4.2c).
+     * Served by `PageItemMention_tenantId_workItemId_idx`.
      */
     static async pagesNaming(db: PrismaTx, ctx: Ctx, v: ProjectVisibility, workItemId: string, take: number) {
         return db.pageItemMention.findMany({
@@ -54,7 +57,7 @@ export class PageItemMentionRepository {
             },
             orderBy: [{ firstSeenAt: 'desc' }, { pageId: 'asc' }],
             take,
-            select: { firstSeenAt: true, page: { select: { id: true, title: true, projectId: true } } },
+            select: { firstSeenAt: true, page: { select: { id: true, title: true, projectId: true, kind: true } } },
         });
     }
 }

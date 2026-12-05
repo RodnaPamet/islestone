@@ -52,6 +52,19 @@
  *     makes is refused by the Content-Security-Policy's `connect-src`
  *     (decision 383), not by anything in this file.
  *
+ * Since 4.2c the editor also holds work item shapes (decisions 392 to 394;
+ * `docs/canvas.md`, "Work items on the canvas"): `WorkItemShapeUtil` (a box
+ * whose props are an item id and a size, validated by the canvas schema's
+ * own `WORK_ITEM_SHAPE_PROPS`) renders `WorkItemCard` (`CanvasItems.tsx`,
+ * the item as this reader may see it now, or "No access"); the item ids the
+ * canvas holds and the selection are read reactively for the refs read and
+ * the bar ("Add work item", "Create work items", "Make it a dependency");
+ * a pasted key, and an item URL pasted or dropped (a list row's key link
+ * dragged from another window), become item shapes; and the shapes "Create
+ * work items" turned into items are replaced, in one editor batch, by item
+ * shapes at their place and size, their connectors rebound. Every one of
+ * these is the person's own edit in their session, through the binding.
+ *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
  * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
  * the options, the tool and action overrides, the toolbar, the empty
@@ -63,11 +76,15 @@ import 'tldraw/tldraw.css';
 import './canvas-editor.css';
 
 import type { HocuspocusProvider } from '@hocuspocus/provider';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useTranslations } from 'next-intl';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowToolbarItem,
     atom,
+    BaseBoxShapeUtil,
+    createShapeId,
     DefaultToolbar,
+    defaultHandleExternalTextContent,
     defaultAddFontsFromNode,
     DrawToolbarItem,
     type Editor,
@@ -75,6 +92,7 @@ import {
     EraserToolbarItem,
     FrameToolbarItem,
     HandToolbarItem,
+    HTMLContainer,
     InstancePresenceRecordType,
     KeyboardShiftEnterTweakExtension,
     LineToolbarItem,
@@ -84,8 +102,13 @@ import {
     SelectToolbarItem,
     TextToolbarItem,
     tipTapDefaultExtensions,
+    type TLBaseShape,
+    type TLBindingUpdate,
     type TLComponents,
     type TLInstancePresence,
+    type TLShape,
+    type TLShapeId,
+    type TLShapePartial,
     Tldraw,
     type TLTextOptions,
     type TLUiAssetUrlOverrides,
@@ -93,16 +116,57 @@ import {
     type TLUserPreferences,
     toRichText,
     useTldrawUser,
+    type VecLike,
 } from 'tldraw';
 import type * as Y from 'yjs';
 
 import { getAssetUrls } from '@tldraw/assets/selfHosted';
 
+import { useToast } from '@/components/ui/hooks';
+import { useCanvasItemResolver, useCanvasItemWrites, type CanvasCreatedItem } from '@/components/work-items/data/use-canvas-items';
+import { WorkConfigProvider } from '@/components/work-items/data/use-work-config';
+import { AddDependencyDialog } from '@/components/work-items/timeline/TimelineDependencies';
+import { ApiClientError } from '@/lib/data/api-client';
 import { CANVAS_ASSET_BASE, TLDRAW_VERSION } from '@/lib/canvas/assets';
-import { CANVAS_LIST_DEPTH, isAllowedCanvasUrl } from '@/lib/canvas/schema';
+import {
+    CANVAS_LIMITS,
+    CANVAS_LIST_DEPTH,
+    type CanvasRichText,
+    isAllowedCanvasUrl,
+    richTextPlainText,
+    WORK_ITEM_SHAPE_PROPS,
+    WORK_ITEM_SHAPE_SIZE,
+    WORK_ITEM_SHAPE_TYPE,
+    type WorkItemShapeProps,
+} from '@/lib/canvas/schema';
+import {
+    type CanvasAffordances,
+    type ConvertibleBinding,
+    type ConvertibleShape,
+    connectorItems,
+    gridPlacement,
+    isConvertibleShapeType,
+    itemShapeRoom,
+    pastedItem,
+    type PastedItem,
+    planConversion,
+    proposedTitle,
+} from '@/lib/canvas/work-items';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
+import { useTenantContext } from '@/lib/tenant-context-provider';
+import type { WorkItemViewConfig } from '@/lib/work-items/types';
+
+import {
+    AddWorkItemDialog,
+    CanvasItemsBar,
+    CanvasItemsProvider,
+    type CanvasItemsSelection,
+    CreateWorkItemsDialog,
+    useCanvasItemRefs,
+    WorkItemCard,
+} from './CanvasItems';
 
 /** Module scope: a new object each render would be a new editor option on every pass. */
 const TLDRAW_OPTIONS = { maxPages: 1 } as const;
@@ -141,6 +205,64 @@ function CanvasToolbar() {
     );
 }
 const TLDRAW_COMPONENTS: TLComponents = { Toolbar: CanvasToolbar };
+
+/**
+ * The work item shape (4.2c, decision 392): a box holding an item id and its
+ * size, nothing else (ADR 0005 §6.3). Its props are validated by the canvas
+ * schema's own `WORK_ITEM_SHAPE_PROPS`, so the record tldraw accepts is the
+ * record Islestone's schema accepts; its face is `WorkItemCard`, the item as
+ * this reader may see it now. It holds no text and is never edited in place.
+ */
+type WorkItemShape = TLBaseShape<typeof WORK_ITEM_SHAPE_TYPE, WorkItemShapeProps>;
+class WorkItemShapeUtil extends BaseBoxShapeUtil<WorkItemShape> {
+    static override type = WORK_ITEM_SHAPE_TYPE;
+    static override props = WORK_ITEM_SHAPE_PROPS;
+    override canEdit() {
+        return false;
+    }
+    override getDefaultProps(): WorkItemShapeProps {
+        return { workItemId: '', w: WORK_ITEM_SHAPE_SIZE.w, h: WORK_ITEM_SHAPE_SIZE.h };
+    }
+    override component(shape: WorkItemShape) {
+        return (
+            <HTMLContainer style={{ width: shape.props.w, height: shape.props.h, pointerEvents: 'all' }}>
+                <WorkItemCard workItemId={shape.props.workItemId} />
+            </HTMLContainer>
+        );
+    }
+    override indicator(shape: WorkItemShape) {
+        return <rect width={shape.props.w} height={shape.props.h} rx={6} ry={6} />;
+    }
+}
+const SHAPE_UTILS = [WorkItemShapeUtil];
+
+/** A tldraw shape's plain text for "Create work items" (stickies, text and geo shapes hold rich text). */
+function convertibleText(shape: TLShape): string {
+    const richText = (shape.props as { richText?: unknown }).richText;
+    if (!richText || typeof richText !== 'object') return '';
+    try {
+        return richTextPlainText(richText as CanvasRichText);
+    } catch {
+        return '';
+    }
+}
+
+function itemShapesOf(editor: Editor): TLShape[] {
+    return editor.getCurrentPageShapes().filter((s) => s.type === WORK_ITEM_SHAPE_TYPE);
+}
+
+function bindingsOf(list: ReadonlyArray<{ id: string; type: string; fromId: string; toId: string; props: object; meta: object }>): ConvertibleBinding[] {
+    return list.map((b) => ({ id: b.id, type: b.type, fromId: b.fromId, toId: b.toId, props: b.props as Record<string, unknown>, meta: b.meta as Record<string, unknown> }));
+}
+
+/** What the canvas offers with work items, from the page (`canvasAffordances`, asked on the server). */
+export interface CanvasEditorItems {
+    config: WorkItemViewConfig;
+    affordances: CanvasAffordances;
+    pageId: string;
+    /** A project canvas's project; `null` on a workspace canvas. */
+    projectId: string | null;
+}
 
 /** An empty `data:` URL: a font slot that never reaches the network (decision 382). */
 const NO_FONT = 'data:,';
@@ -216,7 +338,7 @@ const TEXT_OPTIONS: TLTextOptions = {
  * make a URL a text shape that holds it, linked when the canvas's link rule
  * allows it. Nothing is fetched.
  */
-function closeExternalContent(editor: Editor): void {
+function closeExternalContent(editor: Editor, itemUrl?: (url: string, point: VecLike | undefined) => Promise<boolean>): void {
     editor.registerExternalAssetHandler('url', null);
     editor.registerExternalAssetHandler('file', null);
     editor.registerExternalContentHandler('files', null);
@@ -224,6 +346,8 @@ function closeExternalContent(editor: Editor): void {
     editor.registerExternalContentHandler('embed', null);
     editor.registerExternalContentHandler('svg-text', null);
     editor.registerExternalContentHandler('url', async ({ point, url }) => {
+        // An Islestone item page's URL becomes an item shape (4.2c), when the person may place one.
+        if (itemUrl && (await itemUrl(url, point))) return;
         const at = point ?? editor.getViewportPageBounds().center;
         const text = url.slice(0, 2_000);
         const richText = isAllowedCanvasUrl(text)
@@ -330,9 +454,54 @@ export interface CanvasEditorProps {
     /** `editor`: the full editor; `preview`: no interface, read-only, fitted to the content (decision 391). */
     variant: 'editor' | 'preview';
     onStatus: (status: CanvasBindingStatus) => void;
+    /** What the canvas offers with work items (4.2c); `null` for a reader of no work items (every card reads "No access"). */
+    items?: CanvasEditorItems | null;
 }
 
-export default function CanvasEditor({ theme, doc, provider, userId, editable, variant, onStatus }: CanvasEditorProps) {
+const NO_SELECTION: CanvasItemsSelection = { convertible: [], connector: null };
+const selectionKey = (s: CanvasItemsSelection) =>
+    JSON.stringify([s.convertible.map((c) => [c.shapeId, c.title]), s.connector ? [s.connector.fromItemId, s.connector.toItemId] : null]);
+
+type Dialog =
+    | { kind: 'add' }
+    | { kind: 'create'; shapes: Array<{ shapeId: string; title: string }> }
+    | { kind: 'dependency'; fromItemId: string; toItemId: string }
+    | null;
+
+export default function CanvasEditor(props: CanvasEditorProps) {
+    const { items } = props;
+    const [itemIds, setItemIds] = useState<string[]>([]);
+    const body = <CanvasEditorBody {...props} onItemIds={setItemIds} />;
+    if (!items) {
+        return (
+            <CanvasItemsProvider ids={itemIds} readsItems={false}>
+                {body}
+            </CanvasItemsProvider>
+        );
+    }
+    return (
+        <WorkConfigProvider config={items.config}>
+            <CanvasItemsProvider ids={itemIds} readsItems>
+                {body}
+            </CanvasItemsProvider>
+        </WorkConfigProvider>
+    );
+}
+
+function CanvasEditorBody({
+    theme,
+    doc,
+    provider,
+    userId,
+    editable,
+    variant,
+    onStatus,
+    items,
+    onItemIds,
+}: CanvasEditorProps & { onItemIds: (ids: string[]) => void }) {
+    const tItems = useTranslations('pages.canvas.items');
+    const toast = useToast();
+    const { tenantSlug } = useTenantContext();
     const preferences = useMemo(
         () => atom<TLUserPreferences>('canvas user', { id: userId, locale: 'en', colorScheme: theme }),
         [theme, userId],
@@ -345,9 +514,114 @@ export default function CanvasEditor({ theme, doc, provider, userId, editable, v
     const bindingRef = useRef<CanvasBinding | null>(null);
     const editableRef = useRef(editable);
     const onStatusRef = useRef(onStatus);
+    const [mode, setMode] = useState<CanvasBindingStatus['mode'] | null>(null);
+    const [selection, setSelection] = useState<CanvasItemsSelection>(NO_SELECTION);
+    const [itemShapeCount, setItemShapeCount] = useState(0);
+    const [dialog, setDialog] = useState<Dialog>(null);
+    const refs = useCanvasItemRefs();
+    const resolver = useCanvasItemResolver();
+    const writes = useCanvasItemWrites(items?.pageId ?? '');
+
+    /** Place item shapes for `ids` around `point` (the viewport's centre); `false` when the canvas cannot take them now. */
+    const placeItems = useCallback(
+        (ids: readonly string[], point?: VecLike): boolean => {
+            const editor = editorRef.current;
+            if (!editor || ids.length === 0 || bindingRef.current?.status().mode !== 'editing') return false;
+            if (itemShapeRoom(itemShapesOf(editor).length) < ids.length) {
+                toast.error(tItems('full', { limit: CANVAS_LIMITS.workItemShapes }));
+                return false;
+            }
+            const spots = gridPlacement(point ?? editor.getViewportPageBounds().center, ids.length);
+            const created: Array<TLShapePartial<WorkItemShape>> = ids.map((workItemId, i) => ({
+                id: createShapeId(),
+                type: WORK_ITEM_SHAPE_TYPE,
+                x: spots[i]!.x,
+                y: spots[i]!.y,
+                props: { workItemId, w: WORK_ITEM_SHAPE_SIZE.w, h: WORK_ITEM_SHAPE_SIZE.h },
+            }));
+            editor.run(() => {
+                editor.createShapes<WorkItemShape>(created);
+                editor.select(...created.map((c) => c.id));
+            });
+            return true;
+        },
+        [tItems, toast],
+    );
+
+    /**
+     * A pasted or dropped key or item URL to an item shape, when the item is one
+     * the person may see: at the drop's point, else (a paste) at the pointer's
+     * last place on the canvas, so pasted items do not stack at the centre.
+     */
+    const placePasted = useCallback(
+        async (hit: PastedItem, point: VecLike | undefined): Promise<void> => {
+            const id = hit.kind === 'key' ? await resolver.byKey(hit.key) : await resolver.byId(hit.id);
+            if (!id) {
+                toast.error(tItems('pasteUnknown', { key: hit.kind === 'key' ? hit.key : hit.id }));
+                return;
+            }
+            const editor = editorRef.current;
+            placeItems([id], point ?? (editor ? { x: editor.inputs.currentPagePoint.x, y: editor.inputs.currentPagePoint.y } : undefined));
+        },
+        [placeItems, resolver, tItems, toast],
+    );
+
+    /** Turn the shapes "Create work items" made items from into item shapes (decision 393); returns the items left unplaced. */
+    const convertShapes = useCallback((created: readonly CanvasCreatedItem[]): CanvasCreatedItem[] => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return [...created];
+        const shapes = new Map<string, ConvertibleShape>();
+        const bindings: ConvertibleBinding[] = [];
+        for (const item of created) {
+            const shape = editor.getShape(item.shapeId as TLShapeId);
+            if (!shape || !isConvertibleShapeType(shape.type)) continue;
+            shapes.set(shape.id, shape as unknown as ConvertibleShape);
+            bindings.push(...bindingsOf(editor.getBindingsToShape(shape.id, 'arrow')));
+        }
+        const plan = planConversion(
+            created.map((c) => ({ shapeId: c.shapeId, workItemId: c.workItemId })),
+            shapes,
+            bindings,
+            () => createShapeId(),
+        );
+        if (plan.create.length > 0) {
+            editor.run(() => {
+                editor.createShapes(plan.create as unknown as Array<TLShapePartial<WorkItemShape>>);
+                if (plan.rebind.length > 0) editor.updateBindings(plan.rebind.map((b) => ({ id: b.id, type: b.type, toId: b.toId }) as unknown as TLBindingUpdate));
+                editor.deleteShapes(plan.remove as TLShapeId[]);
+                editor.select(...plan.create.map((c) => c.id as TLShapeId));
+            });
+        }
+        const skipped = new Set(plan.skipped);
+        return created.filter((c) => skipped.has(c.workItemId));
+    }, []);
+
+    const onCreated = useCallback(
+        (created: CanvasCreatedItem[]) => {
+            let unplaced: CanvasCreatedItem[];
+            try {
+                unplaced = convertShapes(created);
+            } catch {
+                unplaced = [...created];
+            }
+            const keys = (list: readonly CanvasCreatedItem[]) => list.map((c) => c.key).join(', ');
+            if (unplaced.length === 0) {
+                toast.success(tItems('created', { count: created.length, keys: keys(created) }));
+                return;
+            }
+            toast.error(tItems('notPlaced', { count: unplaced.length, keys: keys(unplaced) }), {
+                action: { label: tItems('placeAgain'), onClick: () => void placeItems(unplaced.map((c) => c.workItemId)) },
+            });
+        },
+        [convertShapes, placeItems, tItems, toast],
+    );
+
+    // Read each time the editor mounts: the latest items context and pasting rule.
+    const pasteRef = useRef<{ allowed: boolean; place: typeof placePasted }>({ allowed: false, place: placePasted });
     useLayoutEffect(() => {
         editableRef.current = editable;
         onStatusRef.current = onStatus;
+        pasteRef.current = { allowed: !!items?.affordances.placeItems && variant === 'editor', place: placePasted };
     });
 
     // The person's access changed: the binding and the editor follow it.
@@ -357,48 +631,150 @@ export default function CanvasEditor({ theme, doc, provider, userId, editable, v
         if (editor) editor.updateInstanceState({ isReadonly: bindingRef.current?.status().mode !== 'editing' });
     }, [editable]);
 
+    const showBar = variant === 'editor' && !!items;
+    const room = itemShapeRoom(itemShapeCount);
+    const from = dialog?.kind === 'dependency' ? refs.get(dialog.fromItemId) : undefined;
+    const to = dialog?.kind === 'dependency' ? refs.get(dialog.toItemId) : undefined;
+
     return (
-        <div className="isl-canvas h-full w-full" data-tldraw-version={TLDRAW_VERSION} data-variant={variant}>
-            <Tldraw
-                user={user}
-                options={TLDRAW_OPTIONS}
-                overrides={TLDRAW_OVERRIDES}
-                components={TLDRAW_COMPONENTS}
-                assetUrls={ASSET_URLS}
-                textOptions={TEXT_OPTIONS}
-                acceptedImageMimeTypes={NO_FILE_TYPES}
-                acceptedVideoMimeTypes={NO_FILE_TYPES}
-                hideUi={variant === 'preview'}
-                onMount={(editor) => {
-                    editorRef.current = editor;
-                    closeExternalContent(editor);
-                    editor.updateInstanceState({ isReadonly: true });
-                    const binding = bindCanvas({
-                        doc,
-                        store: editor.store as unknown as CanvasStoreLike,
-                        editable: editableRef.current,
-                        onStatus: (status) => {
-                            editor.updateInstanceState({ isReadonly: status.mode !== 'editing' });
-                            onStatusRef.current(status);
-                        },
-                    });
-                    bindingRef.current = binding;
-                    editor.updateInstanceState({ isReadonly: binding.status().mode !== 'editing' });
-                    const stopOwn = variant === 'editor' ? shareOwnPresence(editor, provider) : () => undefined;
-                    const stopPeers = showPeers(editor, provider);
-                    if (variant === 'preview') {
-                        fitToContent(editor);
-                        if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => fitToContent(editor));
-                    }
-                    return () => {
-                        stopOwn();
-                        stopPeers();
-                        binding.destroy();
-                        bindingRef.current = null;
-                        editorRef.current = null;
-                    };
-                }}
-            />
+        <div className="isl-canvas flex h-full w-full flex-col" data-tldraw-version={TLDRAW_VERSION} data-variant={variant}>
+            {showBar && items && (
+                <div className="border-b border-border-subtle p-2">
+                    <CanvasItemsBar
+                        affordances={items.affordances}
+                        editable={mode === 'editing'}
+                        selection={selection}
+                        onAdd={() => setDialog({ kind: 'add' })}
+                        onCreate={() => setDialog({ kind: 'create', shapes: selection.convertible })}
+                        onDependency={() => selection.connector && setDialog({ kind: 'dependency', ...selection.connector })}
+                    />
+                </div>
+            )}
+            <div className="min-h-0 w-full flex-1">
+                <Tldraw
+                    user={user}
+                    options={TLDRAW_OPTIONS}
+                    overrides={TLDRAW_OVERRIDES}
+                    components={TLDRAW_COMPONENTS}
+                    shapeUtils={SHAPE_UTILS}
+                    assetUrls={ASSET_URLS}
+                    textOptions={TEXT_OPTIONS}
+                    acceptedImageMimeTypes={NO_FILE_TYPES}
+                    acceptedVideoMimeTypes={NO_FILE_TYPES}
+                    hideUi={variant === 'preview'}
+                    onMount={(editor) => {
+                        editorRef.current = editor;
+                        const here = { origin: window.location.origin, tenantSlug };
+                        closeExternalContent(editor, async (url, point) => {
+                            if (!pasteRef.current.allowed) return false;
+                            const hit = pastedItem(url, here);
+                            if (!hit) return false;
+                            await pasteRef.current.place(hit, point);
+                            return true;
+                        });
+                        // A pasted key becomes an item shape (decision 131's grammar); any other text is tldraw's own.
+                        editor.registerExternalContentHandler('text', async (info) => {
+                            const hit = pasteRef.current.allowed ? pastedItem(info.text, here) : null;
+                            if (hit) await pasteRef.current.place(hit, info.point);
+                            else await defaultHandleExternalTextContent(editor, info);
+                        });
+                        editor.updateInstanceState({ isReadonly: true });
+                        const binding = bindCanvas({
+                            doc,
+                            store: editor.store as unknown as CanvasStoreLike,
+                            editable: editableRef.current,
+                            onStatus: (status) => {
+                                editor.updateInstanceState({ isReadonly: status.mode !== 'editing' });
+                                setMode(status.mode);
+                                onStatusRef.current(status);
+                            },
+                        });
+                        bindingRef.current = binding;
+                        setMode(binding.status().mode);
+                        editor.updateInstanceState({ isReadonly: binding.status().mode !== 'editing' });
+                        const stopOwn = variant === 'editor' ? shareOwnPresence(editor, provider) : () => undefined;
+                        const stopPeers = showPeers(editor, provider);
+                        // The work items the canvas holds (the refs read) and how many item shapes (the cap's room).
+                        let idsKey = '';
+                        const stopItems = react('canvas work items', () => {
+                            const shapes = itemShapesOf(editor);
+                            const ids = [...new Set(shapes.map((s) => (s.props as { workItemId?: unknown }).workItemId).filter((id): id is string => typeof id === 'string'))].sort();
+                            setItemShapeCount(shapes.length);
+                            const key = ids.join(',');
+                            if (key !== idsKey) {
+                                idsKey = key;
+                                onItemIds(ids);
+                            }
+                        });
+                        // What the bar offers for the selection.
+                        let selKey = selectionKey(NO_SELECTION);
+                        const stopSelection = react('canvas item selection', () => {
+                            const selected = editor.getSelectedShapes();
+                            const convertible = selected
+                                .filter((s) => isConvertibleShapeType(s.type))
+                                .map((s) => ({ shapeId: s.id as string, title: proposedTitle(convertibleText(s)) }))
+                                .filter((c) => c.title.length > 0);
+                            let connector: CanvasItemsSelection['connector'] = null;
+                            const only = selected.length === 1 ? selected[0] : undefined;
+                            if (only && only.type === 'arrow') {
+                                const ends = bindingsOf(editor.getBindingsFromShape(only, 'arrow'));
+                                const shapes = new Map<string, { type: string; props: Record<string, unknown> }>();
+                                for (const b of ends) {
+                                    const target = editor.getShape(b.toId as TLShapeId);
+                                    if (target) shapes.set(target.id, { type: target.type, props: target.props as Record<string, unknown> });
+                                }
+                                connector = connectorItems(only.id, ends, shapes);
+                            }
+                            const next = { convertible, connector };
+                            const key = selectionKey(next);
+                            if (key !== selKey) {
+                                selKey = key;
+                                setSelection(next);
+                            }
+                        });
+                        if (variant === 'preview') {
+                            fitToContent(editor);
+                            if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => fitToContent(editor));
+                        }
+                        return () => {
+                            stopItems();
+                            stopSelection();
+                            stopOwn();
+                            stopPeers();
+                            binding.destroy();
+                            bindingRef.current = null;
+                            editorRef.current = null;
+                        };
+                    }}
+                />
+            </div>
+            {dialog?.kind === 'add' && <AddWorkItemDialog room={room} onPlace={(ids) => void placeItems(ids)} onClose={() => setDialog(null)} />}
+            {dialog?.kind === 'create' && items && (
+                <CreateWorkItemsDialog
+                    pageId={items.pageId}
+                    projectId={items.projectId}
+                    shapes={dialog.shapes}
+                    room={room}
+                    onCreated={onCreated}
+                    onClose={() => setDialog(null)}
+                />
+            )}
+            {dialog?.kind === 'dependency' && from?.access === 'read' && to?.access === 'read' && (
+                <AddDependencyDialog
+                    from={{ id: from.id, key: from.key, title: from.title }}
+                    to={{ id: to.id, key: to.key, title: to.title }}
+                    onAdd={async (fromId, toId) => {
+                        try {
+                            await writes.addDependency(fromId, toId);
+                            toast.success(tItems('dependencyAdded', { from: from.key, to: to.key }));
+                            return null;
+                        } catch (err) {
+                            return err instanceof ApiClientError && err.reason ? err.reason : tItems('dependencyFailed');
+                        }
+                    }}
+                    onClose={() => setDialog(null)}
+                />
+            )}
         </div>
     );
 }

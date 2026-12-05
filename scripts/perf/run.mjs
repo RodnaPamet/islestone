@@ -253,6 +253,54 @@ async function harnessCanvas() {
     return { id };
 }
 
+/**
+ * The heavy member's own empty canvas for "Create work items" (4.2c's
+ * `canvas-create-items-10`), made once and kept. The route changes no canvas
+ * content (the person's editor converts the shapes), so no collaboration
+ * server is needed and no shape exists: each run names ten shape ids of its
+ * own.
+ */
+const ITEMS_CANVAS_TITLE = 'Perf harness items canvas';
+/**
+ * Its items go to a project of their own, made once per run, so the 550 a run
+ * adds (50 samples and 5 warm-ups of ten) never sit in a project the reads or
+ * the plan checks read, and a run never meets the 1,275 appends a project's
+ * last sort key takes before the nightly rebalance must run. They are made as
+ * the workspace's owner, never the heavy member, so My Work's "created by me"
+ * and its plan keep the seed's counts, and deleted when the pass ends
+ * (`removeItems`), so the plan checks run after the harness read the seed's
+ * newest live items, not these.
+ */
+const ITEMS_CANVAS_PROJECT_PREFIX = `PH${Date.now().toString(36).toUpperCase().slice(-8)}`;
+async function harnessItemsCanvas(teamId) {
+    const owner = await signInAs(`owner@${slug}.seed.invalid`);
+    const found = await getJson(`/pages/search?q=${encodeURIComponent(ITEMS_CANVAS_TITLE)}&scope=workspace`);
+    let id = found.pages.find((p) => p.title === ITEMS_CANVAS_TITLE)?.id;
+    if (!id) {
+        const made = await call('POST', api('/pages'), { body: { projectId: null, title: ITEMS_CANVAS_TITLE, kind: 'CANVAS' } });
+        if (made.status !== 201) usage(`could not make the harness's items canvas: ${made.status}`);
+        id = bodyOf(made).id;
+    }
+    const made = await call('POST', api('/projects'), { body: { teamId, name: `Perf harness canvas items ${ITEMS_CANVAS_PROJECT_PREFIX}`, keyPrefix: ITEMS_CANVAS_PROJECT_PREFIX } });
+    if (made.status !== 201) usage(`could not make the harness's canvas items project: ${made.status}`);
+    const madeIds = [];
+    return {
+        id,
+        projectId: bodyOf(made).id,
+        cookie: owner.cookie,
+        /** The items a sample made, kept for `removeItems`. */
+        made: madeIds,
+        /** Delete what the scenario made, as the owner, a hundred at a time (`BULK_MAX`). */
+        removeItems: async () => {
+            for (let i = 0; i < madeIds.length; i += 100) {
+                const r = await call('POST', api('/work-items/bulk/delete'), { body: { workItemIds: madeIds.slice(i, i + 100) }, headers: { cookie: owner.cookie } });
+                if (!isOk(r.status)) process.stderr.write(`perf: could not delete the canvas scenario's items: ${r.status}\n`);
+            }
+            madeIds.length = 0;
+        },
+    };
+}
+
 async function getJson(p, at = slug) {
     const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
@@ -475,7 +523,9 @@ async function discover(userId) {
     }
     // The canvas (4.2b's `canvas-open`), only when the run measures it: it needs the collaboration server.
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas };
+    // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
+    const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas, itemsCanvas };
 }
 
 // ── Scenarios ──────────────────────────────────────────────────────────
@@ -637,6 +687,17 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
+        // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
+        'canvas-create-items-10': single(
+            'POST',
+            (run) => ({
+                path: api(`/pages/${w.itemsCanvas.id}/canvas/work-items`),
+                body: { projectId: w.itemsCanvas.projectId, typeId: w.typeId, items: Array.from({ length: 10 }, (_, i) => ({ shapeId: `shape:perf_${process.pid}_${run}_${i}`, title: `Perf harness canvas item ${run}.${i + 1}` })) },
+                headers: { cookie: w.itemsCanvas.cookie },
+            }),
+            (b) => (Array.isArray(b?.items) && b.items.length === 10 ? null : 'the create answered fewer than ten items'),
+            { after: (b) => w.itemsCanvas.made.push(...b.items.map((x) => x.workItemId)) },
+        ),
         // A canvas opened (4.2b): its page read, the collaboration token, then the first sync of its 200 shapes, wall clock.
         'canvas-open': async () => {
             const started = performance.now();
@@ -781,6 +842,8 @@ async function runApi(world, writes) {
     }
     // The live scenarios' streams (4.3a) are closed with the pass that opened them.
     await runners._closeStreams();
+    // The canvas scenario's items (4.2c) go with the pass that made them.
+    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
     return out;
 }
 

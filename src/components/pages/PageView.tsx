@@ -16,7 +16,8 @@
  * (`comments/comment-bridge.ts`), held in a slot the two chunks fill; a
  * canvas takes whole-page comments only. Since 4.1e a text page's header
  * carries the server-rendered links to its versions, export and print view
- * (`PageDocumentLinks`, handed in as `documentLinks`).
+ * (`PageDocumentLinks`, handed in as `documentLinks`). Since 4.2c a canvas
+ * is handed what it offers with work items (`canvas`, asked on the server).
  *
  * Written fresh for Islestone.
  */
@@ -31,6 +32,7 @@ import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useToast } from '@/components/ui/hooks';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
+import type { CanvasAffordances } from '@/lib/canvas/work-items';
 import type { PageData, PageDetail } from '@/lib/pages/types';
 
 import { CanvasBody } from '@/components/canvas/CanvasBody';
@@ -85,11 +87,14 @@ export function PageView({
     initialDetail,
     trees,
     work,
+    canvas = null,
     documentLinks,
 }: {
     initialDetail: PageDetail;
     trees: readonly PageTreeOption[];
     work: PageViewWork | null;
+    /** What a canvas offers with work items (4.2c), asked on the server; `null` on a text page or for a reader of none. */
+    canvas?: CanvasAffordances | null;
     /** A text page's links to its versions, export and print view (4.1e), rendered on the server. */
     documentLinks?: ReactNode;
 }) {
@@ -151,7 +156,9 @@ export function PageView({
                 <h2 id="page-body-heading" className="sr-only">
                     {t('bodyHeading')}
                 </h2>
-                {page.kind === 'CANVAS' ? <CanvasBody pageId={page.id} onProvider={setProvider} /> : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
+                {page.kind === 'CANVAS' ? (
+                    <CanvasBody pageId={page.id} onProvider={setProvider} work={work} affordances={canvas} projectId={page.projectId} />
+                ) : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">
                 <h2 id="page-subpages-heading" className="text-lg font-semibold text-content-emphasis">

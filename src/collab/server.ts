@@ -85,6 +85,7 @@ import {
 } from '@/lib/collab/token';
 import { canvasPresenceState, itemPresenceState } from '@/lib/collab/presence';
 import { canvasDropTotal } from '@/lib/canvas/projection';
+import { upgradeCanvasDoc } from '@/lib/canvas/schema-upgrade';
 import { authorizeItemPresence } from '@/app-layer/usecases/work-item-presence';
 import type { ChangeNotice } from '@/lib/collab/notices';
 import type { PageVersionRequest } from '@/app-layer/domain/page-version';
@@ -477,6 +478,12 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
             if (state) Y.applyUpdate(document, state);
             const s = docState(documentName);
             s.kind = kind ?? 'TEXT';
+            // A canvas stored at an earlier revision is carried to this one before
+            // any client syncs it (4.2c, decision 387: the server's tested transform).
+            if (s.kind === 'CANVAS') {
+                const upgraded = upgradeCanvasDoc(document);
+                if (upgraded) logger.info('collab: canvas carried to the current schema revision', { component: 'collab', pageId: named.pageId, ...upgraded });
+            }
             s.lastVector = Y.encodeStateVector(document);
             // The server's own document writes for nobody (the direct connection, decision 361);
             // the mentions already stored were recorded when they were written.
