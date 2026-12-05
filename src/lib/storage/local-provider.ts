@@ -32,12 +32,12 @@ export class LocalFileStorage implements FileStorage {
     private readonly root: string;
 
     constructor(root: string) {
-        this.root = path.resolve(root);
+        this.root = path.resolve(/*turbopackIgnore: true*/ root);
     }
 
     /** The absolute path under the root; throws on traversal. */
     resolve(key: string): string {
-        const target = path.resolve(this.root, key);
+        const target = path.resolve(/*turbopackIgnore: true*/ this.root, key);
         if (!target.startsWith(this.root + path.sep)) {
             throw new Error('Path traversal detected');
         }

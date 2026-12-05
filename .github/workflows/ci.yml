@@ -401,6 +401,18 @@ jobs:
       # bundle"). Growth that is meant is recorded again with --write.
       - name: First-load JavaScript
         run: node scripts/first-load-js.mjs --check scripts/first-load-js.json
+      # Sub-phase 4.4a: a dynamic path in server code makes Turbopack trace
+      # the whole repository into the standalone server (docs, sources,
+      # tests); that build only warns. The standalone output holds the server
+      # and what it traced, nothing from the repository's own tree.
+      - name: The standalone server carries no repository files
+        run: |
+          extra=$(ls -A .next/standalone | grep -vxE '\.next|node_modules|package\.json|server\.js' || true)
+          if [ -n "$extra" ]; then
+            echo "::error::.next/standalone carries repository files (a dynamic filesystem path traced the whole project; see the build's warnings):"
+            echo "$extra"
+            exit 1
+          fi
       # The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs,
       # sub-phase 1.6), into dist/; not uploaded.
       - run: npm run build:worker

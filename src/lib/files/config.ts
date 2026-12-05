@@ -41,7 +41,9 @@ export function attachmentPurgeDays(): number {
 
 /** The staging directory tus writes into (4.4b) and the check reads from. */
 export function uploadStagingRoot(): string {
-    return path.resolve(env.FILE_UPLOAD_STAGING_PATH || '.data/uploads');
+    // A run-time directory, never a file the server reads at build time: without
+    // the ignore Turbopack traces the whole repository into the standalone output.
+    return path.resolve(/*turbopackIgnore: true*/ env.FILE_UPLOAD_STAGING_PATH || '.data/uploads');
 }
 
 const UPLOAD_ID = /^[a-z0-9]{20,40}$/;
@@ -49,5 +51,5 @@ const UPLOAD_ID = /^[a-z0-9]{20,40}$/;
 /** The staged bytes of one upload; refuses an id that is not a cuid, so no id walks the tree. */
 export function stagedUploadPath(uploadId: string): string {
     if (!UPLOAD_ID.test(uploadId)) throw new Error('Not an upload id');
-    return path.join(uploadStagingRoot(), uploadId);
+    return path.join(/*turbopackIgnore: true*/ uploadStagingRoot(), uploadId);
 }
