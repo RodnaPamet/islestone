@@ -12,6 +12,7 @@ import {
     collidingRestoredRows,
     planRestoredSortKeys,
     type LiveSortKeyNeighbours,
+    SORT_KEY_MAX_LENGTH,
     SORT_KEY_REBALANCE_LENGTH,
     isValidSortKey,
     keyBetween,
@@ -95,6 +96,42 @@ describe('fractional index — the edges', () => {
         }
         expect(a.length).toBe(SORT_KEY_REBALANCE_LENGTH + 1);
         expect(grew).toBeGreaterThan(SORT_KEY_REBALANCE_LENGTH);
+    });
+
+    it('appends step the last digit: 15,000 appends to one list stay ordered, valid and short (decision 514, issue #160)', () => {
+        // Halving the room above the last key grew it a digit about every five
+        // appends, so the 1,276th append between rebalances passed the ceiling.
+        let last = keyBetween(null, null);
+        let longest = last.length;
+        for (let i = 0; i < 15_000; i++) {
+            const next = keyBetween(last, null);
+            expect(next > last).toBe(true);
+            expect(isValidSortKey(next)).toBe(true);
+            longest = Math.max(longest, next.length);
+            last = next;
+            if (i === 1_275) expect(next.length).toBeLessThanOrEqual(25);
+        }
+        // About one digit every sixty-one appends.
+        expect(longest).toBeLessThanOrEqual(Math.ceil(15_000 / 61) + 2);
+        expect(longest).toBeLessThan(SORT_KEY_MAX_LENGTH);
+    });
+
+    it('an append steps the last digit, or adds a 1 after a final z', () => {
+        expect(keyBetween('V', null)).toBe('W');
+        expect(keyBetween('a9', null)).toBe('aA');
+        expect(keyBetween('z', null)).toBe('z1');
+        expect(keyBetween('Vzz', null)).toBe('Vzz1');
+    });
+
+    it('an append past the length ceiling is refused, never a longer key', () => {
+        const full = 'z'.repeat(SORT_KEY_MAX_LENGTH);
+        expect(() => keyBetween(full, null)).toThrow(InvalidSortKeyError);
+        expect(keyBetween('z'.repeat(SORT_KEY_MAX_LENGTH - 1) + 'y', null)).toBe('z'.repeat(SORT_KEY_MAX_LENGTH));
+    });
+
+    it('a run of keys still splits at the midpoint, so the rebalance keeps keys short', () => {
+        const keys = keysBetween('V', null, 1_000);
+        expect(Math.max(...keys.map((k) => k.length))).toBeLessThanOrEqual(3);
     });
 
     it('refuses invalid or out-of-order input', () => {
