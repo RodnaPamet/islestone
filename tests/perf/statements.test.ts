@@ -24,6 +24,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { flushAllAuditStreams } from '@/app-layer/events/audit-stream';
 import type { RequestContext } from '@/app-layer/types';
+import { createProject } from '@/app-layer/usecases/project';
 
 const getTenantCtxMock = jest.fn<Promise<RequestContext>, [unknown, unknown]>();
 jest.mock('@/app-layer/context', () => ({
@@ -31,6 +32,7 @@ jest.mock('@/app-layer/context', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { clearTenantPreviousDekCache } from '@/lib/security/tenant-key-manager';
 
 import { directClient, loadPerfWorld, type PerfWorld } from './perf-world';
 
@@ -57,6 +59,14 @@ interface Scenario {
     budget: number;
     /** What the answer must hold, so the scenario measures the path it names (read once more, never counted). */
     answers?: (body: string) => boolean;
+    /**
+     * Start every request from the same caches, inside the count: the workspace's "no previous data key" answer
+     * forgotten before it (`getTenantPreviousDek`, cached for 30 s, read once again), and the audit stream's
+     * buffer flushed after it (one read of the stream settings). A write of many audited rows fills the stream's
+     * 100-event buffer, and its five runs outlast that cache, so either would otherwise land in some runs and not
+     * others; settled each time, every run reads the same statements.
+     */
+    settleEachRun?: boolean;
 }
 
 /**
@@ -212,12 +222,23 @@ async function perfLayoutDashboard(direct: PrismaClient, w: PerfWorld): Promise<
 
 /** A workspace canvas for "Create work items" (4.2c), written once on the direct connection: the route reads the page alone. */
 const PERF_CANVAS_ID = 'perf-canvas-items';
+/**
+ * The items are made in a project of their own, made once per test run through
+ * the usecase, so the 666 items the three scenarios make never sit in a
+ * project the plan checks read, and a project's appended sort keys (about
+ * 1,500 before the nightly rebalance must run) are never exhausted by
+ * running the suite again on the same seed.
+ */
+const PERF_CANVAS_PROJECT_PREFIX = `PC${Date.now().toString(36).toUpperCase().slice(-8)}`;
+let perfCanvasProjectId: string | null = null;
 async function perfCanvas(direct: PrismaClient, w: PerfWorld): Promise<void> {
     await direct.page.upsert({
         where: { id: PERF_CANVAS_ID },
         update: {},
         create: { id: PERF_CANVAS_ID, tenantId: w.tenantId, projectId: null, parentId: null, sortKey: 'zzzzzz', title: 'Perf canvas', kind: 'CANVAS', createdByUserId: w.heavyUserId },
     });
+    if (perfCanvasProjectId) return;
+    perfCanvasProjectId = (await createProject(w.ctx, { teamId: w.teamId, name: `Perf canvas items ${PERF_CANVAS_PROJECT_PREFIX}`, keyPrefix: PERF_CANVAS_PROJECT_PREFIX })).id;
 }
 /** "Create work items" from `n` shapes, each run its own shape ids. */
 function canvasItems(n: number): Scenario {
@@ -229,19 +250,23 @@ function canvasItems(n: number): Scenario {
         path: () => `/pages/${PERF_CANVAS_ID}/canvas/work-items`,
         params: () => ({ pageId: PERF_CANVAS_ID }),
         body: (w, run) => ({
-            projectId: w.projectId,
+            projectId: perfCanvasProjectId!,
             typeId: w.typeId,
             items: Array.from({ length: n }, (_, i) => ({ shapeId: `shape:perf${n}_${run + 1}_${i}`, title: `Perf shape ${i + 1}` })),
         }),
         budget: CANVAS_ITEMS_BUDGET[n]!,
         answers: (b) => (JSON.parse(b) as { items: unknown[] }).items.length === n,
+        settleEachRun: true,
     };
 }
 /**
  * 4.2c's create from shapes (docs/porting/maps/4.2.md, "Operations": a
- * constant plus the per-item create's own count), as measured on the 10k seed.
+ * constant plus the per-item create's own count), as measured on a fresh 10k
+ * seed (2026-12-05, each run settled): 36, 296 and 2,906, about 7 for the
+ * request and 29 for each item (the create path's own, with its three
+ * hash-chained audit entries), the stream's flush once per 100 entries.
  */
-const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 1_000, 10: 1_000, 100: 10_000 };
+const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 36, 10: 296, 100: 2_906 };
 
 const SCENARIOS: Scenario[] = [
     { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 8 },
@@ -456,7 +481,7 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
     const measured: Array<{ name: string; perRequest: number; budget: number }> = [];
 
     /** Run `fn` RUNS times and return the statements per run, with every response a success. */
-    async function statementsPer(fn: (run: number) => Promise<Response>): Promise<number> {
+    async function statementsPer(fn: (run: number) => Promise<Response>, opts: { settleEachRun?: boolean } = {}): Promise<number> {
         // Warm once (the Prisma client's first connection, cached reads), then count.
         expect((await fn(-1)).status).toBeLessThan(300);
         // An audited request leaves its entry in the audit stream's buffer, flushed five seconds later with a read
@@ -465,8 +490,10 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
         await flushAllAuditStreams();
         await direct.$queryRawUnsafe('SELECT pg_stat_statements_reset()');
         for (let run = 0; run < RUNS; run++) {
+            if (opts.settleEachRun) clearTenantPreviousDekCache(world.tenantId);
             const res = await fn(run);
             expect(res.status).toBeLessThan(300);
+            if (opts.settleEachRun) await flushAllAuditStreams();
         }
         const rows = await direct.$queryRawUnsafe<Array<{ calls: bigint | null }>>(
             `SELECT sum(s."calls") AS "calls"
@@ -515,6 +542,7 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             getTenantCtxMock.mockImplementation(async () => ({ ...ctx, requestId: `perf-${Math.random()}` }));
             const perRequest = await statementsPer((run) =>
                 handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
+                { settleEachRun: s.settleEachRun },
             );
             measured.push({ name: s.name, perRequest, budget: s.budget });
             if (s.answers) {

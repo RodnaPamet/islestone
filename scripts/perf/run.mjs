@@ -261,13 +261,24 @@ async function harnessCanvas() {
  * own.
  */
 const ITEMS_CANVAS_TITLE = 'Perf harness items canvas';
-async function harnessItemsCanvas() {
+/**
+ * Its items go to a project of their own, made once per run, so the 550 a run
+ * adds (50 samples and 5 warm-ups of ten) never sit in a project the reads or
+ * the plan checks read, and a run never meets the about 1,500 appended sort
+ * keys a project takes before the nightly rebalance must run.
+ */
+const ITEMS_CANVAS_PROJECT_PREFIX = `PH${Date.now().toString(36).toUpperCase().slice(-8)}`;
+async function harnessItemsCanvas(teamId) {
     const found = await getJson(`/pages/search?q=${encodeURIComponent(ITEMS_CANVAS_TITLE)}&scope=workspace`);
-    const id = found.pages.find((p) => p.title === ITEMS_CANVAS_TITLE)?.id;
-    if (id) return { id };
-    const made = await call('POST', api('/pages'), { body: { projectId: null, title: ITEMS_CANVAS_TITLE, kind: 'CANVAS' } });
-    if (made.status !== 201) usage(`could not make the harness's items canvas: ${made.status}`);
-    return { id: bodyOf(made).id };
+    let id = found.pages.find((p) => p.title === ITEMS_CANVAS_TITLE)?.id;
+    if (!id) {
+        const made = await call('POST', api('/pages'), { body: { projectId: null, title: ITEMS_CANVAS_TITLE, kind: 'CANVAS' } });
+        if (made.status !== 201) usage(`could not make the harness's items canvas: ${made.status}`);
+        id = bodyOf(made).id;
+    }
+    const made = await call('POST', api('/projects'), { body: { teamId, name: `Perf harness canvas items ${ITEMS_CANVAS_PROJECT_PREFIX}`, keyPrefix: ITEMS_CANVAS_PROJECT_PREFIX } });
+    if (made.status !== 201) usage(`could not make the harness's canvas items project: ${made.status}`);
+    return { id, projectId: bodyOf(made).id };
 }
 
 async function getJson(p, at = slug) {
@@ -493,7 +504,7 @@ async function discover(userId) {
     // The canvas (4.2b's `canvas-open`), only when the run measures it: it needs the collaboration server.
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
     // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
-    const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas() : null;
+    const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
     return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas, itemsCanvas };
 }
 
@@ -656,12 +667,12 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
-        // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in the sized project, as the dialog sends it.
+        // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
         'canvas-create-items-10': single(
             'POST',
             (run) => ({
                 path: api(`/pages/${w.itemsCanvas.id}/canvas/work-items`),
-                body: { projectId: p, typeId: w.typeId, items: Array.from({ length: 10 }, (_, i) => ({ shapeId: `shape:perf_${process.pid}_${run}_${i}`, title: `Perf harness canvas item ${run}.${i + 1}` })) },
+                body: { projectId: w.itemsCanvas.projectId, typeId: w.typeId, items: Array.from({ length: 10 }, (_, i) => ({ shapeId: `shape:perf_${process.pid}_${run}_${i}`, title: `Perf harness canvas item ${run}.${i + 1}` })) },
             }),
             (b) => (Array.isArray(b?.items) && b.items.length === 10 ? null : 'the create answered fewer than ten items'),
         ),
