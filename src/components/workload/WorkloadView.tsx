@@ -22,7 +22,8 @@ import { CircleWarning, Folder, UserCheck, Users, UsersSettings } from '@inflect
 import { FilterToolbar } from '@/components/filters/FilterToolbar';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { formatDay } from '@/components/time/time-format';
-import { FilterProvider, createFilterDefs, useFilterContext, useFilters } from '@/components/ui/filter';
+import { FilterProvider, createFilterDefs, useFilters } from '@/components/ui/filter';
+import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 import { memberLabel } from '@/components/work-items/data/use-work-config';
 import { WorkItemSheet } from '@/components/work-items/WorkItemSheet';
 import { ApiClientError } from '@/lib/data/api-client';
@@ -95,7 +96,7 @@ function useWorkloadFilterDefs(options: WorkloadPageOptions) {
 
 export function WorkloadView({ affordances, userId, today, options = NO_OPTIONS }: { affordances: WorkloadAffordances; userId: string; today: string; options?: WorkloadPageOptions }) {
     const defs = useWorkloadFilterDefs(options);
-    const filterCtx = useFilterContext(defs.filters, defs.filterKeys, { syncUrl: true });
+    const filterCtx = useUrlFilterContext(defs.filters, defs.filterKeys);
     return (
         <FilterProvider value={filterCtx}>
             <WorkloadBody affordances={affordances} userId={userId} today={today} options={options} filterDefs={defs.filters} />

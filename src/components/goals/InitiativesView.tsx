@@ -17,7 +17,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { Button } from '@inflect/ui/components/ui/button';
 import { BoxArchive, CirclePercentage, CircleDotted, MarketingTarget, Plus, UserCheck } from '@inflect/ui/components/ui/icons/nucleo';
 import { EntityListPage } from '@/components/layout/EntityListPage';
-import { FilterProvider, createFilterDefs, useFilterContext, useFilters } from '@/components/ui/filter';
+import { FilterProvider, createFilterDefs, useFilters } from '@/components/ui/filter';
+import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 import { createColumns } from '@/components/ui/table';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
 import type { InitiativeSummary, RoadmapAffordances, ViewGoal } from '@/lib/goals/types';
@@ -56,7 +57,7 @@ function useInitiativeListQuery(): string {
 
 export function InitiativesView(props: { initialInitiatives: InitiativeSummary[]; goalOptions: ViewGoal[]; affordances: RoadmapAffordances }) {
     const defs = useInitiativeFilterDefs(props.goalOptions);
-    const filterCtx = useFilterContext(defs.filters, defs.filterKeys, { syncUrl: true });
+    const filterCtx = useUrlFilterContext(defs.filters, defs.filterKeys);
     const [deletedView, setDeletedView] = useState(false);
     return (
         <FilterProvider value={filterCtx}>

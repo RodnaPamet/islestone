@@ -83,6 +83,17 @@ npx playwright test --repeat-each=2 --retries=0 --workers=4
 for spec in $(git ls-files 'tests/e2e/*.spec.ts'); do npx playwright test "$spec" --retries=0 || echo "FAILED ALONE: $spec"; done
 ```
 
+**Waits that hold under four workers** (issue #170). `waitForHydration`
+(`e2e-utils.ts`) waits until React has COMMITTED the element, not until React
+has touched it: the `__reactFiber$…` keys appear while the hydration is still
+rendering, and that render stops for as long as one client script is late, so
+a click or a shortcut sent then is lost. Call it before the first click or
+key press on a page a spec opened. A test that opens a browser context of its
+own closes it without a `finally` that can throw over the body's error
+(`inOwnContext` in `app-shell.spec.ts`). A test with dozens of actions and the
+undo toast's five seconds is two tests, each making what it needs
+(`pages.spec.ts`).
+
 ## Why not a sibling `playwright.real-auth.config.ts`?
 
 A second Playwright config pointed at a no-`AUTH_TEST_MODE=1` server, fed by a

@@ -18,7 +18,8 @@ import { BoxArchive, CircleDotted, CirclePercentage, MarketingTarget, StackY3, U
 import { FilterToolbar } from '@/components/filters/FilterToolbar';
 import { ListPageShell } from '@/components/layout/ListPageShell';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { FilterProvider, createFilterDefs, useFilterContext, useFilters } from '@/components/ui/filter';
+import { FilterProvider, createFilterDefs, useFilters } from '@/components/ui/filter';
+import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 import { useLocalStorage } from '@/components/ui/hooks';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
 import type { RoadmapFilters, RoadmapGroupBy } from '@/lib/goals/roadmap';
@@ -54,7 +55,7 @@ function useRoadmapFilterDefs(options: RoadmapPageOptions) {
 
 export function RoadmapPageView({ options }: { options: RoadmapPageOptions }) {
     const defs = useRoadmapFilterDefs(options);
-    const filterCtx = useFilterContext(defs.filters, defs.filterKeys, { syncUrl: true });
+    const filterCtx = useUrlFilterContext(defs.filters, defs.filterKeys);
     return (
         <FilterProvider value={filterCtx}>
             <RoadmapPageBody filterDefs={defs.filters} />

@@ -16,13 +16,31 @@
  *
  * Every case runs on a workspace the spec registers (`isolatedTenant`).
  */
-import type { Page } from '@playwright/test';
+import type { Browser, BrowserContextOptions, Page } from '@playwright/test';
 
 import { createIsolatedTenant, signInAs, waitForHydration } from './e2e-utils';
 import { expect, test } from './fixtures';
 
 /** The sidebar's navigation landmark. */
 const mainNav = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' });
+
+/**
+ * Run `body` on a page of a browser context of its own, then close the
+ * context. When the body fails the context is still closed, but the body's
+ * error is the one reported: a `finally { await context.close() }` threw
+ * "Failed to find context" once the test had timed out and hid the step that
+ * had waited (issue #170).
+ */
+async function inOwnContext(browser: Browser, options: BrowserContextOptions, body: (page: Page) => Promise<void>): Promise<void> {
+    const context = await browser.newContext(options);
+    try {
+        await body(await context.newPage());
+    } catch (error) {
+        await context.close().catch(() => undefined);
+        throw error;
+    }
+    await context.close();
+}
 
 test.describe('Application shell', () => {
     test('a signed-in owner lands on My Work inside the shell', async ({ authedPage, isolatedTenant }) => {
@@ -63,9 +81,8 @@ test.describe('Application shell', () => {
     test('the theme follows the OS before first paint, until the person chooses', async ({ authedPage, browser, isolatedTenant }) => {
         // A dark system, nothing stored: the pre-paint script sets dark before
         // the page's scripts hydrate, so the light server baseline never shows.
-        const dark = await browser.newContext({ colorScheme: 'dark', storageState: await authedPage.context().storageState() });
-        try {
-            const page = await dark.newPage();
+        const storageState = await authedPage.context().storageState();
+        await inOwnContext(browser, { colorScheme: 'dark', storageState }, async (page) => {
             await page.goto(`/t/${isolatedTenant.tenantSlug}/my-work`, { waitUntil: 'commit' });
             await page.waitForSelector('html[data-theme]', { state: 'attached' });
             await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -77,19 +94,13 @@ test.describe('Application shell', () => {
             await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
             await page.reload();
             await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-        } finally {
-            await dark.close();
-        }
+        });
 
         // A light system: light.
-        const light = await browser.newContext({ colorScheme: 'light', storageState: await authedPage.context().storageState() });
-        try {
-            const page = await light.newPage();
+        await inOwnContext(browser, { colorScheme: 'light', storageState }, async (page) => {
             await page.goto(`/t/${isolatedTenant.tenantSlug}/my-work`);
             await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-        } finally {
-            await light.close();
-        }
+        });
     });
 
     test('the browser tab carries the placeholder letter icon', async ({ request }) => {

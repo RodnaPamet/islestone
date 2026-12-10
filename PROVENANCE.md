@@ -997,7 +997,7 @@ NextAuth behind one seam, the edge gate, the permission set, roles and custom ro
 | `tests/e2e/auth-routes.spec.ts` | `tests/integration/auth-routes.test.ts` | COPY+EDIT | Rewritten as a Playwright spec against the booted server, so it cannot skip when no dev server runs; providers case asserts credentials only. |
 | `tests/e2e/auth.spec.ts` | `tests/e2e/auth.spec.ts` | COPY+EDIT | `isolatedTenant` fixture instead of the seeded user; lands on `/t/<slug>`; Islestone paths. |
 | `tests/e2e/credentials-hardening.spec.ts` | `tests/e2e/credentials-hardening.spec.ts` | COPY+EDIT | Header note only. |
-| `tests/e2e/e2e-utils.ts` | `tests/e2e/e2e-utils.ts` | COPY+EDIT | `installFramework`, `DEFAULT_USER`, the tenant tracker and unused helpers cut; landing route; plain http base URL. |
+| `tests/e2e/e2e-utils.ts` | `tests/e2e/e2e-utils.ts` | COPY+EDIT | `installFramework`, `DEFAULT_USER`, the tenant tracker and unused helpers cut; landing route; plain http base URL; `waitForHydration` rewritten to wait for the committed tree (issue #170). |
 | `tests/e2e/fixtures.ts` | `tests/e2e/fixtures.ts` | COPY+EDIT | Comments only (no seed, no teardown, landing route). |
 | `tests/e2e/invite-flow.spec.ts` | `tests/e2e/invite-flow.spec.ts` | COPY+EDIT | MEMBER instead of EDITOR; landing page instead of dashboard and sidebar. |
 | `tests/guards/api-permission-coverage.test.ts` | `tests/guardrails/api-permission-coverage.test.ts` | COPY+EDIT | Roots and exclusions reduced to the admin, security and account directories; population from `gitFiles()`. |

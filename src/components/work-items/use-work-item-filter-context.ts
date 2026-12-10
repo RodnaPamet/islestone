@@ -13,7 +13,8 @@
 import { useTranslations } from 'next-intl';
 import { useMemo } from 'react';
 
-import { useFilterContext, useFilters, type FilterContextValue } from '@/components/ui/filter';
+import { useFilters, type FilterContextValue } from '@/components/ui/filter';
+import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 
 import type { WorkItemListFilters } from './data/list-filters';
 import { customFieldFilterParam, fieldIdOfFilterKey } from '@/lib/work-items/custom-fields';
@@ -35,7 +36,7 @@ export function useWorkItemFilterContext(scope: FilterScope): {
     // The mirrored filter context itself refuses a search that does not
     // change (inflect-compliance #5778, owner decision 56), so an unchanged
     // search no longer writes the URL and cancels a navigation.
-    const filterCtx = useFilterContext(defs.filters, defs.filterKeys, { syncUrl: true });
+    const filterCtx = useUrlFilterContext(defs.filters, defs.filterKeys);
     return { filterCtx, filterDefs: defs.filters };
 }
 
