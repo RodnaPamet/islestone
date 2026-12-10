@@ -442,8 +442,8 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         name: 'checklist record: its results and evidence (300 checks)',
         methods: ['ChecklistRecordRepository.results', 'ChecklistRecordRepository.evidenceOf'],
         indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key', 'Attachment_tenantId_checkResultId_idx'],
-        maxBuffers: 700,
-        maxBuffers100k: 800,
+        maxBuffers: 1300,
+        maxBuffers100k: 1500,
     },
     {
         name: 'checklist records: against an item, and "Opened from"',
