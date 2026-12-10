@@ -443,26 +443,29 @@ const SCENARIOS: Scenario[] = [
     // values, the read itself (counts: the categories now and the window's counts; durations: the completions,
     // the age and the points' labels; flow: the teams' units, the items followed and the sweep). Counts 5,
     // throughput 4 (a label filter 5), durations 7, flow with the burn-up 7. The cycle burn-up, 7 before 3.6a,
-    // reads its team's calendar for its zone (decision 316): 8. ──
-    { name: 'analytics: counts, the workspace, twelve weeks', file: `${ROUTES}/analytics/counts/route.ts`, method: 'GET', path: () => `/analytics/counts?${analyticsWindow()}`, budget: 7 },
-    { name: 'analytics: throughput, the workspace, twelve weeks', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: () => `/analytics/throughput?${analyticsWindow()}&bin=week`, budget: 7 },
-    { name: 'analytics: cycle time with age, a project', file: `${ROUTES}/analytics/durations/route.ts`, method: 'GET', path: (w) => `/analytics/durations?projectId=${w.bigProjectId}&${analyticsWindow()}&measure=cycle`, budget: 7 },
-    { name: 'analytics: flow and the burn-up, a project', file: `${ROUTES}/analytics/flow/route.ts`, method: 'GET', path: (w) => `/analytics/flow?projectId=${w.bigProjectId}&${analyticsWindow()}&burnUp=1`, budget: 7 },
-    { name: 'analytics: throughput, a label filter (current values)', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: (w) => `/analytics/throughput?labelId=${w.labelId}&${analyticsWindow()}`, budget: 7 },
-    { name: 'cycles: the burn-up of the current cycle', file: `${ROUTES}/cycles/[cycleId]/burn-up/route.ts`, method: 'GET', path: (w) => `/cycles/${w.currentCycleId}/burn-up`, params: (w) => ({ cycleId: w.currentCycleId }), budget: 8 },
+    // reads its team's calendar for its zone (decision 316): 8. Settled (decision 558), each counts one fewer, and
+    // the budgets are those whole counts (decision 561): counts 4, throughput 3 (a label filter 4), durations 6,
+    // flow with the burn-up 6, the cycle burn-up 7. ──
+    { name: 'analytics: counts, the workspace, twelve weeks', file: `${ROUTES}/analytics/counts/route.ts`, method: 'GET', path: () => `/analytics/counts?${analyticsWindow()}`, budget: 4 },
+    { name: 'analytics: throughput, the workspace, twelve weeks', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: () => `/analytics/throughput?${analyticsWindow()}&bin=week`, budget: 3 },
+    { name: 'analytics: cycle time with age, a project', file: `${ROUTES}/analytics/durations/route.ts`, method: 'GET', path: (w) => `/analytics/durations?projectId=${w.bigProjectId}&${analyticsWindow()}&measure=cycle`, budget: 6 },
+    { name: 'analytics: flow and the burn-up, a project', file: `${ROUTES}/analytics/flow/route.ts`, method: 'GET', path: (w) => `/analytics/flow?projectId=${w.bigProjectId}&${analyticsWindow()}&burnUp=1`, budget: 6 },
+    { name: 'analytics: throughput, a label filter (current values)', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: (w) => `/analytics/throughput?labelId=${w.labelId}&${analyticsWindow()}`, budget: 4 },
+    { name: 'cycles: the burn-up of the current cycle', file: `${ROUTES}/cycles/[cycleId]/burn-up/route.ts`, method: 'GET', path: (w) => `/cycles/${w.currentCycleId}/burn-up`, params: (w) => ({ cycleId: w.currentCycleId }), budget: 7 },
     // ── end of the 3.6a analytics block ──
     // ── Time waiting (3.6b; the map's budget: at most 7 statements a read): the tenant binding, the scope's team when it is
     // one project, the calendars, the review spans (the review rows' own seam), the record's one statement (the items,
     // their segments, the waiting-now items' keys and titles), and the parties' memberships and names (two statements:
     // the membership, then the encrypted name). Measured on the 10k seed: the workspace as the owner (every party's
-    // row) 6, a project as the heavy member (its own row) 7. ──
+    // row) 6, a project as the heavy member (its own row) 7. The workspace read's budget is its settled 6 (decision
+    // 561); at 100k this scenario reads project AA (decision 552), a project's read, and keeps 7. ──
     {
         name: AT_100K ? 'analytics: time waiting, project AA as the owner, twelve weeks (the workspace at 10k; decision 552)' : 'analytics: time waiting, the workspace, twelve weeks',
         file: `${ROUTES}/analytics/waiting/route.ts`,
         method: 'GET',
         as: 'approver',
         path: (w) => (AT_100K ? `/analytics/waiting?projectId=${w.projectId}&${analyticsWindow()}` : `/analytics/waiting?${analyticsWindow()}`),
-        budget: 7,
+        budget: AT_100K ? 7 : 6,
     },
     { name: 'analytics: time waiting, a project', file: `${ROUTES}/analytics/waiting/route.ts`, method: 'GET', path: (w) => `/analytics/waiting?projectId=${w.bigProjectId}&${analyticsWindow()}`, budget: 7 },
     // ── end of the 3.6b time-waiting block ──
@@ -474,12 +477,13 @@ const SCENARIOS: Scenario[] = [
     { name: 'forecast: the current cycle, from its team', file: `${ROUTES}/analytics/forecast/route.ts`, method: 'GET', path: (w) => `/analytics/forecast?teamId=${w.teamId}&cycleId=${w.currentCycleId}`, budget: 9 },
     // ── end of the 3.6c forecasting block ──
     // Dashboards (3.6d; the map's budget: a dashboard's list at most 4): the tenant binding, the heavy member's own and
-    // every shared dashboard, and the memberships of the shared ones' creators (3 measured on a fresh 10k seed); one
+    // every shared dashboard, and the memberships of the shared ones' creators (3 measured on a fresh 10k seed, the
+    // list's budget since decision 561); one
     // dashboard read with its widgets and its creator's membership (4); and a layout write (the dashboard and its
     // widgets read, its version claimed, the widgets deleted and inserted as returned, the audit entry and its chain:
     // 15 measured, answered as written with no read back). The setup writes the heavy member's dashboards on the direct connection; each run's If-Match is the
     // version the run before left (the warm-up is run -1).
-    { name: 'dashboards: the list', file: `${ROUTES}/dashboards/route.ts`, method: 'GET', setup: perfDashboards, path: () => '/dashboards', budget: 4, answers: (b) => b.includes(`"id":"${PERF_DASHBOARD_ID}"`) },
+    { name: 'dashboards: the list', file: `${ROUTES}/dashboards/route.ts`, method: 'GET', setup: perfDashboards, path: () => '/dashboards', budget: 3, answers: (b) => b.includes(`"id":"${PERF_DASHBOARD_ID}"`) },
     {
         name: 'dashboards: one dashboard and its widgets',
         file: `${ROUTES}/dashboards/[dashboardId]/route.ts`,
