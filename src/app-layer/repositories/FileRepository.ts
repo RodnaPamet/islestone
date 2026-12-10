@@ -810,19 +810,36 @@ export class FileRepository {
      * One page of stored files no attachment names, locked in id order. Taken
      * after `lockUsage`, so a check's promotion (which locks usage first) and
      * the purge never wait on each other in the other order.
+     *
+     * Owner decision 550: the page is found on the indexes alone, then only its
+     * rows are read and locked. The inner read is a merge anti join of the
+     * workspace's file ids (`StoredFile_id_tenantId_key`) against the ids its
+     * attachments name (`Attachment_tenantId_storedFileId_idx`), both index
+     * only, so a workspace whose files are all attached costs a few hundred
+     * index pages, not a heap read and a probe per file (4.4a's walk locked as
+     * it went, so it read every attached file's row: 14,077 buffers on the 10k
+     * seed). `FOR UPDATE` needs each row it locks, so it sits outside, on the
+     * page's ids by primary key. The rows, their order and the page are the
+     * walk's: the first `FILE_SWEEP_PAGE` unattached files by id. A file another
+     * purge deleted between the two reads is skipped, so a page may come back
+     * short; the purge stops only on an empty one, and the next night continues.
      */
     static async lockUnattachedFilesPage(db: PrismaTx, ctx: Ctx): Promise<string[]> {
         const rows = await db.$queryRaw<Array<{ id: string }>>`
             SELECT s."id" FROM "StoredFile" s
              WHERE s."tenantId" = ${ctx.tenantId}
-               AND NOT EXISTS (SELECT 1 FROM "Attachment" a WHERE a."tenantId" = s."tenantId" AND a."storedFileId" = s."id")
-               -- A comment's draft upload (4.4b) names its file before the
-               -- comment exists; the upload's expiry removes it, not the purge.
-               AND NOT EXISTS (SELECT 1 FROM "FileUpload" u
-                                WHERE u."tenantId" = s."tenantId" AND u."storedFileId" = s."id"
-                                  AND u."parent" = 'COMMENT' AND u."commentId" IS NULL AND u."failure" IS NULL)
+               AND s."id" = ANY (ARRAY(
+                   SELECT f."id" FROM "StoredFile" f
+                    WHERE f."tenantId" = ${ctx.tenantId}
+                      AND NOT EXISTS (SELECT 1 FROM "Attachment" a WHERE a."tenantId" = f."tenantId" AND a."storedFileId" = f."id")
+                      -- A comment's draft upload (4.4b) names its file before the
+                      -- comment exists; the upload's expiry removes it, not the purge.
+                      AND NOT EXISTS (SELECT 1 FROM "FileUpload" u
+                                       WHERE u."tenantId" = f."tenantId" AND u."storedFileId" = f."id"
+                                         AND u."parent" = 'COMMENT' AND u."commentId" IS NULL AND u."failure" IS NULL)
+                    ORDER BY f."id"
+                    LIMIT ${FILE_SWEEP_PAGE}))
              ORDER BY s."id"
-             LIMIT ${FILE_SWEEP_PAGE}
              FOR UPDATE`;
         return rows.map((r) => r.id);
     }

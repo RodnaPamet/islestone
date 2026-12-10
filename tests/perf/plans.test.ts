@@ -438,7 +438,8 @@ const RUNNERS: Record<string, Runner> = {
         return SearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: true });
     },
     'job: the attachment purge': async (w, db, ctx) => {
-        // Both pages as the purge takes them (a removal ninety days back finds none on the seed: the walk is the cost).
+        // Both pages as the purge takes them (a removal ninety days back finds none on the seed, and every seeded
+        // file is attached: the cost is finding that out on the two indexes, decision 550).
         await FileRepository.purgeDeletedAttachmentsPage(db, ctx, new Date(Date.now() - 90 * DAY));
         return FileRepository.lockUnattachedFilesPage(db, ctx);
     },

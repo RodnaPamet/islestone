@@ -49,11 +49,10 @@ export const CHECKLIST_SEED = {
     notApplicable: 0.05,
     remark: 0.1,
     /**
-     * The share of results with one file of evidence. Kept low on purpose: the attachment purge's plan check
-     * walks every stored file of the workspace (4.4a; "job: the attachment purge"), so each seeded file costs
-     * it about 3.4 buffers, and a tenth of the results (535 files) took it past its 15,000 budget at 10k.
+     * The share of results with one file of evidence. A tenth: 3 % while the attachment purge's plan check
+     * walked every stored file of the workspace, until decision 550 made it read only the files nothing names.
      */
-    evidence: 0.03,
+    evidence: 0.1,
 } as const;
 
 /** How many records of the small checklist a workspace of `items` items holds. */

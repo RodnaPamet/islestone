@@ -399,14 +399,17 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     },
     {
         // The nightly attachment purge (4.4a): one page of attachments removed before the window on
-        // Attachment_tenantId_deletedAt_idx, then one page of stored files no attachment names, each probed on
-        // Attachment_tenantId_storedFileId_idx. The second walks the workspace's stored files in id order until
-        // it finds a page of unattached ones (StoredFile is not a guarded table; the probe is).
+        // Attachment_tenantId_deletedAt_idx, then one page of stored files no attachment names. Since decision 550
+        // the second finds its page on the indexes alone (a merge anti join of StoredFile_id_tenantId_key against
+        // Attachment_tenantId_storedFileId_idx, both index only), then reads and locks only the page's rows: 4.4a's
+        // walk read every attached file's row and probed it, 14,077 buffers on the 10k seed (15,246 once 4.5b's
+        // evidence went back to a tenth of the results). Measured on a fresh 10k seed (2026-12-10): 210, budget 500.
+        // The 100k budget is the 10k figure times the volume, with the same margin, until the nightly measures it.
         name: 'job: the attachment purge',
         methods: ['FileRepository.purgeDeletedAttachmentsPage', 'FileRepository.lockUnattachedFilesPage'],
-        indexes: ['Attachment_tenantId_deletedAt_idx', 'Attachment_tenantId_storedFileId_idx'],
-        maxBuffers: 15000,
-        maxBuffers100k: 150000,
+        indexes: ['Attachment_tenantId_deletedAt_idx', 'Attachment_tenantId_storedFileId_idx', 'StoredFile_id_tenantId_key'],
+        maxBuffers: 500,
+        maxBuffers100k: 5000,
     },
     {
         name: 'job: the search-index rebuild (attachment names)',
@@ -424,7 +427,9 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // records against it and the one result it was opened from, by `workItemId`. A result's evidence list, the
     // per-result count and the file check's follow-up read one result's or one file's attachments.
     // Measured on a fresh 10k seed (2026-12-10, after the rebase onto 4.4c, with evidence on 3 % of results):
-    // 252, 316, 9 and 13 buffers; each budget about twice that (the two small ones with room for an index level). The 100k budgets are estimates (a record's own rows do not grow
+    // 252, 316, 9 and 13 buffers; each budget about twice that (the two small ones with room for an index level).
+    // With the seed's evidence back to a tenth of the results (decision 550): 263, 630, 9 and 13; the results
+    // and evidence check keeps its 700 (budgets only go down), a tenth of margin. The 100k budgets are estimates (a record's own rows do not grow
     // with the workspace) until the nightly 100k run measures them.
     {
         name: 'checklist records: the list and its counts',
