@@ -157,6 +157,15 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // likewise. The bytes are not encrypted by the app (decision 451).
     StoredFile: ['fileName', 'allowReason'],
     FileUpload: ['fileName'],
+    // Checklists (sub-phase 4.5a; ADR 0018; docs/porting/maps/4.5.md,
+    // "Encryption"): a version's description and a check's guidance are
+    // free text an author writes about how to verify something, and can name
+    // people or places; sanitised, never audited, logged or search-indexed
+    // (decision 477). Names and titles stay plaintext, like work-item titles.
+    // The version tables are write-once (`checklist_version_frozen`), which
+    // admits exactly the key rotations' re-wrap of these two columns.
+    ChecklistVersion: ['description'],
+    ChecklistCheck: ['guidance'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

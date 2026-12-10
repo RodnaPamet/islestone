@@ -89,6 +89,13 @@ const NO_DELETE_TABLES: readonly string[] = [
     // owner).
     'TenantFileUsage',
     'TenantFileSettings',
+    // Sub-phase 4.5a: a checklist is archived and restored, never deleted, and
+    // a version, its sections and its checks are frozen (their rows go only
+    // with a project's or the workspace's cascade, as the owner).
+    'Checklist',
+    'ChecklistVersion',
+    'ChecklistSection',
+    'ChecklistCheck',
 ];
 
 /**
@@ -312,6 +319,10 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'Checklist',
+            'ChecklistCheck',
+            'ChecklistSection',
+            'ChecklistVersion',
             'Comment',
             'CustomField',
             'CustomFieldOption',

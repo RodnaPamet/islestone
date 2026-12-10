@@ -29,6 +29,7 @@ import type { PrismaClient, Role } from '@prisma/client';
 import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
+import { archiveChecklist, createChecklist } from '@/app-layer/usecases/checklist';
 import { createCustomRole, assignCustomRole } from '@/app-layer/usecases/custom-roles';
 import { createCustomField, addCustomFieldOption } from '@/app-layer/usecases/custom-field';
 import { createCycle } from '@/app-layer/usecases/cycle';
@@ -180,6 +181,9 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
         const projectTemplate = await saveProjectAsTemplate(owner, { fromProjectId: project.id, name: 'Matrix project template' });
         const workspaceList = await createRecipientList(owner, null, { name: 'Matrix leads', userIds: [w.users.ANN] });
         const projectList = await createRecipientList(owner, project.id, { name: 'Matrix desk', userIds: [w.users.ANN, w.users.RAE] });
+        // Sub-phase 4.5a: one workspace checklist and one project checklist.
+        const workspaceChecklist = await createChecklist(owner, null, matrixChecklist('Matrix opening'));
+        const projectChecklist = await createChecklist(owner, project.id, matrixChecklist('Matrix handover'));
         await setProjectIntake(owner, project.id, { enabled: true, emailEnabled: true });
         await setProjectIntake(owner, other.id, { enabled: true });
         const form = await createIntakeForm(owner, { projectId: project.id, name: 'Matrix form', definition: { fields: [] }, published: true });
@@ -224,6 +228,8 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
                 projectTemplateId: projectTemplate.id,
                 workspaceListId: workspaceList.id,
                 projectListId: projectList.id,
+                workspaceChecklistId: workspaceChecklist.checklist.id,
+                projectChecklistId: projectChecklist.checklist.id,
                 formId: form.id,
                 requestId: request.id,
                 annId: w.users.ANN,
@@ -242,6 +248,11 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
 }
 
 /** A fixture context for a person: their own id, a role that may do the setup (OWNER unless named). */
+
+/** A checklist's whole content for the matrix (4.5a): one section of one check. */
+function matrixChecklist(name: string) {
+    return { name, sections: [{ title: 'Before', checks: [{ title: 'Doors shut' }] }] };
+}
 
 /** A saved version of a page, written as the collaboration server's store writes one (4.1e). */
 async function savedVersionOf(tenantId: string, pageId: string, actorUserId: string): Promise<string> {
@@ -380,6 +391,15 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const timeOffDay = day(Number(nextSeq()));
             await setTimeOffDays(ctxAs(w, 'ANN'), { days: [{ day: timeOffDay, minutes: 240, type: 'SICK' }] });
             return { timeOffDay, timeOffUserId: w.users.ANN };
+        }
+        case 'freshWorkspaceChecklist':
+        case 'archivedWorkspaceChecklist':
+        case 'freshProjectChecklist':
+        case 'archivedProjectChecklist': {
+            const projectId = name.includes('Project') ? s.projectId! : null;
+            const saved = await createChecklist(owner, projectId, matrixChecklist(`C ${nextSeq()}`));
+            if (name.startsWith('archived')) await archiveChecklist(owner, projectId, saved.checklist.id);
+            return { checklistId: saved.checklist.id, version: String(saved.checklist.currentVersionNumber) };
         }
         case 'annOverWeek': {
             // An hours team's project where Ann holds 30h next week twice over (over her 40h) and Rae 1h.

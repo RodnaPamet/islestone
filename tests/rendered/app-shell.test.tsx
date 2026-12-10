@@ -141,6 +141,7 @@ describe('the application shell', () => {
             ['Intake', '/t/acme/intake'],
             // Sub-phase 4.1b: Pages, held back since 4.1a.
             ['Pages', '/t/acme/pages'],
+            ['Checklists', '/t/acme/checklists'],
             ['Forms', '/t/acme/forms'],
             ['Views', '/t/acme/views'],
         ]);

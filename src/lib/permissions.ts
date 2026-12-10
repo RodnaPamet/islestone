@@ -78,6 +78,15 @@ export type PermissionSet = {
      * `20270103120200_canvas_permission_domain`.
      */
     pages: { view: boolean; create: boolean; edit: boolean; comment: boolean; delete: boolean };
+    /**
+     * Checklists (sub-phase 4.5, owner decision 467; ADR 0018): `view` the
+     * checklists and walkthroughs of the projects one can see, `record` check
+     * results and sign-offs (4.5b), `manage` checklists (definitions and their
+     * versions) and walkthroughs. A workspace checklist is also asked
+     * `admin.manage` by its usecases. A new domain: a custom role stored
+     * before it reads it as all false (`parsePermissionsJson`).
+     */
+    checklists: { view: boolean; record: boolean; manage: boolean };
     automations: { view: boolean; manage: boolean };
     integrations: { view: boolean; manage: boolean };
     /** Consumed from Phase 6 (ADR 0003): read, delegate work to, manage agents. */
@@ -118,6 +127,7 @@ export const PERMISSION_SCHEMA = {
     workload: ['view', 'time_off', 'manage'],
     analytics: ['view', 'share', 'people'],
     pages: ['view', 'create', 'edit', 'comment', 'delete'],
+    checklists: ['view', 'record', 'manage'],
     automations: ['view', 'manage'],
     integrations: ['view', 'manage'],
     agents: ['view', 'delegate', 'manage'],
@@ -162,9 +172,10 @@ const ALL_DOMAINS: Grants = Object.fromEntries(
  *           cycles, intake view/triage (decision 92), goals view/manage
  *           (decision 213), time view/track (decision 265), workload view/time_off
  *           (decision 298), analytics view/share (decision 329), pages (all, decision 339;
- *           canvases too, decision 377), automations and
+ *           canvases too, decision 377), checklists (all, decision 467), automations and
  *           integrations view, agents view/delegate, workspace view.
- *   VIEWER  reads every project (`view` on the work domains, goals, time, pages and agents),
+ *   VIEWER  reads every project (`view` on the work domains, goals, time, pages,
+ *           checklists and agents),
  *           records its own time off (`workload.view` and `workload.time_off`,
  *           decision 298: time off is about oneself), reads analytics
  *           (`analytics.view`, decision 329) and
@@ -212,6 +223,7 @@ export function getPermissionsForRole(role: Role): PermissionSet {
                 workload: ['view', 'time_off'],
                 analytics: ['view', 'share'],
                 pages: 'all',
+                checklists: 'all',
                 automations: ['view'],
                 integrations: ['view'],
                 agents: ['view', 'delegate'],
@@ -256,6 +268,7 @@ function viewerPermissions(): PermissionSet {
         workload: ['view', 'time_off'],
         analytics: ['view'],
         pages: ['view'],
+        checklists: ['view'],
         agents: ['view'],
     });
 }
