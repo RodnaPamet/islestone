@@ -101,7 +101,7 @@ services:
   # CLAMAV_HOST=localhost:3310; without it, development may name the fake
   # scanner (FILE_CHECK_FAKE_SCANNER=1 beside NEXT_TEST_MODE=1).
   clamav:
-    image: clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    image: clamav/clamav:1.4.7@sha256:918b668d446b43590ab99ed418b987b38dd8785a938a8d6e15f6836961458a83
     profiles: ['files']
     environment:
       CLAMD_CONF_ConcurrentDatabaseReload: 'no'

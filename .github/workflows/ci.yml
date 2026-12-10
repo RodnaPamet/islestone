@@ -154,7 +154,7 @@ jobs:
             -e CLAMD_CONF_ConcurrentDatabaseReload=no \
             -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
             -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
-            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+            clamav/clamav:1.4.7@sha256:918b668d446b43590ab99ed418b987b38dd8785a938a8d6e15f6836961458a83
       # `postinstall` runs `prisma generate`.
       - run: npm ci
       # Islestone's Postgres image, built from this pull request, with
@@ -246,7 +246,7 @@ jobs:
             -e CLAMD_CONF_ConcurrentDatabaseReload=no \
             -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
             -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
-            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+            clamav/clamav:1.4.7@sha256:918b668d446b43590ab99ed418b987b38dd8785a938a8d6e15f6836961458a83
       - run: npm ci
       - name: Build and start Postgres (pg_stat_statements) and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_perf --pgbouncer --pg-stat-statements
