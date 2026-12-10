@@ -54,6 +54,7 @@ import Link from 'next/link';
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { usePageCollaboration } from '@/components/pages/editor/use-page-collaboration';
+import { usePageAttachments } from '@/components/pages/use-page-attachments';
 import type { CanvasAffordances } from '@/lib/canvas/work-items';
 import type { CanvasBindingStatus } from '@/lib/canvas/yjs-binding';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
@@ -155,6 +156,8 @@ export function CanvasBody({
     const tenantHref = useTenantHref();
     const wide = useAtLeastMd();
     const { doc, provider, status, access, full: refusedFull } = usePageCollaboration(pageId);
+    // Whether the person may add images here (4.4c), asked on the server with the page's files.
+    const files = usePageAttachments(pageId);
     const [synced, setSynced] = useState(false);
     const [binding, setBinding] = useState<CanvasBindingStatus | null>(null);
     const live = status === 'forbidden' || status === 'tooLarge' ? null : provider;
@@ -200,6 +203,7 @@ export function CanvasBody({
                                 onStatus={setBinding}
                                 items={work && affordances ? { config: work.config, affordances, pageId, projectId } : null}
                                 tools={affordances ? { tidyUp: affordances.tidyUp, export: affordances.export, title } : null}
+                                files={{ pageId, attach: files.data?.viewer.attach === true }}
                             />
                         </CanvasBoundary>
                     ) : (

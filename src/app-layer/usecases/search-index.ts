@@ -136,7 +136,7 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
             await SearchVectorRepository.replaceForSource(
                 db,
                 ctx,
-                { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, commentId: row.commentId },
+                { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId },
                 row.fileName,
                 keep,
             );

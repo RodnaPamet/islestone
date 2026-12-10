@@ -25,9 +25,7 @@ export const PATCH = withApiErrorHandling(
     requirePermission<Params>('work_items.view', async (req: NextRequest, { params }, ctx) => {
         refuseCrossSite(req);
         await assertOwnUpload(ctx, params.uploadId);
-        return handleTusRequest(req, async () => {
-            await finishUpload(ctx, params.uploadId);
-        });
+        return handleTusRequest(req, () => finishUpload(ctx, params.uploadId));
     }),
     chunkBudget,
 );

@@ -52,6 +52,11 @@ const PageCommentsPanel = dynamic(() => import('./comments/PageCommentsPanel'), 
     loading: () => <Skeleton className="h-16 w-full" />,
 });
 
+const PageAttachmentsPanel = dynamic(() => import('./PageAttachmentsPanel'), {
+    ssr: false,
+    loading: () => <Skeleton className="h-10 w-full" />,
+});
+
 /** What the page offers with work items (4.1c); `null` for a reader of none. Read by the editor's own chunk. */
 export type PageViewWork = PageEditorWork;
 
@@ -182,6 +187,8 @@ export function PageView({
                     />
                 )}
             </section>
+            {/* The page's listed files (4.4c); the images in its content live with the content. */}
+            <PageAttachmentsPanel key={`files-${page.id}`} pageId={page.id} nameOf={() => t('comments.aMember')} />
             <section aria-labelledby="page-comments-heading" className="space-y-default">
                 <h2 id="page-comments-heading" className="text-lg font-semibold text-content-emphasis">
                     {t('comments.heading')}

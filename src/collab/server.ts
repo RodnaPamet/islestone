@@ -90,6 +90,7 @@ import { canvasDropTotal } from '@/lib/canvas/projection';
 import { upgradeCanvasDoc } from '@/lib/canvas/schema-upgrade';
 import { authorizeItemPresence } from '@/app-layer/usecases/work-item-presence';
 import type { ChangeNotice } from '@/lib/collab/notices';
+import { pageOpTouchesAccess } from '@/lib/live/notice-schema';
 import type { PageVersionRequest } from '@/app-layer/domain/page-version';
 import {
     authorizeCollaboration,
@@ -701,7 +702,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         if (notice.kind === 'access') return context.userId === notice.userId;
         if (isPage(context)) {
             // A page's comments changing (decision 487) takes no access away.
-            return notice.kind === 'page' && notice.op !== 'comments' && parsePageDocumentName(documentName)?.pageId === notice.pageId;
+            return notice.kind === 'page' && pageOpTouchesAccess(notice.op) && parsePageDocumentName(documentName)?.pageId === notice.pageId;
         }
         // An item's room: its item deleted, or its project deleted (4.3c).
         if (notice.kind === 'workItem') return notice.op === 'delete' && context.workItemId === notice.id;
@@ -714,7 +715,7 @@ export function createCollabServer(options: CollabServerOptions): CollabServer {
         // rest are the change-notice stream's (4.3a).
         const relevant =
             notice.kind === 'access' ||
-            (notice.kind === 'page' && notice.op !== 'comments') ||
+            (notice.kind === 'page' && pageOpTouchesAccess(notice.op)) ||
             ((notice.kind === 'workItem' || notice.kind === 'project') && notice.op === 'delete');
         if (!relevant) return;
         const pending: Promise<void>[] = [];

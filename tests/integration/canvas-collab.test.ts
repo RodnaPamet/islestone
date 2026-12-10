@@ -458,7 +458,7 @@ describeFn('editing a canvas (4.2b)', () => {
         expect(await named()).toEqual([one.id]);
     });
 
-    it('a document stored at revision 1 is carried to revision 2 when the server loads it, and edits on (decision 387)', async () => {
+    it('a document stored at revision 1 is carried to the current revision when the server loads it, and edits on (decision 387)', async () => {
         const page = await createPage(people.olive!.ctx, { projectId: null, title: 'Upgrade', kind: 'CANVAS' });
         // A 4.2b client's document: its records and revision 1 with that client's tldraw schema.
         const old = raw('max', page.id);
@@ -475,13 +475,13 @@ describeFn('editing a canvas (4.2b)', () => {
         await waitFor(() => !collab.hocuspocus.documents.has(pageDocumentName(tenantId, page.id)), 'the unload');
 
         const a = await canvasClient('mia', page.id);
-        expect(a.doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(2);
+        expect(a.doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(3);
         await waitFor(() => a.store.has(NOTE.id), 'the records');
         expect(a.status()?.mode).toBe('editing');
         put(a, GEO);
         await waitFor(async () => (await storedIds(page.id)).includes(GEO.id), 'the store at revision 2');
         const json = JSON.parse((await content(page.id)).contentJson!) as { revision: number; schema: { sequences: Record<string, number> } };
-        expect(json.revision).toBe(2);
+        expect(json.revision).toBe(3);
         expect(json.schema.sequences['com.tldraw.shape.workItem']).toBeDefined();
     });
 });

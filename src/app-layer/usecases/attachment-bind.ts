@@ -12,7 +12,7 @@
  *     once (`nextCheckAt` now, so `file-check`'s lease takes it), named on the
  *     upload; the browser shows "Checking for malware…" from here;
  *   - {@link bindUploadInTx}: the `Attachment` row and, for a listed
- *     attachment of an item or an item's comment, its name's search vector
+ *     attachment of an item, a page (4.4c) or a comment of either, its name's search vector
  *     through `SearchVectorRepository`'s seam, in the same transaction, so a
  *     file is found by its name from the moment it is listed.
  *
@@ -70,11 +70,14 @@ export async function bindUploadInTx(
         createdByUserId: input.createdByUserId,
         ...input.parent,
     });
-    if (input.parent.placement === 'LISTED' && input.parent.workItemId && (input.parent.parent === 'WORK_ITEM' || input.parent.parent === 'COMMENT')) {
+    // A listed attachment of an item, a page (4.4c) or a comment of either is
+    // found by its name; an embedded image and an intake request's file never.
+    const { workItemId, pageId } = input.parent;
+    if (input.parent.placement === 'LISTED' && input.parent.parent !== 'INTAKE_REQUEST' && (workItemId === null) !== (pageId === null)) {
         await SearchVectorRepository.replaceForSource(
             db,
             ctx,
-            { kind: 'attachmentName', attachmentId: row.id, workItemId: input.parent.workItemId, commentId: input.parent.commentId },
+            { kind: 'attachmentName', attachmentId: row.id, workItemId, pageId, commentId: input.parent.commentId },
             input.fileName,
         );
     }

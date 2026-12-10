@@ -15,16 +15,40 @@ function para(text: string, marks?: unknown[]) {
 }
 
 describe('the page schema', () => {
-    it("holds decision 351's blocks and 4.1c's references, and nothing for images, external embeds or checkbox lists", () => {
+    it("holds decision 351's blocks and 4.1c's references, the page image of 4.4c, and nothing for external embeds or checkbox lists", () => {
         const nodes = Object.keys(pageSchema().nodes).sort();
         expect(nodes).toEqual(
             [
-                'blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'listItem', 'orderedList', 'pageLink',
+                'blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'image', 'listItem', 'orderedList', 'pageLink',
                 'paragraph', 'personMention', 'table', 'tableCell', 'tableHeader', 'tableOfContents', 'tableRow', 'text', 'workItemEmbed', 'workItemMention',
             ].sort(),
         );
         expect(Object.keys(pageSchema().marks).sort()).toEqual(['bold', 'code', 'italic', 'link', 'strike']);
-        expect(PAGE_SCHEMA_REVISION).toBe(2);
+        expect(PAGE_SCHEMA_REVISION).toBe(3);
+    });
+
+    it("an image holds one attribute, its attachment's id: a src, an alt, a title, a URL or a data: URI never survives (4.4c, ADR 0005 §6.7)", () => {
+        expect(Object.keys(pageSchema().nodes.image!.spec.attrs ?? {})).toEqual(['attachmentId']);
+        const own = 'cmpageimageattachment0001';
+        const image = (attrs: Record<string, unknown>) => ({ type: 'doc', content: [{ type: 'image', attrs }, { type: 'paragraph', content: [{ type: 'text', text: 'after' }] }] });
+        const kept = projectDocumentJson(image({ attachmentId: own, src: 'https://evil.test/x.png', alt: 'x', title: 'y' }), { embeddedIds: new Set([own]) });
+        expect(kept.ok).toBe(true);
+        if (!kept.ok) return;
+        expect(JSON.stringify(kept.contentJson)).toContain(`"attachmentId":"${own}"`);
+        expect(JSON.stringify(kept.contentJson)).not.toMatch(/evil|src|alt|title/);
+        // An image is no text: the plain text, and so the search vector and the Markdown, leave it out.
+        expect(kept.plainText).toBe('after');
+        for (const attrs of [{ src: 'https://evil.test/x.png' }, { src: 'data:image/png;base64,AAAA' }, { attachmentId: 'https://evil.test/x.png' }, { attachmentId: '' }, {}]) {
+            const out = projectDocumentJson(image(attrs), { embeddedIds: new Set([own]) });
+            expect(out.ok && JSON.stringify(out.contentJson)).not.toMatch(/"image"|evil|data:/);
+            expect(out.ok && out.drops.nodes).toBe(1);
+        }
+        // Another page's attachment, or one removed since: dropped by the store path, which passes the page's own ids.
+        const foreign = projectDocumentJson(image({ attachmentId: 'cmanotherpagesattachment01' }), { embeddedIds: new Set([own]) });
+        expect(foreign.ok && JSON.stringify(foreign.contentJson)).not.toContain('"image"');
+        // With no ids given (the browser, a version's read) a well-formed id is kept; the read route still decides what is served.
+        const unchecked = projectDocumentJson(image({ attachmentId: 'cmanotherpagesattachment01' }));
+        expect(unchecked.ok && JSON.stringify(unchecked.contentJson)).toContain('"image"');
     });
 
     it('item text is the subset: no table, toggle, callout, table of contents, work-item chip, embed or page link; person mentions yes', () => {

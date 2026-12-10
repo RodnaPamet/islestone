@@ -33,11 +33,16 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
 import { useToast } from '@/components/ui/hooks';
+import { AttachmentList, UploadingRows } from '@/components/work-items/attachments/AttachmentList';
+import { PageFilePathsProvider } from '@/components/work-items/data/page-file-paths';
+import { useUploads } from '@/components/work-items/data/use-uploads';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
 import { conversationsOf, type CommentAnchor, type PageCommentConversation, type PageCommentData } from '@/lib/pages/comments';
+import type { AttachmentData } from '@/lib/files/attachments';
 import { itemTextHasContent, type ItemTextDocument } from '@/lib/pages/item-text';
 
 import { RichText } from '../RichText';
+import { usePageAttachmentRemoval, usePageAttachments } from '../use-page-attachments';
 import { pageRefusal } from '../use-pages';
 import { bridgeOf, type CommentBridge, type CommentBridgeSlot } from './comment-bridge';
 import { usePageCommentWrites, usePageComments } from './use-page-comments';
@@ -70,38 +75,90 @@ function Composer({
     initial,
     onSubmit,
     onCancel,
+    attachTo,
 }: {
     people: People;
     label: string;
     submitText: string;
     initial: ItemTextDocument | null;
-    onSubmit: (doc: ItemTextDocument) => Promise<boolean>;
+    onSubmit: (doc: ItemTextDocument, uploadIds: string[]) => Promise<boolean>;
     onCancel: () => void;
+    /** The page a new comment's files are drafted on (4.4c), where the server offers it; an edit takes none. */
+    attachTo?: string | null;
 }) {
     const tComposer = useTranslations('pages.comments');
     const toast = useToast();
     const [doc, setDoc] = useState<ItemTextDocument | null>(initial);
     const [busy, setBusy] = useState(false);
+    const [uploadIds, setUploadIds] = useState<string[]>([]);
+    const [uploading, setUploading] = useState(false);
     const submit = useCallback(async () => {
         if (busy) return;
         if (!doc || !itemTextHasContent(doc)) {
             toast.error(tComposer('empty'));
             return;
         }
+        if (uploading) {
+            toast.error(tComposer('filesUploading'));
+            return;
+        }
         setBusy(true);
         try {
-            await onSubmit(doc);
+            await onSubmit(doc, uploadIds);
         } finally {
             setBusy(false);
         }
-    }, [busy, doc, onSubmit, tComposer, toast]);
+    }, [busy, doc, onSubmit, tComposer, toast, uploadIds, uploading]);
     return (
         <div className="space-y-tight" data-testid="page-comment-composer">
             <ItemTextEditor initial={initial} onChange={setDoc} onSubmit={() => void submit()} people={people.options} label={label} placeholder={tComposer('placeholder')} autoFocus disabled={busy} />
+            {attachTo && (
+                <CommentDraftFiles
+                    pageId={attachTo}
+                    onChange={(ids, inFlight) => {
+                        setUploadIds(ids);
+                        setUploading(inFlight);
+                    }}
+                />
+            )}
             <div className="flex gap-tight">
                 <Button variant="primary" size="sm" text={submitText} loading={busy} onClick={() => void submit()} />
                 <Button variant="ghost" size="sm" text={tComposer('cancel')} onClick={onCancel} disabled={busy} />
             </div>
+        </div>
+    );
+}
+
+/** The files being attached to a comment that is not posted yet: drafts, bound when it is (`uploadIds`). */
+function CommentDraftFiles({ pageId, onChange }: { pageId: string; onChange: (uploadIds: string[], inFlight: boolean) => void }) {
+    const tFiles = useTranslations('workItems.attachments');
+    const input = useRef<HTMLInputElement>(null);
+    const uploads = useUploads({ pageId, target: 'COMMENT' });
+    const key = uploads.finishedUploadIds.join(',');
+    const report = useRef(onChange);
+    useEffect(() => {
+        report.current = onChange;
+    });
+    useEffect(() => {
+        report.current(key ? key.split(',') : [], uploads.busy);
+    }, [key, uploads.busy]);
+    return (
+        <div className="space-y-tight">
+            <input
+                ref={input}
+                type="file"
+                multiple
+                className="sr-only"
+                tabIndex={-1}
+                aria-label={tFiles('attachToComment')}
+                onChange={(e) => {
+                    const chosen = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    void uploads.add(chosen);
+                }}
+            />
+            <UploadingRows files={uploads.files} onDismiss={uploads.dismiss} />
+            <Button variant="ghost" size="sm" text={tFiles('attachToComment')} onClick={() => input.current?.click()} />
         </div>
     );
 }
@@ -114,6 +171,7 @@ function CommentItem({
     onCancelEdit,
     onSave,
     onDelete,
+    onRemoveFile,
 }: {
     comment: PageCommentData;
     people: People;
@@ -122,9 +180,13 @@ function CommentItem({
     onCancelEdit: () => void;
     onSave: (doc: ItemTextDocument) => Promise<boolean>;
     onDelete: () => void;
+    onRemoveFile: (attachment: AttachmentData, opts: { hide: () => void; restore: () => void }) => void;
 }) {
     const tItem = useTranslations('pages.comments');
+    const tItemFiles = useTranslations('workItems.attachments');
     const name = people.names.get(comment.authorUserId) ?? tItem('aMember');
+    const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+    const files = comment.attachments.filter((a) => !hidden.has(a.id));
     return (
         <li className="space-y-tight" data-testid="page-comment" data-comment-id={comment.id}>
             <p className="text-xs text-content-muted">
@@ -135,6 +197,24 @@ function CommentItem({
                 <Composer people={people} label={tItem('editLabel')} submitText={tItem('save')} initial={comment.body} onSubmit={onSave} onCancel={onCancelEdit} />
             ) : (
                 <RichText document={comment.body} mentions={comment.mentions} people={people.names} className="text-sm text-content-default" />
+            )}
+            {files.length > 0 && (
+                <AttachmentList
+                    attachments={files}
+                    nameOf={(userId) => (userId ? (people.names.get(userId) ?? tItem('aMember')) : tItem('aMember'))}
+                    label={tItemFiles('commentFiles', { name })}
+                    onRemove={(a) =>
+                        onRemoveFile(a, {
+                            hide: () => setHidden((h) => new Set(h).add(a.id)),
+                            restore: () =>
+                                setHidden((h) => {
+                                    const next = new Set(h);
+                                    next.delete(a.id);
+                                    return next;
+                                }),
+                        })
+                    }
+                />
             )}
             {!editing && (comment.affordances.edit || comment.affordances.deleteBasis) && (
                 <div className="flex gap-tight">
@@ -185,6 +265,10 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
     const toast = useToast();
     const { data, error } = usePageComments(pageId);
     const writes = usePageCommentWrites(pageId);
+    // What the caller may attach while writing (asked on the server), and a comment file's removal.
+    const files = usePageAttachments(pageId);
+    const attachTo = files.data?.viewer.attachToComment ? pageId : null;
+    const { remove: removeFile } = usePageAttachmentRemoval(pageId);
     const { members } = useMembers(readsPeople);
     const people = useMemo<People>(() => {
         const names = new Map<string, string>();
@@ -261,9 +345,9 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
         setWriting({ kind: 'new', anchor: asked.anchor, quote: asked.text });
     };
 
-    const submitNew = async (doc: ItemTextDocument, anchor: CommentAnchor | null): Promise<boolean> => {
+    const submitNew = async (doc: ItemTextDocument, anchor: CommentAnchor | null, uploadIds: string[]): Promise<boolean> => {
         try {
-            const created = await writes.add({ body: doc, ...(anchor ? { anchor } : {}) });
+            const created = await writes.add({ body: doc, ...(anchor ? { anchor } : {}), ...(uploadIds.length > 0 ? { uploadIds } : {}) });
             setWriting(null);
             setActive(created.id);
             return true;
@@ -323,6 +407,7 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
                                 }
                             }}
                             onDelete={() => writes.remove(comment)}
+                            onRemoveFile={(a, opts) => removeFile(a, { ...opts, onRemoved: () => void writes.reread() })}
                         />
                     ))}
                 </ul>
@@ -332,10 +417,11 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
                         label={t('replyLabel')}
                         submitText={t('reply')}
                         initial={null}
+                        attachTo={attachTo}
                         onCancel={() => setWriting(null)}
-                        onSubmit={async (doc) => {
+                        onSubmit={async (doc, uploadIds) => {
                             try {
-                                await writes.add({ body: doc, parentCommentId: rootId });
+                                await writes.add({ body: doc, parentCommentId: rootId, ...(uploadIds.length > 0 ? { uploadIds } : {}) });
                                 setWriting(null);
                                 return true;
                             } catch (err) {
@@ -370,6 +456,7 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
     };
 
     return (
+        <PageFilePathsProvider pageId={pageId}>
         <div className="space-y-default" ref={listRef} data-testid="page-comments">
             {error && <p role="alert">{t('loadFailed')}</p>}
             {!data && !error && <Skeleton className="h-16 w-full" />}
@@ -378,7 +465,7 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
                     <div className="space-y-tight">
                         <p className="text-xs text-content-muted">{writing.anchor ? t('commentingOn') : t('wholePage')}</p>
                         {writing.quote && <blockquote className="page-comment-quote text-xs text-content-default">{writing.quote}</blockquote>}
-                        <Composer people={people} label={t('newLabel')} submitText={t('comment')} initial={null} onCancel={() => setWriting(null)} onSubmit={(doc) => submitNew(doc, writing.anchor)} />
+                        <Composer people={people} label={t('newLabel')} submitText={t('comment')} initial={null} attachTo={attachTo} onCancel={() => setWriting(null)} onSubmit={(doc, uploadIds) => submitNew(doc, writing.anchor, uploadIds)} />
                     </div>
                 ) : (
                     <div className="flex flex-wrap gap-tight">
@@ -412,5 +499,6 @@ export default function PageCommentsPanel({ pageId, bridge: slot, readsPeople }:
             )}
             {data?.truncated && <p className="text-xs text-content-muted">{t('truncated')}</p>}
         </div>
+        </PageFilePathsProvider>
     );
 }

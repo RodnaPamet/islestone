@@ -92,6 +92,15 @@ export type Subject = Readonly<Record<string, string>>;
  */
 export type FixtureName =
     | 'item'
+    | 'heldItemFile'
+    | 'heldPageFile'
+    | 'pageAttachment'
+    | 'pagePdf'
+    | 'pagePdfToken'
+    | 'ownPageUpload'
+    | 'othersPageUpload'
+    | 'ownPageCommentAttachment'
+    | 'othersPageCommentAttachment'
     | 'itemWithDue'
     | 'itemWithRecurrence'
     | 'deletedItem'
@@ -232,6 +241,11 @@ function tusCreation(fileName: string, parent: 'WORK_ITEM' | 'COMMENT', workItem
         'upload-length': '5',
         'upload-metadata': `filename ${b64(fileName)},parent ${b64(parent)},workItemId ${b64(workItemId)}`,
     };
+}
+/** The headers of a page's tus creation (4.4c): the length and the metadata the page route reads. */
+function pageTusCreation(fileName: string, target: 'LISTED' | 'EMBEDDED' | 'COMMENT'): Record<string, string> {
+    const b64 = (v: string) => Buffer.from(v, 'utf8').toString('base64');
+    return { 'tus-resumable': '1.0.0', 'upload-length': '5', 'upload-metadata': `filename ${b64(fileName)},target ${b64(target)}` };
 }
 const TUS_PATCH = { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' };
 
@@ -471,6 +485,9 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'uploads/[uploadId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "another member's upload", fixture: 'othersUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
         { route: 'files/[attachmentId]/route.ts', method: 'GET', key: 'work_items.view', subject: "an available PDF's preview", fixture: 'availablePdf', query: () => ({ as: 'preview' }), expect: READ },
         { route: 'files/[attachmentId]/content/route.ts', method: 'GET', key: 'work_items.view', subject: "the local store's download, by the caller's own token", fixture: 'availablePdfToken', query: (s) => ({ token: s.token! }), expect: READ },
+        // 4.4c (decision 462): "Allow this file" is an Owner's alone; a re-check may be asked by anyone who sees the file.
+        { route: 'files/[attachmentId]/allow/route.ts', method: 'POST', key: 'admin.tenant_lifecycle', subject: "an item's held file", fixture: 'heldItemFile', body: () => ({ reason: 'A supplier form the scanner misreads.' }), expect: OWNER_ONLY },
+        { route: 'files/[attachmentId]/recheck/route.ts', method: 'POST', key: 'work_items.view', subject: "an item's held file", fixture: 'heldItemFile', expect: READ },
         { route: `${W}/attachments/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's attachments", expect: READ },
         { route: `${W}/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.edit', subject: "a fresh item's attachment", fixture: 'itemAttachment', expect: ITEM_EDIT },
         {
@@ -1073,6 +1090,38 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/watch/route.ts', method: 'PUT', key: 'pages.view', subject: 'watching a workspace page', expect: WS_READ },
         { route: 'pages/[pageId]/watch/route.ts', method: 'DELETE', key: 'pages.view', subject: 'stopping watching a workspace page', expect: WS_READ },
         { route: 'pages/[pageId]/mentions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's recorded mentions", expect: WS_READ },
+        // 4.4c: a page's files. The upload and read routes take pages.view and the usecase asks the page's own
+        // key (pages.edit for the page's files and images, pages.comment for a comment's draft), auditing the refusal:
+        // the narrowed member keeps both (its base is MEMBER), a Viewer and the widened viewer hold neither.
+        {
+            route: 'pages/[pageId]/uploads/route.ts', method: 'POST', key: 'pages.view', subject: 'an upload to a fresh page', fixture: 'freshPage',
+            headers: () => pageTusCreation('matrix.txt', 'LISTED'),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'refused'),
+        },
+        {
+            route: 'pages/[pageId]/uploads/route.ts', method: 'POST', key: 'pages.view', subject: "a comment's draft upload on a fresh page", fixture: 'freshPage',
+            headers: () => pageTusCreation('matrix.txt', 'COMMENT'),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'refused'),
+        },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'PATCH', key: 'pages.view', subject: "another member's upload to a page", fixture: 'othersPageUpload', headers: () => TUS_PATCH, expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'DELETE', key: 'pages.view', subject: "the caller's own unfinished upload to a page", fixture: 'ownPageUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: WS_READ },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'DELETE', key: 'pages.view', subject: "another member's upload to a page", fixture: 'othersPageUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'pages/[pageId]/attachments/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's attachments", expect: WS_READ },
+        { route: 'pages/[pageId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.edit', subject: "a fresh page's attachment", fixture: 'pageAttachment', expect: MEMBER_WRITE },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "a file of the caller's own page comment", fixture: 'ownPageCommentAttachment',
+            expect: c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'denied'),
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "a file of another member's page comment", fixture: 'othersPageCommentAttachment',
+            // Only the comment's author changes its files (decision 53), an admin included; the refusal is audited.
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        { route: 'pages/[pageId]/files/[attachmentId]/route.ts', method: 'GET', key: 'pages.view', subject: "a page's available PDF's preview", fixture: 'pagePdf', query: () => ({ as: 'preview' }), expect: WS_READ },
+        { route: 'pages/[pageId]/files/[attachmentId]/content/route.ts', method: 'GET', key: 'pages.view', subject: "the local store's download of a page's file, by the caller's own token", fixture: 'pagePdfToken', query: (s) => ({ token: s.token! }), expect: WS_READ },
+        { route: 'pages/[pageId]/files/[attachmentId]/allow/route.ts', method: 'POST', key: 'admin.tenant_lifecycle', subject: "a page's held file", fixture: 'heldPageFile', body: () => ({ reason: 'A supplier form the scanner misreads.' }), expect: OWNER_ONLY },
+        { route: 'pages/[pageId]/files/[attachmentId]/recheck/route.ts', method: 'POST', key: 'pages.view', subject: "a page's held file", fixture: 'heldPageFile', expect: WS_READ },
+        { route: 'search/page-files/route.ts', method: 'GET', key: 'pages.view', subject: "pages by a file's name (4.4c)", query: () => ({ q: 'zebra' }), expect: WS_READ },
         // 4.1d (decisions 53 and 355): a page's comments for every reader; commenting, replying, resolving and
         // reopening take pages.comment, which the narrowed member keeps (its base is MEMBER) and the widened viewer
         // lacks (it is granted work_items.comment, not pages.comment). An edit is the author's alone; a delete the

@@ -376,6 +376,25 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers: 100,
         maxBuffers100k: 100,
     },
+    // Pages' files (4.4c). The palette's page hits by a file's name: `search_page_attachment_names` (decision 245's
+    // pattern, decision 250's bound, the page tree's visibility), then the pages' rows by id. A page's own
+    // attachments read: the listed and the embedded of the page on (tenantId, pageId, placement), its comments'
+    // on (tenantId, commentId), the embedded ids the store path reads, and the cap's count.
+    {
+        name: 'search: page attachment names',
+        methods: ['SearchVectorRepository.matchPageAttachmentNames', 'PageRepository.findSearchRows'],
+        indexes: ['AttachmentSearchVector_search_lexemes'],
+        maxBuffers: 2600,
+        maxBuffers100k: 26000,
+        conditions: [{ index: 'AttachmentSearchVector_search_lexemes', operator: '@@' }],
+    },
+    {
+        name: "attachments: a page's and its comments'",
+        methods: ['FileRepository.listPageFiles', 'FileRepository.listPageCommentAttachments', 'FileRepository.embeddedIdsOfPage', 'FileRepository.countPageAttachments'],
+        indexes: ['Attachment_tenantId_pageId_placement_idx'],
+        maxBuffers: 200,
+        maxBuffers100k: 200,
+    },
     {
         // The nightly attachment purge (4.4a): one page of attachments removed before the window on
         // Attachment_tenantId_deletedAt_idx, then one page of stored files no attachment names, each probed on
@@ -491,6 +510,7 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
 export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'FileRepository.workItemIsLive': 'one item by primary key (the file check\'s claim, 4.4a)',
     'FileRepository.pageIsLive': 'one page by primary key (the file check\'s claim, 4.4a)',
+    'PageCommentRepository.isLive': "one comment by primary key, narrowed to its page (a read of one of a page comment's files, 4.4c)",
     'FileRepository.commentIsLive': 'one comment by primary key (the file check\'s claim, 4.4a)',
     'CalendarSyncRepository.connectedOfAssignees': 'the named items by primary key (at most 500, after a change to them), joined to their assignees\' calendar connections (3.3b)',
     'WorkItemRepository.findVisible': 'one item by primary key (the write gate)',

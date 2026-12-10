@@ -15,7 +15,7 @@
  */
 import { Readable } from 'node:stream';
 
-import { useUploads, refusalOf, shouldRetry, uploadIdOf } from '@/components/work-items/data/use-uploads';
+import { useUploads, refusalOf, shouldRetry, uploadIdOf, uploadRouteOf } from '@/components/work-items/data/use-uploads';
 import { fileReadPath, previewKindOf, PREVIEW_CONTENT_TYPES, THUMBNAIL_CONTENT_TYPES } from '@/lib/files/attachments';
 import { createDownloadToken, downloadTokenRefusal } from '@/lib/files/download-token';
 import { fileResponse, SERVED_FILE_CSP } from '@/lib/files/http';
@@ -175,6 +175,11 @@ describe('the upload client', () => {
     it('retries network failures, server errors, offset conflicts, locks and rate limits, never a refusal', () => {
         for (const s of [null, 409, 423, 429, 500, 502, 503]) expect(shouldRetry(s)).toBe(true);
         for (const s of [400, 401, 403, 404, 410, 413]) expect(shouldRetry(s)).toBe(false);
+    });
+
+    it("an item's upload goes to /uploads naming its parent; a page's to the page's own route naming a target (4.4c)", () => {
+        expect(uploadRouteOf({ workItemId: 'wi-1', parent: 'COMMENT' })).toEqual({ path: '/uploads', meta: { parent: 'COMMENT', workItemId: 'wi-1' }, fields: ['filename', 'parent', 'workItemId'] });
+        expect(uploadRouteOf({ pageId: 'p/1', target: 'EMBEDDED' })).toEqual({ path: '/pages/p%2F1/uploads', meta: { target: 'EMBEDDED' }, fields: ['filename', 'target'] });
     });
 
     it('is a hook (the client is loaded only when a file is chosen)', () => {

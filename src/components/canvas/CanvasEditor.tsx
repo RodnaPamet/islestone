@@ -92,6 +92,8 @@ import { useTranslations } from 'next-intl';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowToolbarItem,
+    AssetRecordType,
+    AssetToolbarItem,
     atom,
     BaseBoxShapeUtil,
     createShapeId,
@@ -114,6 +116,7 @@ import {
     SelectToolbarItem,
     TextToolbarItem,
     tipTapDefaultExtensions,
+    type TLAssetStore,
     type TLBaseShape,
     type TLBindingUpdate,
     type TLComponents,
@@ -141,11 +144,19 @@ import { useCanvasItemResolver, useCanvasItemWrites, type CanvasCreatedItem } fr
 import { WorkConfigProvider } from '@/components/work-items/data/use-work-config';
 import { AddDependencyDialog } from '@/components/work-items/timeline/TimelineDependencies';
 import { ApiClientError } from '@/lib/data/api-client';
+import { waitForEmbeddedImage } from '@/components/pages/use-page-attachments';
+import { uploadEmbeddedImage } from '@/components/work-items/data/upload-embedded-image';
+import { refusalOf } from '@/components/work-items/data/use-uploads';
 import { CANVAS_ASSET_BASE, TLDRAW_VERSION } from '@/lib/canvas/assets';
+import { pageFileReadPath } from '@/lib/files/attachments';
 import type { DiffClass } from '@/lib/canvas/diff';
 import {
+    CANVAS_ATTACHMENT_ID_PATTERN,
+    CANVAS_IMAGE_CONTENT_TYPES,
     CANVAS_LIMITS,
     CANVAS_LIST_DEPTH,
+    CANVAS_STORE_SRC_PREFIX,
+    IMAGE_SHAPE_TYPE,
     type CanvasRichText,
     isAllowedCanvasUrl,
     richTextPlainText,
@@ -170,7 +181,7 @@ import {
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
-import { useTenantContext } from '@/lib/tenant-context-provider';
+import { useTenantApiUrl, useTenantContext } from '@/lib/tenant-context-provider';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 import { CanvasTools, type TidyUpDirection } from './CanvasTools';
@@ -189,9 +200,20 @@ import {
 const TLDRAW_OPTIONS = { maxPages: 1 } as const;
 const NO_FILE_TYPES: readonly string[] = [];
 /** The whiteboard's tools (decision 388); everything else is deleted, shortcuts included. */
-const KEPT_TOOLS = new Set(['select', 'hand', 'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', 'eraser']);
-/** No media or embeds (images wait for 4.4's upload path) and no tldraw groups. */
-const REMOVED_ACTIONS = ['insert-media', 'insert-embed', 'group', 'ungroup'];
+const KEPT_TOOLS = new Set(['select', 'hand', 'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', 'eraser', 'asset']);
+/**
+ * No embeds and no tldraw groups. "Insert media" stays since 4.4c: it opens
+ * a file picker for the accepted image types (none where the person may not
+ * attach) and hands the files to the canvas's own handler, which uploads
+ * them as the page's embedded attachments. Video is never accepted.
+ */
+const REMOVED_ACTIONS = ['insert-embed', 'group', 'ungroup'];
+/** Whether this canvas takes images from the person now (asked on the server, and the canvas editable). */
+const CanvasImagesContext = createContext(false);
+const IMAGE_FILE_TYPES: readonly string[] = [...CANVAS_IMAGE_CONTENT_TYPES];
+const TAKEN_IMAGE_TYPES = new Set<string>(CANVAS_IMAGE_CONTENT_TYPES);
+/** A placed image is at most this wide or tall on the canvas; the picture keeps its proportions. */
+const IMAGE_PLACED_MAX = 800;
 const TLDRAW_OVERRIDES: TLUiOverrides = {
     tools(_editor, tools) {
         for (const id of Object.keys(tools)) {
@@ -205,6 +227,7 @@ const TLDRAW_OVERRIDES: TLUiOverrides = {
     },
 };
 function CanvasToolbar() {
+    const images = useContext(CanvasImagesContext);
     return (
         <DefaultToolbar>
             <SelectToolbarItem />
@@ -217,6 +240,7 @@ function CanvasToolbar() {
             <ArrowToolbarItem />
             <DrawToolbarItem />
             <LineToolbarItem />
+            {images && <AssetToolbarItem />}
             <EraserToolbarItem />
         </DefaultToolbar>
     );
@@ -536,6 +560,12 @@ export interface CanvasEditorProps {
     tools?: { tidyUp: boolean; export: boolean; title: string } | null;
     /** A compare's classes by shape id (4.2d): an outline round each added, moved or changed shape. */
     overlay?: ReadonlyMap<string, DiffClass> | null;
+    /**
+     * The canvas's page and whether the person may add images to it (4.4c:
+     * `viewer.attach` of the page's attachments read, asked on the server).
+     * Absent: images are neither drawn nor taken.
+     */
+    files?: { pageId: string; attach: boolean } | null;
     /** With no `items` (a version's preview, 4.2d): read the item shapes' cards anyway, for a reader of work items. */
     readsItems?: boolean;
 }
@@ -584,9 +614,12 @@ function CanvasEditorBody({
     onStatus,
     items,
     tools,
+    files,
     onItemIds,
 }: CanvasEditorProps & { onItemIds: (ids: string[]) => void }) {
     const tItems = useTranslations('pages.canvas.items');
+    const tImages = useTranslations('pages.canvas.images');
+    const apiUrl = useTenantApiUrl();
     const tTools = useTranslations('pages.canvas.tools');
     const toast = useToast();
     const { tenantSlug } = useTenantContext();
@@ -612,6 +645,89 @@ function CanvasEditorBody({
     useEffect(() => {
         for (const ref of refs.values()) EXPORT_LABELS.set(ref.id, ref.access === 'read' ? { key: ref.key, title: ref.title } : null);
     }, [refs]);
+    // Images (4.4c): an asset names an embedded attachment of this page; it is drawn from the page's preview route.
+    const filesPageId = files?.pageId ?? null;
+    const assetStore = useMemo<TLAssetStore>(
+        () => ({
+            // Never tldraw's own upload: files reach the canvas through `placeImages` below.
+            upload: async () => {
+                throw new Error('Images are uploaded through the page.');
+            },
+            resolve: (asset) => {
+                const src = asset.props.src;
+                if (!filesPageId || typeof src !== 'string' || !src.startsWith(CANVAS_STORE_SRC_PREFIX)) return null;
+                const id = src.slice(CANVAS_STORE_SRC_PREFIX.length);
+                return CANVAS_ATTACHMENT_ID_PATTERN.test(id) ? apiUrl(pageFileReadPath(filesPageId, id, 'preview')) : null;
+            },
+        }),
+        [apiUrl, filesPageId],
+    );
+    const takesImages = variant === 'editor' && files?.attach === true && mode === 'editing';
+    /** Upload each image as the page's embedded attachment, wait for its check, then place its shape. */
+    const placeImages = useCallback(
+        async (list: readonly File[], point?: VecLike) => {
+            const editor = editorRef.current;
+            if (!editor || !filesPageId) return;
+            const images = list.filter((f) => TAKEN_IMAGE_TYPES.has(f.type));
+            if (images.length < list.length) toast.error(tImages('typeRefused'));
+            if (images.length === 0) return;
+            toast.success(tImages('uploading', { count: images.length }));
+            let offset = 0;
+            for (const file of images) {
+                try {
+                    const attachmentId = await uploadEmbeddedImage(apiUrl, filesPageId, file);
+                    const waited = await waitForEmbeddedImage(apiUrl, filesPageId, attachmentId);
+                    if (waited.outcome !== 'ready') {
+                        toast.error(waited.outcome === 'held' ? tImages('held') : waited.outcome === 'notAnImage' ? tImages('typeRefused') : tImages('notReady'));
+                        continue;
+                    }
+                    if (editorRef.current !== editor || bindingRef.current?.status().mode !== 'editing') continue;
+                    const width = waited.attachment.imageWidth ?? IMAGE_PLACED_MAX;
+                    const height = waited.attachment.imageHeight ?? IMAGE_PLACED_MAX;
+                    const fit = Math.min(1, IMAGE_PLACED_MAX / Math.max(width, height));
+                    const w = Math.max(1, Math.round(width * fit));
+                    const h = Math.max(1, Math.round(height * fit));
+                    const at = point ?? editor.getViewportPageBounds().center;
+                    const assetId = AssetRecordType.createId();
+                    const shapeId = createShapeId();
+                    const mimeType = waited.attachment.contentType;
+                    editor.run(() => {
+                        editor.createAssets([
+                            {
+                                id: assetId,
+                                typeName: 'asset',
+                                type: 'image',
+                                props: {
+                                    w: width,
+                                    h: height,
+                                    // The attachment row holds the name; the document holds the id alone.
+                                    name: '',
+                                    isAnimated: mimeType === 'image/gif',
+                                    mimeType: mimeType && TAKEN_IMAGE_TYPES.has(mimeType) ? mimeType : null,
+                                    src: `${CANVAS_STORE_SRC_PREFIX}${attachmentId}`,
+                                },
+                                meta: {},
+                            },
+                        ]);
+                        editor.createShape({ id: shapeId, type: IMAGE_SHAPE_TYPE, x: at.x - w / 2 + offset, y: at.y - h / 2 + offset, props: { w, h, assetId } });
+                        editor.select(shapeId);
+                    });
+                    offset += 24;
+                } catch (err) {
+                    const refusal = refusalOf(err);
+                    toast.error(
+                        refusal?.status === 413 || refusal?.code === 'FILE_TOO_LARGE'
+                            ? tImages('tooLarge')
+                            : refusal?.code === 'TOO_MANY_ATTACHMENTS'
+                              ? tImages('tooMany')
+                              : (refusal?.message ?? tImages('uploadFailed')),
+                    );
+                }
+            }
+        },
+        [apiUrl, filesPageId, tImages, toast],
+    );
+    const imagesRef = useRef<{ takes: boolean; place: typeof placeImages }>({ takes: false, place: placeImages });
     const resolver = useCanvasItemResolver();
     const writes = useCanvasItemWrites(items?.pageId ?? '');
 
@@ -715,6 +831,7 @@ function CanvasEditorBody({
         editableRef.current = editable;
         onStatusRef.current = onStatus;
         pasteRef.current = { allowed: !!items?.affordances.placeItems && variant === 'editor', place: placePasted };
+        imagesRef.current = { takes: takesImages, place: placeImages };
     });
 
     // The person's access changed: the binding and the editor follow it.
@@ -797,6 +914,7 @@ function CanvasEditorBody({
                 </div>
             )}
             <div className="min-h-0 w-full flex-1">
+                <CanvasImagesContext.Provider value={takesImages}>
                 <Tldraw
                     user={user}
                     options={TLDRAW_OPTIONS}
@@ -805,7 +923,8 @@ function CanvasEditorBody({
                     shapeUtils={SHAPE_UTILS}
                     assetUrls={ASSET_URLS}
                     textOptions={TEXT_OPTIONS}
-                    acceptedImageMimeTypes={NO_FILE_TYPES}
+                    assets={assetStore}
+                    acceptedImageMimeTypes={takesImages ? IMAGE_FILE_TYPES : NO_FILE_TYPES}
                     acceptedVideoMimeTypes={NO_FILE_TYPES}
                     hideUi={variant === 'preview'}
                     onMount={(editor) => {
@@ -817,6 +936,10 @@ function CanvasEditorBody({
                             if (!hit) return false;
                             await pasteRef.current.place(hit, point);
                             return true;
+                        });
+                        // Dropped, pasted or picked image files (4.4c): uploaded as the page's embedded attachments, never read here.
+                        editor.registerExternalContentHandler('files', async ({ files: dropped, point }) => {
+                            if (imagesRef.current.takes) await imagesRef.current.place(dropped, point);
                         });
                         // A pasted key becomes an item shape (decision 131's grammar); any other text is tldraw's own.
                         editor.registerExternalContentHandler('text', async (info) => {
@@ -895,6 +1018,7 @@ function CanvasEditorBody({
                         };
                     }}
                 />
+                </CanvasImagesContext.Provider>
             </div>
             {dialog?.kind === 'add' && <AddWorkItemDialog room={room} onPlace={(ids) => void placeItems(ids)} onClose={() => setDialog(null)} />}
             {dialog?.kind === 'create' && items && (

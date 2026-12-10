@@ -8,7 +8,7 @@ import * as Y from 'yjs';
 import { applyCanvasOperations, CanvasOperationsSchema } from '@/lib/canvas/operations';
 import { projectCanvasDoc } from '@/lib/canvas/projection';
 import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
-import { ALL_RECORDS, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT, WORK_ITEM } from '../../fixtures/canvas/records';
+import { ALL_RECORDS, ASSET, IMAGE, IMAGE_ATTACHMENT_ID, ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT, WORK_ITEM } from '../../fixtures/canvas/records';
 
 function docWith(records: ReadonlyArray<Record<string, unknown>>, extra: Record<string, unknown> = {}): Y.Doc {
     const doc = new Y.Doc();
@@ -35,15 +35,40 @@ describe('projectCanvasDoc', () => {
         const projection = projectCanvasDoc(
             docWith([DOCUMENT, PAGE, TEXT, ARROW, BINDING_START], {
                 'shape:forged': { ...GEO, id: 'shape:forged', props: { ...GEO.props, url: 'javascript:alert(1)' } },
-                'asset:a': { id: 'asset:a', typeName: 'asset' },
+                'video:a': { id: 'video:a', typeName: 'video' },
                 'shape:wrongkey': TEXT,
                 'page:two': { ...PAGE, id: 'page:two' },
                 'shape:orphan': { ...TEXT, id: 'shape:orphan', parentId: 'shape:gone' },
             }),
         );
         // BINDING_START names the note, which is not on this canvas.
-        expect(projection.drops).toEqual({ type: 1, invalid: 1, key: 1, extraPage: 1, kind: 0, orphan: 1, dangling: 1 });
+        expect(projection.drops).toEqual({ type: 1, invalid: 1, key: 1, extraPage: 1, kind: 0, orphan: 1, dangling: 1, file: 0 });
         expect(projection.content.records.map((r) => r.id)).toEqual(['document:document', 'page:page', 'shape:arrow1', 'shape:text1']);
+    });
+
+    it("keeps an image only while its asset names one of the page's own embedded attachments (4.4c)", () => {
+        const own = projectCanvasDoc(docWith([DOCUMENT, PAGE, ASSET, IMAGE]), 'whiteboard', { embeddedIds: new Set([IMAGE_ATTACHMENT_ID]) });
+        expect(own.content.records.map((r) => r.id)).toEqual(['asset:img1', 'document:document', 'page:page', 'shape:image1']);
+        expect(own.attachmentIds).toEqual([IMAGE_ATTACHMENT_ID]);
+        expect(Object.values(own.drops).every((n) => n === 0)).toBe(true);
+
+        // Another page's attachment (or a removed one): the asset is refused as `file`, its image goes with it.
+        const foreign = projectCanvasDoc(docWith([DOCUMENT, PAGE, ASSET, IMAGE]), 'whiteboard', { embeddedIds: new Set(['cmanotherpagesattachment01']) });
+        expect(foreign.content.records.map((r) => r.id)).toEqual(['document:document', 'page:page']);
+        expect(foreign.drops).toMatchObject({ file: 1, dangling: 1 });
+        expect(foreign.attachmentIds).toEqual([]);
+
+        // An asset no image names is left out of the content, and an image whose asset is missing too.
+        const unused = projectCanvasDoc(docWith([DOCUMENT, PAGE, ASSET]), 'whiteboard', { embeddedIds: new Set([IMAGE_ATTACHMENT_ID]) });
+        expect(unused.content.records.map((r) => r.id)).toEqual(['document:document', 'page:page']);
+        const dangling = projectCanvasDoc(docWith([DOCUMENT, PAGE, IMAGE]), 'whiteboard', { embeddedIds: new Set([IMAGE_ATTACHMENT_ID]) });
+        expect(dangling.content.records.map((r) => r.id)).toEqual(['document:document', 'page:page']);
+        expect(dangling.drops.dangling).toBe(1);
+
+        // An asset with a URL never reaches the content, whatever the page holds.
+        const url = projectCanvasDoc(docWith([DOCUMENT, PAGE, IMAGE], { 'asset:img1': { ...ASSET, props: { ...ASSET.props, src: 'https://example.com/a.png' } } }), 'whiteboard', { embeddedIds: new Set([IMAGE_ATTACHMENT_ID]) });
+        expect(url.content.records.map((r) => r.id)).toEqual(['document:document', 'page:page']);
+        expect(url.drops).toMatchObject({ invalid: 1, dangling: 1 });
     });
 
     it('orders the texts by reading order: shapes by position, a frame with what it holds, then connector labels', () => {

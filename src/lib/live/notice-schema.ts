@@ -19,9 +19,18 @@ const UpsertOrDelete = z.enum(['upsert', 'delete']);
 export const WORK_ITEM_PARTS = ['comments', 'activity', 'watchers', 'links', 'relations', 'labels', 'review', 'fields', 'subItems', 'attachments'] as const;
 export type WorkItemPart = (typeof WORK_ITEM_PARTS)[number];
 
-/** A `page` notice's operations: 4.1b's three that touch access, and 4.3a's `comments` (decision 487). */
-export const PAGE_NOTICE_OPS = ['delete', 'move', 'scope', 'comments'] as const;
+/**
+ * A `page` notice's operations: 4.1b's three that touch access, 4.3a's
+ * `comments` (decision 487) and 4.4c's `attachments` (the page's files or a
+ * file's check changed).
+ */
+export const PAGE_NOTICE_OPS = ['delete', 'move', 'scope', 'comments', 'attachments'] as const;
 export type PageNoticeOp = (typeof PAGE_NOTICE_OPS)[number];
+
+/** Does a `page` notice say the page went, moved or changed tree (the ops a connection's access is re-read for)? */
+export function pageOpTouchesAccess(op: PageNoticeOp): boolean {
+    return op === 'delete' || op === 'move' || op === 'scope';
+}
 
 export const ChangeNoticeSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('access'), userId: Id }).strict(),

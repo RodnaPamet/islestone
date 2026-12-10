@@ -11,7 +11,7 @@ A notice names what changed and nothing else (ADR 0005 §4, decision 428). The o
 | Kind | Fields | Who records it |
 |---|---|---|
 | `access` | `userId` | a member removed or deactivated, a role or custom role changed or assigned, a sign-in session revoked (4.1b) |
-| `page` | `op` (`delete`, `move`, `scope`, `comments`), `pageId` | a page deleted or moved; a project archived, deleted or restored (`scope`); a page comment or reply added, edited, deleted, resolved or reopened (`comments`, decision 487, amending 428; the collaboration server ignores it, since it takes no access away) |
+| `page` | `op` (`delete`, `move`, `scope`, `comments`, `attachments`), `pageId` | a page deleted or moved; a project archived, deleted or restored (`scope`); a page comment or reply added, edited, deleted, resolved or reopened (`comments`, decision 487, amending 428; the collaboration server ignores it, since it takes no access away) |
 | `pageTree` | `projectId`, or none for the workspace's tree | a page created, renamed, moved, deleted or restored |
 | `workItem` | `op` (`upsert`, `delete`), `id`, `projectId`, `fromProjectId` on a move, `version` | every write that changes what an item shows |
 | `workItemOrder` | `id`, `projectId` | a `sortKey` write (outside the version) |
@@ -100,6 +100,7 @@ Every view decision 429 names hears its notices through `useChangeNotices`, and 
 | The pages tree, a tree's Deleted list | `pageTree` of its tree | read again |
 | A page (its title, breadcrumb, affordances) | `page` (`delete`, `move`, `scope`) of the page, `pageTree` of its tree | read again; its content is the editor's own document |
 | An open page's comments panel | `page` of op `comments` of the page (decision 487) | read again |
+| An open page's Attachments section, its comments' files and its images | `page` of op `attachments` of the page (4.4c: a file listed, removed, bound to a comment, checked, allowed or re-checked; the collaboration server ignores it) | read again |
 | The bell (4.3a) and the Inbox | `notification` (the person's own) | read again; a row in its undo window stays hidden |
 
 A cycle's and a milestone's counts and burn-up follow their own notice and the catch-up, never every change to an item in them (decision 498): the items list under them is live, and the counts catch up on the next notice of their own, a resync or focus. The command palette's search (`/search`, and 4.1f's Pages group, `/search/pages`) is not a live view: decision 429 does not name it, and an open palette reads as the person types, outside SWR.

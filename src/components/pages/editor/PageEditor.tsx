@@ -46,7 +46,7 @@ import type * as Y from 'yjs';
 
 import { Card } from '@inflect/ui/components/ui/card';
 import { useToast } from '@/components/ui/hooks';
-import { PAGE_FRAGMENT, PageLink, PersonMention, TableOfContentsBlock, WorkItemEmbed, WorkItemMention, pageSchemaExtensions } from '@/lib/pages/schema';
+import { PAGE_FRAGMENT, PageImage, PageLink, PersonMention, TableOfContentsBlock, WorkItemEmbed, WorkItemMention, pageSchemaExtensions } from '@/lib/pages/schema';
 
 import { EditorToolbar } from './EditorToolbar';
 import { findPeople } from './find-people';
@@ -54,6 +54,8 @@ import { PersonSuggestion, WorkItemKeyChips, type PersonOption, type PersonPickS
 import { ReferenceDialogs, type ReferenceRequest } from './ReferenceDialogs';
 import { PageLinkView, PersonMentionView, ReferenceProvider, WorkItemEmbedView, WorkItemMentionView } from './references';
 import { SlashMenu, workItemFromSelection, type SlashActions, type SlashMenuState } from './slash-menu';
+import { PageImageView, PageImagesProvider, pageImageFiles, usePageImagePicker, usePageImageUploads, type PageImageUploads } from './page-images';
+import { usePageAttachments } from '../use-page-attachments';
 import { TableOfContentsView } from './TableOfContentsView';
 import { CommentAnchors, commentEditorHandle } from './comment-anchors';
 import { bridgeOf, type CommentBridgeSlot } from '../comments/comment-bridge';
@@ -91,6 +93,7 @@ const REFERENCE_VIEWS = new Map<string, Parameters<typeof ReactNodeViewRenderer>
     [WorkItemMention.name, WorkItemMentionView],
     [WorkItemEmbed.name, WorkItemEmbedView],
     [PageLink.name, PageLinkView],
+    [PageImage.name, PageImageView],
 ]);
 
 /** What the extensions read when they run (never during a render): the latest `references`. */
@@ -100,6 +103,17 @@ class ReferenceBox {
         return this.value;
     }
     set(value: PageEditorReferences | undefined): void {
+        this.value = value;
+    }
+}
+
+/** The same for the page's image uploads and the file picker (4.4c). */
+class ImageBox {
+    private value: { uploads: PageImageUploads | null; open: (() => void) | null } = { uploads: null, open: null };
+    get() {
+        return this.value;
+    }
+    set(value: { uploads: PageImageUploads | null; open: (() => void) | null }): void {
         this.value = value;
     }
 }
@@ -114,6 +128,11 @@ export default function PageEditor({ doc, provider, editable, references, commen
     const refs = useMemo(() => new ReferenceBox(), []);
     const comments = useMemo(() => bridgeOf(slot), [slot]);
     useEffect(() => refs.set(references), [refs, references]);
+    // Images (4.4c): offered where the server said the caller may attach to this page.
+    const pageId = references?.pageId ?? null;
+    const files = usePageAttachments(pageId);
+    const imageUploads = usePageImageUploads(pageId, editable && files.data?.viewer.attach === true);
+    const imageBox = useMemo(() => new ImageBox(), []);
 
     const extensions = useMemo(() => {
         const actions: SlashActions = {
@@ -123,6 +142,9 @@ export default function PageEditor({ doc, provider, editable, references, commen
             },
             get createItems() {
                 return refs.get()?.createItems ?? false;
+            },
+            get image() {
+                return imageBox.get().open;
             },
         };
         return [
@@ -139,6 +161,7 @@ export default function PageEditor({ doc, provider, editable, references, commen
             PersonSuggestion.configure({ find: (q: string) => findPeople(refs.get()?.people ?? [], q), onState: setPeople }),
             WorkItemKeyChips.configure({ resolve: async (key: string) => (refs.get()?.resolveKey(key) ?? null) }),
             CommentAnchors.configure({ bridge: comments }),
+            pageImageFiles(() => imageBox.get().uploads),
         ];
     },
         // The document and provider identify the editor; the copy does not change while it is open.
@@ -168,6 +191,11 @@ export default function PageEditor({ doc, provider, editable, references, commen
         if (editor && editor.isEditable !== editable) editor.setEditable(editable);
     }, [editor, editable]);
 
+    const picker = usePageImagePicker(editor, imageUploads);
+    useEffect(() => {
+        imageBox.set({ uploads: imageUploads, open: picker.open });
+    });
+
     // The comments panel reaches the editor through the page's bridge (4.1d).
     useEffect(() => {
         if (!editor || !comments) return undefined;
@@ -175,12 +203,14 @@ export default function PageEditor({ doc, provider, editable, references, commen
         return () => comments.setEditor(null);
     }, [comments, editor]);
 
-    const content: ReactNode = <EditorContent editor={editor} />;
+    const editorContent = <EditorContent editor={editor} />;
+    const content: ReactNode = pageId ? <PageImagesProvider pageId={pageId}>{editorContent}</PageImagesProvider> : editorContent;
     return (
         <Card elevation="inset" density="none" data-testid="page-editor" data-editable={editable ? 'true' : 'false'} className="page-editor relative">
             {editor && editable && (
                 <EditorToolbar
                     editor={editor}
+                    onImage={picker.open ?? undefined}
                     onCreateWorkItem={
                         references?.createItems
                             ? () => {
@@ -195,6 +225,7 @@ export default function PageEditor({ doc, provider, editable, references, commen
             {references ? <ReferenceProvider editor={editor} pageId={references.pageId} readsItems={references.readsItems}>
                     {content}
                 </ReferenceProvider> : content}
+            {picker.input}
             {references && editor && editable && <ReferenceDialogs editor={editor} request={request} onClose={() => setRequest(null)} />}
             {people && people.items.length > 0 && people.rect && (
                 <ul

@@ -15,11 +15,14 @@
  *
  * Written fresh for Islestone.
  */
-import { buildTenantSystemJobContext } from '../context-system';
+import { buildTenantSystemJobContext, resolveMemberContext } from '../context-system';
 import { FileRepository } from '../repositories/FileRepository';
 import { purgeWorkspaceAttachments, type AttachmentPurgeCounts } from '../usecases/attachment-purge';
 import { afterFileCheck } from '../usecases/attachment-effects';
+import { ITEM_FILE_READS } from '../usecases/attachment';
+import { recheckHeldFile, type FileRecheckOutcome } from '../usecases/file-allow';
 import { checkUpload, type FileCheckOutcome } from '../usecases/file-check';
+import { pageFileReads } from '../usecases/page-attachment';
 import { drainFileRemovals, type FileRemovalResult } from '../usecases/file-removal';
 import { makeFileThumbnail, type FileThumbnailOutcome } from '../usecases/file-thumbnail';
 import { expireWorkspaceUploads } from '../usecases/file-upload-expiry';
@@ -135,6 +138,39 @@ export async function processFileThumbnail(payload: { tenantId: string; storedFi
         const ctx = await buildTenantSystemJobContext({ tenantId: payload.tenantId, job: 'file-thumbnail' });
         return makeFileThumbnail(ctx, payload.storedFileId);
     });
+}
+
+// ─── file-recheck (4.4c) ────────────────────────────────────────────
+
+/**
+ * One held file's re-check, as the person who asked, re-resolved now: someone
+ * who has left the workspace, or who no longer sees the file's parent,
+ * changes nothing (`REFUSED`, `NOT_HELD`). Never as the system user. Shares
+ * the checks' slots, so re-checks and checks together stay within
+ * `FILE_CHECK_CONCURRENCY`.
+ */
+export async function processFileRecheck(payload: { tenantId: string; storedFileId: string; attachmentId: string; requestedByUserId: string }): Promise<FileRecheckOutcome | 'REFUSED'> {
+    return runJob('file-recheck', () =>
+        withCheckSlot(async () => {
+            const ctx = await resolveMemberContext({ tenantId: payload.tenantId, userId: payload.requestedByUserId, job: 'file-recheck', discriminator: payload.storedFileId });
+            if (!ctx) {
+                logger.info('file recheck refused: the person who asked is no longer an active member', { component: 'jobs', storedFileId: payload.storedFileId });
+                return 'REFUSED' as const;
+            }
+            const outcome = await recheckHeldFile(ctx, payload.attachmentId, (parent) => (parent.pageId ? pageFileReads(parent.pageId) : ITEM_FILE_READS), {
+                afterClean: async (storedFileId) => {
+                    const system = await buildTenantSystemJobContext({ tenantId: payload.tenantId, job: 'file-recheck' });
+                    await afterFileCheck(system, storedFileId, 'CLEAN', {
+                        enqueueThumbnail: async (id) => {
+                            await enqueue('file-thumbnail', { tenantId: payload.tenantId, storedFileId: id });
+                        },
+                    });
+                },
+            });
+            logger.info('file recheck finished', { component: 'jobs', storedFileId: payload.storedFileId, outcome });
+            return outcome;
+        }),
+    );
 }
 
 // ─── file-upload-expiry (4.4b) ──────────────────────────────────────

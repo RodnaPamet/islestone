@@ -80,6 +80,10 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // at the detail's budget, the palette's file-name search at the search's.
     'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },
     'search-files': { '10k': { p50: 100, p95: 250 }, '100k': { p50: 200, p95: 500 } },
+    // 4.4c's (decisions 519 and 531; docs/porting/maps/4.4.md, "Decided by the owner (4.4c)"): an upload's start at
+    // the other writes' 400 ms, a file's preview at 80 / 200 ms, both enforced like the others.
+    'upload-start': { '10k': { p95: 400 }, '100k': { p95: 400 } },
+    'file-preview': { '10k': { p50: 80, p95: 200 }, '100k': { p50: 80, p95: 200 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
@@ -152,6 +156,16 @@ describe('budgets.json', () => {
         expect(t.knownFinding).toBeUndefined();
     });
 
+    it("enforces 4.4c's two file scenarios at the budgets decision 531 set (nightly at 100k)", () => {
+        for (const id of ['upload-start', 'file-preview']) {
+            const s = budgets.scenarios[id]!;
+            expect({ id, enforced: s.enforced, reportedBecause: s.reportedBecause, knownFinding: s.knownFinding }).toEqual({ id, enforced: undefined, reportedBecause: undefined, knownFinding: undefined });
+        }
+        expect(budgets.scenarios['upload-start']!.budgets).toEqual({ '10k': { p95: 400 }, '100k': { p95: 400 } });
+        expect(budgets.scenarios['file-preview']!.budgets).toEqual({ '10k': { p50: 80, p95: 200 }, '100k': { p50: 80, p95: 200 } });
+        expect(budgets.scenarios['upload-start']!.write).toBe(true);
+    });
+
     it("enforces 4.3a's four live-update scenarios, as decision 440 says (nightly at 100k)", () => {
         for (const id of ['stream-connect', 'notice-place', 'notice-delivery', 'notice-fanout']) {
             const s = budgets.scenarios[id]!;
@@ -169,7 +183,7 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));

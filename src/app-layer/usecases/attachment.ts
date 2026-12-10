@@ -31,7 +31,8 @@ import type { Readable } from 'node:stream';
 
 import { enqueue } from '../jobs/queue';
 import { logEvent } from '../events/audit';
-import { mayAttachToItem, mayCommentOnWorkItems, mayRemoveCommentAttachment } from '../policies/attachment.policies';
+import { mayAllowFiles, mayAttachToItem, mayCommentOnWorkItems, mayRemoveCommentAttachment } from '../policies/attachment.policies';
+import { assertCanReadPages } from '../policies/page.policies';
 import { visibleProjects } from '../policies/project-visibility';
 import { assertCanCommentOnWorkItems, assertCanEditWorkItems, assertCanReadWorkItems, mayEditWorkItems } from '../policies/work-item.policies';
 import { FileRepository, type AttachmentReadRow, type FileParentColumns, type FileUploadRow } from '../repositories/FileRepository';
@@ -62,7 +63,14 @@ import { assertServable, servableRefusal } from '@/lib/files/servable';
 import { logger } from '@/lib/observability/logger';
 import { configuredStorageName, getStorageByName } from '@/lib/storage';
 
-/** The parents 4.4b takes uploads for (pages and intake requests are 4.4c's). */
+/**
+ * Which routes an upload is reached through: the work items' (`/uploads`,
+ * 4.4b) or one page's (`/pages/:pageId/uploads`, 4.4c).
+ */
+export type UploadSurface = { kind: 'items' } | { kind: 'page'; pageId: string };
+export const ITEM_UPLOADS: UploadSurface = { kind: 'items' };
+
+/** The parents `POST /uploads` takes (a page's go through `startPageUpload`, 4.4c; intake requests are 4.4d's). */
 export const UPLOAD_PARENTS = ['WORK_ITEM', 'COMMENT'] as const;
 export type UploadParent = (typeof UPLOAD_PARENTS)[number];
 
@@ -73,17 +81,17 @@ export interface StartUploadInput {
     byteCount: bigint;
 }
 
-function storageOff(): AppError {
+export function storageOff(): AppError {
     return new AppError('File storage is not set up on this deployment.', 'SERVICE_UNAVAILABLE', 503, true, { reason: 'FILE_STORAGE_OFF' });
 }
 
-function checksUnavailable(): AppError {
+export function checksUnavailable(): AppError {
     return new AppError('Files cannot be checked for malware right now. Try again in a few minutes.', 'SERVICE_UNAVAILABLE', 503, true, {
         reason: 'FILE_CHECKS_UNAVAILABLE',
     });
 }
 
-function tooMany(limit: number): ConflictError {
+export function tooMany(limit: number): ConflictError {
     return new ConflictError(`At most ${limit} files can be attached here.`, { reason: 'TOO_MANY_ATTACHMENTS', limit });
 }
 
@@ -92,7 +100,7 @@ function tooMany(limit: number): ConflictError {
  * hash-chained `AUTHZ_DENIED` entry a `requirePermission` denial writes (in a
  * transaction of its own, so the request's rollback keeps it), then 403.
  */
-async function refuse(ctx: RequestContext, entity: string, entityId: string, reason: string, message: string): Promise<never> {
+export async function refuseFileWrite(ctx: RequestContext, entity: string, entityId: string, reason: string, message: string): Promise<never> {
     await appendAuditEntryOrQueue({
         tenantId: ctx.tenantId,
         userId: ctx.userId,
@@ -127,7 +135,7 @@ function uploadParentColumns(input: StartUploadInput): FileParentColumns {
 export async function startUpload(ctx: RequestContext, input: StartUploadInput, now: Date = new Date()): Promise<FileUploadRow> {
     assertCanReadWorkItems(ctx);
     if (input.parent === 'WORK_ITEM' ? !mayEditWorkItems(ctx) : !mayCommentOnWorkItems(ctx)) {
-        await refuse(ctx, 'WorkItem', input.workItemId, input.parent === 'WORK_ITEM' ? 'ATTACH_NEEDS_EDIT' : 'ATTACH_NEEDS_COMMENT', 'You cannot attach files here.');
+        await refuseFileWrite(ctx, 'WorkItem', input.workItemId, input.parent === 'WORK_ITEM' ? 'ATTACH_NEEDS_EDIT' : 'ATTACH_NEEDS_COMMENT', 'You cannot attach files here.');
     }
     if (input.byteCount <= BigInt(0)) throw badRequest('An empty file cannot be attached.', { reason: 'FILE_EMPTY' });
     if (!configuredStorageName()) throw storageOff();
@@ -162,12 +170,16 @@ export async function startUpload(ctx: RequestContext, input: StartUploadInput, 
  * The caller's own live upload (tus `HEAD`, `PATCH`, `DELETE`): anyone
  * else's, an expired one or a refused one is the same 404.
  */
-export async function assertOwnUpload(ctx: RequestContext, uploadId: string, now: Date = new Date()): Promise<FileUploadRow> {
-    assertCanReadWorkItems(ctx);
+export async function assertOwnUpload(ctx: RequestContext, uploadId: string, now: Date = new Date(), surface: UploadSurface = ITEM_UPLOADS): Promise<FileUploadRow> {
+    if (surface.kind === 'items') assertCanReadWorkItems(ctx);
+    else assertCanReadPages(ctx);
     const upload = await runInTenantContext(ctx, (db) => FileRepository.findUpload(db, ctx, uploadId));
     if (!upload || upload.uploadedByUserId !== ctx.userId || upload.expiresAt <= now || (upload.failure !== null && upload.storedFileId === null)) {
         throw notFound('Upload not found');
     }
+    // An upload is reached only through its own parent's routes (4.4c): an
+    // item's under the work-item keys, a page's under the pages keys.
+    if (surface.kind === 'items' ? upload.workItemId === null : upload.pageId !== surface.pageId) throw notFound('Upload not found');
     return upload;
 }
 
@@ -206,8 +218,8 @@ export async function finishUpload(ctx: RequestContext, uploadId: string, now: D
  * tus `DELETE`: the person stops an unfinished upload. Its reservation comes
  * back and the row goes; a finished one is the check's and is not stopped.
  */
-export async function cancelUpload(ctx: RequestContext, uploadId: string, now: Date = new Date()): Promise<{ cancelled: boolean }> {
-    await assertOwnUpload(ctx, uploadId, now);
+export async function cancelUpload(ctx: RequestContext, uploadId: string, now: Date = new Date(), surface: UploadSurface = ITEM_UPLOADS): Promise<{ cancelled: boolean }> {
+    await assertOwnUpload(ctx, uploadId, now, surface);
     const outcome = await runInTenantContext(ctx, async (db) => {
         const usage = await FileRepository.lockUsage(db, ctx);
         const upload = await FileRepository.lockUpload(db, ctx, uploadId);
@@ -236,8 +248,13 @@ function heldOf(check: AttachmentReadRow['storedFile']['check']): AttachmentData
     return null;
 }
 
-/** One attachment as the routes answer it; `removable` is asked by the caller. */
-export function attachmentDataOf(row: AttachmentReadRow, names: ReadonlyMap<string, string | null>, removable: boolean): AttachmentData {
+/**
+ * One attachment as the routes answer it; `removable` is asked by the caller.
+ * A held file offers "Allow this file" to a caller {@link mayAllowFiles}
+ * admits and a re-check to a person who sees it; an allowed one is download
+ * only (no preview is ever made of a file that was not found clean).
+ */
+export function attachmentDataOf(ctx: RequestContext, row: AttachmentReadRow, names: ReadonlyMap<string, string | null>, removable: boolean): AttachmentData {
     const file = row.storedFile;
     const refusal = servableRefusal(file);
     const state: AttachmentData['state'] = refusal === null ? 'available' : refusal === 'FILE_CHECKING' ? 'checking' : 'held';
@@ -249,7 +266,7 @@ export function attachmentDataOf(row: AttachmentReadRow, names: ReadonlyMap<stri
         contentType,
         state,
         held: state === 'held' ? heldOf(file.check) : null,
-        preview: state === 'available' ? previewKindOf(contentType) : null,
+        preview: state === 'available' && file.check === 'CLEAN' ? previewKindOf(contentType) : null,
         thumbnail: state === 'available' && file.thumbnailKey !== null,
         imageWidth: file.imageWidth,
         imageHeight: file.imageHeight,
@@ -257,10 +274,13 @@ export function attachmentDataOf(row: AttachmentReadRow, names: ReadonlyMap<stri
         createdBy: row.createdByUserId ? { id: row.createdByUserId, name: names.get(row.createdByUserId) ?? null } : null,
         commentId: row.commentId,
         removable,
+        allowed: file.check !== 'CLEAN' && file.allowedAt !== null,
+        allowable: state === 'held' && mayAllowFiles(ctx),
+        recheckable: state === 'held' && !ctx.apiKeyId,
     };
 }
 
-async function namesOf(db: PrismaTx, ctx: RequestContext, rows: readonly AttachmentReadRow[]): Promise<Map<string, string | null>> {
+export async function namesOf(db: PrismaTx, ctx: RequestContext, rows: readonly AttachmentReadRow[]): Promise<Map<string, string | null>> {
     const ids = [...new Set(rows.map((r) => r.createdByUserId).filter((id): id is string => id !== null))];
     const parties = await MembershipRepository.partiesOf(db, ctx, ids);
     return new Map(parties.map((p) => [p.userId, p.name]));
@@ -278,7 +298,7 @@ export async function listWorkItemAttachments(ctx: RequestContext, workItemId: s
         const settings = await FileRepository.getSettings(db, ctx);
         const open = configuredStorageName() !== null && (settings?.attachmentsOn ?? true);
         const attachToComment = open && mayCommentOnWorkItems(ctx) && item.project.archivedAt === null;
-        return { attachments: rows.map((r) => attachmentDataOf(r, names, remove)), viewer: { attach: open && remove, attachToComment } };
+        return { attachments: rows.map((r) => attachmentDataOf(ctx, r, names, remove)), viewer: { attach: open && remove, attachToComment } };
     });
 }
 
@@ -300,7 +320,7 @@ export async function commentAttachmentsInTx(
     for (const row of rows) {
         const comment = row.commentId ? byId.get(row.commentId) : undefined;
         if (!comment) continue;
-        const data = attachmentDataOf(row, names, mayRemoveCommentAttachment(ctx, comment, item));
+        const data = attachmentDataOf(ctx, row, names, mayRemoveCommentAttachment(ctx, comment, item));
         out.set(comment.id, [...(out.get(comment.id) ?? []), data]);
     }
     return out;
@@ -341,16 +361,16 @@ export async function bindCommentUploadsInTx(db: PrismaTx, ctx: RequestContext, 
     return ids;
 }
 
-async function removeLocked(db: PrismaTx, ctx: RequestContext, row: AttachmentReadRow, now: Date): Promise<void> {
-    await FileRepository.softDeleteAttachment(db, ctx, row.id, row.workItemId, now);
-    await SearchVectorRepository.removeForSource(db, ctx, { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId ?? '', commentId: row.commentId });
+export async function removeLockedAttachmentInTx(db: PrismaTx, ctx: RequestContext, row: AttachmentReadRow, now: Date): Promise<void> {
+    await FileRepository.softDeleteAttachment(db, ctx, row.id, row, now);
+    await SearchVectorRepository.removeForSource(db, ctx, { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId });
     await logEvent(db, ctx, {
         action: 'ATTACHMENT_REMOVED',
         entityType: 'Attachment',
         entityId: row.id,
         details: 'An attachment was removed',
         detailsJson: { category: 'entity_lifecycle', entityName: 'Attachment', operation: 'deleted' },
-        metadata: { parent: row.parent, workItemId: row.workItemId, commentId: row.commentId, storedFileId: row.storedFile.id },
+        metadata: { parent: row.parent, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId, storedFileId: row.storedFile.id },
     });
 }
 
@@ -362,7 +382,7 @@ export async function removeAttachment(ctx: RequestContext, workItemId: string, 
         if (!(await FileRepository.lockAttachment(db, ctx, attachmentId))) throw notFound('Attachment not found');
         const row = await FileRepository.findAttachment(db, ctx, attachmentId);
         if (!row || row.workItemId !== workItemId || row.commentId !== null || row.parent !== 'WORK_ITEM') throw notFound('Attachment not found');
-        await removeLocked(db, ctx, row, now);
+        await removeLockedAttachmentInTx(db, ctx, row, now);
         return { removed: true as const };
     });
 }
@@ -388,12 +408,12 @@ export async function removeCommentAttachment(
             throw new ConflictError("This comment is the work item's answer. Clear the answer first, then change its files.", { reason: 'ANSWER_LOCKED' });
         }
         if (comment.authorUserId !== ctx.userId) {
-            await refuse(ctx, 'Comment', commentId, 'COMMENT_FILES_AUTHOR_ONLY', "Only the comment's author can remove its files.");
+            await refuseFileWrite(ctx, 'Comment', commentId, 'COMMENT_FILES_AUTHOR_ONLY', "Only the comment's author can remove its files.");
         }
         if (!(await FileRepository.lockAttachment(db, ctx, attachmentId))) throw notFound('Attachment not found');
         const row = await FileRepository.findAttachment(db, ctx, attachmentId);
         if (!row || row.workItemId !== workItemId || row.commentId !== commentId) throw notFound('Attachment not found');
-        await removeLocked(db, ctx, row, now);
+        await removeLockedAttachmentInTx(db, ctx, row, now);
         return { removed: true as const };
     });
 }
@@ -407,8 +427,21 @@ export type FileRead =
 /** The content types the app streams inline (a preview or a thumbnail): never anything else. */
 const INLINE_TYPES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf']);
 
-/** Read the attachment under its parent's view rule: 404 for anything the caller may not see. */
-async function readableAttachment(db: PrismaTx, ctx: RequestContext, attachmentId: string): Promise<AttachmentReadRow> {
+/**
+ * Where a read comes from (4.4c): the work items' route, which serves the
+ * listed files of items and their comments, or one page's, which serves that
+ * page's listed and embedded files and its comments'. Each loads the row
+ * under its parent's view rule (404 for anything the caller may not see) and
+ * names its own token route for the local store.
+ */
+export interface FileReadScope {
+    assertRead(ctx: RequestContext): void;
+    load(db: PrismaTx, ctx: RequestContext, attachmentId: string): Promise<AttachmentReadRow>;
+    contentPath(row: AttachmentReadRow): string;
+}
+
+/** Read the attachment under its item's view rule: 404 for anything the caller may not see. */
+async function readableItemAttachment(db: PrismaTx, ctx: RequestContext, attachmentId: string): Promise<AttachmentReadRow> {
     const row = await FileRepository.findAttachment(db, ctx, attachmentId);
     if (!row || row.placement !== 'LISTED' || row.workItemId === null || (row.parent !== 'WORK_ITEM' && row.parent !== 'COMMENT')) {
         throw notFound('File not found');
@@ -418,15 +451,23 @@ async function readableAttachment(db: PrismaTx, ctx: RequestContext, attachmentI
     return row;
 }
 
+export const ITEM_FILE_READS: FileReadScope = {
+    assertRead: assertCanReadWorkItems,
+    load: readableItemAttachment,
+    contentPath: (row) => `/files/${encodeURIComponent(row.id)}/content`,
+};
+
 /**
- * `GET /files/:attachmentId?as=download|preview|thumbnail`. Only an
- * available file is served (409 `FILE_CHECKING`, 403 `FILE_HELD`). A download
- * is audited `FILE_DOWNLOADED` here, once per request; the URL it answers
- * lives {@link SIGNED_DOWNLOAD_URL_TTL_SECONDS}.
+ * `GET /files/:attachmentId?as=download|preview|thumbnail` and, for a page's
+ * files, `GET /pages/:pageId/files/:attachmentId` (4.4c). Only an available
+ * file is served (409 `FILE_CHECKING`, 403 `FILE_HELD`). A download is audited
+ * `FILE_DOWNLOADED` here, once per request; the URL it answers lives
+ * {@link SIGNED_DOWNLOAD_URL_TTL_SECONDS}. A file an Owner allowed is
+ * downloaded only: it has no preview and no thumbnail.
  */
-export async function readAttachmentFile(ctx: RequestContext, attachmentId: string, as: FileReadAs, now: Date = new Date()): Promise<FileRead> {
-    assertCanReadWorkItems(ctx);
-    const row = await runInTenantContext(ctx, (db) => readableAttachment(db, ctx, attachmentId));
+export async function readAttachmentFile(ctx: RequestContext, attachmentId: string, as: FileReadAs, now: Date = new Date(), scope: FileReadScope = ITEM_FILE_READS): Promise<FileRead> {
+    scope.assertRead(ctx);
+    const row = await runInTenantContext(ctx, (db) => scope.load(db, ctx, attachmentId));
     const file = row.storedFile;
     assertServable(file);
     const storage = getStorageByName(file.provider);
@@ -439,16 +480,17 @@ export async function readAttachmentFile(ctx: RequestContext, attachmentId: stri
                 entityId: row.id,
                 details: 'A file was downloaded',
                 detailsJson: { category: 'access', event: 'file_downloaded' },
-                metadata: { storedFileId: file.id, workItemId: row.workItemId },
+                metadata: { storedFileId: file.id, workItemId: row.workItemId, pageId: row.pageId, ...(file.check !== 'CLEAN' ? { allowed: true } : {}) },
             }),
         );
         const signed = await storage.createSignedDownloadUrl(file.storageKey, { downloadFilename: file.fileName, contentType: file.contentType ?? undefined });
         if (signed) return { kind: 'redirect', url: signed };
         const token = createDownloadToken({ tenantId: ctx.tenantId, attachmentId: row.id, userId: ctx.userId }, now);
-        return { kind: 'redirect', url: `/api/t/${encodeURIComponent(ctx.tenantSlug ?? '')}/files/${encodeURIComponent(row.id)}/content?token=${encodeURIComponent(token)}` };
+        return { kind: 'redirect', url: `/api/t/${encodeURIComponent(ctx.tenantSlug ?? '')}${scope.contentPath(row)}?token=${encodeURIComponent(token)}` };
     }
 
-    const kind = previewKindOf(file.contentType);
+    // Only a file found clean is ever shown inline.
+    const kind = file.check === 'CLEAN' ? previewKindOf(file.contentType) : null;
     if (!kind) throw notFound('This file has no preview.');
     const key = kind === 'pdf' ? (as === 'preview' ? file.storageKey : null) : as === 'preview' ? file.previewKey : file.thumbnailKey;
     if (!key) {
@@ -460,18 +502,19 @@ export async function readAttachmentFile(ctx: RequestContext, attachmentId: stri
 }
 
 /**
- * The local store's download (`GET /files/:id/content?token=`): the token is
- * the person's, for this attachment, minted by {@link readAttachmentFile}
- * within the last five minutes; the parent's rule is asked again.
+ * The local store's download (`GET /files/:id/content?token=`, and a page's
+ * twin): the token is the person's, for this attachment, minted by
+ * {@link readAttachmentFile} within the last five minutes; the parent's rule
+ * is asked again.
  */
-export async function readAttachmentContent(ctx: RequestContext, attachmentId: string, token: string, now: Date = new Date()): Promise<FileRead> {
-    assertCanReadWorkItems(ctx);
+export async function readAttachmentContent(ctx: RequestContext, attachmentId: string, token: string, now: Date = new Date(), scope: FileReadScope = ITEM_FILE_READS): Promise<FileRead> {
+    scope.assertRead(ctx);
     const refusal = downloadTokenRefusal(token, { tenantId: ctx.tenantId, attachmentId, userId: ctx.userId }, now);
     if (refusal) {
         logger.info('file download token refused', { component: 'files', reason: refusal });
         throw forbidden('This download link has expired. Download the file again.');
     }
-    const row = await runInTenantContext(ctx, (db) => readableAttachment(db, ctx, attachmentId));
+    const row = await runInTenantContext(ctx, (db) => scope.load(db, ctx, attachmentId));
     const file = row.storedFile;
     assertServable(file);
     const storage = getStorageByName(file.provider);

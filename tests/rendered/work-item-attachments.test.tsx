@@ -53,6 +53,9 @@ function file(id: string, over: Partial<AttachmentData> = {}): AttachmentData {
         createdBy: { id: 'u-ada', name: 'Ada Lovelace' },
         commentId: null,
         removable: true,
+        allowed: false,
+        allowable: false,
+        recheckable: false,
         ...over,
     };
 }

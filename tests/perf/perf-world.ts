@@ -60,6 +60,8 @@ export interface PerfWorld {
     commentedPageId: string;
     /** Sub-phase 4.4b: the live item with the most live attachments, on it and its comments (the detail's attachments read). */
     attachmentItemId: string;
+    /** The page holding the most live attachments, its comments' included (4.4c). */
+    attachmentPageId: string;
 }
 
 export function perfShape(): string {
@@ -174,6 +176,13 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
         project.id,
     );
+    const attachmentPage = await one<{ id: string }>(
+        db,
+        `SELECT a."pageId" AS "id" FROM "Attachment" a JOIN "Page" g ON g."id" = a."pageId" AND g."tenantId" = a."tenantId"
+          WHERE a."tenantId" = $1 AND a."pageId" IS NOT NULL AND a."deletedAt" IS NULL AND g."deletedAt" IS NULL
+          GROUP BY a."pageId" ORDER BY count(*) DESC, a."pageId" LIMIT 1`,
+        tenantId,
+    );
     const attachmentItem = await one<{ id: string }>(
         db,
         `SELECT a."workItemId" AS "id" FROM "Attachment" a JOIN "WorkItem" w ON w."id" = a."workItemId" AND w."deletedAt" IS NULL
@@ -217,5 +226,6 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         namingPageIds: naming.map((r) => r.id),
         commentedPageId: commented.id,
         attachmentItemId: attachmentItem.id,
+        attachmentPageId: attachmentPage.id,
     };
 }

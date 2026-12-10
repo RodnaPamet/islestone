@@ -11,6 +11,13 @@
 /** At most this many attachments on one parent (409 `TOO_MANY_ATTACHMENTS`); the list reads are bounded by it. */
 export const ATTACHMENTS_PER_PARENT = 200;
 
+/**
+ * At most this many embedded files (images in the text, or on the canvas) on
+ * one page (4.4c; 409 `TOO_MANY_ATTACHMENTS`). The store path reads a page's
+ * embedded ids bounded by it.
+ */
+export const EMBEDDED_PER_PAGE = 200;
+
 /** At most this many uploads one comment binds when it is posted. */
 export const COMMENT_UPLOADS_MAX = 20;
 
@@ -63,6 +70,12 @@ export interface AttachmentData {
     commentId: string | null;
     /** The caller may remove it (asked on the server). */
     removable: boolean;
+    /** An Owner allowed this held file (decision 462): it is `available`, download only, and says so. */
+    allowed: boolean;
+    /** The caller may "Allow this file" (a held file, asked on the server: `admin.tenant_lifecycle`, a person). */
+    allowable: boolean;
+    /** The caller may ask for a re-check (a held file that is not allowed; anyone who sees it). */
+    recheckable: boolean;
 }
 
 export interface WorkItemAttachmentsData {
@@ -76,6 +89,19 @@ export interface WorkItemAttachmentsData {
     viewer: { attach: boolean; attachToComment: boolean };
 }
 
+export interface PageAttachmentsData {
+    attachments: AttachmentData[];
+    /** The images the page's content (or the canvas) may show: its `EMBEDDED` attachments, never listed and never removed by a person. */
+    embedded: AttachmentData[];
+    /**
+     * What the caller may do here, asked on the server: attach to the page or
+     * embed an image in it (`pages.edit`), and attach while writing a comment
+     * (`pages.comment`); all false while the workspace's attachments are off,
+     * no store is configured or the page's project is archived.
+     */
+    viewer: { attach: boolean; attachToComment: boolean };
+}
+
 /** `as` of the read route. */
 export type FileReadAs = 'download' | 'preview' | 'thumbnail';
 
@@ -83,3 +109,18 @@ export type FileReadAs = 'download' | 'preview' | 'thumbnail';
 export function fileReadPath(attachmentId: string, as: FileReadAs): string {
     return `/files/${encodeURIComponent(attachmentId)}?as=${as}`;
 }
+
+/** The read route's path for a page's attachment (4.4c: a route under the pages keys), relative to the workspace's API. */
+export function pageFileReadPath(pageId: string, attachmentId: string, as: FileReadAs): string {
+    return `/pages/${encodeURIComponent(pageId)}/files/${encodeURIComponent(attachmentId)}?as=${as}`;
+}
+
+/** The detected types an image in a page's text or on a canvas may have (4.4c): the ones with a stripped preview copy. */
+export const EMBEDDED_IMAGE_CONTENT_TYPES = THUMBNAIL_CONTENT_TYPES;
+
+/** The response header naming the attachment a finished upload made (4.4c); absent for a comment's draft. */
+export const ATTACHMENT_ID_HEADER = 'X-Attachment-Id';
+
+/** A reason for "Allow this file" is at least this long (decision 462) and at most {@link ALLOW_REASON_MAX}. */
+export const ALLOW_REASON_MIN = 10;
+export const ALLOW_REASON_MAX = 500;

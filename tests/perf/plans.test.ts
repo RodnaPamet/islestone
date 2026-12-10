@@ -217,6 +217,19 @@ const RUNNERS: Record<string, Runner> = {
         const comments = await db.comment.findMany({ where: { tenantId: ctx.tenantId, workItemId: w.attachmentItemId, deletedAt: null }, select: { id: true }, take: 50 });
         return FileRepository.listCommentAttachments(db, ctx, w.attachmentItemId, comments.map((c) => c.id));
     },
+    // As `searchPageAttachmentNames` reads them (4.4c): the names' matches, then the pages' rows by id.
+    'search: page attachment names': async (w, db, ctx, v) => {
+        const hits = (await SearchVectorRepository.matchPageAttachmentNames(db, ctx, v, FILE_NAME_QUERY, 20)).matches;
+        return PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.pageId));
+    },
+    // As a page reads its files (4.4c): its own, its first comments', the ids the store path checks and the cap's count.
+    "attachments: a page's and its comments'": async (w, db, ctx) => {
+        await FileRepository.listPageFiles(db, ctx, w.attachmentPageId);
+        const comments = await db.comment.findMany({ where: { tenantId: ctx.tenantId, pageId: w.attachmentPageId, deletedAt: null }, select: { id: true }, take: 50 });
+        await FileRepository.listPageCommentAttachments(db, ctx, w.attachmentPageId, comments.map((c) => c.id));
+        await FileRepository.embeddedIdsOfPage(db, ctx, w.attachmentPageId);
+        return FileRepository.countPageAttachments(db, ctx, w.attachmentPageId, 'LISTED', new Date());
+    },
     // As `searchPages` reads them (4.1f): the content matches, their rows by id, the comment snippets' bodies.
     'search: page contents and snippets': async (w, db, ctx, v) => {
         const hits = (await PageSearchVectorRepository.matchPages(db, ctx, v, CONTENT_QUERY, 20)).matches;

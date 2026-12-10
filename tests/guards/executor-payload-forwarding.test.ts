@@ -60,6 +60,7 @@ describe('GUARD: executors read their payload', () => {
             'cycle-rollover',
             'file-check',
             'file-check-sweep',
+            'file-recheck',
             'file-removal',
             'file-thumbnail',
             'file-upload-expiry',

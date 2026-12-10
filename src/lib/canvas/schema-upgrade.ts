@@ -17,6 +17,12 @@
  *     schema while tldraw is pinned (decision 379). A client still on
  *     revision 1 sees revision 2 and opens read-only ("saved by a newer
  *     version of Islestone. Reload to keep editing.").
+ *   - 2 → 3 (4.4c): revision 3 admits image assets and tldraw's image shape
+ *     and changes nothing else, so every revision-2 record is a revision-3
+ *     record as it stands. tldraw's serialised schema does not change (the
+ *     image shape and the asset sequences were always part of it; the canvas
+ *     schema refused their records), so the stored one is kept and the step
+ *     writes the new revision alone.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -37,6 +43,9 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     1: (meta) => {
         meta.delete(CANVAS_META_TLDRAW_SCHEMA);
         meta.set(CANVAS_META_REVISION, 2);
+    },
+    2: (meta) => {
+        meta.set(CANVAS_META_REVISION, 3);
     },
 };
 

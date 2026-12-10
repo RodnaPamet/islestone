@@ -14,7 +14,7 @@ import { checkUpload } from '@/app-layer/usecases/file-check';
 import { reserveUpload } from '@/app-layer/usecases/file-upload';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { stagedUploadPath } from '@/lib/files/config';
-import { FakeScanner } from '@/lib/files/fake-scanner';
+import { eicarTestString, FakeScanner } from '@/lib/files/fake-scanner';
 
 /** The smallest file `file-type` reads as `application/pdf`. */
 export const TINY_PDF = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'latin1');
@@ -25,15 +25,19 @@ export const TINY_PNG = Buffer.from(
     'hex',
 );
 
+/** What a fixture's file hangs from: an item (or one of its comments), or since 4.4c a page (or one of its comments). */
+export type FixtureParent = { workItemId: string; commentId?: string | null } | { pageId: string; commentId?: string | null; placement?: 'LISTED' | 'EMBEDDED' };
+
 /** An upload reserved and staged, finished, not yet checked. */
-export async function stagedUploadOf(ctx: RequestContext, input: { workItemId: string; commentId?: string | null; bytes: Buffer; fileName: string; completed?: boolean }) {
+export async function stagedUploadOf(ctx: RequestContext, input: FixtureParent & { bytes: Buffer; fileName: string; completed?: boolean }) {
+    const onPage = 'pageId' in input;
     const upload = await reserveUpload(ctx, {
-        parent: input.commentId === undefined ? 'WORK_ITEM' : 'COMMENT',
-        workItemId: input.workItemId,
+        parent: input.commentId === undefined || input.commentId === null ? (onPage ? 'PAGE' : 'WORK_ITEM') : 'COMMENT',
+        workItemId: onPage ? null : input.workItemId,
         commentId: input.commentId ?? null,
-        pageId: null,
+        pageId: onPage ? input.pageId : null,
         intakeRequestId: null,
-        placement: 'LISTED',
+        placement: onPage ? (input.placement ?? 'LISTED') : 'LISTED',
         fileName: input.fileName,
         byteCount: BigInt(input.bytes.length),
         completed: input.completed ?? true,
@@ -43,18 +47,31 @@ export async function stagedUploadOf(ctx: RequestContext, input: { workItemId: s
     return upload;
 }
 
-/** An available (CLEAN) attachment of an item, or of one of its comments. */
-export async function availableAttachment(
-    ctx: RequestContext,
-    input: { workItemId: string; commentId?: string | null; bytes?: Buffer; fileName?: string },
-): Promise<{ attachmentId: string; storedFileId: string; uploadId: string }> {
-    const upload = await stagedUploadOf(ctx, { ...input, bytes: input.bytes ?? TINY_PDF, fileName: input.fileName ?? 'matrix.pdf' });
-    const outcome = await checkUpload(ctx, upload.id, { scanner: new FakeScanner() });
-    if (outcome !== 'CLEAN') throw new Error(`file fixture: the check answered ${outcome}`);
+async function checkedAttachment(ctx: RequestContext, uploadId: string, want: 'CLEAN' | 'QUARANTINED') {
+    const outcome = await checkUpload(ctx, uploadId, { scanner: new FakeScanner() });
+    if (outcome !== want) throw new Error(`file fixture: the check answered ${outcome}, not ${want}`);
     return runInTenantContext(ctx, async (db) => {
-        const row = await FileRepository.findUpload(db, ctx, upload.id);
+        const row = await FileRepository.findUpload(db, ctx, uploadId);
         const storedFileId = row!.storedFileId!;
         const attachments = await FileRepository.attachmentsOfFile(db, ctx, storedFileId);
-        return { attachmentId: attachments[0]!.id, storedFileId, uploadId: upload.id };
+        return { attachmentId: attachments[0]!.id, storedFileId, uploadId };
     });
+}
+
+/** An available (CLEAN) attachment of an item or a page, or of one of their comments. */
+export async function availableAttachment(
+    ctx: RequestContext,
+    input: FixtureParent & { bytes?: Buffer; fileName?: string },
+): Promise<{ attachmentId: string; storedFileId: string; uploadId: string }> {
+    const upload = await stagedUploadOf(ctx, { ...input, bytes: input.bytes ?? TINY_PDF, fileName: input.fileName ?? 'matrix.pdf' });
+    return checkedAttachment(ctx, upload.id, 'CLEAN');
+}
+
+/** A held (QUARANTINED) attachment: the EICAR test file, which the in-process scanner names (4.4c: "Allow this file", the re-check). */
+export async function heldAttachment(
+    ctx: RequestContext,
+    input: FixtureParent & { fileName?: string },
+): Promise<{ attachmentId: string; storedFileId: string; uploadId: string }> {
+    const upload = await stagedUploadOf(ctx, { ...input, bytes: Buffer.from(eicarTestString(), 'latin1'), fileName: input.fileName ?? 'held.txt' });
+    return checkedAttachment(ctx, upload.id, 'QUARANTINED');
 }

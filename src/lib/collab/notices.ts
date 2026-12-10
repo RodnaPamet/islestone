@@ -7,6 +7,7 @@
  *   { kind: 'access'; userId }                              this person's access changed
  *   { kind: 'page'; op: 'delete'|'move'|'scope'; pageId }   this page went, moved, or its tree changed
  *   { kind: 'page'; op: 'comments'; pageId }                 this page's comments changed (decision 487)
+ *   { kind: 'page'; op: 'attachments'; pageId }              this page's files changed (4.4c)
  *   { kind: 'workItem'; op: 'upsert'|'delete'; id; projectId; fromProjectId?; version }
  *   { kind: 'workItemOrder'; id; projectId }                its `sortKey` moved (outside the version)
  *   { kind: 'workItemPart'; id; projectId; part }           a sub-resource changed (no version moves)

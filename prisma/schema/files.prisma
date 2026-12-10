@@ -214,7 +214,8 @@ model StoredFileRemoval {
 /// parent's ids are copied from the attachment for the read's visibility
 /// join. `lexemes` is plaintext by decision 452 (the name stays encrypted);
 /// written only through `SearchVectorRepository`'s seam and read only by the
-/// SECURITY DEFINER `search_attachment_names`. What Prisma cannot say (the
+/// SECURITY DEFINER `search_attachment_names` and, for pages (4.4c),
+/// `search_page_attachment_names`. What Prisma cannot say (the
 /// two partial indexes, the CHECKs, the grants) is in migration
 /// `20270111120200_attachment_search`.
 model AttachmentSearchVector {
@@ -235,6 +236,8 @@ model AttachmentSearchVector {
   attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, workItemId])
+  /// A page's attachments' names (4.4c).
+  @@index([tenantId, pageId])
   /// The rebuild's page: rows built at an older revision.
   @@index([tenantId, revision])
 }

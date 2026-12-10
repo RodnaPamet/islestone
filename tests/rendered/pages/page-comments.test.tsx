@@ -60,6 +60,7 @@ const comment = (id: string, over: Partial<PageCommentData> = {}): PageCommentDa
     editedAt: null,
     createdAt: '2026-12-01T10:00:00.000Z',
     affordances: { edit: true, deleteBasis: 'author' },
+    attachments: [],
     ...over,
 });
 

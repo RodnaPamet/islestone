@@ -74,7 +74,7 @@ import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { createDownloadToken } from '@/lib/files/download-token';
 
-import { availableAttachment, stagedUploadOf } from '../../helpers/file-fixture';
+import { availableAttachment, heldAttachment, stagedUploadOf } from '../../helpers/file-fixture';
 import { prismaTestClient, resetDatabase } from '../../helpers/db';
 import { makeRequestContext } from '../../helpers/make-context';
 
@@ -516,6 +516,35 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         }
         case 'canvasPage':
             return { pageId: (await createPage(owner, { projectId: null, title: `Canvas ${nextSeq()}`, kind: 'CANVAS' })).id };
+        // 4.4c: files of a fresh workspace page and of its comments, and held files.
+        case 'heldItemFile': {
+            const workItemId = await freshItem(w);
+            return { workItemId, attachmentId: (await heldAttachment(ctxAs(w, 'ANN'), { workItemId })).attachmentId };
+        }
+        case 'heldPageFile':
+        case 'pageAttachment':
+        case 'pagePdf':
+        case 'pagePdfToken': {
+            const p = await createPage(owner, { projectId: null, title: `F ${nextSeq()}` });
+            const file = name === 'heldPageFile' ? await heldAttachment(ctxAs(w, 'ANN'), { pageId: p.id }) : await availableAttachment(ctxAs(w, 'ANN'), { pageId: p.id });
+            const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
+            return { pageId: p.id, attachmentId: file.attachmentId, token };
+        }
+        case 'ownPageUpload':
+        case 'othersPageUpload': {
+            const p = await createPage(owner, { projectId: null, title: `U ${nextSeq()}` });
+            const uploader = name === 'ownPageUpload' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const upload = await stagedUploadOf(uploader, { pageId: p.id, bytes: Buffer.from('hello'), fileName: 'draft.txt', completed: false });
+            return { pageId: p.id, uploadId: upload.id };
+        }
+        case 'ownPageCommentAttachment':
+        case 'othersPageCommentAttachment': {
+            const p = await createPage(owner, { projectId: null, title: `CF ${nextSeq()}` });
+            const author = name === 'ownPageCommentAttachment' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const comment = await addPageComment(author, p.id, { body: pageDoc(`with a file ${nextSeq()}`) });
+            const file = await availableAttachment(author, { pageId: p.id, commentId: comment.id });
+            return { pageId: p.id, commentId: comment.id, attachmentId: file.attachmentId };
+        }
         case 'ownPageComment': {
             // Written while the caller could comment (a MEMBER context with their id), on a fresh workspace page.
             const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });

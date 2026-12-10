@@ -61,7 +61,10 @@ export function CanvasVersionPreview({
     readsItems,
     overlay = null,
     label,
+    pageId,
 }: {
+    /** The canvas's page: its images are drawn from the page's preview route (4.4c). */
+    pageId?: string;
     records: readonly CanvasRecord[];
     readsItems: boolean;
     overlay?: ReadonlyMap<string, DiffClass> | null;
@@ -94,6 +97,7 @@ export function CanvasVersionPreview({
                     onStatus={noop}
                     items={null}
                     readsItems={readsItems}
+                    files={pageId ? { pageId, attach: false } : null}
                     overlay={overlay}
                 />
             </PreviewBoundary>
@@ -171,7 +175,7 @@ export function CanvasVersionCompare({
                 </div>
             ) : (
                 <div className="grid gap-default p-3 lg:grid-cols-[1fr_minmax(16rem,22rem)]">
-                    <CanvasVersionPreview records={next} readsItems={readsItems} overlay={diff.shapes} label={tCanvas('compareDrawing', { to: labelOf(toId) })} />
+                    <CanvasVersionPreview pageId={pageId} records={next} readsItems={readsItems} overlay={diff.shapes} label={tCanvas('compareDrawing', { to: labelOf(toId) })} />
                     <CanvasDiffOverlay diff={diff} base={base} next={next} />
                 </div>
             )}

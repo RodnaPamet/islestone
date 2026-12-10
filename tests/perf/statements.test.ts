@@ -306,6 +306,17 @@ const SCENARIOS: Scenario[] = [
         params: (w) => ({ workItemId: w.attachmentItemId }),
         budget: 8,
     },
+    // Pages' files (4.4c): the palette's page hits by a file's name, a route of its own so `/search/pages` keeps its 5,
+    // and a page's attachments read (the page's gate, its files and its comments', the uploaders' names, the settings).
+    { name: 'search: page file names', file: `${ROUTES}/search/page-files/route.ts`, method: 'GET', path: () => `/search/page-files?q=${encodeURIComponent('отчет')}&limit=20`, budget: 5 },
+    {
+        name: "a page's attachments",
+        file: `${ROUTES}/pages/[pageId]/attachments/route.ts`,
+        method: 'GET',
+        path: (w) => `/pages/${w.attachmentPageId}/attachments`,
+        params: (w) => ({ pageId: w.attachmentPageId }),
+        budget: 8,
+    },
     { name: 'detail: the item', file: `${ROUTES}/work-items/[workItemId]/route.ts`, method: 'GET', path: (w) => `/work-items/${w.itemId}`, params: (w) => ({ workItemId: w.itemId }), budget: 14 },
     // Live updates (4.3a, decision 430): the rows read of 100 changed items, and the list asked which of them it holds.
     // Both are the list's own select over the given ids: whatever the number of ids, never a statement per row (8 each,

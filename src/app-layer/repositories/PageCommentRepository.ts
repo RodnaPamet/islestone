@@ -86,6 +86,12 @@ export class PageCommentRepository {
         return db.comment.findFirst({ where: { id, pageId, tenantId: ctx.tenantId, deletedAt: null }, select: COMMENT_SELECT });
     }
 
+    /** Is this a live comment of the page (a read of one of its files, 4.4c)? */
+    static async isLive(db: PrismaTx, ctx: Ctx, pageId: string, id: string): Promise<boolean> {
+        const row = await db.comment.findFirst({ where: { tenantId: ctx.tenantId, pageId, id, deletedAt: null }, select: { id: true } });
+        return row !== null;
+    }
+
     /**
      * One live comment of the page, locked `FOR UPDATE`: a reply locks its
      * root, so a delete of the root (which deletes its replies) and the

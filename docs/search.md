@@ -117,6 +117,17 @@ Owner decision 452 (option B of the map's question 5; ADR 0008 as amended) keeps
 - **The rebuild** gains a third walk, `staleAttachmentPage` (keyset pages of 500 over the listed attachments of items and item comments, whatever the state of their parents, each page reading only its own rows), the names read through the decrypting client (`attachmentNameTexts`), keeping each vector's time; `SEARCH_INDEX_REBUILT` counts `attachmentNames`.
 - **The seed.** `scripts/seed-scale/attachments.ts` gives one live item in ten one to three attachments and one live comment in twenty one or two, their names of Bulgarian and English words, with their vectors through the bulk path, so the plan checks read real rows.
 
+## Page attachment names (4.4c)
+
+A page's listed files and a page comment's are searched by name as an item's are, through the same table and seam and a function of their own.
+
+- **The stored form.** `AttachmentSearchVector` gains nothing but rows: a page's attachment has `pageId` set and `workItemId` NULL (exactly one of the two, by CHECK, migration `20270113120000_page_attachments`), a page comment's also its `commentId`. An image in a page or on a canvas (`placement` `EMBEDDED`) has no row.
+- **One seam.** Still `SearchVectorRepository.replaceForSource` with the source kind `attachmentName` (the source names an item or a page, never both), called by `FileRepository.createAttachment`; `removeLockedAttachmentInTx` and `softDeleteAttachment` remove it.
+- **The read.** `search_page_attachment_names(query, all projects, project ids, limit)` answers `(attachmentId, pageId, commentId, rank, bounded)`: decision 245's pattern with the page tree's visibility (a workspace page, or a live, unarchived, visible project's), the attachment live and `LISTED`, the page live, a comment's file only while the comment is live, each page once by its best attachment, and decision 250's bound. It is a **sibling** of `search_attachment_names`, not its replacement (decision 534, which also keeps the route `GET /search/page-files`): the item function's body and pinned hash do not change, and neither answers the other's rows. Its hash is pinned in `tests/helpers/search-definer.ts`.
+- **The route and the palette.** `GET /api/t/<slug>/search/page-files?q=&limit=` (`pages.view`; `searchPageAttachmentNames` in `src/app-layer/usecases/attachment-search.ts`) answers pages found by a file's name, `matchedIn: 'attachment'`, the name as the snippet (decrypted under the same visibility, never stored). The palette asks it when it searches pages (`mayReadPagesOf`) and drops a hit for a page its Pages group already found. A route of its own, so `/search/pages` keeps its statements budget.
+- **The rebuild** walks page attachments in the same third walk (`staleAttachmentPage` reads listed attachments of items and pages alike).
+- **The seed.** One live page in ten holds one to three attachments, and some page comments one or two, from a random stream of their own (`<slug>:page-attachments`) so the item attachments' rows do not move.
+
 ## The route
 
 `GET /api/t/<slug>/search?q=<query>[&limit=<n>]` (`src/app/api/t/[tenantSlug]/search/route.ts`) answers a `SearchResponse` (`src/lib/search/types.ts`): hits ranked highest first, each with its type, title, subtitle (the item's key, the project's prefix), href and score, and `meta` with the query used, per-type counts, the cap and whether any type was cut.

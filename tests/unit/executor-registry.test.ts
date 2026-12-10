@@ -50,6 +50,7 @@ describe('executorRegistry — default registrations', () => {
             'cycle-rollover',
             'file-check',
             'file-check-sweep',
+            'file-recheck',
             'file-removal',
             'file-thumbnail',
             'file-upload-expiry',

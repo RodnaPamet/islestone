@@ -75,6 +75,8 @@ The server subscribes to every workspace's channel (`src/lib/live/notice-subscri
 
 **A canvas** (4.2b) has its own branch: the server reads the page's kind when it loads the document, and stores a canvas through `storeCanvasContent` instead (the canvas projection: the records the canvas schema keeps, sorted, and their texts in reading order; refused past a canvas cap with `canvas-full`; no version, mention or search vector yet). [`docs/canvas.md`](canvas.md), "The store path" and "Caps".
 
+- from 4.4c, images (decision 457; ADR 0005 §6.7): `storePageContent` and `storeCanvasContent` read the page's own live `EMBEDDED` attachment ids in the store's transaction and hand them to the projection, which keeps an image node, a canvas asset or an image shape only when it names one of them; any other is dropped and counted, never stored in the projection and never served. The Yjs state itself is stored as it is, as for every dropped node.
+
 A store whose state vector did not change and that has no new contributor writes nothing. `PageContentRepository.store` is the only writer of the row's state and projections, called only from `storePageContent`, which only the server calls (`tests/guards/page-content-write-seam.test.ts`); a page's create writes the row empty and the purge's cascade deletes it.
 
 ## Client ids and attribution (4.1c; decision 354)

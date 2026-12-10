@@ -20,6 +20,7 @@ import { formatKey } from '../domain/work-item-key';
 import { runInTenantContext } from '@/lib/db-context';
 import { previewKindOf } from '@/lib/files/attachments';
 import { logger } from '@/lib/observability/logger';
+import { tenantPagePath } from '@/lib/pages/paths';
 import { tenantWorkItemPath } from '@/lib/work-item-paths';
 
 import { createFileHeldNotifications } from '../notifications/file-held';
@@ -73,6 +74,8 @@ export async function afterFileCheck(
                 : (await MembershipRepository.activeMembershipsBySeniority(db, ctx, 50)).filter((m) => m.role === 'OWNER').map((m) => m.userId);
             const items = await WorkItemRepository.listForFanOut(db, ctx, facts.workItemIds.slice(0, 1));
             const item = items[0];
+            // A page's file (4.4c): the bell links to the page and says "a page".
+            const pageId = item ? null : (facts.pageIds[0] ?? null);
             await createFileHeldNotifications(db, {
                 tenantId: ctx.tenantId,
                 type: outcome === 'QUARANTINED' ? 'FILE_QUARANTINED' : 'FILE_UNCHECKED',
@@ -80,7 +83,8 @@ export async function afterFileCheck(
                 userIds,
                 toUploader,
                 workItem: item ? { id: item.id, key: formatKey(item.project.keyPrefix, item.number) } : null,
-                linkUrl: item && slugged.tenantSlug ? tenantWorkItemPath(slugged.tenantSlug, item.id) : null,
+                onPage: pageId !== null,
+                linkUrl: !slugged.tenantSlug ? null : item ? tenantWorkItemPath(slugged.tenantSlug, item.id) : pageId ? tenantPagePath(slugged.tenantSlug, pageId) : null,
             });
         });
     } catch (err) {

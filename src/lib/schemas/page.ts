@@ -85,6 +85,8 @@ export const CreatePageCommentSchema = z
         body: CommentBody,
         parentCommentId: id.nullish(),
         anchor: z.object({ from: anchorHalf, to: anchorHalf }).strict().nullish(),
+        /** The caller's finished uploads attached while writing it (4.4c). */
+        uploadIds: z.array(id).max(20).optional(),
     })
     .strict()
     .refine((b) => !(b.parentCommentId && b.anchor), { message: 'A reply takes no anchor.' });

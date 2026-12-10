@@ -44,6 +44,9 @@ import {
     shapeText,
     TldrawStoreSchemaSchema,
     WORK_ITEM_SHAPE_TYPE,
+    IMAGE_SHAPE_TYPE,
+    canvasAttachmentIdOf,
+    type CanvasAssetRecord,
     type CanvasBindingRecord,
     type CanvasCap,
     type CanvasContent,
@@ -53,7 +56,7 @@ import {
     type TldrawStoreSchema,
 } from './schema';
 
-export type CanvasDropReason = 'type' | 'invalid' | 'key' | 'extraPage' | 'kind' | 'orphan' | 'dangling';
+export type CanvasDropReason = 'type' | 'invalid' | 'key' | 'extraPage' | 'kind' | 'orphan' | 'dangling' | 'file';
 export type CanvasDrops = Record<CanvasDropReason, number>;
 
 export interface CanvasOverCap {
@@ -73,14 +76,22 @@ export interface CanvasProjection {
      * sorted, each once: what the store path writes as `PageItemMention`.
      */
     workItemIds: string[];
+    /** The attachments the kept image shapes' assets name (4.4c), sorted, each once. */
+    attachmentIds: string[];
     /** The first cap the document is past, or `null`. */
     over: CanvasOverCap | null;
     /** The revision the document's `meta` names (`null` when unset or unreadable). */
     revision: number | null;
 }
 
+/** What the caller knows about the canvas beyond its document. */
+export interface CanvasProjectionChecks {
+    /** The canvas's own `EMBEDDED` attachments (the store path passes them); absent: ids are checked for their form alone. */
+    embeddedIds?: ReadonlySet<string>;
+}
+
 export function emptyCanvasDrops(): CanvasDrops {
-    return { type: 0, invalid: 0, key: 0, extraPage: 0, kind: 0, orphan: 0, dangling: 0 };
+    return { type: 0, invalid: 0, key: 0, extraPage: 0, kind: 0, orphan: 0, dangling: 0, file: 0 };
 }
 
 /** The first cap `counts` is past, or `null` (decision 389). */
@@ -125,7 +136,7 @@ const byPosition = (a: CanvasShapeRecord, b: CanvasShapeRecord) => a.y - b.y || 
  * Project a canvas's Yjs document (`kind` decides the shapes admitted,
  * decision 401; a whiteboard admits every kind the schema holds).
  */
-export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): CanvasProjection {
+export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', checks: CanvasProjectionChecks = {}): CanvasProjection {
     const drops = emptyCanvasDrops();
     const recordsMap = doc.getMap<unknown>(CANVAS_RECORDS_MAP);
     const counts = rawCanvasCounts(recordsMap.values());
@@ -135,6 +146,7 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): C
     let page: CanvasRecord | null = null;
     const shapes = new Map<string, CanvasShapeRecord>();
     const bindings: CanvasBindingRecord[] = [];
+    const assets = new Map<string, CanvasAssetRecord>();
     // Sorted keys: the projection never depends on the map's insertion order.
     for (const key of [...recordsMap.keys()].sort()) {
         const parsed = parseCanvasRecord(recordsMap.get(key));
@@ -162,6 +174,21 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): C
             case 'binding':
                 bindings.push(record);
                 break;
+            case 'asset': {
+                // An asset names one embedded attachment of this canvas (4.4c;
+                // ADR 0005 §6.7): any other id is dropped where the caller knows them.
+                const id = canvasAttachmentIdOf(record.props.src);
+                if (id !== null && (!checks.embeddedIds || checks.embeddedIds.has(id))) assets.set(record.id, record);
+                else drops.file += 1;
+                break;
+            }
+        }
+    }
+    // An image shape with no kept asset draws nothing: it goes with it.
+    for (const shape of [...shapes.values()]) {
+        if (shape.type === IMAGE_SHAPE_TYPE && !assets.has(shape.props.assetId)) {
+            shapes.delete(shape.id);
+            drops.dangling += 1;
         }
     }
 
@@ -184,9 +211,12 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): C
         return ok;
     });
 
+    // An asset no kept image shape names is left out: the content holds what it draws.
+    const used = new Set([...kept.values()].flatMap((s) => (s.type === IMAGE_SHAPE_TYPE ? [s.props.assetId] : [])));
     const records: CanvasRecord[] = [
         ...(document ? [document] : []),
         ...(page ? [page] : []),
+        ...[...assets.values()].filter((a) => used.has(a.id)),
         ...kept.values(),
         ...keptBindings,
     ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -196,6 +226,7 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard'): C
         content: { revision: CANVAS_SCHEMA_REVISION, schema, records },
         texts: canvasTexts(kept, page?.id ?? null),
         workItemIds: [...new Set([...kept.values()].flatMap((s) => (s.type === WORK_ITEM_SHAPE_TYPE ? [s.props.workItemId] : [])))].sort(),
+        attachmentIds: [...new Set([...assets.values()].filter((a) => used.has(a.id)).map((a) => canvasAttachmentIdOf(a.props.src)!))].sort(),
         drops,
         counts,
         over: canvasOverCap(counts),
