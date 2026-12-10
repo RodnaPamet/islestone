@@ -390,6 +390,34 @@ export interface FileUploadExpiryPayload {
     tenantId?: string;
 }
 
+/**
+ * A completed checklist record's PDF (sub-phase 4.5c; decision 474): rendered
+ * and filed through 4.4's file path. Enqueued after a completion, by its own
+ * retry (`attempt`), by `checklist-record-pdf-sweep`, and as the one
+ * re-render of a PDF whose check could not finish (`rerender`).
+ */
+export interface ChecklistRecordPdfPayload {
+    tenantId: string;
+    recordId: string;
+    /** The retry this run is (1 the first retry); absent on a first run. */
+    attempt?: number;
+    /** Render again a PDF whose check ended UNCHECKED and nobody allowed. */
+    rerender?: boolean;
+    /** Queued by the sweep: a failure waits for the next sweep instead of queuing its own retries. */
+    fromSweep?: boolean;
+}
+
+/** Every 15 minutes: completed records with no PDF after 10 minutes, and PDFs that could not be checked (4.5c). No `tenantId` sweeps every live workspace. */
+export interface ChecklistRecordPdfSweepPayload {
+    tenantId?: string;
+}
+
+/** A completed checklist record's bells and emails, once its PDF's check ended (4.5c; decision 475). */
+export interface ChecklistRecordSendPayload {
+    tenantId: string;
+    recordId: string;
+}
+
 export interface CalendarTeardownPayload {
     tenantId: string;
     connectionId: string;
@@ -456,6 +484,9 @@ export interface JobPayloadMap {
     'file-thumbnail': FileThumbnailPayload;
     'file-upload-expiry': FileUploadExpiryPayload;
     'file-recheck': FileRecheckPayload;
+    'checklist-record-pdf': ChecklistRecordPdfPayload;
+    'checklist-record-pdf-sweep': ChecklistRecordPdfSweepPayload;
+    'checklist-record-send': ChecklistRecordSendPayload;
 }
 
 /** Union of all valid job names */
@@ -755,6 +786,29 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'fixed', delay: 60_000 },
         removeOnComplete: 30,
         removeOnFail: 100,
+    },
+    'checklist-record-pdf': {
+        // One attempt: a failed render queues its own retry (1, 5 and 30
+        // minutes, then hourly for a day), and the sweep is the backstop.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+    },
+    'checklist-record-pdf-sweep': {
+        // One attempt: the next quarter hour is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'checklist-record-send': {
+        // Three attempts for a database error; a send that ran is recorded
+        // (`CHECKLIST_RECORD_SENT`) and never runs twice.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
     },
 };
 

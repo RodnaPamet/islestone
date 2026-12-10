@@ -62,6 +62,12 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'file-thumbnail':
         "One available image's thumbnail and stripped preview copy (sub-phase 4.4b, decisions 458 and 459): " +
         'dispatched by processFileCheck after a CLEAN check of a previewable image (afterFileCheck).',
+    'checklist-record-pdf':
+        "One completed checklist record's PDF (sub-phase 4.5c, decision 474): dispatched by completeChecklistRecord after its commit, " +
+        "by the render's own retry, by processChecklistRecordPdfSweep every quarter hour, and as the one re-render after an UNCHECKED check.",
+    'checklist-record-send':
+        "One completed checklist record's bells and emails (sub-phase 4.5c, decision 475): dispatched by the file check's " +
+        "continuation once the record's PDF check ended (afterChecklistRecordPdfCheck).",
 };
 
 function registeredExecutorJobsIn(src: string): string[] {

@@ -24,6 +24,7 @@ import {
     buildWorkItemWaitingOnEmail,
     buildWorkItemMentionedEmail,
     buildChecklistSignOffRequestedEmail,
+    buildChecklistRecordCompletedEmail,
     buildPageMentionedEmail,
     buildWorkItemReviewEmail,
     buildTimesheetReturnedEmail,
@@ -36,6 +37,7 @@ import {
     type WorkItemWaitingOnPayload,
     type WorkItemMentionedPayload,
     type ChecklistSignOffRequestedPayload,
+    type ChecklistRecordCompletedPayload,
     type PageMentionedPayload,
     type WorkItemReviewPayload,
     type TimesheetReturnedPayload,
@@ -78,6 +80,8 @@ export interface EmailPayloadByType {
     PAGE_MENTIONED: PageMentionedPayload;
     /** Sub-phase 4.5b (decision 478): a section ready for your sign-off, when your preference is IMMEDIATE. */
     CHECKLIST_SIGN_OFF_REQUESTED: ChecklistSignOffRequestedPayload;
+    /** Sub-phase 4.5c (decision 475): a completed checklist record, its PDF attached at send when it can be. */
+    CHECKLIST_RECORD_COMPLETED: ChecklistRecordCompletedPayload;
 }
 
 type EmailPayloadMap = { [K in EmailNotificationType]: EmailPayloadByType[K] };
@@ -93,6 +97,14 @@ export type EnqueueEmailInput = {
         requestId?: string;
         /** A Reply-To (2.6c: an emailed request's reply address). Not personal data. */
         replyTo?: string;
+        /**
+         * Sub-phase 4.5c (decision 475): the checklist record's PDF this email
+         * attaches, resolved by `processOutbox` when it sends. Only the
+         * completed record's email takes one (a CHECK and a trigger hold it,
+         * and `tests/guards/outbox-attachment-seam.test.ts` holds that only
+         * the checklist record send names one).
+         */
+        attachmentId?: K extends 'CHECKLIST_RECORD_COMPLETED' ? string : never;
     };
 }[EmailNotificationType];
 
@@ -151,7 +163,7 @@ export async function enqueueEmail(
     db: PrismaTx,
     input: EnqueueEmailInput,
 ): Promise<{ id: string; dedupeKey: string } | null> {
-    const { tenantId, type, toEmail, entityId, sendAfter, requestId, replyTo } = input;
+    const { tenantId, type, toEmail, entityId, sendAfter, requestId, replyTo, attachmentId } = input;
 
     // Check tenant settings — skip if disabled
     const enabled = await isNotificationsEnabled(db, tenantId);
@@ -185,6 +197,7 @@ export async function enqueueEmail(
                 dedupeKey,
                 ...(sendAfter ? { sendAfter } : {}),
                 ...(replyTo ? { replyTo } : {}),
+                ...(attachmentId ? { attachmentId } : {}),
             },
         ],
         skipDuplicates: true,
@@ -231,6 +244,8 @@ async function buildEmailContent(input: EnqueueEmailInput): Promise<EmailTemplat
             return buildPageMentionedEmail(input.payload);
         case 'CHECKLIST_SIGN_OFF_REQUESTED':
             return buildChecklistSignOffRequestedEmail(input.payload);
+        case 'CHECKLIST_RECORD_COMPLETED':
+            return buildChecklistRecordCompletedEmail(input.payload);
         case 'INTAKE_CONFIRM_ADDRESS':
             return buildIntakeRequesterEmail('CONFIRM', input.payload);
         case 'INTAKE_ACCEPTED':

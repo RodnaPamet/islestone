@@ -13,3 +13,6 @@ deploy/postgres/tsearch_data/** -text
 # The intake email seed corpus (Hardening H2f): raw messages with CRLF line
 # endings, NUL bytes and Latin-1; a checkout must hand them over byte for byte.
 tests/fixtures/intake-email-corpus/** -text
+# The PDF font (sub-phase 4.5c): pinned by sha256 (ADR 0007 E12), so a
+# checkout must never rewrite its bytes.
+assets/fonts/** -text

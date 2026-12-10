@@ -22,7 +22,7 @@ import { Prisma, type CheckResultValue, type ChecklistRecordStatus, type FileChe
 
 import type { PrismaTx } from '@/lib/db-context';
 import { CHECKLIST_CHECKS_MAX, CHECKLIST_SECTIONS_MAX } from '@/lib/checklists/types';
-import { ITEM_RECORDS_TAKE, type EvidenceCounts } from '@/lib/checklists/record-types';
+import { ATTACHMENTS_PER_CHECK_RESULT, ITEM_RECORDS_TAKE, type EvidenceCounts } from '@/lib/checklists/record-types';
 import { recordNotice } from '@/lib/live/collector';
 import { isHeldKey } from '@/lib/storage/keys';
 
@@ -33,6 +33,14 @@ type Ctx = Pick<RequestContext, 'tenantId' | 'userId'>;
 
 /** A record keeps every result a move removed: far beyond what moves leave behind. */
 export const RECORD_RESULTS_TAKE = CHECKLIST_CHECKS_MAX * 8;
+/** The PDF sweep's two pages (4.5c), each at most this many records. */
+export const PDF_SWEEP_PAGE = 100;
+/**
+ * How far back the PDF sweep looks (4.5c): a day of retries after a
+ * completion, and an hour more. A record whose PDF could not be made in that
+ * time is left without one and its page says so; nothing is retried for ever.
+ */
+export const PDF_SWEEP_WINDOW_MS = 25 * 60 * 60 * 1000;
 /** Sign-off rows of one record, superseded ones included. */
 export const RECORD_SIGN_OFFS_TAKE = CHECKLIST_SECTIONS_MAX * 16;
 
@@ -565,6 +573,11 @@ export class ChecklistRecordRepository {
     }
 
     /** The workspace's slug, for a bell's link when the context carries none (a job's). */
+    /** The workspace's name and slug (a checklist record's PDF names the workspace and links to the record). */
+    static async workspaceOf(db: PrismaTx, ctx: Ctx): Promise<{ name: string; slug: string } | null> {
+        return db.tenant.findFirst({ where: { id: ctx.tenantId }, select: { name: true, slug: true } });
+    }
+
     static async tenantSlug(db: PrismaTx, ctx: Ctx): Promise<string | null> {
         return (await db.tenant.findFirst({ where: { id: ctx.tenantId }, select: { slug: true } }))?.slug ?? null;
     }
@@ -577,6 +590,16 @@ export class ChecklistRecordRepository {
               JOIN "ChecklistRecord" w ON w."id" = r."recordId" AND w."tenantId" = r."tenantId"
               JOIN "Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId"
              WHERE r."tenantId" = ${ctx.tenantId} AND r."id" = ${checkResultId}`;
+        return rows[0] ?? null;
+    }
+
+    /** The project of a checklist record (its PDF's read asks its visibility, 4.5c). */
+    static async recordProjectOf(db: PrismaTx, ctx: Ctx, recordId: string) {
+        const rows = await db.$queryRaw<Array<{ projectId: string; projectLive: boolean }>>`
+            SELECT w."projectId", (p."deletedAt" IS NULL) AS "projectLive"
+              FROM "ChecklistRecord" w
+              JOIN "Project" p ON p."id" = w."projectId" AND p."tenantId" = w."tenantId"
+             WHERE w."tenantId" = ${ctx.tenantId} AND w."id" = ${recordId}`;
         return rows[0] ?? null;
     }
 
@@ -656,6 +679,108 @@ export class ChecklistRecordRepository {
 
     /** The record's notice after its evidence changed (the attachment's own writer records the item part's). */
     static touched(db: PrismaTx, ctx: Ctx, w: NoticedChecklistRecord): void {
+        recordNotice(db, ctx.tenantId, noticeOfRecord(w));
+    }
+    // ─── The PDF (4.5c) ─────────────────────────────────────────────
+
+    /** Whether a record is there and completed (a PDF upload's parent, checked when the file check claims it). */
+    static async isCompleted(db: PrismaTx, ctx: Ctx, id: string): Promise<boolean> {
+        const row = await db.checklistRecord.findFirst({ where: { id, tenantId: ctx.tenantId }, select: { status: true } });
+        return row?.status === 'COMPLETED';
+    }
+
+    /**
+     * A record's PDFs, the removed one of a re-render included (at most
+     * `PDF_RENDERS_MAX`), oldest first, on `Attachment_tenantId_checklistRecordId_idx`.
+     */
+    static async generatedPdfsOf(db: PrismaTx, ctx: Ctx, recordId: string) {
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, checklistRecordId: recordId, parent: 'CHECKLIST_RECORD', placement: 'GENERATED' },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: 10,
+            select: {
+                id: true,
+                deletedAt: true,
+                createdAt: true,
+                storedFile: { select: { id: true, check: true, allowedAt: true, storageKey: true, byteCount: true, sha256: true } },
+            },
+        });
+    }
+
+    /**
+     * Every live evidence file of a record's results, the removed results'
+     * included, with its decrypted name (the PDF lists each): by `checkResultId
+     * IN` the record's results on `Attachment_tenantId_checkResultId_idx`,
+     * bounded by the results' own bound times the per-result cap.
+     */
+    static async evidenceFilesOf(db: PrismaTx, ctx: Ctx, recordId: string) {
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, parent: 'CHECK_RESULT', deletedAt: null, checkResult: { tenantId: ctx.tenantId, recordId } },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: RECORD_RESULTS_TAKE * ATTACHMENTS_PER_CHECK_RESULT,
+            select: {
+                id: true,
+                checkResultId: true,
+                storedFile: {
+                    select: { id: true, fileName: true, byteCount: true, sha256: true, check: true, allowedAt: true, storageKey: true, contentType: true, previewKey: true, provider: true },
+                },
+            },
+        });
+    }
+
+    /**
+     * The PDF sweep's page, across live workspaces (as the drain's login role):
+     * completed records with no live PDF since `completedBefore`, oldest first,
+     * and live PDFs whose check could not finish, not allowed, rendered once
+     * (the sweep renders each again once), both no older than `since`
+     * (`PDF_SWEEP_WINDOW_MS`). Bounded by `PDF_SWEEP_PAGE` each; each half
+     * walks its own partial index (`ChecklistRecord_pdf_sweep`,
+     * `Attachment_generated_pdfs`), so a quarter hour's sweep never reads a
+     * workspace's older records or files.
+     */
+    static async pdfSweepPage(db: PrismaTx, completedBefore: Date, since: Date): Promise<Array<{ tenantId: string; recordId: string; rerender: boolean }>> {
+        return db.$queryRaw<Array<{ tenantId: string; recordId: string; rerender: boolean }>>`
+            (SELECT w."tenantId", w."id" AS "recordId", false AS "rerender"
+               FROM "ChecklistRecord" w
+               JOIN "Tenant" t ON t."id" = w."tenantId" AND t."deletedAt" IS NULL
+              WHERE w."status" = 'COMPLETED' AND w."completedAt" <= ${completedBefore} AND w."completedAt" >= ${since}
+                AND NOT EXISTS (SELECT 1 FROM "Attachment" a
+                                 WHERE a."tenantId" = w."tenantId" AND a."checklistRecordId" = w."id"
+                                   AND a."placement" = 'GENERATED' AND a."deletedAt" IS NULL)
+              ORDER BY w."completedAt"
+              LIMIT ${PDF_SWEEP_PAGE})
+            UNION ALL
+            (SELECT a."tenantId", a."checklistRecordId" AS "recordId", true AS "rerender"
+               FROM "Attachment" a
+               JOIN "StoredFile" f ON f."id" = a."storedFileId" AND f."tenantId" = a."tenantId"
+               JOIN "Tenant" t ON t."id" = a."tenantId" AND t."deletedAt" IS NULL
+              WHERE a."placement" = 'GENERATED' AND a."deletedAt" IS NULL AND a."checklistRecordId" IS NOT NULL
+                AND a."createdAt" >= ${since}
+                AND f."check" = 'UNCHECKED' AND f."allowedAt" IS NULL
+                AND NOT EXISTS (SELECT 1 FROM "Attachment" b
+                                 WHERE b."tenantId" = a."tenantId" AND b."checklistRecordId" = a."checklistRecordId"
+                                   AND b."placement" = 'GENERATED' AND b."id" <> a."id")
+              ORDER BY a."createdAt"
+              LIMIT ${PDF_SWEEP_PAGE})`;
+    }
+
+    /**
+     * Serialise the sends of one record for this transaction, then say whether
+     * it was sent already (`CHECKLIST_RECORD_SENT` in its audit trail, on
+     * `AuditLog_tenantId_entityId_createdAt_idx`): a completed record is sent
+     * once, however often its PDF's check is asked again.
+     */
+    static async lockSendAndCheck(db: PrismaTx, ctx: Ctx, recordId: string): Promise<{ sent: boolean }> {
+        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`checklist-record-send:${ctx.tenantId}:${recordId}`}))`;
+        const rows = await db.$queryRaw<Array<{ one: number }>>`
+            SELECT 1 AS "one" FROM "AuditLog"
+             WHERE "tenantId" = ${ctx.tenantId} AND "entityId" = ${recordId} AND "action" = 'CHECKLIST_RECORD_SENT'
+             LIMIT 1`;
+        return { sent: rows.length > 0 };
+    }
+
+    /** The record's notice: its PDF was filed or its check changed (the record's page shows it). */
+    static touchedPdf(db: PrismaTx, ctx: Ctx, w: NoticedChecklistRecord): void {
         recordNotice(db, ctx.tenantId, noticeOfRecord(w));
     }
 }

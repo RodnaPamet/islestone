@@ -494,6 +494,18 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers: 40,
         maxBuffers100k: 60,
     },
+    // 4.5c: the PDF job's read of a record's evidence files with their stored files (names, byte counts,
+    // hashes, checks), every live one of every result, at most RECORD_RESULTS_TAKE × 20. The record's results
+    // by `recordId`, then their attachments by `checkResultId`, as the view's evidence summary reads them.
+    // Measured on a fresh 10k seed (2026-12-10, evidence on a tenth of the results): 563 buffers; the budget
+    // about twice that. The 100k budget is an estimate until the nightly 100k run measures it.
+    {
+        name: 'checklist record PDF: its evidence files (300 checks)',
+        methods: ['ChecklistRecordRepository.evidenceFilesOf'],
+        indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key', 'Attachment_tenantId_checkResultId_idx'],
+        maxBuffers: 1150,
+        maxBuffers100k: 1500,
+    },
     {
         name: "evidence: one result's files",
         methods: ['FileRepository.listCheckResultAttachments', 'ChecklistRecordRepository.countEvidence', 'FileRepository.checkResultsOfFile'],
@@ -663,6 +675,10 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'ItemTextConversionRepository.writeComments': "one conversion page's locked comments by primary key, written conditionally on their stored ciphertext",
     // ── end of the 4.1g exemptions ──
     // ── 4.4b attachments (the Attachment table joined the guarded set with 4.4b's list reads) ──
+    'ChecklistRecordRepository.generatedPdfsOf': "one record's PDFs on Attachment_tenantId_checklistRecordId_idx: at most two exist, the first and its one re-render, read at most 10 (the PDF job and its send, 4.5c)",
+    'FileRepository.recordPdf': "one record's live PDF on the partial unique Attachment_one_live_generated_per_record (a completed record's view, 4.5c)",
+    'ChecklistRecordRepository.pdfSweepPage':
+        "the PDF sweep across workspaces, outside row-level security (the plan checks run under it): each half on its own partial index (ChecklistRecord_pdf_sweep, Attachment_generated_pdfs) over a day and an hour, at most PDF_SWEEP_PAGE rows each, each probing one record's PDFs on Attachment_tenantId_checklistRecordId_idx (4.5c)",
     'FileRepository.attachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx, at most FILE_SWEEP_PAGE (the check's outcome, 4.4a)",
     'FileRepository.checkFollowUp': "one stored file's live attachments and uploads on their (tenantId, storedFileId) indexes, at most FILE_SWEEP_PAGE each (the held-file bell, 4.4b)",
     'FileRepository.countItemAttachments': "one item's live listed attachments on Attachment_tenantId_workItemId_createdAt_idx and its uploads in flight, counted (at most ATTACHMENTS_PER_PARENT) when an upload starts",

@@ -282,6 +282,12 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'checklist-record-pdf-sweep',
+        pattern: '4,19,34,49 * * * *',  // every 15 minutes, off the file sweep's and the drain's minutes
+        description: "Queue the PDF of every completed checklist record that has none 10 minutes after its completion, and the one re-render of a PDF whose file check could not finish and that no Owner allowed (sub-phase 4.5c, decision 474). Idempotent: a record with its PDF is not rendered again.",
+        defaultPayload: {},
+    },
+    {
         name: 'file-upload-expiry',
         pattern: '17 * * * *',    // hourly, off the quarter hours of the sweep and the drain
         description: 'End every upload older than 24 hours that nothing will finish (unfinished, a comment\'s draft never posted, or lost): its reservation returned, its staged bytes deleted and a draft\'s pending file removed; one counts-only FILE_UPLOADS_EXPIRED per workspace (sub-phase 4.4b).',

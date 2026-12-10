@@ -1,0 +1,27 @@
+{
+    "$comment": "The PDF font (sub-phase 4.5c; ADR 0007 E12 as amended by owner decision 474: one OFL-1.1 family with Cyrillic, its regular and its bold file, pinned together). tests/guards/pdf-font-pinned.test.ts holds every file in this directory to this record and this record to ADR 0007 E12. Changing a value here is an amendment to that ADR. Only the worker reads these files (src/lib/pdf/fonts.ts); the app image carries none.",
+    "name": "Noto Sans",
+    "version": "2.015",
+    "homepage": "https://github.com/notofonts/latin-greek-cyrillic",
+    "source": {
+        "repository": "https://github.com/notofonts/notofonts.github.io",
+        "commit": "e454dbec6cefaa8ecabfbab59881a68a1af43cb9",
+        "paths": {
+            "NotoSans-Regular.ttf": "fonts/NotoSans/unhinted/ttf/NotoSans-Regular.ttf",
+            "NotoSans-Bold.ttf": "fonts/NotoSans/unhinted/ttf/NotoSans-Bold.ttf",
+            "OFL.txt": "fonts/LICENSE"
+        },
+        "releaseTag": "NotoSans-v2.015 (notofonts/latin-greek-cyrillic, c4a321e123e4d4ff315f57f4e0adf294fe3a95be)"
+    },
+    "copyright": "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)",
+    "licence": "OFL-1.1",
+    "adr": "docs/adr/0007-third-party-licence-exceptions.md",
+    "adrSection": "E12",
+    "change": "None: the unhinted TrueType files as published, renamed by their basename only; the licence file renamed OFL.txt.",
+    "files": {
+        "NotoSans-Regular.ttf": "f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
+        "NotoSans-Bold.ttf": "87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9",
+        "OFL.txt": "f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8",
+        "font.json": null
+    }
+}

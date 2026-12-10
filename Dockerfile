@@ -150,6 +150,10 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
+# The checklist record's PDF font (sub-phase 4.5c; ADR 0007 E12): the worker
+# draws PDFs and reads these from its working directory. The app image carries
+# no font file.
+COPY --from=builder /app/assets/fonts ./assets/fonts
 USER node
 # Reads the heartbeat the worker refreshes after each completed job
 # (scripts/worker-healthcheck.ts). Nothing beats until the scheduler has

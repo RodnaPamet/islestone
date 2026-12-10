@@ -125,6 +125,18 @@ const ESM_PACKAGES = [
     // Node 24.9+ natively; a contributor on Node 22 needs them compiled).
     '@tus/[^/]+',
     'srvx',
+    // The checklist record's PDF (4.5c, src/lib/pdf/): PDFKit's CommonJS
+    // build requires fontkit 3 and the packages it reaches, which ship ESM
+    // only (the worker's Node 22 requires them natively).
+    'fontkit',
+    'linebreak',
+    'png-js',
+    'unicode-properties',
+    'unicode-trie',
+    'restructure',
+    'dfa',
+    'brotli',
+    '@noble/(?:hashes|ciphers)',
 ];
 
 const moduleNameMapper = {

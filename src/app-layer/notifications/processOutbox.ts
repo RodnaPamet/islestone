@@ -17,10 +17,20 @@
  * logged it, exactly as inflect-compliance does in development.
  */
 
+import type { Readable } from 'node:stream';
+
 import { prisma } from '@/lib/prisma';
-import { sendEmail } from '@/lib/mailer';
+import { sendEmail, type EmailAttachment } from '@/lib/mailer';
+import { resolveOutboxAttachment, withAttachmentNote } from './outbox-attachment';
 import { getTenantNotificationSettings, tenantEmailEnvelope } from './settings';
 import { logger } from '@/lib/observability/logger';
+
+/**
+ * The email types the workspace's BCC mailbox is never copied on (4.5c,
+ * decision 475): a completed checklist record's email carries its PDF to
+ * members only, and the BCC mailbox is outside that list.
+ */
+export const NO_BCC_EMAIL_TYPES: ReadonlySet<string> = new Set(['CHECKLIST_RECORD_COMPLETED']);
 
 export interface ProcessOutboxOptions {
     /** Max emails to process in one run. Default: 50 */
@@ -186,17 +196,42 @@ export async function processOutbox(
             }
             attemptsNow = row.attempts + 1;
 
-            await sendEmail({
-                to: row.toEmail,
-                subject: row.subject,
-                text: row.bodyText,
-                html: row.bodyHtml || undefined,
-                ...(row.replyTo ? { replyTo: row.replyTo } : {}),
-                template: row.type,
-                // The workspace's sender and BCC mailbox — the one definition
-                // every sender of workspace mail uses.
-                ...tenantEmailEnvelope(settings),
-            });
+            // A completed checklist record's PDF (4.5c, decision 475): decided
+            // now, under the claim's lease, never when the row was queued; the
+            // body's marker says which way it went. The bytes stream from the
+            // store into the transport and are never logged.
+            let text = row.bodyText;
+            let html = row.bodyHtml || undefined;
+            const attachments: EmailAttachment[] = [];
+            if (row.type === 'CHECKLIST_RECORD_COMPLETED') {
+                const resolved = await resolveOutboxAttachment(prisma, { tenantId: row.tenantId, attachmentId: row.attachmentId });
+                text = withAttachmentNote(text, resolved.note, false);
+                html = html ? withAttachmentNote(html, resolved.note, true) : html;
+                if (resolved.attachment) attachments.push(resolved.attachment);
+                logger.info('outbox attachment resolved', { component: 'notifications', dedupeKey: row.dedupeKey, note: resolved.note });
+            }
+            const envelope = tenantEmailEnvelope(settings);
+
+            try {
+                await sendEmail({
+                    to: row.toEmail,
+                    subject: row.subject,
+                    text,
+                    html,
+                    ...(row.replyTo ? { replyTo: row.replyTo } : {}),
+                    ...(attachments.length > 0 ? { attachments } : {}),
+                    template: row.type,
+                    // The workspace's sender and BCC mailbox — the one definition
+                    // every sender of workspace mail uses; never the BCC on a
+                    // type that carries members' content to members only.
+                    ...envelope,
+                    ...(NO_BCC_EMAIL_TYPES.has(row.type) ? { bcc: undefined } : {}),
+                });
+            } finally {
+                // A stream the transport did not read to its end (the console
+                // sink, an undeliverable address, a failure) is closed here.
+                for (const a of attachments) if (typeof (a.content as Readable).destroy === 'function') (a.content as Readable).destroy();
+            }
 
             // Predicated on PENDING so this cannot resurrect a row that some
             // other actor has since moved to FAILED or SENT.

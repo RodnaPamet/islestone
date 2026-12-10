@@ -2824,7 +2824,8 @@
             "PAGE_COMMENTED": "Comments on pages you watch",
             "FILE_QUARANTINED": "Files quarantined",
             "FILE_UNCHECKED": "Files that could not be checked",
-            "CHECKLIST_SIGN_OFF_REQUESTED": "Sign-offs asked of you"
+            "CHECKLIST_SIGN_OFF_REQUESTED": "Sign-offs asked of you",
+            "CHECKLIST_RECORD_COMPLETED": "Completed checklist records"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",
@@ -4736,7 +4737,66 @@
                 "pickSigner": "Choose a person",
                 "submit": "Start checklist record",
                 "failed": "The checklist record could not be started."
+            },
+            "pdf": {
+                "title": "PDF",
+                "preparing": "Preparing the PDF…",
+                "notMade": "No PDF was made for this checklist record.",
+                "label": "The checklist record's PDF",
+                "filedNote": "The PDF is the filed copy of this checklist record. It is made once and never changes.",
+                "madeBy": "Islestone"
             }
+        },
+        "pdf": {
+            "documentTitle": "Checklist record: {checklist}",
+            "heading": "Checklist record",
+            "workspace": "Workspace",
+            "checklist": "Checklist",
+            "version": "Version {number}",
+            "recordName": "Name",
+            "project": "Project",
+            "workItem": "Carried out against",
+            "workItemGone": "A work item that was deleted or is not visible",
+            "started": "Started",
+            "completed": "Completed",
+            "byOn": "{name}, {when}",
+            "link": "Open the checklist record in Islestone",
+            "counts": {
+                "checks": "Checks",
+                "passed": "Passed",
+                "failed": "Failed",
+                "notApplicable": "Not applicable",
+                "itemsOpened": "Work items opened"
+            },
+            "results": "Results",
+            "sectionTitle": "{position}. {title}",
+            "signOff": "Sign-off",
+            "signedBy": "Signed off by {name}, {when}",
+            "resultsHash": "Results hash {hash}",
+            "checkTitle": "{position}. {title}",
+            "remark": "Remark",
+            "recordedBy": "Recorded by {name}, {when}",
+            "workItemOfResult": "Work item",
+            "openedHere": "opened from this check",
+            "evidence": "Evidence",
+            "fileLine": "{name}, {size}, {state}",
+            "sha256": "SHA-256 {hash}",
+            "fileState": {
+                "PENDING": "still being checked",
+                "CLEAN": "available",
+                "QUARANTINED": "quarantined by the file check",
+                "UNCHECKED": "could not be checked",
+                "ALLOWED": "could not be checked, allowed for download by an Owner"
+            },
+            "imageNotEmbedded": "Not embedded: the PDF embeds at most {max} images.",
+            "removedTitle": "Removed in later versions",
+            "removedIntro": "These results were recorded on an earlier version of the checklist and removed when the checklist record moved to a newer one.",
+            "removedIn": "Removed in version {number}",
+            "formerMember": "Former member",
+            "unnamed": "(no name)",
+            "footerHash": "Content hash {hash}",
+            "page": "Page {page} of {pages}",
+            "fileName": "{checklist} – {name}.pdf"
         }
     }
 }

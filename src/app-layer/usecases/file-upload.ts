@@ -24,7 +24,7 @@ import type { PrismaTx } from '@/lib/db-context';
 import { runInTenantContext } from '@/lib/db-context';
 import { AppError } from '@/lib/errors/types';
 import { fileCeilings } from '@/lib/files/config';
-import { effectiveLimits, reserve } from '@/lib/files/limits';
+import { effectiveLimits, reserve, reserveGenerated } from '@/lib/files/limits';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 
 /** The longest stored file name, after NFC (docs/porting/maps/4.4.md, "StoredFile"). */
@@ -46,12 +46,17 @@ export interface ReserveUploadInput extends FileParentColumns {
     completed: boolean;
 }
 
-/** Reserve the bytes and write the row, in the caller's transaction. */
+/**
+ * Reserve the bytes and write the row, in the caller's transaction. A
+ * GENERATED file (4.5c, the checklist record's PDF) is reserved past the
+ * workspace's limits, never past the deployment's per-file ceiling
+ * (`reserveGenerated`).
+ */
 export async function reserveUploadInTx(db: PrismaTx, ctx: RequestContext, input: ReserveUploadInput, now: Date = new Date()): Promise<FileUploadRow> {
     const settings = await FileRepository.getSettings(db, ctx);
     const limits = effectiveLimits(fileCeilings(), settings);
     const usage = await FileRepository.lockUsage(db, ctx);
-    const outcome = reserve(usage, limits, input.byteCount);
+    const outcome = input.placement === 'GENERATED' ? reserveGenerated(usage, fileCeilings(), input.byteCount) : reserve(usage, limits, input.byteCount);
     if (!outcome.ok) {
         throw outcome.reason === 'TOO_LARGE'
             ? new AppError('This file is larger than the workspace allows.', 'PAYLOAD_TOO_LARGE', 413, true, { reason: 'FILE_TOO_LARGE' })
@@ -66,6 +71,7 @@ export async function reserveUploadInTx(db: PrismaTx, ctx: RequestContext, input
         pageId: input.pageId,
         intakeRequestId: input.intakeRequestId,
         checkResultId: input.checkResultId ?? null,
+        checklistRecordId: input.checklistRecordId ?? null,
         placement: input.placement,
         fileName: cleanFileName(input.fileName),
         byteCount: input.byteCount,

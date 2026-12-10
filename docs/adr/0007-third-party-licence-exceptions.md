@@ -202,6 +202,16 @@ Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner
 - **The library is PDFKit** (MIT, 0.21.0 when 4.5c or 4.6g installs it; its eleven dependencies MIT, on the allowlist, no entry needed). Rendering stays in the worker with no browser on the server, and the web app ships no font file under E12. PDFKit 0.20.2 is not taken: its `png-js` 2.0.0 declares no licence and would need an entry of its own.
 - **Who installs it.** Whichever of 4.5c and 4.6g lands first adds PDFKit, the font, the `scripts/licence-exemptions.json` entry citing this ADR, `NOTICE` and `PROVENANCE.md` in its pull request; the other reuses them.
 
+**Installed (sub-phase 4.5c, 2026-12-10).** The font is Noto Sans 2.015, taken as files: the unhinted TrueType files of the Noto project's release `NotoSans-v2.015` (`notofonts/latin-greek-cyrillic`, commit `c4a321e123e4d4ff315f57f4e0adf294fe3a95be`), read from `notofonts/notofonts.github.io` at commit `e454dbec6cefaa8ecabfbab59881a68a1af43cb9`, used unmodified. "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)", OFL-1.1, no Reserved Font Name. The pinned file record is `assets/fonts/noto-sans/font.json`:
+
+| File | sha256 |
+|---|---|
+| `NotoSans-Regular.ttf` | `f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8` |
+| `NotoSans-Bold.ttf` | `87cb2d84472a7d66da659ee47b6cdb9552326e8c128245231f191b6ac72529d9` |
+| `OFL.txt` (the licence, `fonts/LICENSE` upstream) | `f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8` |
+
+`tests/guards/pdf-font-pinned.test.ts` holds every file in `assets/fonts/noto-sans/` to the record and the record to this table, on E10's pattern. Taken as files, the font is not an npm package, so the licence gate does not see it and `scripts/licence-exemptions.json` holds no entry for it (an entry naming no installed package fails the gate as stale): the record and the guard are its exemption, as E10's dictionary has none there either. The npm packages that ship Noto Sans (`@fontsource/noto-sans`) split each weight into subsets by script and so cannot be "two files of one family". The worker image copies the directory (`Dockerfile`, the `worker` stage); the app image carries no font file. PDFKit 0.21.0 is installed, MIT, with its eleven dependencies (all MIT) resolved no later than 2026-11-26, two weeks before the install.
+
 ### E13 — `argparse` 3.0.4, PSF-2.0, through tldraw's Markdown parser (sub-phase 4.2a)
 
 Sub-phase 4.2a installed tldraw 3.15.6 (ADR 0001 D3, ADR 0016). **Verified** on 2026-12-03 from the installed tree (`npm ls argparse`) and the package's own files: `tldraw` 3.15.6 depends on `@tiptap/pm` 2.27.3, whose `prosemirror-markdown` 1.14.0 depends on `markdown-it` 15.0.3, which depends on `argparse` ^3.0.3, installed at 3.0.4. `argparse` 3.0.4 declares `PSF-2.0` (its `LICENSE` is the Python Software Foundation License Version 2, sha256 `ab745c5061d1dea43a3885e5b4b6befc7e983954954775c5736debeefcdfd89b`); PSF-2.0 is not on `ALLOWED_LICENCES`. `markdown-it` loads it only from its command-line entry, `bin/markdown-it.mjs`, which nothing in Islestone runs: the browser bundle and the server never load it. Before tldraw it was in the tree only as a development dependency (through `js-yaml`), outside the gate.

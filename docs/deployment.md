@@ -99,7 +99,10 @@ One `Dockerfile`, one builder stage, two targets (sub-phase 1.8):
   and health-probe bundles (`npm run build:worker`), the production
   dependency tree, Prisma's schema and config, and the Prisma CLI the
   `migrate` service runs. Runs as `node`. `HEALTHCHECK` reads the worker
-  heartbeat.
+  heartbeat. Since sub-phase 4.5c it also carries `assets/fonts/noto-sans/`
+  (ADR 0007 E12's Noto Sans regular and bold, their OFL and their file
+  record), which the checklist record PDF job reads from the working
+  directory; the app image carries no font (`tests/unit/deploy/dockerfile.test.ts`).
 
 Why two: the worker bundles keep every package external and need the whole
 production tree, and the Prisma CLI drags in Prisma Studio; the standalone

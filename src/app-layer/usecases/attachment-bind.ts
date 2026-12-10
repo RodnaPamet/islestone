@@ -103,6 +103,7 @@ export function parentColumnsOf(upload: FileUploadRow): FileParentColumns {
         pageId: upload.pageId,
         intakeRequestId: upload.intakeRequestId,
         checkResultId: upload.checkResultId,
+        checklistRecordId: upload.checklistRecordId,
         placement: upload.placement,
     };
 }

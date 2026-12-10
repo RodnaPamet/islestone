@@ -39,6 +39,13 @@ import { PRODUCT_NAME } from './email/layout';
 import { WorkItemAssignedEmail, workItemLabel } from './email/work-item-assigned';
 import { WorkItemWaitingOnEmail, waitingOnLede } from './email/work-item-waiting-on';
 import { CHECKLIST_SIGN_OFF_HEADING, ChecklistSignOffRequestedEmail, checklistSignOffLede } from './email/checklist-sign-off-requested';
+import {
+    CHECKLIST_PDF_NOTE_MARKER,
+    CHECKLIST_RECORD_COMPLETED_HEADING,
+    ChecklistRecordCompletedEmail,
+    checklistRecordCompletedLede,
+    stripNoteMarker,
+} from './email/checklist-record-completed';
 import { TimesheetReturnedEmail, timesheetReturnedHeading, timesheetReturnedLede } from './email/timesheet-returned';
 import { WorkItemMentionedEmail, mentionedLede } from './email/work-item-mentioned';
 import { PageMentionedEmail, pageMentionedLede } from './email/page-mentioned';
@@ -303,6 +310,36 @@ export async function buildChecklistSignOffRequestedEmail(payload: ChecklistSign
         subject: `${CHECKLIST_SIGN_OFF_HEADING}: ${payload.sectionName}`,
         bodyText: [`Hi ${payload.recipientName},`, '', checklistSignOffLede(payload), '', `Open the checklist record: ${link}`, '', `— ${PRODUCT_NAME}`].join('\n'),
         bodyHtml: await render(createElement(ChecklistSignOffRequestedEmail, { ...payload, link })),
+    };
+}
+
+export interface ChecklistRecordCompletedPayload {
+    checklistName: string;
+    recordName?: string;
+    projectName: string;
+    counts: { passed: number; failed: number; notApplicable: number; itemsOpened: number };
+    /** The checklist record in the app (`/t/<slug>/checklists/records/<id>`). */
+    linkPath: string;
+}
+
+/**
+ * A completed checklist record (decision 475): which record, its project and
+ * its counts; never a remark, a check's title, a person's name or a file
+ * name. The attachment's line is a marker `processOutbox` replaces when it
+ * sends (`CHECKLIST_PDF_NOTE`).
+ */
+export async function buildChecklistRecordCompletedEmail(payload: ChecklistRecordCompletedPayload): Promise<EmailTemplateResult> {
+    const link = appLink(payload.linkPath);
+    const clean = {
+        ...payload,
+        checklistName: stripNoteMarker(payload.checklistName),
+        recordName: payload.recordName === undefined ? undefined : stripNoteMarker(payload.recordName),
+        projectName: stripNoteMarker(payload.projectName),
+    };
+    return {
+        subject: `${CHECKLIST_RECORD_COMPLETED_HEADING}: ${clean.checklistName}`,
+        bodyText: ['Hello,', '', checklistRecordCompletedLede(clean), '', CHECKLIST_PDF_NOTE_MARKER, '', `Open the checklist record: ${link}`, '', `— ${PRODUCT_NAME}`].join('\n'),
+        bodyHtml: await render(createElement(ChecklistRecordCompletedEmail, { ...clean, link })),
     };
 }
 

@@ -873,3 +873,32 @@ executorRegistry.register('attachment-purge', async (payload) => {
         bytes: r.bytes,
     });
 });
+
+// ── Checklist records' PDF and its sending (sub-phase 4.5c) ─────────
+
+executorRegistry.register('checklist-record-pdf', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processChecklistRecordPdf } = await import('./checklist-records');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, recordId: payload.recordId, attempt: payload.attempt, rerender: payload.rerender, fromSweep: payload.fromSweep };
+    const outcome = await processChecklistRecordPdf(forwarded);
+    return makeResult('checklist-record-pdf', startedAt, startMs, 1, outcome === 'FILED' ? 1 : 0, outcome === 'RETRY' || outcome === 'LEFT_TO_SWEEP' || outcome === 'GAVE_UP' ? 1 : 0, { outcome });
+});
+
+executorRegistry.register('checklist-record-pdf-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processChecklistRecordPdfSweep } = await import('./checklist-records');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processChecklistRecordPdfSweep(forwarded);
+    return makeResult('checklist-record-pdf-sweep', startedAt, startMs, r.queued, r.queued, 0, { queued: r.queued, rerenders: r.rerenders });
+});
+
+executorRegistry.register('checklist-record-send', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processChecklistRecordSend } = await import('./checklist-records');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, recordId: payload.recordId };
+    const outcome = await processChecklistRecordSend(forwarded);
+    return makeResult('checklist-record-send', startedAt, startMs, 1, 1, 0, { outcome });
+});

@@ -48,6 +48,8 @@ export interface FileParentColumns {
     intakeRequestId: string | null;
     /** The check result an evidence file belongs to (4.5b, parent `CHECK_RESULT`); absent means none. */
     checkResultId?: string | null;
+    /** The checklist record a PDF is filed for (4.5c, parent `CHECKLIST_RECORD`, GENERATED); absent means none. */
+    checklistRecordId?: string | null;
     placement: AttachmentPlacement;
 }
 
@@ -69,6 +71,7 @@ export const uploadSelect = {
     pageId: true,
     intakeRequestId: true,
     checkResultId: true,
+    checklistRecordId: true,
     placement: true,
     fileName: true,
     byteCount: true,
@@ -116,10 +119,18 @@ export interface RemovalRow {
 const resolveFileRows: RowResolver = async (db, tenantId, keys) => {
     const fileIds = keys.filter((k) => k.startsWith('file:')).map((k) => k.slice(5));
     if (fileIds.length === 0) return [];
-    const rows = await db.$queryRaw<Array<{ workItemId: string | null; pageId: string | null }>>`
-        SELECT DISTINCT "workItemId", "pageId" FROM "Attachment"
-         WHERE "tenantId" = ${tenantId} AND "storedFileId" = ANY(${fileIds}::text[])`;
-    return parentNotices(rows);
+    const rows = await db.$queryRaw<Array<{ workItemId: string | null; pageId: string | null; recordId: string | null; recordProjectId: string | null; recordVersion: number | null }>>`
+        SELECT DISTINCT a."workItemId", a."pageId", r."id" AS "recordId", r."projectId" AS "recordProjectId", r."version" AS "recordVersion"
+          FROM "Attachment" a
+          LEFT JOIN "ChecklistRecord" r ON r."id" = a."checklistRecordId" AND r."tenantId" = a."tenantId"
+         WHERE a."tenantId" = ${tenantId} AND a."storedFileId" = ANY(${fileIds}::text[])`;
+    // A checklist record's PDF (4.5c): its record's page shows the PDF's state.
+    const records: NoticeIntent[] = rows.flatMap((r) =>
+        r.recordId && r.recordProjectId && r.recordVersion !== null
+            ? [{ kind: 'checklistRecord' as const, op: 'upsert' as const, id: r.recordId, projectId: r.recordProjectId, version: r.recordVersion }]
+            : [],
+    );
+    return [...parentNotices(rows), ...records];
 };
 
 /** The `page` notices of a page's files (4.4c): its Attachments panel, its images and its comments' files re-read. */
@@ -145,6 +156,7 @@ export const attachmentReadSelect = {
     pageId: true,
     commentId: true,
     checkResultId: true,
+    checklistRecordId: true,
     placement: true,
     createdByUserId: true,
     createdAt: true,
@@ -471,6 +483,14 @@ export class FileRepository {
     }
 
     /** One live attachment with its file, for a read; the caller checks the parent. */
+    /** A completed checklist record's live PDF (4.5c), on `Attachment_tenantId_checklistRecordId_idx`. */
+    static async recordPdf(db: PrismaTx, ctx: Ctx, recordId: string): Promise<AttachmentReadRow | null> {
+        return db.attachment.findFirst({
+            where: { tenantId: ctx.tenantId, checklistRecordId: recordId, parent: 'CHECKLIST_RECORD', placement: 'GENERATED', deletedAt: null },
+            select: attachmentReadSelect,
+        });
+    }
+
     static async findAttachment(db: PrismaTx, ctx: Ctx, id: string): Promise<AttachmentReadRow | null> {
         return db.attachment.findFirst({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, select: attachmentReadSelect });
     }
@@ -722,17 +742,26 @@ export class FileRepository {
         db: PrismaTx,
         ctx: Ctx,
         storedFileId: string,
-    ): Promise<{ uploadedByUserId: string; contentType: string | null; workItemIds: string[]; pageIds: string[]; tenantSlug: string | null } | null> {
+    ): Promise<{
+        uploadedByUserId: string;
+        contentType: string | null;
+        workItemIds: string[];
+        pageIds: string[];
+        /** A checklist record's PDF (4.5c): the record it is filed for. */
+        checklistRecordIds: string[];
+        tenantSlug: string | null;
+    } | null> {
         const file = await db.storedFile.findFirst({ where: { id: storedFileId, tenantId: ctx.tenantId }, select: { uploadedByUserId: true, contentType: true } });
         if (!file) return null;
         const [attachments, uploads, tenant] = await Promise.all([
-            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true, pageId: true }, take: FILE_SWEEP_PAGE }),
+            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true, pageId: true, checklistRecordId: true }, take: FILE_SWEEP_PAGE }),
             db.fileUpload.findMany({ where: { tenantId: ctx.tenantId, storedFileId }, select: { workItemId: true, pageId: true }, take: FILE_SWEEP_PAGE }),
             db.tenant.findFirst({ where: { id: ctx.tenantId }, select: { slug: true } }),
         ]);
         const workItemIds = [...new Set([...attachments, ...uploads].map((r) => r.workItemId).filter((id): id is string => id !== null))];
         const pageIds = [...new Set([...attachments, ...uploads].map((r) => r.pageId).filter((id): id is string => id !== null))];
-        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, pageIds, tenantSlug: tenant?.slug ?? null };
+        const checklistRecordIds = [...new Set(attachments.map((r) => r.checklistRecordId).filter((id): id is string => id !== null))];
+        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, pageIds, checklistRecordIds, tenantSlug: tenant?.slug ?? null };
     }
 
     // ─── The upload expiry (file-upload-expiry) ─────────────────────

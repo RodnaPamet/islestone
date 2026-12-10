@@ -117,6 +117,12 @@ describe('Dockerfile', () => {
         }
     });
 
+    it("ships the PDF font in the worker image only (4.5c; ADR 0007 E12)", () => {
+        expect(ops(stage('worker'), 'COPY').join('\n')).toContain('/app/assets/fonts ./assets/fonts');
+        expect(ops(stage('app'), 'COPY').join('\n')).not.toContain('assets/fonts');
+        expect(ops(stage('runtime'), 'COPY').join('\n')).not.toContain('assets/fonts');
+    });
+
     it("ships the canvas's self-hosted tldraw assets and tldraw's licence in the app image (4.2a)", () => {
         // `npm run build` runs `prebuild` first, which copies the assets into
         // public/canvas-assets/<version>/ (decision 382); the app stage copies

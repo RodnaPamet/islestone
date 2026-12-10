@@ -256,6 +256,7 @@ const RUNNERS: Record<string, Runner> = {
         await ChecklistRecordRepository.countForItem(db, ctx, w.recordItemId);
         return ChecklistRecordRepository.resultsNamingItem(db, ctx, w.recordItemId);
     },
+    'checklist record PDF: its evidence files (300 checks)': async (w, db, ctx) => ChecklistRecordRepository.evidenceFilesOf(db, ctx, w.recordId),
     "evidence: one result's files": async (w, db, ctx) => {
         await FileRepository.listCheckResultAttachments(db, ctx, w.evidenceResultId, 21);
         await ChecklistRecordRepository.countEvidence(db, ctx, w.evidenceResultId, new Date());
