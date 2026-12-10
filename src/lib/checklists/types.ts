@@ -42,7 +42,7 @@ export interface ChecklistSectionData {
     sectionKey: string;
     title: string;
     signOffRequired: boolean;
-    /** A project checklist's suggested signer (re-checked when a walkthrough starts, 4.5b). */
+    /** A project checklist's suggested signer (re-checked when a record starts, 4.5b). */
     defaultSignerUserId: string | null;
     checks: ChecklistCheckData[];
 }
@@ -99,6 +99,8 @@ export interface ChecklistSaveResult {
 export interface ChecklistAffordances {
     /** Read checklists (`checklists.view`). */
     view: boolean;
+    /** Start a record, record its results and complete it (`checklists.record`; 4.5b). */
+    record: boolean;
     /** Create, change, archive and restore workspace checklists (`checklists.manage` and `admin.manage`). */
     manageWorkspaceChecklists: boolean;
     /** Create, change, archive and restore a project's checklists (`checklists.manage`). */

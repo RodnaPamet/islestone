@@ -62,6 +62,18 @@ export interface PerfWorld {
     attachmentItemId: string;
     /** The page holding the most live attachments, its comments' included (4.4c). */
     attachmentPageId: string;
+    /** Sub-phase 4.5b: the seed's 30-check checklist of the project. */
+    checklistId: string;
+    /** Sub-phase 4.5b: the heavy member's Started record of the 300-check checklist (the record view). */
+    recordId: string;
+    /** Sub-phase 4.5b: its first check (a result write) and that check's result (the evidence reads). */
+    recordCheckId: string;
+    recordResultId: string;
+    /** Sub-phase 4.5b: a result of the seed with a file of evidence, and that file. */
+    evidenceResultId: string;
+    evidenceFileId: string;
+    /** Sub-phase 4.5b: an item a record was carried out against. */
+    recordItemId: string;
 }
 
 export function perfShape(): string {
@@ -189,6 +201,25 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
           WHERE a."tenantId" = $1 AND a."deletedAt" IS NULL GROUP BY a."workItemId" ORDER BY count(*) DESC, a."workItemId" LIMIT 1`,
         tenantId,
     );
+    const checklist = await one<{ id: string }>(db, `SELECT "id" FROM "Checklist" WHERE "tenantId" = $1 AND "projectId" = $2 AND "name" = 'Handover inspection'`, tenantId, project.id);
+    const record = await one<{ id: string }>(
+        db,
+        `SELECT w."id" FROM "ChecklistRecord" w JOIN "Checklist" c ON c."id" = w."checklistId"
+          WHERE w."tenantId" = $1 AND c."name" = 'Full site inspection' AND w."status" = 'STARTED' ORDER BY w."id" LIMIT 1`,
+        tenantId,
+    );
+    const recordResult = await one<{ id: string; checkId: string }>(
+        db,
+        `SELECT r."id", r."checkId" FROM "CheckResult" r JOIN "ChecklistCheck" c ON c."id" = r."checkId" WHERE r."tenantId" = $1 AND r."recordId" = $2 ORDER BY c."position" LIMIT 1`,
+        tenantId,
+        record.id,
+    );
+    const evidence = await one<{ checkResultId: string; storedFileId: string }>(
+        db,
+        `SELECT "checkResultId", "storedFileId" FROM "Attachment" WHERE "tenantId" = $1 AND "parent" = 'CHECK_RESULT' AND "deletedAt" IS NULL ORDER BY "id" LIMIT 1`,
+        tenantId,
+    );
+    const recordItem = await one<{ id: string }>(db, `SELECT "workItemId" AS "id" FROM "ChecklistRecord" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL ORDER BY "id" LIMIT 1`, tenantId);
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -227,5 +258,12 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         commentedPageId: commented.id,
         attachmentItemId: attachmentItem.id,
         attachmentPageId: attachmentPage.id,
+        checklistId: checklist.id,
+        recordId: record.id,
+        recordCheckId: recordResult.checkId,
+        recordResultId: recordResult.id,
+        evidenceResultId: evidence.checkResultId,
+        evidenceFileId: evidence.storedFileId,
+        recordItemId: recordItem.id,
     };
 }

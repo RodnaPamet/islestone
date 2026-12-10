@@ -24,6 +24,8 @@ const ONE_OF_EACH: Record<ChangeNotice['kind'], ChangeNotice> = {
     savedView: { kind: 'savedView', op: 'upsert', id: 'v1', userId: 'u1' },
     notification: { kind: 'notification', userId: 'u1' },
     pageTree: { kind: 'pageTree', projectId: 'p1' },
+    checklist: { kind: 'checklist', op: 'upsert', id: 'cl1', projectId: 'p1' },
+    checklistRecord: { kind: 'checklistRecord', op: 'upsert', id: 'cw1', projectId: 'p1', version: 2 },
 };
 
 describe('the change-notice schema', () => {

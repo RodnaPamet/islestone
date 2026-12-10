@@ -23,6 +23,7 @@ import {
     buildWorkItemAssignedEmail,
     buildWorkItemWaitingOnEmail,
     buildWorkItemMentionedEmail,
+    buildChecklistSignOffRequestedEmail,
     buildPageMentionedEmail,
     buildWorkItemReviewEmail,
     buildTimesheetReturnedEmail,
@@ -34,6 +35,7 @@ import {
     type WorkItemAssignedPayload,
     type WorkItemWaitingOnPayload,
     type WorkItemMentionedPayload,
+    type ChecklistSignOffRequestedPayload,
     type PageMentionedPayload,
     type WorkItemReviewPayload,
     type TimesheetReturnedPayload,
@@ -74,6 +76,8 @@ export interface EmailPayloadByType {
     TIMESHEET_RETURNED: TimesheetReturnedPayload;
     /** Sub-phase 4.1c (decision 364). */
     PAGE_MENTIONED: PageMentionedPayload;
+    /** Sub-phase 4.5b (decision 478): a section ready for your sign-off, when your preference is IMMEDIATE. */
+    CHECKLIST_SIGN_OFF_REQUESTED: ChecklistSignOffRequestedPayload;
 }
 
 type EmailPayloadMap = { [K in EmailNotificationType]: EmailPayloadByType[K] };
@@ -225,6 +229,8 @@ async function buildEmailContent(input: EnqueueEmailInput): Promise<EmailTemplat
             return buildTimesheetReturnedEmail(input.payload);
         case 'PAGE_MENTIONED':
             return buildPageMentionedEmail(input.payload);
+        case 'CHECKLIST_SIGN_OFF_REQUESTED':
+            return buildChecklistSignOffRequestedEmail(input.payload);
         case 'INTAKE_CONFIRM_ADDRESS':
             return buildIntakeRequesterEmail('CONFIRM', input.payload);
         case 'INTAKE_ACCEPTED':

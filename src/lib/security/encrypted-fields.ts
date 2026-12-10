@@ -166,6 +166,11 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // admits exactly the key rotations' re-wrap of these two columns.
     ChecklistVersion: ['description'],
     ChecklistCheck: ['guidance'],
+    // Sub-phase 4.5b: a record's cancel reason and a check result's
+    // remark. Their triggers (`checklist_record_frozen`,
+    // `check_result_frozen`) admit exactly the key rotations' re-wrap.
+    ChecklistRecord: ['cancelReason'],
+    CheckResult: ['remark'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

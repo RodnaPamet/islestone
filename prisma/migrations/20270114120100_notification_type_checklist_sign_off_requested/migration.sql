@@ -1,0 +1,11 @@
+-- Sub-phase 4.5b: sign-offs of a checklist record's sections
+-- (docs/porting/maps/4.5.md, "Notifications and sending the PDF"; ADR 0018;
+-- owner decisions 470 to 472). A bare ADD VALUE, alone in its migration
+-- (tests/guards/migration-enum-isolation.test.ts).
+--
+-- A section is ready for your sign-off, you were newly named its signer, or
+-- (rule 11) a sign-off needs a signer named; never a remark or a check's
+-- text. Its writer ships in the same release; a previous image never reads a
+-- row of this type it did not write, and the bell list reads the type as a
+-- string.
+ALTER TYPE "NotificationType" ADD VALUE 'CHECKLIST_SIGN_OFF_REQUESTED';

@@ -265,6 +265,8 @@ const CALLS: Call[] = [
     { file: `${W}/[workItemId]/time/route.ts`, method: 'GET', path: (i) => `/work-items/${i.item}/time`, params: (i) => P(i, { workItemId: i.item }), itemRead: true, write: false, key: 'work_items.view' },
     // Sub-phase 4.4b: an item's attachments and removing an item's or a comment's file (every attachment route is driven in attachments-api.test.ts and the matrix; a missing file is a 404).
     { file: `${W}/[workItemId]/attachments/route.ts`, method: 'GET', path: (i) => `/work-items/${i.item}/attachments`, params: (i) => P(i, { workItemId: i.item }), itemRead: true, write: false, key: 'work_items.view' },
+    // Sub-phase 4.5b: the records run against an item.
+    { file: `${W}/[workItemId]/checklist-records/route.ts`, method: 'GET', path: (i) => `/work-items/${i.item}/checklist-records`, params: (i) => P(i, { workItemId: i.item }), itemRead: true, write: false, key: 'work_items.view' },
     { file: `${W}/[workItemId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', path: (i) => `/work-items/${i.other}/attachments/missing-attachment`, params: (i) => P(i, { workItemId: i.other, attachmentId: 'missing-attachment' }), write: true, key: 'work_items.edit' },
     { file: `${W}/[workItemId]/comments/[commentId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', path: (i) => `/work-items/${i.item}/comments/${i.comment}/attachments/missing-attachment`, params: (i) => P(i, { workItemId: i.item, commentId: i.comment, attachmentId: 'missing-attachment' }), write: true, key: 'work_items.comment' },
     { file: `${W}/[workItemId]/ancestry/route.ts`, method: 'GET', path: (i) => `/work-items/${i.item}/ancestry`, params: (i) => P(i, { workItemId: i.item }), write: false, key: 'work_items.view' },

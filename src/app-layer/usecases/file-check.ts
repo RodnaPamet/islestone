@@ -46,6 +46,7 @@ import type { FileCheck } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
 import { bindUploadInTx, isCommentDraft, makePendingFileInTx, parentColumnsOf } from './attachment-bind';
+import { ChecklistRecordRepository } from '../repositories/ChecklistRecordRepository';
 import { FileRepository, type FileUploadRow, type StoredFileRow } from '../repositories/FileRepository';
 import type { RequestContext } from '../types';
 import { runInTenantContext } from '@/lib/db-context';
@@ -201,6 +202,9 @@ async function parentIsLive(db: Parameters<typeof FileRepository.workItemIsLive>
             return FileRepository.commentIsLive(db, ctx, upload.commentId, upload);
         case 'INTAKE_REQUEST':
             return upload.intakeRequestId !== null && FileRepository.intakeRequestExists(db, ctx, upload.intakeRequestId);
+        case 'CHECK_RESULT':
+            // Evidence (4.5b): only while its result may still take a file (the record's row locked).
+            return upload.checkResultId !== null && (await ChecklistRecordRepository.lockEvidenceTarget(db, ctx, upload.checkResultId))?.writable === true;
     }
 }
 

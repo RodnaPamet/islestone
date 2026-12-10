@@ -61,6 +61,7 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/time/data/use-time-totals.ts': 'removing a billable rate whose date has not come (Settings → Time tracking and a project\'s rates, 3.4d, decision 273)',
     'src/components/work-items/data/use-attachments.ts': "removing a file attached to an item or to one of its comments (the detail's Attachments section and the comments panel, 4.4b, decision 460)",
     'src/components/pages/use-page-attachments.ts': "removing a file attached to a page or to one of its comments (a page's Attachments section and its comments panel, 4.4c, decision 460)",
+    'src/components/checklists/data/use-checklist-record.ts': "removing a file of evidence from a check result of a Started record (the record's check card, 4.5b, decision 475)",
     'src/components/work-items/data/use-timeline-writes.ts': 'a change of dates with the items it pushes later, held before it is sent, and removing a dependency (the timeline, 3.1c, decision 194)',
 };
 
@@ -69,7 +70,7 @@ const UNDO_CALLEES = new Set(['triggerUndo', 'removeWithUndo']);
 /** A DELETE through `apiSend`, or through the Settings pages' `send` wrapper, or a bulk delete. */
 const DESTRUCTIVE = /(?:apiSend|(?<![\w.$])send)\s*(?:<[^>]*>)?\s*\(\s*'DELETE'|\/bulk\/delete|\/time-off\/days\/remove/g;
 /** The folders whose deletes must leave through the undo toast. */
-const UNDO_ROOTS = ['src/components/work-items/', 'src/components/settings/', 'src/components/cycles/', 'src/components/milestones/', 'src/components/recipient-lists/', 'src/components/goals/', 'src/components/calendar-sync/', 'src/components/time/', 'src/components/workload/', 'src/components/analytics/'];
+const UNDO_ROOTS = ['src/components/work-items/', 'src/components/settings/', 'src/components/cycles/', 'src/components/milestones/', 'src/components/recipient-lists/', 'src/components/goals/', 'src/components/calendar-sync/', 'src/components/time/', 'src/components/workload/', 'src/components/analytics/', 'src/components/checklists/'];
 
 function ownSources(root: string): Array<{ rel: string; code: string }> {
     const mirrorFile = path.join(root, 'ui-mirror.json');

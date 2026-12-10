@@ -357,6 +357,72 @@ describeFn('files (4.4a)', () => {
             expect((await verifyAuditChain(tenantId)).valid).toBe(true);
         });
 
+        it('locks exactly the files nothing names, in id order: never an attached file or an open draft upload (decision 550)', async () => {
+            // Attached (live), attached but soft-deleted (its attachment still names it), an orphan (its
+            // attachment gone), an open comment draft (the upload names the file) and a held draft (its upload
+            // failed, so it names nothing the purge must keep).
+            const attached = await stagedUpload(PNG, 'attached.png');
+            await checkUpload(system, attached.id, { scanner: new FakeScanner(), storage });
+            const softDeleted = await stagedUpload(PNG, 'soft.png');
+            await checkUpload(system, softDeleted.id, { scanner: new FakeScanner(), storage });
+            const softFile = (await fileOf(softDeleted.id)).file!;
+            await prisma.attachment.updateMany({ where: { storedFileId: softFile.id }, data: { deletedAt: new Date(), deletionId: 'del-s' } });
+            const orphan = await stagedUpload(PNG, 'orphan.png');
+            await checkUpload(system, orphan.id, { scanner: new FakeScanner(), storage });
+            const orphanFile = (await fileOf(orphan.id)).file!;
+            await prisma.attachment.deleteMany({ where: { storedFileId: orphanFile.id } });
+            const draftOf = async (bytes: Buffer, fileName: string) => {
+                const upload = await reserveUpload(member, {
+                    parent: 'COMMENT',
+                    workItemId: itemId,
+                    commentId: null,
+                    pageId: null,
+                    intakeRequestId: null,
+                    placement: 'LISTED',
+                    fileName,
+                    byteCount: BigInt(bytes.length),
+                    completed: true,
+                });
+                await fs.mkdir(path.dirname(stagedUploadPath(upload.id)), { recursive: true });
+                await fs.writeFile(stagedUploadPath(upload.id), bytes);
+                await checkUpload(system, upload.id, { scanner: new FakeScanner(), storage });
+                return (await fileOf(upload.id)).file!;
+            };
+            const draftFile = await draftOf(PNG, 'draft.png');
+            const heldDraftFile = await draftOf(Buffer.from(`x ${eicarTestString()}`), 'held-draft.txt');
+            expect(heldDraftFile.check).toBe('QUARANTINED');
+            expect(await prisma.attachment.count({ where: { storedFileId: { in: [draftFile.id, heldDraftFile.id] } } })).toBe(0);
+
+            // The reference, read whole by the test client: every file of the workspace no attachment and no
+            // open comment draft names, in id order, one page.
+            const files = await prisma.storedFile.findMany({ where: { tenantId }, select: { id: true } });
+            const named = new Set(
+                [
+                    ...(await prisma.attachment.findMany({ where: { tenantId }, select: { storedFileId: true } })).map((a) => a.storedFileId),
+                    ...(await prisma.fileUpload.findMany({ where: { tenantId, parent: 'COMMENT', commentId: null, failure: null }, select: { storedFileId: true } })).map((u) => u.storedFileId),
+                ].filter((id): id is string => id !== null),
+            );
+            const expected = files
+                .map((f) => f.id)
+                .filter((id) => !named.has(id))
+                .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+                .slice(0, 500);
+
+            const locked = await runInTenantContext(system, (db) => FileRepository.lockUnattachedFilesPage(db, system));
+            expect(locked).toEqual(expected);
+            expect(locked).toEqual(expect.arrayContaining([orphanFile.id, heldDraftFile.id]));
+            for (const kept of [(await fileOf(attached.id)).file!.id, softFile.id, draftFile.id]) expect(locked).not.toContain(kept);
+
+            // The purge removes those and keeps the rest.
+            await purgeWorkspaceAttachments(system, new Date(), 30);
+            expect(await prisma.storedFile.findUnique({ where: { id: orphanFile.id } })).toBeNull();
+            expect(await prisma.storedFile.findUnique({ where: { id: heldDraftFile.id } })).toBeNull();
+            for (const kept of [(await fileOf(attached.id)).file!.id, softFile.id, draftFile.id]) {
+                expect(await prisma.storedFile.findUnique({ where: { id: kept } })).not.toBeNull();
+            }
+            expect(await runInTenantContext(system, (db) => FileRepository.lockUnattachedFilesPage(db, system))).toEqual([]);
+        });
+
         it("drains a deleted workspace's rows under its own bypass", async () => {
             const ghost = `ghost${TAG}`;
             const key = `tenants/${ghost}/files/2026/12/obj1`;

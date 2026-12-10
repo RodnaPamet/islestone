@@ -12,6 +12,8 @@
  *   - `cycle`: `cycles.view`;
  *   - `savedView`: `views.view`, and a personal view's only to its owner;
  *   - `page`, `pageTree`: `pages.view` (a project's tree: the project visible);
+ *   - `checklist`, `checklistRecord` (4.5b): `checklists.view` and the
+ *     project visible (a workspace checklist: every holder of the key);
  *   - `notification`, `access`: only to the person they name.
  *
  * Today every member with a key sees every live project, so the filter rarely
@@ -60,6 +62,10 @@ export function noticeReaches(notice: ChangeNotice, viewer: NoticeViewer): boole
             return p.pages.view;
         case 'pageTree':
             return p.pages.view && (notice.projectId === undefined || sees(viewer, notice.projectId));
+        case 'checklist':
+            return p.checklists.view && (notice.projectId === undefined || sees(viewer, notice.projectId));
+        case 'checklistRecord':
+            return p.checklists.view && sees(viewer, notice.projectId);
         default: {
             // A kind this server does not know is never written.
             const unknown: never = notice;

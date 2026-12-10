@@ -96,6 +96,9 @@ const NO_DELETE_TABLES: readonly string[] = [
     'ChecklistVersion',
     'ChecklistSection',
     'ChecklistCheck',
+    'ChecklistRecord',
+    'CheckResult',
+    'ChecklistSignOff',
 ];
 
 /**
@@ -319,9 +322,12 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'CheckResult',
             'Checklist',
             'ChecklistCheck',
+            'ChecklistRecord',
             'ChecklistSection',
+            'ChecklistSignOff',
             'ChecklistVersion',
             'Comment',
             'CustomField',

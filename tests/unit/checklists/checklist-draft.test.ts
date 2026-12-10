@@ -3,7 +3,7 @@
  * check and stay in bounds; a draft sent back keeps each key; a workspace
  * checklist names no signer, and a check that opens no item names no type.
  */
-import { addCheck, addSection, draftOf, draftToInput, emptyDraft, moveCheck, moveSection, removeCheck, removeSection } from '@/components/checklists/checklist-draft';
+import { addCheck, addSection, draftOf, draftToInput, emptyDraft, moveCheck, moveSection, placeCheck, placeSection, positionOf, removeCheck, removeSection } from '@/components/checklists/checklist-draft';
 import type { ChecklistData } from '@/lib/checklists/types';
 
 const data: ChecklistData = {
@@ -71,5 +71,53 @@ describe('the checklist draft', () => {
         expect(more.sections[0]!.checks[2]!.checkKey).toBeUndefined();
         expect(removeSection(d, 0).sections.map((s) => s.sectionKey)).toEqual(['s2']);
         expect(removeCheck(d, 0, 0).sections[0]!.checks.map((c) => c.checkKey)).toEqual(['c2']);
+    });
+});
+
+describe('placing a dragged row (4.5b, decision 527)', () => {
+    const draft = draftOf(data);
+    const [s1, s2] = draft.sections as [(typeof draft.sections)[number], (typeof draft.sections)[number]];
+    const [c1, c2] = s1.checks as [(typeof s1.checks)[number], (typeof s1.checks)[number]];
+    const c3 = s2.checks[0]!;
+    const keys = (d: typeof draft) => d.sections.map((s) => [s.sectionKey, s.checks.map((c) => c.checkKey)]);
+
+    it('places a section before or after another, and changes nothing for itself or an unknown row', () => {
+        expect(keys(placeSection(draft, s1.localId, s2.localId, 'bottom'))).toEqual([['s2', ['c3']], ['s1', ['c1', 'c2']]]);
+        expect(keys(placeSection(draft, s2.localId, s1.localId, 'top'))).toEqual([['s2', ['c3']], ['s1', ['c1', 'c2']]]);
+        expect(placeSection(draft, s1.localId, s1.localId, 'top')).toBe(draft);
+        expect(placeSection(draft, 'nope', s1.localId, 'top')).toBe(draft);
+        expect(placeSection(draft, s1.localId, 'nope', 'top')).toBe(draft);
+    });
+
+    it('places a check beside another in its section or in another, keeping its key', () => {
+        expect(keys(placeCheck(draft, c2.localId, { checkId: c1.localId, edge: 'top' }))).toEqual([['s1', ['c2', 'c1']], ['s2', ['c3']]]);
+        expect(keys(placeCheck(draft, c1.localId, { checkId: c3.localId, edge: 'bottom' }))).toEqual([['s1', ['c2']], ['s2', ['c3', 'c1']]]);
+        expect(keys(placeCheck(draft, c1.localId, { checkId: c3.localId, edge: 'top' }))).toEqual([['s1', ['c2']], ['s2', ['c1', 'c3']]]);
+    });
+
+    it('places a check dropped on a section at its end', () => {
+        expect(keys(placeCheck(draft, c1.localId, { sectionId: s2.localId }))).toEqual([['s1', ['c2']], ['s2', ['c3', 'c1']]]);
+        expect(keys(placeCheck(draft, c1.localId, { sectionId: s1.localId }))).toEqual([['s1', ['c2', 'c1']], ['s2', ['c3']]]);
+    });
+
+    it('never loses or doubles a check, whatever is dropped where', () => {
+        const all = [c1, c2, c3];
+        for (const moving of all) {
+            for (const target of all) {
+                for (const edge of ['top', 'bottom'] as const) {
+                    const placed = placeCheck(draft, moving.localId, { checkId: target.localId, edge });
+                    expect(placed.sections.flatMap((s) => s.checks.map((c) => c.checkKey)).sort()).toEqual(['c1', 'c2', 'c3']);
+                }
+            }
+        }
+        expect(placeCheck(draft, 'nope', { sectionId: s1.localId })).toBe(draft);
+        expect(placeCheck(draft, c1.localId, { sectionId: 'nope' })).toBe(draft);
+        expect(placeCheck(draft, c1.localId, { checkId: c1.localId, edge: 'top' })).toBe(draft);
+    });
+
+    it('says where a row stands, for the live region', () => {
+        expect(positionOf(draft, 'section', s2.localId)).toEqual({ position: 2, count: 2 });
+        expect(positionOf(draft, 'check', c2.localId)).toEqual({ position: 2, count: 2 });
+        expect(positionOf(draft, 'check', 'nope')).toBeNull();
     });
 });

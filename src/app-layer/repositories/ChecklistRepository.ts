@@ -11,6 +11,7 @@
 import type { Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
+import { recordNotice } from '@/lib/live/collector';
 import { CHECKLIST_CHECKS_MAX, CHECKLIST_SECTIONS_MAX } from '@/lib/checklists/types';
 import type { PlannedVersion } from '../domain/checklist-version';
 import type { RequestContext } from '../types';
@@ -99,6 +100,11 @@ function scopeWhere(scope: ChecklistScope): Prisma.ChecklistWhereInput {
     }
 }
 
+/** The content-free notice of a changed checklist (4.5b; `docs/live-updates.md`). */
+function checklistNotice(row: { id: string; projectId: string | null }) {
+    return { kind: 'checklist' as const, op: 'upsert' as const, id: row.id, ...(row.projectId ? { projectId: row.projectId } : {}) };
+}
+
 export class ChecklistRepository {
     static async list(db: PrismaTx, ctx: Ctx, scope: ChecklistScope, opts: { includeArchived?: boolean } = {}): Promise<ChecklistRow[]> {
         return db.checklist.findMany({
@@ -137,10 +143,12 @@ export class ChecklistRepository {
     }
 
     static async create(db: PrismaTx, ctx: Ctx, data: { projectId: string | null; name: string; recipientListId: string | null }): Promise<ChecklistRow> {
-        return db.checklist.create({
+        const row = await db.checklist.create({
             data: { tenantId: ctx.tenantId, projectId: data.projectId, name: data.name, recipientListId: data.recipientListId, createdByUserId: ctx.userId },
             select: checklistSelect,
         });
+        recordNotice(db, ctx.tenantId, checklistNotice(row));
+        return row;
     }
 
     static async update(
@@ -151,7 +159,10 @@ export class ChecklistRepository {
     ): Promise<ChecklistRow> {
         const { count } = await db.checklist.updateMany({ where: { id, tenantId: ctx.tenantId }, data });
         if (count !== 1) throw new Error('checklist update matched no row');
-        return (await ChecklistRepository.getById(db, ctx, id))!;
+        const row = (await ChecklistRepository.getById(db, ctx, id))!;
+        // A save, a rename, an archive or a restore: every list of checklists reads again (4.5b).
+        recordNotice(db, ctx.tenantId, checklistNotice(row));
+        return row;
     }
 
     /** Write one version whole: the version, its sections, then its checks. */

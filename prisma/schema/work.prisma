@@ -141,6 +141,8 @@ model Project {
   pages                Page[]
   /// The project's checklists (4.5a); cascade with the purge.
   checklists           Checklist[]
+  /// The project's checklist records (4.5b); cascade with the purge.
+  checklistRecords ChecklistRecord[]
 
   @@unique([id, tenantId])
   /// Target of WorkItem's composite FK: an item's team is its project's team.

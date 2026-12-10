@@ -518,6 +518,14 @@ async function discover(userId) {
     const week = await getJson(`/time-entries?week=${timeWeek}`);
     const timeItem = week.entries.find((e) => e.item?.kind === 'visible' && e.minutes !== null)?.item;
     if (!timeItem) usage(`the heavy member has no time on a visible item in the week of ${timeWeek}`);
+    // Checklist records (4.5b): the heavy member's Started record of the seed's 300-check checklist, and its first check's result.
+    const recordRows = (await getJson(`/checklist-records?projectId=${project.id}&status=STARTED`)).records;
+    const largeRow = recordRows.find((r) => r.counts?.checks === 300);
+    if (!largeRow) usage(`${project.keyPrefix} holds no Started checklist record of 300 checks (a seed from before 4.5b?)`);
+    const largeChecklistRecord = await getJson(`/checklist-records/${largeRow.id}`);
+    const firstCheck = largeChecklistRecord.sections[0]?.checks[0];
+    if (!firstCheck?.result) usage('the 300-check checklist record\'s first check has no result');
+    const record = { id: largeRow.id, checkId: firstCheck.id, resultVersion: firstCheck.result.version };
     // Dashboards (3.6d's write scenario): the heavy member's own "Perf harness" dashboard, made once and kept.
     const dashboards = await getJson('/dashboards');
     let dashboard = dashboards.dashboards.find((d) => d.mine && d.name === 'Perf harness');
@@ -532,7 +540,7 @@ async function discover(userId) {
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
     // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
     const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas, previews };
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas, previews, record };
 }
 
 /**
@@ -634,6 +642,7 @@ function scenarioRunners(w) {
     let timelineExtra = null;
     let roadmapExtra = null;
     let dashboardVersion = w.dashboard.version;
+    let resultVersion = w.record.resultVersion;
     // The default composition's first three widgets, sent whole by every layout write (3.6d).
     const dashboardWidgets = [
         { type: 'COUNTS', config: { scope: { filters: {} }, window: { kind: 'weeks', weeks: 12 } }, position: { x: 0, y: 0 }, size: { w: 12, h: 3 } },
@@ -653,6 +662,9 @@ function scenarioRunners(w) {
         'attachments-list': single('GET', api(`/work-items/${w.attachmentItem.id}/attachments`), (b) =>
             Array.isArray(b?.attachments) && b.attachments.length > 0 ? null : 'the attachments read answered none',
         ),
+        // Checklist records (4.5b): a project's first page of the Records tab, and the 300-check record whole.
+        'checklist-records-list': single('GET', api(`/checklist-records?projectId=${p}`), (b) => (Array.isArray(b?.records) && b.records.length > 0 ? null : 'the checklist records list answered none')),
+        'checklist-record-open': single('GET', api(`/checklist-records/${w.record.id}`), (b) => (b?.counts?.checks === 300 ? null : 'the checklist record answered other than 300 checks')),
         'search-files': single('GET', api(`/search/files?q=${encodeURIComponent(FILE_SEARCH_QUERY)}&limit=20`), (b) =>
             Array.isArray(b?.hits) && b.hits.length > 0 ? null : 'the file-name search answered no hits',
         ),
@@ -717,6 +729,13 @@ function scenarioRunners(w) {
         'bulk-state': single('POST', (run) => ({ path: api('/work-items/bulk/state'), body: { workItemIds: bulkIds, stateId: run % 2 === 0 ? w.unstarted.id : w.backlog.id } }), null),
         // Adding time (3.4d's write scenario): one minute on a day of its own far ahead, so no day fills across runs.
         'time-add': single('POST', (run) => ({ path: api('/time-entries'), body: { workItemId: w.timeItem.id, workDate: dayOf(Date.UTC(2099, 0, 1) + (Math.abs(run) % 1000) * DAY_MS), minutes: 1 } }), null),
+        // A check result (4.5b), run last: the 300-check record's first check, on the version the last write left.
+        'check-result-save': single(
+            'PUT',
+            (run) => ({ path: api(`/checklist-records/${w.record.id}/results/${w.record.checkId}`), body: { value: run % 2 === 0 ? 'FAILED' : 'PASSED' }, headers: { 'if-match': `"${resultVersion}"` } }),
+            null,
+            { after: (b) => (resultVersion = b.result.version) },
+        ),
         // Dashboards (3.6d), run last: the heavy member's dashboard's whole widget list, on the version the last write left.
         'dashboard-widgets-set': single(
             'PUT',

@@ -167,7 +167,7 @@ export function dispatchJobId(
     // night and the scheduled leaver path never ran once. It looked healthy
     // from the outside: the schedule was registered, the worker was up, and a
     // MANUAL trigger — which passes no jobId — worked perfectly, which is what
-    // the field walkthrough exercised.
+    // the field record exercised.
     //
     // Normalised rather than rejected, deliberately. Throwing here converts a
     // silent nightly no-op into a loud nightly crash, which is better but still

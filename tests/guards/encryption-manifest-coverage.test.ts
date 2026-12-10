@@ -79,6 +79,8 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
         "A fixed code (ACCESS_WITHDRAWN or GRANT_INVALID, CHECKed in migration 20261218130100), never a provider's body.",
     'ChecklistVersion.contentHash':
         'SHA-256 of the version\'s canonical content (4.5a, decision 468): a digest, not text; it names nothing and is compared, never read.',
+    'ChecklistRecord.contentHash':
+        'SHA-256 of a completed record\'s canonical record (4.5b, decision 474): a digest written once at completion, compared and never read as text.',
     'ChecklistSection.contentHash':
         'SHA-256 of a section\'s title, rule and checks (4.5a): what decides whether a sign-off carries over a move (4.5b); a digest, not text.',
     'CalendarSyncedEvent.contentHash':

@@ -42,6 +42,9 @@ const ROUTES = 'src/app/api/t/[tenantSlug]';
 /** Repetitions per scenario: the budget is the mean, which must be a whole number of statements. */
 const RUNS = 5;
 
+/** The version the next result write names (4.5b's write scenario). */
+let resultVersion = 1;
+
 interface Scenario {
     name: string;
     file: string;
@@ -317,6 +320,40 @@ const SCENARIOS: Scenario[] = [
         params: (w) => ({ pageId: w.attachmentPageId }),
         budget: 8,
     },
+    // Checklist records (4.5b; docs/porting/maps/4.5.md, "Performance"): the Records tab's first page (the visible
+    // projects, the page, its two grouped counts, the people), the 300-check record's view whatever its size
+    // (the record, its version's sections and checks, results, sign-offs, evidence, the newer version, people),
+    // the move's preview, and the item's section.
+    { name: 'records: the list', file: `${ROUTES}/checklist-records/route.ts`, method: 'GET', path: (w) => `/checklist-records?projectId=${w.projectId}`, budget: 6, answers: (b) => (JSON.parse(b) as { records: unknown[] }).records.length > 0 },
+    {
+        name: 'record: the view (300 checks)',
+        file: `${ROUTES}/checklist-records/[recordId]/route.ts`,
+        method: 'GET',
+        path: (w) => `/checklist-records/${w.recordId}`,
+        params: (w) => ({ recordId: w.recordId }),
+        budget: 9,
+        answers: (b) => (JSON.parse(b) as { counts: { checks: number } }).counts.checks === 300,
+    },
+    {
+        name: 'record: the move preview (300 checks)',
+        file: `${ROUTES}/checklist-records/[recordId]/move-preview/route.ts`,
+        method: 'GET',
+        path: (w) => `/checklist-records/${w.recordId}/move-preview?to=2`,
+        params: (w) => ({ recordId: w.recordId }),
+        budget: 10,
+        answers: (b) => {
+            const p = JSON.parse(b) as { toVersionNumber: number; removed: unknown[]; newChecks: unknown[]; needsNewAnswer: unknown[] };
+            return p.toVersionNumber === 2 && p.removed.length === 1 && p.newChecks.length === 1 && p.needsNewAnswer.length <= 1;
+        },
+    },
+    {
+        name: "detail: the item's records",
+        file: `${ROUTES}/work-items/[workItemId]/checklist-records/route.ts`,
+        method: 'GET',
+        path: (w) => `/work-items/${w.recordItemId}/checklist-records`,
+        params: (w) => ({ workItemId: w.recordItemId }),
+        budget: 10,
+    },
     { name: 'detail: the item', file: `${ROUTES}/work-items/[workItemId]/route.ts`, method: 'GET', path: (w) => `/work-items/${w.itemId}`, params: (w) => ({ workItemId: w.itemId }), budget: 14 },
     // Live updates (4.3a, decision 430): the rows read of 100 changed items, and the list asked which of them it holds.
     // Both are the list's own select over the given ids: whatever the number of ids, never a statement per row (8 each,
@@ -439,6 +476,21 @@ const SCENARIOS: Scenario[] = [
         path: () => '/work-items',
         body: (w, run) => ({ projectId: w.projectId, typeId: w.typeId, title: `Perf create ${run}`, description: 'Задачата на проекта and a description to index.' }),
         budget: 32,
+    },
+    // A check result's write without an item (4.5b): each run changes the first check of the 300-check record
+    // on the version the run before left (the seed leaves version 1; each write adds one).
+    {
+        name: 'record: record a result',
+        file: `${ROUTES}/checklist-records/[recordId]/results/[checkId]/route.ts`,
+        method: 'PUT',
+        path: (w) => `/checklist-records/${w.recordId}/results/${w.recordCheckId}`,
+        params: (w) => ({ recordId: w.recordId, checkId: w.recordCheckId }),
+        body: (_w, run) => ({ value: run % 2 === 0 ? 'FAILED' : 'PASSED' }),
+        headers: () => ({ 'if-match': `"${resultVersion++}"` }),
+        setup: async (direct, w) => {
+            resultVersion = (await direct.checkResult.findUniqueOrThrow({ where: { id: w.recordResultId }, select: { version: true } })).version;
+        },
+        budget: 15,
     },
     // Time entries (3.4b): adding time, a write of its own (the item gate, the week's lock, the day's total, the
     // insert, and its hash-chained audit entry). Each run a day of its own far in the future, so no day fills.

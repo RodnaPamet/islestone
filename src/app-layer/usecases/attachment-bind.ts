@@ -102,6 +102,7 @@ export function parentColumnsOf(upload: FileUploadRow): FileParentColumns {
         commentId: upload.commentId,
         pageId: upload.pageId,
         intakeRequestId: upload.intakeRequestId,
+        checkResultId: upload.checkResultId,
         placement: upload.placement,
     };
 }

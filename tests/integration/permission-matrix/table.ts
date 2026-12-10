@@ -191,7 +191,15 @@ export type FixtureName =
     | 'freshWorkspaceChecklist'
     | 'archivedWorkspaceChecklist'
     | 'freshProjectChecklist'
-    | 'archivedProjectChecklist';
+    | 'archivedProjectChecklist'
+    | 'annChecklistRecord'
+    | 'ownChecklistRecord'
+    | 'annAnsweredChecklistRecord'
+    | 'annChecklistRecordWithEvidence'
+    | 'recordCallerSigns'
+    | 'recordRaeSigns'
+    | 'annChecklistRecordBehind'
+    | 'ownChecklistRecordBehind';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists';
@@ -1191,6 +1199,69 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         },
         { route: `${PJ}/checklists/[checklistId]/archive/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a fresh project checklist', fixture: 'freshProjectChecklist', expect: MEMBER_WRITE },
         { route: `${PJ}/checklists/[checklistId]/restore/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'an archived project checklist', fixture: 'archivedProjectChecklist', expect: MEMBER_WRITE },
+        // Sub-phase 4.5b (decisions 467 and 470 to 473): a record is read under checklists.view and recorded
+        // under checklists.record. Naming a signer, the move (its preview is a read for any recorder) and a cancel are the starter's or an
+        // admin's: past the route's key anyone else is refused with an audited 403. Signing takes checklists.view at
+        // the route and the named signer in the usecase.
+        { route: 'checklist-records/route.ts', method: 'GET', key: 'checklists.view', subject: 'the records of visible projects', reveals: (s) => s.recordId, expect: LIST },
+        {
+            route: 'checklist-records/route.ts', method: 'POST', key: 'checklists.record', subject: "a new record of a project's checklist",
+            body: (s) => ({ checklistId: s.projectChecklistId, projectId: s.projectId }), expect: MEMBER_WRITE,
+        },
+        { route: 'checklist-records/[recordId]/route.ts', method: 'GET', key: 'checklists.view', subject: 'a started record', expect: READ },
+        {
+            route: 'checklist-records/[recordId]/route.ts', method: 'PUT', key: 'checklists.record', subject: "a record's name", fixture: 'annChecklistRecord',
+            ifMatch: (s) => s.version!, body: (s) => ({ name: `Named ${s.seq}` }), expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/results/[checkId]/route.ts', method: 'PUT', key: 'checklists.record', subject: 'a first result of a check', fixture: 'annChecklistRecord',
+            body: () => ({ value: 'PASSED' }), expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/results/[checkId]/attachments/route.ts', method: 'GET', key: 'checklists.view', subject: "a check result's evidence", fixture: 'annChecklistRecordWithEvidence',
+            reveals: (s) => s.attachmentId, expect: READ,
+        },
+        {
+            route: 'checklist-records/[recordId]/results/[checkId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'checklists.record', subject: "evidence of an unsigned section", fixture: 'annChecklistRecordWithEvidence',
+            expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/sign-offs/[sectionId]/route.ts', method: 'PUT', key: 'checklists.record', subject: "the signer of another member's record", fixture: 'recordRaeSigns',
+            body: (s) => ({ signerUserId: s.annId }), expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        {
+            route: 'checklist-records/[recordId]/sign-offs/[sectionId]/sign/route.ts', method: 'POST', key: 'checklists.view', subject: 'a ready section the caller is named to sign', fixture: 'recordCallerSigns',
+            expect: c('ok', 'ok', 'ok', 'ok', g('denied'), 'ok', 'ok'),
+        },
+        {
+            route: 'checklist-records/[recordId]/sign-offs/[sectionId]/sign/route.ts', method: 'POST', key: 'checklists.view', subject: 'a ready section another member is named to sign', fixture: 'recordRaeSigns',
+            expect: c('refused', 'refused', 'refused', 'refused', g('denied'), 'refused', 'refused'),
+        },
+        {
+            route: 'checklist-records/[recordId]/move-preview/route.ts', method: 'GET', key: 'checklists.record', subject: "what a move onto version 2 would do (a read: any recorder)", fixture: 'annChecklistRecordBehind',
+            query: () => ({ to: '2' }), expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/move/route.ts', method: 'POST', key: 'checklists.record', subject: "another member's record moved onto version 2", fixture: 'annChecklistRecordBehind',
+            ifMatch: (s) => s.version!, body: () => ({ toVersionNumber: 2 }), expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        {
+            route: 'checklist-records/[recordId]/move/route.ts', method: 'POST', key: 'checklists.record', subject: "the caller's own record moved onto version 2", fixture: 'ownChecklistRecordBehind',
+            ifMatch: (s) => s.version!, body: () => ({ toVersionNumber: 2 }), expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/complete/route.ts', method: 'POST', key: 'checklists.record', subject: 'a record with nothing missing', fixture: 'annAnsweredChecklistRecord',
+            ifMatch: (s) => s.version!, expect: MEMBER_WRITE,
+        },
+        {
+            route: 'checklist-records/[recordId]/cancel/route.ts', method: 'POST', key: 'checklists.record', subject: "another member's record", fixture: 'annChecklistRecord',
+            ifMatch: (s) => s.version!, body: () => ({}), expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        {
+            route: 'checklist-records/[recordId]/cancel/route.ts', method: 'POST', key: 'checklists.record', subject: "the caller's own record", fixture: 'ownChecklistRecord',
+            ifMatch: (s) => s.version!, body: () => ({ reason: 'Started by mistake' }), expect: MEMBER_WRITE,
+        },
+        { route: 'work-items/[workItemId]/checklist-records/route.ts', method: 'GET', key: 'work_items.view', subject: "the records against a work item", expect: READ },
     ],
 };
 

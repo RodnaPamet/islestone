@@ -31,9 +31,9 @@ import { PLAN_CHECK_EXEMPT, PLAN_CHECKED_QUERIES } from '../perf/plan-checked-qu
 import { gitEnvFor, gitFiles, REPO_ROOT } from '../helpers/git-files';
 import { SEARCH_DEFINER_FUNCTIONS } from '../helpers/search-definer';
 
-const PRISMA_READ = /\.(workItem|comment|searchVector|timeEntry|workItemTransition|page|pageSearchVector|pageItemMention|attachmentSearchVector|attachment)\s*\.\s*(findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy)\s*\(/;
+const PRISMA_READ = /\.(workItem|comment|searchVector|timeEntry|workItemTransition|page|pageSearchVector|pageItemMention|attachmentSearchVector|attachment|checkResult)\s*\.\s*(findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy)\s*\(/;
 const RAW_READ = /\$queryRaw/;
-const GUARDED_TABLE = /"(WorkItem|Comment|SearchVector|TimeEntry|WorkItemTransition|Page|PageSearchVector|PageItemMention|AttachmentSearchVector|Attachment)"/;
+const GUARDED_TABLE = /"(WorkItem|Comment|SearchVector|TimeEntry|WorkItemTransition|Page|PageSearchVector|PageItemMention|AttachmentSearchVector|Attachment|CheckResult)"/;
 /**
  * A search function that reads a guarded table (owner decision 245): a call
  * names no table, but the function's body reads them

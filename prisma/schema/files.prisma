@@ -96,6 +96,9 @@ model Attachment {
   /// PAGE, and a COMMENT on a page (the comment's page).
   pageId          String?
   intakeRequestId String?
+  /// Sub-phase 4.5b: evidence of one check result (`parent` CHECK_RESULT);
+  /// `(checkResultId, tenantId)` → `CheckResult`, cascading.
+  checkResultId   String?
   placement       AttachmentPlacement @default(LISTED)
   /// An actor stamp, no FK.
   createdByUserId String
@@ -111,6 +114,7 @@ model Attachment {
   pageComment   Comment?       @relation("AttachmentPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade, onUpdate: NoAction)
   page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   intakeRequest IntakeRequest? @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  checkResult   CheckResult?            @relation(fields: [checkResultId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   /// The stemmed words of its name (4.4b, decision 452): LISTED attachments of
   /// items and comments only.
   searchVector  AttachmentSearchVector?
@@ -119,6 +123,8 @@ model Attachment {
   @@index([tenantId, commentId])
   @@index([tenantId, pageId, placement])
   @@index([tenantId, intakeRequestId])
+  /// A check result's evidence (4.5b).
+  @@index([tenantId, checkResultId])
   @@index([tenantId, storedFileId])
   /// The purge's pages: attachments soft-deleted before the window.
   @@index([tenantId, deletedAt])
@@ -139,6 +145,9 @@ model FileUpload {
   commentId        String?
   pageId           String?
   intakeRequestId  String?
+  /// Sub-phase 4.5b: the check result an evidence upload is for (no FK, as
+  /// the other parent columns here).
+  checkResultId    String?
   placement        AttachmentPlacement @default(LISTED)
   /// ENCRYPTED (manifest), sanitised.
   fileName         String

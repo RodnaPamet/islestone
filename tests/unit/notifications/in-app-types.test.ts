@@ -35,6 +35,7 @@ import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from '@/app-l
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-mention';
 import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-comment';
 import { FILE_HELD_NOTIFICATION_COPY } from '@/app-layer/notifications/file-held';
+import { CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE, CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE } from '@/app-layer/notifications/checklist';
 
 import { codeOf } from '../../helpers/source-blocks';
 
@@ -72,6 +73,8 @@ describe('the in-app type catalogue', () => {
             { type: PAGE_COMMENT_NOTIFICATION_TYPE, title: PAGE_COMMENT_NOTIFICATION_TITLE },
             // Sub-phase 4.4b: a file held by the check (quarantined or not checked).
             ...Object.entries(FILE_HELD_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
+            // Sub-phase 4.5b: a sign-off asked of a person (decision 472).
+            { type: CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE, title: CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE },
         ]);
     });
 
@@ -96,6 +99,7 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/page-mention.ts',
             'src/app-layer/notifications/page-comment.ts',
             'src/app-layer/notifications/file-held.ts',
+            'src/app-layer/notifications/checklist.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

@@ -51,6 +51,11 @@ const NOTICED = {
     page: 'Page',
     // 4.4b: an item's attachments and its comments' (the `attachments` part of an item notice).
     attachment: 'Attachment',
+    // 4.5b: checklists and records (the `checklist` and `checklistRecord` kinds).
+    checklist: 'Checklist',
+    checklistRecord: 'ChecklistRecord',
+    checkResult: 'CheckResult',
+    checklistSignOff: 'ChecklistSignOff',
 } as const;
 
 const WRITE_VERBS = /^(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)$/;

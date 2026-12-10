@@ -77,7 +77,7 @@ describe('the Checklists page', () => {
     it("lists each checklist with its scope and version, and offers a new one when the server does, with no axe violations", async () => {
         installFetch(routes());
         const { container } = renderWorkspace(
-            <ChecklistsView scope={{ kind: 'all' }} title="Checklists" description="d" projects={[{ id: 'proj-1', name: 'Depot', keyPrefix: 'DEP' }]} newHref="/checklists/new" />,
+            <ChecklistsView scope={{ kind: 'all' }} tabsBase="/checklists" title="Checklists" description="d" projects={[{ id: 'proj-1', name: 'Depot', keyPrefix: 'DEP' }]} newHref="/checklists/new" />,
         );
         const table = await screen.findByTestId('checklists-table');
         expect(await within(table).findByRole('link', { name: 'Opening' })).toHaveAttribute('href', '/t/acme/checklists/cl-1');
@@ -89,7 +89,7 @@ describe('the Checklists page', () => {
 
     it('offers no new checklist when the server does not', async () => {
         installFetch(routes());
-        renderWorkspace(<ChecklistsView scope={{ kind: 'all' }} title="Checklists" description="d" />);
+        renderWorkspace(<ChecklistsView scope={{ kind: 'all' }} tabsBase="/checklists" title="Checklists" description="d" />);
         await screen.findByTestId('checklists-table');
         expect(screen.queryByRole('button', { name: 'Checklist' })).toBeNull();
     });
@@ -111,7 +111,7 @@ describe('the checklist editor', () => {
         const body = put.body as { sections: Array<{ sectionKey: string; checks: Array<{ checkKey: string }> }> };
         expect(body.sections[0]!.sectionKey).toBe('s1');
         expect(body.sections[0]!.checks.map((c) => c.checkKey)).toEqual(['k2', 'k1']);
-        expect(await screen.findByText('Saved as version 4. Walkthroughs already started stay on version 3 until someone moves them.')).toBeInTheDocument();
+        expect(await screen.findByText('Saved as version 4. Checklist records already started stay on version 3 until someone moves them.')).toBeInTheDocument();
         expect(await axe(container)).toHaveNoViolations();
     });
 

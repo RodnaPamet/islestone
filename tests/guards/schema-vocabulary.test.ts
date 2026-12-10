@@ -278,9 +278,12 @@ describe('the schema speaks ADR 0006', () => {
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'CheckResult',
             'Checklist',
             'ChecklistCheck',
+            'ChecklistRecord',
             'ChecklistSection',
+            'ChecklistSignOff',
             'ChecklistVersion',
             'Comment',
             'CustomField',
@@ -369,7 +372,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(51);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(53);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

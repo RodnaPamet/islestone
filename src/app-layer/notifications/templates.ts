@@ -38,6 +38,7 @@ import {
 import { PRODUCT_NAME } from './email/layout';
 import { WorkItemAssignedEmail, workItemLabel } from './email/work-item-assigned';
 import { WorkItemWaitingOnEmail, waitingOnLede } from './email/work-item-waiting-on';
+import { CHECKLIST_SIGN_OFF_HEADING, ChecklistSignOffRequestedEmail, checklistSignOffLede } from './email/checklist-sign-off-requested';
 import { TimesheetReturnedEmail, timesheetReturnedHeading, timesheetReturnedLede } from './email/timesheet-returned';
 import { WorkItemMentionedEmail, mentionedLede } from './email/work-item-mentioned';
 import { PageMentionedEmail, pageMentionedLede } from './email/page-mentioned';
@@ -280,6 +281,28 @@ export async function buildTimesheetReturnedEmail(payload: TimesheetReturnedPayl
         subject: `${timesheetReturnedHeading(payload.reopened)}: the week of ${payload.weekLabel}`,
         bodyText: [`Hi ${payload.recipientName},`, '', timesheetReturnedLede(payload), '', `Open your week: ${link}`, '', `— ${PRODUCT_NAME}`].join('\n'),
         bodyHtml: await render(createElement(TimesheetReturnedEmail, { ...payload, link })),
+    };
+}
+
+// ─── Checklists (4.5b) ───
+
+export interface ChecklistSignOffRequestedPayload {
+    recipientName: string;
+    checklistName: string;
+    recordName?: string;
+    projectName: string;
+    sectionName: string;
+    /** The record in the app (`/t/<slug>/checklists/records/<id>`). */
+    linkPath: string;
+}
+
+/** A section ready to sign: which record and section; never a remark (decision 478). */
+export async function buildChecklistSignOffRequestedEmail(payload: ChecklistSignOffRequestedPayload): Promise<EmailTemplateResult> {
+    const link = appLink(payload.linkPath);
+    return {
+        subject: `${CHECKLIST_SIGN_OFF_HEADING}: ${payload.sectionName}`,
+        bodyText: [`Hi ${payload.recipientName},`, '', checklistSignOffLede(payload), '', `Open the checklist record: ${link}`, '', `— ${PRODUCT_NAME}`].join('\n'),
+        bodyHtml: await render(createElement(ChecklistSignOffRequestedEmail, { ...payload, link })),
     };
 }
 

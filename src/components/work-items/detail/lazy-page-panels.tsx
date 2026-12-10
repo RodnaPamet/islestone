@@ -21,6 +21,8 @@ import { Component, lazy, Suspense, type ReactNode } from 'react';
 
 const PageLinkPicker = lazy(() => import('./page-panels').then((m) => ({ default: m.PageLinkPicker })));
 const MentionedInPagesPanel = lazy(() => import('./page-panels').then((m) => ({ default: m.MentionedInPagesPanel })));
+// Sub-phase 4.5b: the item's records, with their start dialog, loaded the same way.
+const WorkItemChecklistRecords = lazy(() => import('@/components/checklists/record/WorkItemChecklistRecords').then((m) => ({ default: m.WorkItemChecklistRecords })));
 
 /** The placeholder while a panel's chunk loads: the shape of a control, nothing to read. */
 function Loading({ className }: { className: string }) {
@@ -63,6 +65,21 @@ export function LazyMentionedInPagesPanel({ workItemId }: { workItemId: string }
         <PagePanelBoundary fallback={<Failed />}>
             <Suspense fallback={<Loading className="h-6 w-64" />}>
                 <MentionedInPagesPanel workItemId={workItemId} />
+            </Suspense>
+        </PagePanelBoundary>
+    );
+}
+
+/**
+ * The item's "Checklist records" section (4.5b, decision 479), loaded when the
+ * Overview shows. It draws nothing while it loads or when its chunk cannot
+ * load: the section is absent for an item with no record anyway.
+ */
+export function LazyWorkItemChecklistRecords({ workItemId, project }: { workItemId: string; project: { id: string; name: string; keyPrefix: string } | null }) {
+    return (
+        <PagePanelBoundary fallback={null}>
+            <Suspense fallback={null}>
+                <WorkItemChecklistRecords workItemId={workItemId} project={project} />
             </Suspense>
         </PagePanelBoundary>
     );

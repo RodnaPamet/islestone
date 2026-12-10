@@ -55,6 +55,7 @@ export const PREFERENCE_TYPES = [
     'PAGE_COMMENTED',
     'FILE_QUARANTINED',
     'FILE_UNCHECKED',
+    'CHECKLIST_SIGN_OFF_REQUESTED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -69,7 +70,7 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276; a page
  * mention since 4.1c, decision 364). The
  * CHECK `NotificationPreference_immediate_types` (migration
- * `20270104120200_page_mentions_and_watchers`) holds the same list.
+ * `20270114120300_checklist_records`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -79,6 +80,7 @@ export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_REVIEW_RETURNED',
     'TIMESHEET_RETURNED',
     'PAGE_MENTIONED',
+    'CHECKLIST_SIGN_OFF_REQUESTED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersImmediateEmail(type: NotificationType): boolean {
@@ -161,6 +163,8 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     // Sub-phase 4.4b: a held file you attached, in the bell only.
     FILE_QUARANTINED: { inApp: true, email: 'OFF' },
     FILE_UNCHECKED: { inApp: true, email: 'OFF' },
+    // Sub-phase 4.5b (decision 478): a sign-off asked of you at once, as a review's.
+    CHECKLIST_SIGN_OFF_REQUESTED: { inApp: true, email: 'IMMEDIATE' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

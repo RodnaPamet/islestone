@@ -43,7 +43,7 @@ describe('dispatchJobId — BullMQ will actually accept the id', () => {
         // Nothing looked wrong from outside: the schedule was registered, the
         // worker was up, the 03:00 sync (a SINGLE key, three segments) ran fine,
         // and a manual trigger passes no jobId at all — which is what the field
-        // walkthrough exercised, so it worked.
+        // record exercised, so it worked.
         const id = dispatchJobId(
             'identity-leaver-pass',
             'cmo94mi360000fvnl1fv9ca9t:entra-id',
