@@ -891,7 +891,7 @@ executorRegistry.register('checklist-record-pdf-sweep', async (payload) => {
     const { processChecklistRecordPdfSweep } = await import('./checklist-records');
     const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
     const r = await processChecklistRecordPdfSweep(forwarded);
-    return makeResult('checklist-record-pdf-sweep', startedAt, startMs, r.queued, r.queued, 0, { queued: r.queued, rerenders: r.rerenders });
+    return makeResult('checklist-record-pdf-sweep', startedAt, startMs, r.queued + r.sends, r.queued + r.sends, 0, { queued: r.queued, rerenders: r.rerenders, sends: r.sends });
 });
 
 executorRegistry.register('checklist-record-send', async (payload) => {

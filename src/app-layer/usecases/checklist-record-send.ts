@@ -18,7 +18,10 @@
  *     to whoever takes it at once, naming the PDF's attachment for
  *     `processOutbox` to resolve when it sends. Never the BCC mailbox.
  *     One counts-only `CHECKLIST_RECORD_SENT` entry; a second run finds it and
- *     sends nothing.
+ *     sends nothing. A record with no PDF (no store, or the sweep's window
+ *     passed without one; owner decision 554) is sent the same way with no
+ *     attachment, and its email says the PDF is not available; a PDF filed
+ *     after that send sends nothing more.
  *
  * The only writer of an outbox row with an attachment
  * (`tests/guards/outbox-attachment-seam.test.ts`).

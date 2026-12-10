@@ -18,8 +18,10 @@
  *     it is not attached;
  *   - the outbox's attachment, its type and the preference's daily delivery
  *     are refused by the database for any writer;
- *   - the sweep queues a record left without a PDF, within its day, and
- *     nothing without a store;
+ *   - the sweep queues a record left without a PDF, within its day, and no
+ *     render without a store; once the day has passed without a PDF, or at
+ *     once without a store, the record is sent without it, once, and a PDF
+ *     filed later sends nothing more (owner decision 554);
  *   - the largest record a checklist allows renders inside a memory ceiling,
  *     its footer on every page.
  *
@@ -38,7 +40,7 @@ jest.mock('@/app-layer/jobs/queue', () => ({ enqueue: jest.fn(async () => ({ id:
 
 import { buildTenantSystemJobContext } from '@/app-layer/context-system';
 import { enqueue } from '@/app-layer/jobs/queue';
-import { processChecklistRecordPdfSweep } from '@/app-layer/jobs/checklist-records';
+import { processChecklistRecordPdf, processChecklistRecordPdfSweep } from '@/app-layer/jobs/checklist-records';
 import { CHECKLIST_PDF_NOTE, CHECKLIST_PDF_NOTE_MARKER } from '@/app-layer/notifications/email/checklist-record-completed';
 import { processOutbox } from '@/app-layer/notifications/processOutbox';
 import type { RequestContext } from '@/app-layer/types';
@@ -413,7 +415,7 @@ describeFn('a checklist record PDF and its sending', () => {
     });
 
     describe('the sweep', () => {
-        it('queues a completed record with no PDF after ten minutes, within its day, and nothing without a store', async () => {
+        it('queues a completed record with no PDF after ten minutes, within its day, and no render without a store', async () => {
             const w = await completedRecord('Sunday close');
             const completedAt = new Date((await getChecklistRecord(member, w.id)).completedAt!);
             const sweep = async (offsetMs: number) => {
@@ -432,6 +434,83 @@ describeFn('a checklist record PDF and its sending', () => {
                 process.env.STORAGE_PROVIDER = store;
             }
         });
+
+        // Owner decision 554: a record the window passed without a PDF, or any
+        // completed record when the deployment has no store, is sent without
+        // it, once; a PDF that appears later sends nothing more.
+        const sendsQueued = async (recordId: string, at: Date) => {
+            enqueued.mockClear();
+            const r = await processChecklistRecordPdfSweep({ tenantId, now: at });
+            return { sends: enqueued.mock.calls.filter((c) => c[0] === 'checklist-record-send' && c[1]?.recordId === recordId).map((c) => c[1]), result: r };
+        };
+
+        it('sends a record without its PDF once the window has passed, once, and a PDF filed later sends nothing more', async () => {
+            const w = await completedRecord('Monday close');
+            const completedAt = new Date((await getChecklistRecord(member, w.id)).completedAt!);
+            const at = (ms: number) => new Date(completedAt.getTime() + ms);
+            // While the window is open the sweep renders and sends nothing.
+            expect((await sendsQueued(w.id, at(11 * 60_000))).sends).toEqual([]);
+            expect((await sendsQueued(w.id, at(24 * 60 * 60_000))).sends).toEqual([]);
+            // Past it, the send is queued, with nothing but the record.
+            const past = await sendsQueued(w.id, at(25 * 60 * 60_000 + 60_000));
+            expect(past.sends).toEqual([{ tenantId, recordId: w.id }]);
+            expect(past.result.sends).toBeGreaterThanOrEqual(1);
+            // The send goes without an attachment, and says the PDF is not available.
+            provider.sent = [];
+            const sys = await system('checklist-record-send');
+            expect(await sendChecklistRecordCompleted(sys, w.id)).toMatchObject({ outcome: 'SENT', attached: false });
+            const rows = await prisma.notificationOutbox.findMany({ where: { tenantId, type: 'CHECKLIST_RECORD_COMPLETED', dedupeKey: { contains: w.id } } });
+            expect(rows.length).toBeGreaterThan(0);
+            for (const r of rows) expect(r.attachmentId).toBeNull();
+            await processOutbox({});
+            const mails = provider.sent.filter((m) => m.template === 'CHECKLIST_RECORD_COMPLETED');
+            expect(mails).toHaveLength(rows.length);
+            for (const m of mails) {
+                expect(m.attachments ?? []).toEqual([]);
+                expect(m.text).toContain(CHECKLIST_PDF_NOTE.unavailable);
+            }
+            expect(await prisma.notification.count({ where: { tenantId, type: 'CHECKLIST_RECORD_COMPLETED', linkUrl: { contains: w.id } } })).toBe(3);
+            // A sent record is never queued again, however long the sweep goes on.
+            expect((await sendsQueued(w.id, at(26 * 60 * 60_000))).sends).toEqual([]);
+            // A PDF filed after the send: its check's continuation asks for the send, which sends nothing.
+            const pdf = await renderChecklistRecordPdf(await system('checklist-record-pdf'), w.id);
+            if (pdf.outcome !== 'FILED') throw new Error('not filed');
+            expect(await checkUpload(sys, pdf.uploadId, { scanner: new FakeScanner() })).toBe('CLEAN');
+            const later: string[] = [];
+            expect(await afterChecklistRecordPdfCheck(sys, w.id, 'CLEAN', { enqueueRerender: async () => undefined, enqueueSend: async (id) => void later.push(id) })).toBe('SEND');
+            expect(later).toEqual([w.id]);
+            expect(await sendChecklistRecordCompleted(sys, w.id)).toEqual({ outcome: 'SENT_ALREADY' });
+            expect(await prisma.notificationOutbox.count({ where: { tenantId, type: 'CHECKLIST_RECORD_COMPLETED', dedupeKey: { contains: w.id } } })).toBe(rows.length);
+            expect(await prisma.notification.count({ where: { tenantId, type: 'CHECKLIST_RECORD_COMPLETED', linkUrl: { contains: w.id } } })).toBe(3);
+            expect(await prisma.auditLog.count({ where: { tenantId, action: 'CHECKLIST_RECORD_SENT', entityId: w.id } })).toBe(1);
+        }, 60_000);
+
+        it('with no store, sends a completed record without its PDF ten minutes after completion, and renders nothing', async () => {
+            const w = await completedRecord('Tuesday close');
+            const completedAt = new Date((await getChecklistRecord(member, w.id)).completedAt!);
+            const store = process.env.STORAGE_PROVIDER;
+            delete process.env.STORAGE_PROVIDER;
+            try {
+                // The PDF job finds no store and queues the send at once.
+                enqueued.mockClear();
+                expect(await processChecklistRecordPdf({ tenantId, recordId: w.id })).toBe('NO_STORE');
+                expect(enqueued.mock.calls).toEqual([['checklist-record-send', { tenantId, recordId: w.id }]]);
+                // The sweep is the backstop: nothing before ten minutes, then the send, never a render.
+                expect((await sendsQueued(w.id, new Date(completedAt.getTime() + 5 * 60_000))).sends).toEqual([]);
+                const queued = await sendsQueued(w.id, new Date(completedAt.getTime() + 11 * 60_000));
+                expect(queued.sends).toEqual([{ tenantId, recordId: w.id }]);
+                expect(enqueued.mock.calls.filter((c) => c[0] === 'checklist-record-pdf')).toEqual([]);
+                expect(queued.result).toMatchObject({ queued: 0, rerenders: 0 });
+                const sys = await system('checklist-record-send');
+                expect(await sendChecklistRecordCompleted(sys, w.id)).toMatchObject({ outcome: 'SENT', attached: false });
+                expect((await sendsQueued(w.id, new Date(completedAt.getTime() + 12 * 60_000))).sends).toEqual([]);
+                expect(await sendChecklistRecordCompleted(sys, w.id)).toEqual({ outcome: 'SENT_ALREADY' });
+                // The page says no PDF was made.
+                expect(await getChecklistRecord(viewer, w.id)).toMatchObject({ pdf: null, pdfPreparing: false });
+            } finally {
+                process.env.STORAGE_PROVIDER = store;
+            }
+        }, 60_000);
 
         it('every write was audited and the chain verifies', async () => {
             expect((await verifyAuditChain(tenantId)).valid).toBe(true);

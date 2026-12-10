@@ -4,7 +4,7 @@
 -- (tests/guards/migration-enum-isolation.test.ts).
 --
 -- The value is first used by the widened parent CHECKs of
--- `20270115120400_checklist_record_pdf`. A previous image never reads an
+-- `20270116120400_checklist_record_pdf`. A previous image never reads an
 -- attachment of this parent it did not write: its reads name their own
 -- parents.
 ALTER TYPE "AttachmentParent" ADD VALUE 'CHECKLIST_RECORD';

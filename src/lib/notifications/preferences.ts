@@ -72,7 +72,7 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * mention since 4.1c, decision 364; a sign-off asked of you since 4.5b; a
  * completed checklist record, its PDF attached, since 4.5c, decision 475).
  * The CHECK `NotificationPreference_immediate_types` (migration
- * `20270115120400_checklist_record_pdf`) holds the same list.
+ * `20270116120400_checklist_record_pdf`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -109,7 +109,7 @@ export function offersEmail(type: NotificationType): boolean {
  * The types never taken in the daily digest (4.5c, decision 475): a completed
  * checklist record's email carries its PDF, and a digest carries no
  * attachment. The CHECK `NotificationPreference_no_daily_types` (migration
- * `20270115120400_checklist_record_pdf`) holds the same list.
+ * `20270116120400_checklist_record_pdf`) holds the same list.
  */
 export const NO_DAILY_EMAIL_TYPES = ['CHECKLIST_RECORD_COMPLETED'] as const satisfies readonly PreferenceType[];
 

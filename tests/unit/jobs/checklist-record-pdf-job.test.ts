@@ -42,6 +42,18 @@ describe('checklist-record-pdf', () => {
         expect(enqueued).toHaveBeenCalledWith('file-check', { tenantId: 't', uploadId: 'up-1' });
     });
 
+    it('with no store, queues the send at once, without the PDF (owner decision 554)', async () => {
+        render.mockResolvedValue({ outcome: 'NO_STORE' });
+        expect(await processChecklistRecordPdf({ tenantId: 't', recordId: 'r' })).toBe('NO_STORE');
+        expect(enqueued.mock.calls).toEqual([['checklist-record-send', { tenantId: 't', recordId: 'r' }]]);
+    });
+
+    it.each(['NOT_COMPLETED', 'NOT_FOUND', 'NOT_DUE'] as const)('queues no send when the render answers %s', async (outcome) => {
+        render.mockResolvedValue({ outcome });
+        expect(await processChecklistRecordPdf({ tenantId: 't', recordId: 'r' })).toBe(outcome);
+        expect(enqueued).not.toHaveBeenCalled();
+    });
+
     it('queues nothing when the record has its PDF already', async () => {
         render.mockResolvedValue({ outcome: 'FILED_ALREADY' });
         expect(await processChecklistRecordPdf({ tenantId: 't', recordId: 'r' })).toBe('FILED_ALREADY');

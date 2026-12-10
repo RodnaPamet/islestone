@@ -41,6 +41,13 @@ export const PDF_SWEEP_PAGE = 100;
  * time is left without one and its page says so; nothing is retried for ever.
  */
 export const PDF_SWEEP_WINDOW_MS = 25 * 60 * 60 * 1000;
+/**
+ * How long after its cut the sweep keeps asking for a send without the PDF
+ * (owner decision 554): a week of quarter hours. A record the sweep could not
+ * reach in that time (a worker down for a week) is not sent; its page still
+ * says no PDF was made.
+ */
+export const PDF_SEND_WITHOUT_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 /** Sign-off rows of one record, superseded ones included. */
 export const RECORD_SIGN_OFFS_TAKE = CHECKLIST_SECTIONS_MAX * 16;
 
@@ -762,6 +769,30 @@ export class ChecklistRecordRepository {
                                    AND b."placement" = 'GENERATED' AND b."id" <> a."id")
               ORDER BY a."createdAt"
               LIMIT ${PDF_SWEEP_PAGE})`;
+    }
+
+    /**
+     * The sweep's sends without the PDF (owner decision 554), across live
+     * workspaces (as the drain's login role): completed records with no live
+     * PDF, completed at or before `completedBefore` (the window's end, or ten
+     * minutes after completion when the deployment has no store) and no
+     * earlier than `since`, that were not sent (no `CHECKLIST_RECORD_SENT` in
+     * their audit trail, on `AuditLog_tenantId_entityId_createdAt_idx`), oldest
+     * first, at most `PDF_SWEEP_PAGE`. Walks `ChecklistRecord_pdf_sweep`.
+     */
+    static async sendWithoutPdfPage(db: PrismaTx, completedBefore: Date, since: Date): Promise<Array<{ tenantId: string; recordId: string }>> {
+        return db.$queryRaw<Array<{ tenantId: string; recordId: string }>>`
+            SELECT w."tenantId", w."id" AS "recordId"
+              FROM "ChecklistRecord" w
+              JOIN "Tenant" t ON t."id" = w."tenantId" AND t."deletedAt" IS NULL
+             WHERE w."status" = 'COMPLETED' AND w."completedAt" <= ${completedBefore} AND w."completedAt" >= ${since}
+               AND NOT EXISTS (SELECT 1 FROM "Attachment" a
+                                WHERE a."tenantId" = w."tenantId" AND a."checklistRecordId" = w."id"
+                                  AND a."placement" = 'GENERATED' AND a."deletedAt" IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM "AuditLog" l
+                                WHERE l."tenantId" = w."tenantId" AND l."entityId" = w."id" AND l."action" = 'CHECKLIST_RECORD_SENT')
+             ORDER BY w."completedAt"
+             LIMIT ${PDF_SWEEP_PAGE}`;
     }
 
     /**

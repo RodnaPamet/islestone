@@ -679,6 +679,8 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'FileRepository.recordPdf': "one record's live PDF on the partial unique Attachment_one_live_generated_per_record (a completed record's view, 4.5c)",
     'ChecklistRecordRepository.pdfSweepPage':
         "the PDF sweep across workspaces, outside row-level security (the plan checks run under it): each half on its own partial index (ChecklistRecord_pdf_sweep, Attachment_generated_pdfs) over a day and an hour, at most PDF_SWEEP_PAGE rows each, each probing one record's PDFs on Attachment_tenantId_checklistRecordId_idx (4.5c)",
+    'ChecklistRecordRepository.sendWithoutPdfPage':
+        "the sweep's sends without the PDF across workspaces, outside row-level security (the plan checks run under it): on the partial ChecklistRecord_pdf_sweep over a week, at most PDF_SWEEP_PAGE rows, each probing one record's PDFs on Attachment_tenantId_checklistRecordId_idx and its send on AuditLog_tenantId_entityId_createdAt_idx (4.5c, owner decision 554)",
     'FileRepository.attachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx, at most FILE_SWEEP_PAGE (the check's outcome, 4.4a)",
     'FileRepository.checkFollowUp': "one stored file's live attachments and uploads on their (tenantId, storedFileId) indexes, at most FILE_SWEEP_PAGE each (the held-file bell, 4.4b)",
     'FileRepository.countItemAttachments': "one item's live listed attachments on Attachment_tenantId_workItemId_createdAt_idx and its uploads in flight, counted (at most ATTACHMENTS_PER_PARENT) when an upload starts",
