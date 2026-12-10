@@ -1738,8 +1738,13 @@ export class WorkItemRepository {
 
     /**
      * The key and title of live, visible items (archived projects included),
-     * by id: the analytics points' labels. One statement (the project joined),
-     * `tenantId`, `deletedAt` and visibility in its own `WHERE`.
+     * by id: the analytics points' labels (at most 2,000) and the time
+     * export's items (at most 50,000, issue #166). One statement whatever the
+     * number of ids (one array parameter, never a chunk loop), `tenantId`,
+     * `deletedAt` and visibility in its own `WHERE`. The ids are read as
+     * `ANY(ARRAY(SELECT … FROM unnest(…)))`, whose length the planner cannot
+     * see, so each is probed by its key however many there are; a bound array
+     * of tens of thousands of ids would be planned as a sequential scan.
      */
     static async keyTitlesByIds(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, ids: readonly string[]): Promise<Array<{ id: string; number: number; title: string; keyPrefix: string }>> {
         if (ids.length === 0) return [];
@@ -1749,7 +1754,8 @@ export class WorkItemRepository {
             SELECT w."id", w."number", w."title", p."keyPrefix"
               FROM "WorkItem" w
               JOIN "Project" p ON p."id" = w."projectId" AND p."tenantId" = ${ctx.tenantId} AND p."deletedAt" IS NULL
-             WHERE w."tenantId" = ${ctx.tenantId} AND w."id" = ANY(${[...ids]}::text[]) AND w."deletedAt" IS NULL
+             WHERE w."tenantId" = ${ctx.tenantId} AND w."id" = ANY(ARRAY(SELECT u."id" FROM unnest(${[...ids]}::text[]) AS u("id")))
+               AND w."deletedAt" IS NULL
                AND (${all}::boolean OR w."projectId" = ANY(${granted}::text[]))`);
         return rows.map((r) => ({ ...r, number: Number(r.number) }));
     }

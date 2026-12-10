@@ -501,6 +501,9 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
             '',
         ];
         if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        // The same table in the job's log (issue #166): the summary and the uploaded report can be out of reach, and a
+        // check that fails on its index never reaches its buffer assertion, so the log is where a failing night's figures live.
+        process.stdout.write(`${lines.join('\n')}\n`);
         if (process.env.PERF_REPORT_DIR) {
             fs.mkdirSync(process.env.PERF_REPORT_DIR, { recursive: true });
             fs.writeFileSync(`${process.env.PERF_REPORT_DIR}/plans.json`, JSON.stringify(verdicts, null, 2));

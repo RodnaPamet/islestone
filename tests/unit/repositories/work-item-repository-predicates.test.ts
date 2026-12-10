@@ -136,6 +136,32 @@ describe('WorkItemRepository — every person-facing method carries deletedAt AN
         expect(seen).toHaveLength(1);
     });
 
+    it('the keys and titles by id (3.6a, the time export since issue #166) are ONE statement whatever the number of ids, each probed by key', async () => {
+        const seen: Array<{ sql: string; values: unknown[] }> = [];
+        const db = {
+            $queryRaw: jest.fn(async (q: { sql: string; values: unknown[] }) => {
+                seen.push({ sql: q.sql, values: q.values });
+                return [{ id: 'w1', number: 7, title: 'T', keyPrefix: 'ISL' }];
+            }),
+        } as unknown as PrismaTx;
+        // A month's export at 100k names tens of thousands of items: one read, never a loop of chunks.
+        const ids = Array.from({ length: 12_000 }, (_, i) => `w${i}`);
+        expect(await WorkItemRepository.keyTitlesByIds(db, ctx, GUEST, ids)).toEqual([{ id: 'w1', number: 7, title: 'T', keyPrefix: 'ISL' }]);
+        expect(seen).toHaveLength(1);
+        const { sql, values } = seen[0]!;
+        expect(sql).toContain(`w."tenantId" = ?`);
+        expect(sql).toContain('w."deletedAt" IS NULL');
+        expect(sql).toContain('p."deletedAt" IS NULL');
+        expect(sql).toContain(`?::boolean OR w."projectId" = ANY(?::text[])`);
+        // The ids as a sub-select's array, whose length the planner cannot see: a key probe per id, never a
+        // sequential scan of the table for a large set (issue #166). A bound array, `= ANY(?::text[])`, is not.
+        expect(sql).toContain(`w."id" = ANY(ARRAY(SELECT u."id" FROM unnest(?::text[]) AS u("id")))`);
+        expect(values.filter((x) => Array.isArray(x) && x.length === ids.length)).toHaveLength(1);
+        // Nothing to look up, nothing read.
+        expect(await WorkItemRepository.keyTitlesByIds(db, ctx, GUEST, [])).toEqual([]);
+        expect(seen).toHaveLength(1);
+    });
+
     it('the versioned write is ONE updateMany whose where carries the version, the live row and visibility', async () => {
         const { db, calls } = recorder();
         await WorkItemRepository.updateVersioned(db, ctx, GUEST, 'w1', 3, { title: 't' });

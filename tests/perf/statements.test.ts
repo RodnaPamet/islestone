@@ -34,7 +34,7 @@ jest.mock('@/app-layer/context', () => ({
 import { prisma } from '@/lib/prisma';
 import { clearTenantPreviousDekCache } from '@/lib/security/tenant-key-manager';
 
-import { directClient, loadPerfWorld, type PerfWorld } from './perf-world';
+import { directClient, loadPerfWorld, perfShape, type PerfWorld } from './perf-world';
 
 type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
@@ -113,6 +113,16 @@ function monthQuery(monday: string): string {
     const key = (t: number) => new Date(t).toISOString().slice(0, 10);
     return `from=${key(to - 29 * 86_400_000)}&to=${key(to)}`;
 }
+
+/**
+ * Owner decision 552 (issue #166): at 100k the workspace's calendar month (about 6,900 items against
+ * `CALENDAR_ITEM_LIMIT`, 2,000) and the workspace's time waiting (more than the 20,000 items it follows) are past
+ * their reads' limits and answer the designed 422, so at that shape each of the two "workspace" scenarios reads
+ * one project's filter and gets a real answer under its limit; the 10k shape keeps the workspace-wide read. The
+ * project is the one the scenario's sibling does not read: the calendar takes the largest project (its "one
+ * project" sibling reads project AA), time waiting project AA (its "a project" sibling reads the largest).
+ */
+const AT_100K = perfShape() === '100k';
 
 /** Weeks of this process's timesheet scenarios start here, so a run against the same database never meets an earlier run's week. */
 const WEEK_OFFSET = Date.now() % 400;
@@ -418,12 +428,19 @@ const SCENARIOS: Scenario[] = [
     // Time totals and the export (3.4d), as measured on the 10k seed: the totals of a quarter by project, as the
     // heavy member (no money: the tenant binding, the aggregate, the projects' names: 3) and as the owner (also the
     // currency, the rate book, the approved weeks and the priced lines: 7); the export of a month as CSV by the
-    // owner (the binding, the entries, the projects, the people, the items, the pricing reads and the audit
-    // entry's statements: 13). None is per row.
+    // owner (the binding, the entries, the projects, the people, the items' keys and titles, the pricing reads and
+    // the audit entry's statements: 11). None is per row: the items were read in chunks of 5,000 full rows, three
+    // statements a chunk (13 at 10k, 31.6 at 100k, issue #166); now one statement whatever their number.
     { name: 'time totals: a quarter by project, no money', file: `${ROUTES}/time-totals/route.ts`, method: 'GET', path: (w) => `/time-totals?${quarterQuery(w.timeWeek)}&groupBy=project`, budget: 3 },
     { name: 'time totals: a quarter by project, priced', file: `${ROUTES}/time-totals/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals?${quarterQuery(w.timeWeek)}&groupBy=project`, budget: 7 },
-    { name: "time export: a month's entries as CSV", file: `${ROUTES}/time-totals/export/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals/export?${monthQuery(w.timeWeek)}&format=csv`, budget: 13 },
-    { name: 'calendar: the workspace, a month grid', file: `${ROUTES}/work-items/calendar/route.ts`, method: 'GET', path: () => `/work-items/calendar?${monthGrid()}`, budget: 7 },
+    { name: "time export: a month's entries as CSV", file: `${ROUTES}/time-totals/export/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals/export?${monthQuery(w.timeWeek)}&format=csv`, budget: 11 },
+    {
+        name: AT_100K ? 'calendar: the largest project, a month grid (the workspace at 10k; decision 552)' : 'calendar: the workspace, a month grid',
+        file: `${ROUTES}/work-items/calendar/route.ts`,
+        method: 'GET',
+        path: (w) => (AT_100K ? `/work-items/calendar?projectId=${w.bigProjectId}&${monthGrid()}` : `/work-items/calendar?${monthGrid()}`),
+        budget: 7,
+    },
     { name: 'calendar: one project, a month grid', file: `${ROUTES}/work-items/calendar/route.ts`, method: 'GET', path: (w) => `/work-items/calendar?projectId=${w.projectId}&${monthGrid()}`, budget: 7 },
     // ── Analytics (3.6a; the map's budget: at most 7 statements a read), as measured on the 10k seed: the tenant
     // binding, the scope's team when it is one project, the calendars, the filter's items when it names current
@@ -443,7 +460,14 @@ const SCENARIOS: Scenario[] = [
     // their segments, the waiting-now items' keys and titles), and the parties' memberships and names (two statements:
     // the membership, then the encrypted name). Measured on the 10k seed: the workspace as the owner (every party's
     // row) 6, a project as the heavy member (its own row) 7. ──
-    { name: 'analytics: time waiting, the workspace, twelve weeks', file: `${ROUTES}/analytics/waiting/route.ts`, method: 'GET', as: 'approver', path: () => `/analytics/waiting?${analyticsWindow()}`, budget: 7 },
+    {
+        name: AT_100K ? 'analytics: time waiting, project AA as the owner, twelve weeks (the workspace at 10k; decision 552)' : 'analytics: time waiting, the workspace, twelve weeks',
+        file: `${ROUTES}/analytics/waiting/route.ts`,
+        method: 'GET',
+        as: 'approver',
+        path: (w) => (AT_100K ? `/analytics/waiting?projectId=${w.projectId}&${analyticsWindow()}` : `/analytics/waiting?${analyticsWindow()}`),
+        budget: 7,
+    },
     { name: 'analytics: time waiting, a project', file: `${ROUTES}/analytics/waiting/route.ts`, method: 'GET', path: (w) => `/analytics/waiting?projectId=${w.bigProjectId}&${analyticsWindow()}`, budget: 7 },
     // ── end of the 3.6b time-waiting block ──
     // ── Forecasting (3.6c; the map's budget: at most 9 statements), as measured on a fresh 10k seed: the tenant
@@ -621,6 +645,9 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             '',
         ];
         if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        // The same table in the job's log (issue #166): the summary and the uploaded report can be out of reach, so the
+        // log is where a failing night's counts live.
+        process.stdout.write(`${lines.join('\n')}\n`);
         if (process.env.PERF_REPORT_DIR) {
             fs.mkdirSync(process.env.PERF_REPORT_DIR, { recursive: true });
             fs.writeFileSync(`${process.env.PERF_REPORT_DIR}/statements.json`, JSON.stringify(measured, null, 2));

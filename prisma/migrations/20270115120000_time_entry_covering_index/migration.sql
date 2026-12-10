@@ -1,0 +1,23 @@
+-- Issue #166, owner decision 547 (2026-12-10): an index-only path for Time
+-- totals' window, carrying every column the totals, the group count and the
+-- grouping read beside the date (the project, the person, the item, the
+-- minutes and the billable flag), so a quarter's totals never visit the heap.
+--
+-- The nightly 100k run measured "time totals: a quarter by person and by
+-- project" at 158,694 buffers on the restored dump (176,259 with two
+-- sequential scans of "TimeEntry" on a fresh seed) against its 37,000: three
+-- statements each reading about 142,000 of the quarter's entries through
+-- `TimeEntry_tenantId_projectId_workDate_idx` and their heap pages, about
+-- 53,000 buffers a statement. With this index each reads the window's range
+-- of the index alone, every heap page skipped through the visibility map.
+-- docs/performance.md, "Findings" (#166).
+--
+-- The five columns are INCLUDE columns, never key columns: the window's date
+-- range is the one index condition, and the rest is read, never searched.
+-- Prisma cannot declare INCLUDE, and its diff reads this index as its two key
+-- columns and would drop it: the index is here only, with its residue group in
+-- prisma/fresh-db-schema-drift.expected.sql, and
+-- tests/integration/billable-rates.test.ts holds its definition in the
+-- catalogue. Tenant-leading.
+
+CREATE INDEX "TimeEntry_tenantId_workDate_covering" ON "TimeEntry"("tenantId", "workDate") INCLUDE ("projectId", "userId", "workItemId", "minutes", "billable");
