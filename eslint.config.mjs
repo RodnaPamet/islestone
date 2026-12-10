@@ -59,6 +59,9 @@ export default defineConfig([
         // The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs):
         // a bundled copy of src/ that would otherwise be linted again.
         'dist/**',
+        // pdf.js's worker, copied from pdfjs-dist by `npm run build`
+        // (scripts/pdfjs-assets.mjs, 4.4b; gitignored): a minified third-party file.
+        'public/pdfjs/**',
         // Test inputs, some deliberately broken (they import packages that
         // do not exist). Tests read them as data.
         'tests/fixtures/**',

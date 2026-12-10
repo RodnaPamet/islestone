@@ -171,7 +171,14 @@ export type FixtureName =
     | 'ownTimeOff'
     | 'annTimeOff'
     | 'futureCapacity'
-    | 'annOverWeek';
+    | 'annOverWeek'
+    | 'itemAttachment'
+    | 'ownCommentAttachment'
+    | 'othersCommentAttachment'
+    | 'availablePdf'
+    | 'availablePdfToken'
+    | 'ownUpload'
+    | 'othersUpload';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages';
@@ -190,6 +197,8 @@ export interface MatrixRow {
     readonly query?: (s: Subject) => Record<string, string>;
     readonly body?: (s: Subject) => unknown;
     readonly ifMatch?: (s: Subject) => string;
+    /** Request headers beside the harness's own (the tus protocol's, 4.4b); a row with headers sends no JSON body unless it names one. */
+    readonly headers?: (s: Subject) => Record<string, string>;
     /** An id the response carries for a caller who may see the subject (lists). */
     readonly reveals?: (s: Subject) => string;
     /** For `refused` cells: does the refusal write an `AUTHZ_DENIED` row? Default true. */
@@ -210,6 +219,17 @@ const GUEST_DENIED = g('denied');
 function matrixDoc(text: string) {
     return { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
 }
+
+/** A tus creation's headers (4.4b): five bytes, its name and what it is attached to. */
+function tusCreation(fileName: string, parent: 'WORK_ITEM' | 'COMMENT', workItemId: string): Record<string, string> {
+    const b64 = (v: string) => Buffer.from(v, 'utf8').toString('base64');
+    return {
+        'tus-resumable': '1.0.0',
+        'upload-length': '5',
+        'upload-metadata': `filename ${b64(fileName)},parent ${b64(parent)},workItemId ${b64(workItemId)}`,
+    };
+}
+const TUS_PATCH = { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' };
 
 const READ = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
 /** A list filtered by project visibility: every workspace-wide role sees the subject. */
@@ -420,6 +440,34 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: `${W}/comments/[commentId]/route.ts`, method: 'DELETE', key: 'work_items.comment', subject: "another member's comment", fixture: 'othersComment',
             // An admin moderates; anyone else is refused, audited.
             expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'refused'),
+        },
+        // Sub-phase 4.4b: uploads, attachments and file reads. The routes take work_items.view; the usecases ask
+        // the parent's own key (edit for an item, comment for a comment's draft) and audit the refusal.
+        {
+            route: 'uploads/route.ts', method: 'POST', key: 'work_items.view', subject: 'an upload to a fresh item', fixture: 'item',
+            headers: (s) => tusCreation('matrix.txt', 'WORK_ITEM', s.workItemId!),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'refused', 'refused'),
+        },
+        {
+            route: 'uploads/route.ts', method: 'POST', key: 'work_items.view', subject: "a comment's draft upload on a fresh item", fixture: 'item',
+            headers: (s) => tusCreation('matrix.txt', 'COMMENT', s.workItemId!),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'ok'),
+        },
+        { route: 'uploads/[uploadId]/route.ts', method: 'PATCH', key: 'work_items.view', subject: "another member's upload", fixture: 'othersUpload', headers: () => TUS_PATCH, expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'uploads/[uploadId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "the caller's own unfinished upload", fixture: 'ownUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: READ },
+        { route: 'uploads/[uploadId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "another member's upload", fixture: 'othersUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'files/[attachmentId]/route.ts', method: 'GET', key: 'work_items.view', subject: "an available PDF's preview", fixture: 'availablePdf', query: () => ({ as: 'preview' }), expect: READ },
+        { route: 'files/[attachmentId]/content/route.ts', method: 'GET', key: 'work_items.view', subject: "the local store's download, by the caller's own token", fixture: 'availablePdfToken', query: (s) => ({ token: s.token! }), expect: READ },
+        { route: `${W}/attachments/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's attachments", expect: READ },
+        { route: `${W}/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.edit', subject: "a fresh item's attachment", fixture: 'itemAttachment', expect: ITEM_EDIT },
+        {
+            route: `${W}/comments/[commentId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.comment', subject: "a file of the caller's own comment", fixture: 'ownCommentAttachment',
+            expect: c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'ok'),
+        },
+        {
+            route: `${W}/comments/[commentId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.comment', subject: "a file of another member's comment", fixture: 'othersCommentAttachment',
+            // Only the comment's author changes its files (decision 53), an admin included; the refusal is audited.
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'refused'),
         },
         { route: `${W}/watchers/route.ts`, method: 'GET', key: 'work_items.view', subject: 'an item', expect: READ },
         { route: `${W}/watchers/route.ts`, method: 'POST', key: 'work_items.view', subject: 'the caller watching a visible item (self)', expect: READ },
@@ -635,6 +683,7 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'users/assignable/route.ts', method: 'GET', key: 'work_items.view', subject: 'the member roster', expect: WS_READ },
         { route: 'search/route.ts', method: 'GET', key: 'projects.view', subject: 'a search matching a visible item', query: (s) => ({ q: s.searchTerm }), reveals: (s) => s.sharedItemId, expect: LIST },
         // 4.1f (decision 347): the palette's Pages group, for every reader of pages.
+        { route: 'search/files/route.ts', method: 'GET', key: 'projects.view', subject: 'a file-name search (4.4b)', query: () => ({ q: 'zebra' }), expect: WS_READ },
         { route: 'search/pages/route.ts', method: 'GET', key: 'pages.view', subject: 'a page search matching a workspace page', query: () => ({ q: 'zebra' }), reveals: (s) => s.pageId, expect: WS_READ },
         { route: 'views/route.ts', method: 'GET', key: 'views.view', subject: 'the saved views', reveals: (s) => s.viewId, expect: c('ok', 'ok', 'ok', 'ok', g('denied'), 'ok', 'ok') },
         {

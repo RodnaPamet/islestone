@@ -299,6 +299,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
             'Project visibility narrows both reads; work items are skipped without work_items.view.',
     },
     {
+        path: new RegExp(`^${T}\\/search\\/files$`),
+        methods: ['GET'],
+        permission: 'projects.view',
+        note: "The palette's file hits (4.4b, decision 452): work items by an attachment's name, for a caller who reads work items.",
+    },
+    {
         path: new RegExp(`^${T}\\/search\\/pages$`),
         methods: ['GET'],
         permission: 'pages.view',
@@ -393,6 +399,48 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         methods: ['PATCH', 'DELETE'],
         permission: 'work_items.comment',
         note: 'Edit (author only) or delete (author, or an admin moderating) a comment; the usecase decides and audits the refusal.',
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/comments\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'work_items.comment',
+        note: "Remove one of a comment's files: its author only, never the marked answer's (4.4b, decisions 53 and 113).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/attachments$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "A visible item's own attachments and whether the caller may attach (4.4b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'work_items.edit',
+        note: "Remove one of an item's own attachments: soft, purged later (4.4b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/uploads$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: "Start an upload (tus creation, 4.4b): the usecase asks the parent's own write key, work_items.edit or work_items.comment.",
+    },
+    {
+        path: new RegExp(`^${T}\\/uploads\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'work_items.view',
+        note: "An upload's chunks and stop (tus, 4.4b): the caller's own upload only, anyone else's a 404.",
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "Download, preview or thumbnail of an available attachment whose parent the caller reads (4.4b, decisions 455 to 459).",
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+\\/content$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "The local store's download behind a five-minute token bound to the person and the attachment (4.4b).",
     },
     {
         path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/watchers$`),

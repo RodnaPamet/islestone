@@ -28,6 +28,7 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'cycle-rollover',
     'file-check-sweep',
     'file-removal',
+    'file-upload-expiry',
     'goal-purge',
     'health-check',
     'intake-purge',

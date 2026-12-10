@@ -367,6 +367,17 @@ export interface AttachmentPurgePayload {
     tenantId?: string;
 }
 
+/** One available image's thumbnail and stripped preview copy (4.4b, decisions 458 and 459). */
+export interface FileThumbnailPayload {
+    tenantId: string;
+    storedFileId: string;
+}
+
+/** Hourly: end uploads older than 24 hours, return their reservations (4.4b). No `tenantId` sweeps every workspace that has some. */
+export interface FileUploadExpiryPayload {
+    tenantId?: string;
+}
+
 export interface CalendarTeardownPayload {
     tenantId: string;
     connectionId: string;
@@ -430,6 +441,8 @@ export interface JobPayloadMap {
     'file-check-sweep': FileCheckSweepPayload;
     'file-removal': FileRemovalPayload;
     'attachment-purge': AttachmentPurgePayload;
+    'file-thumbnail': FileThumbnailPayload;
+    'file-upload-expiry': FileUploadExpiryPayload;
 }
 
 /** Union of all valid job names */
@@ -701,6 +714,22 @@ export const JOB_DEFAULTS: Record<JobName, {
     'attachment-purge': {
         // One attempt: the next nightly run is the retry, and every page it
         // finished is already committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'file-thumbnail': {
+        // Three attempts for a store or database error; an image sharp cannot
+        // read is not retried (it ends with no thumbnail, and the file is
+        // still downloaded).
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+    },
+    'file-upload-expiry': {
+        // One attempt: the next hour is the retry.
         attempts: 1,
         backoff: { type: 'fixed', delay: 60_000 },
         removeOnComplete: 30,

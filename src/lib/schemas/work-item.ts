@@ -126,8 +126,17 @@ export const MarkWorkItemAnswerSchema = z.object({ commentId: Id, stateId: Id.nu
 /** Put an item in a cycle of its team, or take it out (`null`; 2.5a). */
 export const SetWorkItemCycleSchema = z.object({ cycleId: Id.nullable() }).strict();
 
-/** A comment's body: an item-text document, or a plain string accepted for good (4.1g, decision 372). */
-export const AddCommentSchema = z.object({ body: itemTextInputSchema(20_000) }).strict();
+/**
+ * A comment's body: an item-text document, or a plain string accepted for good
+ * (4.1g, decision 372); and the drafts uploaded while it was written (4.4b; at
+ * most 20, `COMMENT_UPLOADS_MAX`).
+ */
+export const AddCommentSchema = z
+    .object({ body: itemTextInputSchema(20_000), uploadIds: z.array(z.string().min(1).max(64)).max(20).optional() })
+    .strict();
+
+/** A comment's edit: its body alone (its files are added when it is written and removed one by one, 4.4b). */
+export const EditCommentSchema = z.object({ body: itemTextInputSchema(20_000) }).strict();
 
 export const AddWorkItemLinkSchema = z
     .object({

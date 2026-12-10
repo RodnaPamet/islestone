@@ -272,6 +272,7 @@ describe('the schema speaks ADR 0006', () => {
         expect(ids.filter((i) => i.kind === 'model').map((i) => i.name).sort()).toEqual([
             'Account',
             'Attachment',
+            'AttachmentSearchVector',
             'AuditLog',
             'AuditOutbox',
             'BillableRate',

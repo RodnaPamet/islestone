@@ -16,7 +16,8 @@
  * writes at most `MAX_PAGES` pages' worth of sources of each kind; the next
  * night continues where the revision says. From 4.1f it walks page bodies
  * and page comments too (`PageSearchVectorRepository`, decision 347), the
- * same way.
+ * same way, and from 4.4b listed attachments' names (decision 452), the same
+ * way.
  *
  * `requestSearchIndexRebuild` is an admin's on-demand forced rebuild of their
  * own workspace (`admin.manage`), audited, run by the job as that admin,
@@ -47,6 +48,8 @@ export interface SearchIndexRebuildResult {
     pageBodies: number;
     /** Live page comments (4.1f). */
     pageComments: number;
+    /** Listed attachments' names on items and item comments (4.4b, decision 452). */
+    attachmentNames: number;
     /** Vectors of deleted comments removed (items' and pages'). */
     removed: number;
     /** False when a kind stopped at its write cap (the next run continues). */
@@ -123,6 +126,24 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
         return { written: rows.length, next: page.next };
     });
 
+    // Attachments' names (4.4b, decision 452): listed attachments of items and
+    // item comments, the same walk; their names read through the decrypting client.
+    const attachmentNames = await walkKind(ctx, async (db, cursor) => {
+        const page = await SearchVectorRepository.staleAttachmentPage(db, ctx, cursor, { force });
+        const rows = await SearchVectorRepository.attachmentNameTexts(db, ctx, page.ids);
+        for (const row of rows) {
+            // guardrail-allow: n+1 — one write per source of a bounded page (REBUILD_PAGE_SIZE).
+            await SearchVectorRepository.replaceForSource(
+                db,
+                ctx,
+                { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, commentId: row.commentId },
+                row.fileName,
+                keep,
+            );
+        }
+        return { written: rows.length, next: page.next };
+    });
+
     const removed = await runInTenantContext(ctx, async (db) =>
         (await SearchVectorRepository.removeDeletedCommentRows(db, ctx)) + (await PageSearchVectorRepository.removeDeletedCommentRows(db, ctx)),
     );
@@ -132,18 +153,19 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
         comments: comments.written,
         pageBodies: pageBodies.written,
         pageComments: pageComments.written,
+        attachmentNames: attachmentNames.written,
         removed,
-        complete: descriptions.ended && comments.ended && pageBodies.ended && pageComments.ended,
+        complete: descriptions.ended && comments.ended && pageBodies.ended && pageComments.ended && attachmentNames.ended,
     };
 
-    if (result.descriptions + result.comments + result.pageBodies + result.pageComments + result.removed > 0 || force) {
+    if (result.descriptions + result.comments + result.pageBodies + result.pageComments + result.attachmentNames + result.removed > 0 || force) {
         // Counts only: never a word of the text.
         await runInTenantContext(ctx, (db) =>
             logEvent(db, ctx, {
                 action: 'SEARCH_INDEX_REBUILT',
                 entityType: 'SearchVector',
                 entityId: ctx.tenantId,
-                details: `Rebuilt ${result.descriptions} description, ${result.comments} comment, ${result.pageBodies} page and ${result.pageComments} page comment search vector(s)`,
+                details: `Rebuilt ${result.descriptions} description, ${result.comments} comment, ${result.pageBodies} page, ${result.pageComments} page comment and ${result.attachmentNames} file name search vector(s)`,
                 detailsJson: {
                     category: 'custom',
                     event: 'search_index_rebuilt',
@@ -153,6 +175,7 @@ export async function rebuildSearchIndex(ctx: RequestContext, opts: { force?: bo
                     comments: result.comments,
                     pageBodies: result.pageBodies,
                     pageComments: result.pageComments,
+                    attachmentNames: result.attachmentNames,
                     removed: result.removed,
                     complete: result.complete,
                 },

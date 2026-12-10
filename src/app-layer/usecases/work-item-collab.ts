@@ -55,6 +55,8 @@ import { assertFieldWrite } from './field-set';
 import { recordMentionsInTx, writesAsPerson } from './mention';
 import { itemTextFromInput, itemTextFromStored, tokenAllowance, type ItemText, type ItemTextInput } from './item-text';
 import { loadReadablePage } from './page';
+import { bindCommentUploadsInTx, commentAttachmentsInTx } from './attachment';
+import { FileRepository } from '../repositories/FileRepository';
 import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem } from './work-item-shared';
 import type { RequestContext } from '../types';
 import { appendAuditEntryOrQueue } from '@/lib/audit';
@@ -97,9 +99,11 @@ export async function listComments(ctx: RequestContext, workItemId: string, quer
         throw err;
     }
     return runInTenantContext(ctx, async (db) => {
-        await loadVisibleItem(db, ctx, await visibleProjects(ctx, db), workItemId);
+        const item = await loadVisibleItem(db, ctx, await visibleProjects(ctx, db), workItemId);
         const rows = await CommentRepository.list(db, ctx, workItemId, { limit, cursor });
         const page = computeKeysetPage(rows, limit, COMMENT_ORDER);
+        // Each comment's files (4.4b), one read for the page.
+        const files = await commentAttachmentsInTx(db, ctx, item, page.items);
         // Each comment's recorded people (2.7d): the renderer's authority.
         const mentions = await MentionRepository.listForComments(db, ctx, workItemId, page.items.map((c) => c.id));
         const byComment = new Map<string, string[]>();
@@ -111,7 +115,7 @@ export async function listComments(ctx: RequestContext, workItemId: string, quer
             ...page,
             items: page.items.map(({ bodyJson, ...c }) => {
                 const mentioned = byComment.get(c.id) ?? [];
-                return { ...c, body: itemTextFromStored(c.body, bodyJson, mentioned), mentions: mentioned };
+                return { ...c, body: itemTextFromStored(c.body, bodyJson, mentioned), mentions: mentioned, attachments: files.get(c.id) ?? [] };
             }),
         };
     });
@@ -128,14 +132,17 @@ function cleanBody(ctx: RequestContext, body: ItemTextInput): ItemText {
     return text;
 }
 
-export async function addComment(ctx: RequestContext, workItemId: string, input: { body: ItemTextInput }) {
+export async function addComment(ctx: RequestContext, workItemId: string, input: { body: ItemTextInput; uploadIds?: readonly string[] }) {
     assertCanCommentOnWorkItems(ctx);
     const text = cleanBody(ctx, input.body);
-    const { comment, item, mentioned, mentions } = await runInTenantContext(ctx, async (db) => {
+    const { comment, item, mentioned, mentions, files } = await runInTenantContext(ctx, async (db) => {
         const item = await loadWritableItem(db, ctx, await visibleProjects(ctx, db), workItemId);
         const created = await CommentRepository.create(db, ctx, workItemId, { body: text.plainText, bodyJson: text.json });
         // Its search vector (2.7f, ADR 0008), from the projection, in this transaction.
         await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId: created.id }, text.plainText);
+        // The drafts the person attached while writing it (4.4b), bound in this transaction.
+        const bound = await bindCommentUploadsInTx(db, ctx, workItemId, created.id, input.uploadIds ?? []);
+        const files = bound.length > 0 ? ((await commentAttachmentsInTx(db, ctx, item, [created])).get(created.id) ?? []) : [];
         await logEvent(db, ctx, {
             action: 'COMMENT_ADDED',
             entityType: 'Comment',
@@ -145,13 +152,13 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
             metadata: { workItemId },
         });
         const m = await recordMentionsInTx(db, ctx, { workItemId, projectId: item.projectId, key: keyOf(item), commentId: created.id }, text.mentionIds);
-        return { comment: created, item, mentioned: m.notify, mentions: m.recorded };
+        return { comment: created, item, mentioned: m.notify, mentions: m.recorded, files };
     });
     // After the commit: the mention bells, then the watchers (not the people just mentioned).
     await emitMentionBells(ctx, { id: workItemId, title: item.title, key: keyOf(item) }, { commentId: comment.id }, mentioned);
     await emitWatcherActivity(ctx, [{ workItemId, kind: 'commented', discriminator: comment.id, detail: 'new comment', skipUserIds: mentioned }]);
     const { bodyJson: _stored, ...shown } = comment;
-    return { ...shown, body: text.document, workItemId, mentions };
+    return { ...shown, body: text.document, workItemId, mentions, attachments: files };
 }
 
 /**
@@ -233,6 +240,9 @@ export async function deleteComment(ctx: RequestContext, workItemId: string, com
         await SearchVectorRepository.removeForSource(db, ctx, { workItemId, commentId });
         // A deleted comment mentions nobody (2.7d); its text stays until the purge.
         await MentionRepository.removeForComment(db, ctx, workItemId, commentId);
+        // Its files go with it (4.4b), kept until the attachment purge; their
+        // name vectors stay and the search function skips a deleted attachment.
+        await FileRepository.softDeleteCommentAttachments(db, ctx, workItemId, commentId, new Date(), crypto.randomUUID());
         // An admin removing someone else's comment is moderation, and the
         // trail says so: its own action, and the author it acted on.
         const moderation = basis === 'moderation';

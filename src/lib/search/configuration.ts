@@ -79,6 +79,25 @@ export function searchableText(text: string | null | undefined): string {
     return text.slice(0, MAX_VECTORISED_LENGTH).replace(MENTION_TOKEN, ' ').trim();
 }
 
+/**
+ * The text a file's name is vectorised from (sub-phase 4.4b; decision 452;
+ * docs/search.md, "Attachment names (4.4b)"): `_`, `-`, `.` and camel-case
+ * boundaries become spaces before {@link searchableText}, so `roof_plan-v2.pdf`
+ * is "roof plan v2 pdf" (Postgres's parser would read the whole name as one
+ * `file` token and nobody could find "roof"). A change here is a change to a
+ * normaliser and bumps {@link SEARCH_VECTOR_REVISION} (ADR 0008).
+ */
+export function fileNameSearchText(name: string | null | undefined): string {
+    if (!name) return '';
+    const spaced = name
+        .slice(0, MAX_VECTORISED_LENGTH)
+        .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+        .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+        .replace(/[_\-.]+/g, ' ')
+        .replace(/\s+/g, ' ');
+    return searchableText(spaced);
+}
+
 /** One fixture as the database answered it. */
 export interface FixtureReading {
     input: string;

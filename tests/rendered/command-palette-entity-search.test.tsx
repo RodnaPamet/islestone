@@ -127,12 +127,19 @@ const PAGE_HITS: SearchHit[] = [
     },
 ];
 
-function installFetchStub(hits: SearchHit[] = SAMPLE_HITS, ok = true, contentMatchesBounded = false, pages: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: PAGE_HITS }) {
+function installFetchStub(
+    hits: SearchHit[] = SAMPLE_HITS,
+    ok = true,
+    contentMatchesBounded = false,
+    pages: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: PAGE_HITS },
+    files: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: [] },
+) {
     (global as unknown as { fetch: jest.Mock }).fetch = jest.fn(async (url: string) => {
         calls.push(url);
         const match = url.match(/[?&]q=([^&]+)/);
         const query = match ? decodeURIComponent(match[1]!) : '';
         if (url.includes('/search/pages')) return { ok: pages.ok ?? true, json: async () => searchResponse(pages.hits, query, pages.bounded ?? false) };
+        if (url.includes('/search/files')) return { ok: files.ok ?? true, json: async () => searchResponse(files.hits, query, files.bounded ?? false) };
         return { ok, json: async () => searchResponse(hits, query, contentMatchesBounded) };
     });
 }
@@ -322,7 +329,7 @@ describe('CommandPalette — the Pages group (4.1f)', () => {
     it('searches pages beside the workspace for a member who reads pages, and renders them under Pages', async () => {
         render(<Shell role="MEMBER" />);
         await typeIntoPalette('login');
-        expect([...calls].sort()).toEqual(['/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
+        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
         const rows = await waitFor(() => {
             const found = document.querySelectorAll('[data-testid="command-palette-result-page"]');
             expect(found).toHaveLength(2);
@@ -335,7 +342,7 @@ describe('CommandPalette — the Pages group (4.1f)', () => {
         expect(headings).toEqual(['Work items', 'Pages', 'Projects']);
     });
 
-    it('never searches pages for a member who may not read them (a guest), nor before the shell registers', async () => {
+    it('never searches pages or file names for a member who may not read them (a guest), nor before the shell registers', async () => {
         render(<Shell role="GUEST" />);
         await typeIntoPalette('login');
         expect(calls).toEqual(['/api/t/acme/search?q=login']);
@@ -363,5 +370,40 @@ describe('CommandPalette — the Pages group (4.1f)', () => {
         render(<Shell role="MEMBER" />);
         await typeIntoPalette('login');
         await waitFor(() => expect(document.querySelector('[cmdk-empty]')?.textContent).toBe('Search failed. Try again in a moment.'));
+    });
+});
+
+describe('CommandPalette — attachments\' names (4.4b)', () => {
+    const FILE_HIT: SearchHit = {
+        ...SAMPLE_HITS[0]!,
+        id: 'wi-9',
+        title: 'Roof survey',
+        subtitle: 'ISL-19',
+        href: '/t/acme/work-items/ISL-19',
+        score: 0.4,
+        matchedIn: 'attachment',
+        snippet: 'login_screens.pdf',
+    };
+
+    it('finds items by a file name for a member who reads work items, after the items found otherwise and once each', async () => {
+        installFetchStub(SAMPLE_HITS, true, false, { hits: [] }, { hits: [FILE_HIT, { ...SAMPLE_HITS[0]!, matchedIn: 'attachment', snippet: 'x.pdf' }] });
+        render(<Shell role="VIEWER" />);
+        await typeIntoPalette('login');
+        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
+        const rows = await waitFor(() => {
+            const found = document.querySelectorAll('[data-testid="command-palette-result-workItem"]');
+            expect(found).toHaveLength(2);
+            return Array.from(found);
+        });
+        // The item the workspace search found by its title keeps that hit.
+        expect(rows[0]!.querySelector('[data-testid="command-palette-result-match"]')).toBeNull();
+        expect(rows[1]!.querySelector('[data-testid="command-palette-result-match"]')!.textContent).toBe("In an attached file's name: login_screens.pdf");
+    });
+
+    it('says the search failed only when a route it asked did not answer', async () => {
+        installFetchStub(SAMPLE_HITS, true, false, { hits: [] }, { hits: [], ok: false });
+        render(<Shell role="MEMBER" />);
+        await typeIntoPalette('login');
+        await waitFor(() => expect(document.querySelectorAll('[data-testid="command-palette-result-workItem"]')).toHaveLength(1));
     });
 });

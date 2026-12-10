@@ -177,15 +177,27 @@ export function registeredWorkItemListCount(): number {
     return lists.size;
 }
 
-function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[]; at: { page: number; index: number } | null } {
+function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[]; at: { page: number; index: number } | null; previous: WorkItemRow | null } {
     let at: { page: number; index: number } | null = null;
+    let previous: WorkItemRow | null = null;
     const next = pages.map((page, p) => {
         const index = page.items.findIndex((r) => r.id === id);
         if (index === -1) return page;
         at = { page: p, index };
+        previous = page.items[index] ?? null;
         return { ...page, items: page.items.filter((r) => r.id !== id) };
     });
-    return { pages: next, at };
+    return { pages: next, at, previous };
+}
+
+/**
+ * The row to place, keeping what only the list's reads carry: a write's
+ * answer has no paperclip count (owner decision 517 reads it with the list
+ * and the live rows), so the loaded row's count stays until a read brings one.
+ */
+export function mergeListOnlyParts(row: WorkItemRow, previous: WorkItemRow | null): WorkItemRow {
+    if (row.attachmentCount !== undefined || previous?.attachmentCount === undefined) return row;
+    return { ...row, attachmentCount: previous.attachmentCount };
 }
 
 /**
@@ -195,11 +207,12 @@ function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[];
 export function placeRow(
     pages: WorkItemPage[],
     filters: WorkItemListFilters,
-    row: WorkItemRow,
+    incoming: WorkItemRow,
     /** What the caller already knows (4.3b: the list route said so); else the client's own rule. */
-    belongs: 'yes' | 'no' | 'unknown' = rowBelongs(filters, row),
+    belongs: 'yes' | 'no' | 'unknown' = rowBelongs(filters, incoming),
 ): WorkItemPage[] {
-    const { pages: removed, at } = withoutRow(pages, row.id);
+    const { pages: removed, at, previous } = withoutRow(pages, incoming.id);
+    const row = mergeListOnlyParts(incoming, previous);
     if (belongs === 'no') return removed;
     // A sort the client cannot evaluate (2.4: due, priority, key, a field…)
     // keeps the row where it was; the next revalidation settles it.

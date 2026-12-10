@@ -111,6 +111,9 @@ model Attachment {
   pageComment   Comment?       @relation("AttachmentPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade, onUpdate: NoAction)
   page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   intakeRequest IntakeRequest? @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  /// The stemmed words of its name (4.4b, decision 452): LISTED attachments of
+  /// items and comments only.
+  searchVector  AttachmentSearchVector?
 
   @@index([tenantId, workItemId, createdAt])
   @@index([tenantId, commentId])
@@ -119,6 +122,8 @@ model Attachment {
   @@index([tenantId, storedFileId])
   /// The purge's pages: attachments soft-deleted before the window.
   @@index([tenantId, deletedAt])
+  /// The search-index rebuild's keyset walk over a workspace's attachments (4.4b).
+  @@index([tenantId, id])
 }
 
 /// An upload in flight (ADR 0006 "Upload").
@@ -200,4 +205,36 @@ model StoredFileRemoval {
 
   /// The drain's pages, per workspace and oldest first.
   @@index([tenantId, enqueuedAt])
+}
+
+/// The stemmed words of a listed attachment's name (sub-phase 4.4b; decision
+/// 452, an ADR 0008 amendment): one row per listed attachment of a work item
+/// or a comment on one (pages from 4.4c). A sibling of `SearchVector` and
+/// `PageSearchVector`, so their pinned search functions do not change. The
+/// parent's ids are copied from the attachment for the read's visibility
+/// join. `lexemes` is plaintext by decision 452 (the name stays encrypted);
+/// written only through `SearchVectorRepository`'s seam and read only by the
+/// SECURITY DEFINER `search_attachment_names`. What Prisma cannot say (the
+/// two partial indexes, the CHECKs, the grants) is in migration
+/// `20270111120200_attachment_search`.
+model AttachmentSearchVector {
+  id           String                  @id @default(cuid())
+  tenantId     String
+  /// Unique: one vector per attachment; cascades with it.
+  attachmentId String                  @unique
+  workItemId   String?
+  commentId    String?
+  pageId       String?
+  lexemes      Unsupported("tsvector")
+  configName   String
+  revision     Int
+  /// When the name was written (decision 250's "recent"); kept by the rebuild.
+  updatedAt    DateTime                @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, workItemId])
+  /// The rebuild's page: rows built at an older revision.
+  @@index([tenantId, revision])
 }

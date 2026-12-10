@@ -84,6 +84,8 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
         'A pointer to the comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative SearchVector.lexemes.',
     'PageSearchVector.commentId':
         'A pointer to the page comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative PageSearchVector.lexemes.',
+    'AttachmentSearchVector.commentId':
+        "A pointer to the comment the named attachment sits on (a cuid, copied from the attachment for the visibility join); the vector itself is the classified plaintext derivative AttachmentSearchVector.lexemes.",
     // ── Files (sub-phase 4.4a, ADR 0017) ───────────────────────────────
     'StoredFile.contentType':
         'The DETECTED type, a closed set of MIME strings file-type returns (or application/octet-stream, text/plain); never what a person typed, and it decides the download headers (decision 454).',
@@ -149,6 +151,11 @@ const PLAINTEXT_DERIVATIVES: Readonly<Record<string, { adr: string; decision: st
         adr: 'docs/adr/0008-search-over-encrypted-fields.md',
         decision: "Owner decision 347 (ADR 0008's pages amendment; 396 for a canvas): the stemmed words of every page body and page comment, with positions, are readable in the database, its dumps and its backups, so they can be searched.",
         sources: ['PageContent.plainText', 'Comment.body'],
+    },
+    'AttachmentSearchVector.lexemes': {
+        adr: 'docs/adr/0008-search-over-encrypted-fields.md',
+        decision: "Owner decision 452 (ADR 0008's file-names amendment, ADR 0017): the stemmed words of every listed attachment's name are readable in the database, its dumps and its backups, so they can be searched.",
+        sources: ['StoredFile.fileName'],
     },
 };
 

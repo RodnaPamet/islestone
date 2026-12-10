@@ -54,4 +54,10 @@ describe('isPublicPath — dynamic public API routes (H1)', () => {
         // A prefix with its slash: nothing beside it opens.
         expect(isPublicPath('/licencesx')).toBe(false);
     });
+
+    it("serves pdf.js's worker for the PDF preview as a static file (4.4b)", () => {
+        expect(isPublicPath('/pdfjs/6.5.438/pdf.worker.min.js')).toBe(true);
+        // The `.mjs` name would be gated: the copy is named `.js` for that reason.
+        expect(isPublicPath('/pdfjs/6.5.438/pdf.worker.min.mjs')).toBe(false);
+    });
 });

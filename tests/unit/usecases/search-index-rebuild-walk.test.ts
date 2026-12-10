@@ -19,6 +19,7 @@ let descriptionPages: Page[] = [];
 let commentPages: Page[] = [];
 let pageBodyPages: Page[] = [];
 let pageCommentPages: Page[] = [];
+let attachmentPages: Page[] = [];
 
 jest.mock('@/app-layer/repositories/SearchVectorRepository', () => ({
     REBUILD_PAGE_SIZE: 500,
@@ -33,8 +34,13 @@ jest.mock('@/app-layer/repositories/SearchVectorRepository', () => ({
         }),
         descriptionTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => new Map(ids.map((id) => [id, `text ${id}`]))),
         commentTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => ids.map((id) => ({ id, workItemId: `w-${id}`, body: `body ${id}` }))),
-        replaceForSource: jest.fn(async (_db: unknown, _ctx: unknown, source: { workItemId: string; commentId: string | null }) => {
-            calls.push(`write ${source.commentId ?? source.workItemId}`);
+        staleAttachmentPage: jest.fn(async (_db: unknown, _ctx: unknown, after: string | null) => {
+            calls.push(`attachment names after ${after}`);
+            return attachmentPages.shift() ?? { ids: [], next: null };
+        }),
+        attachmentNameTexts: jest.fn(async (_db: unknown, _ctx: unknown, ids: string[]) => ids.map((id) => ({ id, workItemId: `w-${id}`, commentId: null, fileName: `${id}.pdf` }))),
+        replaceForSource: jest.fn(async (_db: unknown, _ctx: unknown, source: { workItemId: string; commentId: string | null; attachmentId?: string }) => {
+            calls.push(`write ${source.attachmentId ?? source.commentId ?? source.workItemId}`);
         }),
         removeDeletedCommentRows: jest.fn(async () => 0),
     },
@@ -91,6 +97,10 @@ it('follows every cursor through pages with nothing stale, and writes only the s
         { ids: ['fresh-p600'], next: null },
     ];
     pageCommentPages = [{ ids: ['pc1'], next: null }];
+    attachmentPages = [
+        { ids: [], next: 'a500' },
+        { ids: ['a1'], next: null },
+    ];
     const result = await rebuildSearchIndex(ctx);
     expect(calls).toEqual([
         'descriptions after null',
@@ -105,8 +115,11 @@ it('follows every cursor through pages with nothing stale, and writes only the s
         'page bodies after p500',
         'page comments after null',
         'write page pc1',
+        'attachment names after null',
+        'attachment names after a500',
+        'write a1',
     ]);
-    expect(result).toEqual({ descriptions: 1, comments: 1, pageBodies: 1, pageComments: 1, removed: 0, complete: true });
+    expect(result).toEqual({ descriptions: 1, comments: 1, pageBodies: 1, pageComments: 1, attachmentNames: 1, removed: 0, complete: true });
 });
 
 it('stops a kind once it has written its cap, and says the run is incomplete', async () => {

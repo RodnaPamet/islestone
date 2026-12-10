@@ -174,7 +174,10 @@ export function CommandPalette() {
     const tenantSlug = tenantSlugFromPathname(pathname);
     const entityMeta = useMemo(() => buildEntityMeta(t), [t]);
     // Pages are searched only when the shell registered that the member reads them (4.1f).
-    const searchPages = usePaletteWorkspaceAccess(tenantSlug)?.mayReadPages === true;
+    const access = usePaletteWorkspaceAccess(tenantSlug);
+    const searchPages = access?.mayReadPages === true;
+    // File names (4.4b) only when it registered that the member reads work items.
+    const searchFiles = access?.mayReadWorkItems === true;
     const kinds = useMemo(() => offeredKinds(searchPages), [searchPages]);
 
     const [query, setQuery] = useState('');
@@ -189,7 +192,7 @@ export function CommandPalette() {
     } = useEntitySearch(
         query,
         tenantSlug,
-        { pages: searchPages },
+        { pages: searchPages, files: searchFiles },
     );
     // ── Entity-type filter chips ──────────────────────────────────────
     // Ephemeral — not persisted across palette opens. Each fresh
@@ -710,7 +713,9 @@ function EntityGroup({
                                     ? tEntity('matchedInComment')
                                     : r.matchedIn === 'body'
                                       ? tEntity('matchedInBody')
-                                      : tEntity('matchedInDescription')}
+                                      : r.matchedIn === 'attachment'
+                                        ? tEntity('matchedInAttachment')
+                                        : tEntity('matchedInDescription')}
                                 {r.snippet ? `: ${r.snippet}` : ''}
                             </span>
                         )}

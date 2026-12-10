@@ -44,7 +44,7 @@ import { isInAppTypeEnabled } from './settings';
  * (sub-phase 2.4b-c, owner decision 117). `reviewed` is a reviewer's response
  * to a review step (sub-phase 2.8a), never its text.
  */
-export type WatcherActivityKind = 'commented' | 'state_changed' | 'assigned' | 'updated' | 'answered' | 'reviewed';
+export type WatcherActivityKind = 'commented' | 'state_changed' | 'assigned' | 'updated' | 'answered' | 'reviewed' | 'attached';
 
 export interface WatcherActivity {
     tenantId: string;

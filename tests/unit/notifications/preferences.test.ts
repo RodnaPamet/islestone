@@ -55,7 +55,11 @@ describe('preference defaults and types', () => {
     });
 
     it('a calendar change not applied is in the bell only (3.3c, decision 230): offered OFF alone, never mailed', () => {
-        expect(IN_APP_ONLY_TYPES).toEqual(['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER']);
+        expect(IN_APP_ONLY_TYPES).toEqual(['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED']);
+        // A held file (4.4b) rings the bell alone: the uploader and the admins learn of it in the app.
+        expect(PREFERENCE_DEFAULTS.FILE_QUARANTINED).toEqual({ inApp: true, email: 'OFF' });
+        expect(PREFERENCE_DEFAULTS.FILE_UNCHECKED).toEqual({ inApp: true, email: 'OFF' });
+        expect(emailChoicesFor('FILE_QUARANTINED')).toEqual(['OFF']);
         expect(PREFERENCE_DEFAULTS.TIME_OFF_CHANGED_BY_OTHER).toEqual({ inApp: true, email: 'OFF' });
         expect(PREFERENCE_DEFAULTS.CALENDAR_CHANGE_NOT_APPLIED).toEqual({ inApp: true, email: 'OFF' });
         expect(emailChoicesFor('CALENDAR_CHANGE_NOT_APPLIED')).toEqual(['OFF']);

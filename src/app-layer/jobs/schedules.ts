@@ -282,6 +282,12 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'file-upload-expiry',
+        pattern: '17 * * * *',    // hourly, off the quarter hours of the sweep and the drain
+        description: 'End every upload older than 24 hours that nothing will finish (unfinished, a comment\'s draft never posted, or lost): its reservation returned, its staged bytes deleted and a draft\'s pending file removed; one counts-only FILE_UPLOADS_EXPIRED per workspace (sub-phase 4.4b).',
+        defaultPayload: {},
+    },
+    {
         name: 'search-index-rebuild',
         pattern: '40 2 * * *',    // 02:40 in NOTIFICATIONS_TZ, a quiet hour, before the 03:10 purge
         tz: env.NOTIFICATIONS_TZ,

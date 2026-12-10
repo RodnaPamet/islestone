@@ -123,7 +123,7 @@ describe('Dockerfile', () => {
         // public/, which also carries the tracked licence files the tldraw
         // licence asks to travel with the SDK (NOTICE names the path).
         const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
-        expect(pkg.scripts.prebuild).toBe('node scripts/canvas-assets.mjs');
+        expect(pkg.scripts.prebuild).toBe('node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs');
         expect(ops(stage('builder'), 'RUN').join(' && ')).toMatch(/npm run build\b/);
         expect(ops(stage('app'), 'COPY').join('\n')).toContain('/app/public ./public');
         for (const file of ['public/licences/tldraw/LICENSE.md', 'public/licences/tldraw/TRADEMARKS.md']) {

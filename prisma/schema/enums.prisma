@@ -134,6 +134,13 @@ enum NotificationType {
   /// author (owner decision 364); in the bell and the daily digest, never by
   /// immediate email, and never the comment's text.
   PAGE_COMMENTED
+  /// Sub-phase 4.4b: a file you attached was quarantined by the malware check
+  /// (to the workspace's Owners when the uploader has left); bell only, never
+  /// the file's name.
+  FILE_QUARANTINED
+  /// Sub-phase 4.4b: a file you attached could not be checked for malware and
+  /// is held; bell only, never the file's name.
+  FILE_UNCHECKED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).

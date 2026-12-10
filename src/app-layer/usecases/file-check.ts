@@ -45,6 +45,7 @@ import { open, stat, unlink } from 'node:fs/promises';
 import type { FileCheck } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
+import { bindUploadInTx, isCommentDraft, makePendingFileInTx, parentColumnsOf } from './attachment-bind';
 import { FileRepository, type FileUploadRow, type StoredFileRow } from '../repositories/FileRepository';
 import type { RequestContext } from '../types';
 import { runInTenantContext } from '@/lib/db-context';
@@ -54,7 +55,7 @@ import { DETECTION_HEAD_BYTES, detectContentType, refusedFile } from '@/lib/file
 import { promote, release, remove } from '@/lib/files/limits';
 import { resolveScanner } from '@/lib/files/scanner';
 import { logger } from '@/lib/observability/logger';
-import { configuredStorageName, getStorageByName, storageProviderEnum, storedFileKey, type FileStorage } from '@/lib/storage';
+import { configuredStorageName, getStorageByName, storedFileKey, type FileStorage } from '@/lib/storage';
 
 /** The waits before each retry of a check that gave no answer (minutes). */
 export const CHECK_RETRY_MINUTES = [1, 5, 30, 120, 360] as const;
@@ -82,6 +83,8 @@ export interface FileCheckDeps {
     now?: () => Date;
     /** Ask for the next attempt at `at`; the sweep is the backstop when this is not given or fails. */
     scheduleRetry?: (uploadId: string, at: Date) => Promise<void>;
+    /** After a promotion committed (4.4b): the bells, the watchers and the thumbnail (`afterFileCheck`). */
+    afterCheck?: (storedFileId: string, outcome: Exclude<FileCheck, 'PENDING'>) => Promise<void>;
 }
 
 function leaseUntil(now: Date, byteCount: bigint): Date {
@@ -108,10 +111,13 @@ async function stagedSize(path: string): Promise<number | null> {
     }
 }
 
+/** The staged bytes and, since 4.4b, tus's record of the upload beside them (`<id>.json`). */
 async function removeStaged(path: string): Promise<void> {
-    await unlink(path).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== 'ENOENT') logger.warn('file check: staged file not deleted', { component: 'files', code: err.code });
-    });
+    for (const p of [path, `${path}.json`]) {
+        await unlink(p).catch((err: NodeJS.ErrnoException) => {
+            if (err.code !== 'ENOENT') logger.warn('file check: staged file not deleted', { component: 'files', code: err.code });
+        });
+    }
 }
 
 /** Scan the staged bytes once, hashing them on the way. */
@@ -160,26 +166,20 @@ async function claim(ctx: RequestContext, uploadId: string, now: Date): Promise<
             await FileRepository.failUpload(db, ctx, upload.id, 'PARENT_GONE');
             return { kind: 'stop', outcome: 'PARENT_GONE' };
         }
-        const file = await FileRepository.createPendingFile(db, ctx, {
-            provider: storageProviderEnum(storageName),
-            fileName: upload.fileName,
-            byteCount: upload.byteCount,
-            uploadedByUserId: upload.uploadedByUserId,
-            nextCheckAt: leaseUntil(now, upload.byteCount),
-        });
-        if ((await FileRepository.claimUpload(db, ctx, upload.id, file.id)) !== 1) {
-            throw new Error('file check: the locked upload could not be claimed');
+        // An upload its finish did not bind (4.4b binds at the finish): the
+        // same path, leased for this run.
+        const file = await makePendingFileInTx(db, ctx, upload, storageName, leaseUntil(now, upload.byteCount));
+        if (!file) throw new Error('file check: the locked upload could not be claimed');
+        if (!isCommentDraft(upload)) {
+            await bindUploadInTx(db, ctx, {
+                storedFileId: file.id,
+                createdByUserId: upload.uploadedByUserId,
+                fileName: upload.fileName,
+                parent: parentColumnsOf(upload),
+                fileCheck: file.check,
+                byteCount: file.byteCount,
+            });
         }
-        await FileRepository.createAttachment(db, ctx, {
-            storedFileId: file.id,
-            createdByUserId: upload.uploadedByUserId,
-            parent: upload.parent,
-            workItemId: upload.workItemId,
-            commentId: upload.commentId,
-            pageId: upload.pageId,
-            intakeRequestId: upload.intakeRequestId,
-            placement: upload.placement,
-        });
         return { kind: 'claimed', claimed: { upload: { ...upload, storedFileId: file.id }, file } };
     });
 }
@@ -191,7 +191,9 @@ async function parentIsLive(db: Parameters<typeof FileRepository.workItemIsLive>
         case 'PAGE':
             return upload.pageId !== null && FileRepository.pageIsLive(db, ctx, upload.pageId);
         case 'COMMENT':
-            return upload.commentId !== null && FileRepository.commentIsLive(db, ctx, upload.commentId, upload);
+            // A draft (4.4b) names its item until the comment is posted.
+            if (upload.commentId === null) return upload.workItemId !== null && FileRepository.workItemIsLive(db, ctx, upload.workItemId);
+            return FileRepository.commentIsLive(db, ctx, upload.commentId, upload);
         case 'INTAKE_REQUEST':
             return upload.intakeRequestId !== null && FileRepository.intakeRequestExists(db, ctx, upload.intakeRequestId);
     }
@@ -341,6 +343,7 @@ async function retryOrHold(
     const contentType = await detectContentType(await readHead(staged));
     const outcome = await storeAndPromote(ctx, claimed, staged, { check: 'UNCHECKED', engine: `no answer after ${attempts + 1} attempts (${why})`, contentType }, null, storage, now);
     if (outcome !== 'MISMATCH') await removeStaged(staged);
+    if (outcome === 'UNCHECKED' && deps.afterCheck) await deps.afterCheck(claimed.file.id, outcome);
     return outcome === 'MISMATCH' ? 'RETRY' : outcome;
 }
 
@@ -395,6 +398,7 @@ export async function checkUpload(ctx: RequestContext, uploadId: string, input: 
     if (outcome === 'MISMATCH') return retryOrHold(ctx, claimed, staged, 'staged bytes changed', deps, storage);
     await removeStaged(staged);
     logger.info('file check finished', { component: 'files', storedFileId: claimed.file.id, check: outcome, byteCount: Number(claimed.file.byteCount) });
+    if ((outcome === 'CLEAN' || outcome === 'QUARANTINED' || outcome === 'UNCHECKED') && deps.afterCheck) await deps.afterCheck(claimed.file.id, outcome);
     return outcome;
 }
 

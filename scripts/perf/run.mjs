@@ -57,6 +57,7 @@ export const SEED_PASSWORD = 'seed-scale-perf-2026'; // pragma: allowlist secret
 const OPEN_CATEGORIES = 'BACKLOG,UNSTARTED,STARTED';
 const TIMELINE_ITEM_LIMIT = 5000;
 const SEARCH_QUERY = 'задачата проекта'; // the plan checks' and the statement counts' query (tests/perf)
+const FILE_SEARCH_QUERY = 'отчет'; // a word of the seed's file names, the file-name plan check's and statement count's query (4.4b)
 
 function usage(message) {
     process.stderr.write(`perf: ${message}\n`);
@@ -493,6 +494,10 @@ async function discover(userId) {
     const firstPage = (await getJson(`/work-items?projectId=${project.id}&order=manual&limit=50`)).items;
     const details = await Promise.all(firstPage.map((r) => getJson(`/work-items/${r.id}`)));
     const item = [...details].sort((a, b) => b.counts.subItems - a.counts.subItems || b.counts.comments - a.counts.comments || (a.id < b.id ? -1 : 1))[0];
+    // Attachments (4.4b): of the same first page, the item with the most attachments (one item in ten carries some).
+    const attachmentCounts = await Promise.all(firstPage.map(async (r) => ({ id: r.id, n: (await getJson(`/work-items/${r.id}/attachments`)).attachments.length })));
+    const attachmentItem = attachmentCounts.sort((a, b) => b.n - a.n || (a.id < b.id ? -1 : 1))[0];
+    if (!attachmentItem || !(attachmentItem.n > 0)) usage(`${project.keyPrefix}'s first page holds no item with attachments (a seed from before 4.4b?)`);
     // The writes: open items of the project, never the detail's item.
     const projectStates = await statesOf(project.teamId);
     const backlog = projectStates.find((s) => s.category === 'BACKLOG');
@@ -525,7 +530,7 @@ async function discover(userId) {
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
     // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard, canvas, itemsCanvas };
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas };
 }
 
 // ── Scenarios ──────────────────────────────────────────────────────────
@@ -619,6 +624,13 @@ function scenarioRunners(w) {
         'board-load': documentThen(`/t/${slug}/projects/${w.big.keyPrefix}`, columns),
         search: single('GET', api(`/search?q=${encodeURIComponent(SEARCH_QUERY)}&limit=20`), (b) => (Array.isArray(b?.results ?? b?.hits ?? b) || typeof b === 'object' ? null : 'search answered no body')),
         detail: single('GET', api(`/work-items/${w.item.id}`), (b) => (b?.id === w.item.id ? null : 'the detail answered another item')),
+        // Attachments (4.4b): the detail's Attachments section on an item that has some, and the palette's file-name search.
+        'attachments-list': single('GET', api(`/work-items/${w.attachmentItem.id}/attachments`), (b) =>
+            Array.isArray(b?.attachments) && b.attachments.length > 0 ? null : 'the attachments read answered none',
+        ),
+        'search-files': single('GET', api(`/search/files?q=${encodeURIComponent(FILE_SEARCH_QUERY)}&limit=20`), (b) =>
+            Array.isArray(b?.hits) && b.hits.length > 0 ? null : 'the file-name search answered no hits',
+        ),
         'detail-sheet': parallel(() => [
             api(`/work-items/${w.item.id}`),
             api(`/work-items/${w.item.id}/comments`),

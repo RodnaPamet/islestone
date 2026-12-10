@@ -171,7 +171,11 @@ export function buildCspHeader(nonce: string, isDev = false): string {
             // strict-dynamic).
             "'unsafe-inline'",
         ],
-        'img-src': ["'self'", 'data:', 'https:'],
+        // `blob:` (sub-phase 4.4b): a file chosen for an upload is shown from
+        // the browser's own copy (`URL.createObjectURL`) before it is sent,
+        // and the PDF preview draws pages it rendered itself. A blob URL is
+        // made by this page's own scripts and names nothing outside it.
+        'img-src': ["'self'", 'data:', 'blob:', 'https:'],
         'font-src': ["'self'", 'data:'],
         // Named origins only (sub-phase 4.2a, decision 383): no blanket
         // `https:`. The browser may reach the app itself, `blob:` URLs and

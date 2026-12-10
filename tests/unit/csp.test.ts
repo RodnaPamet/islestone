@@ -130,6 +130,10 @@ describe('CSP Module', () => {
             it('still lets images come from https: (only connect-src narrowed)', () => {
                 expect(sourcesOf(buildCspHeader(nonce), 'img-src')).toContain('https:');
             });
+
+            it("lets images come from the page's own blob: URLs (4.4b: an upload's preview before it is sent)", () => {
+                expect(sourcesOf(buildCspHeader(nonce), 'img-src')).toEqual(["'self'", 'data:', 'blob:', 'https:']);
+            });
         });
 
         it('includes report-uri for violation reporting (sub-phase 1.6)', () => {

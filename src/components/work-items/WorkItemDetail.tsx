@@ -55,6 +55,7 @@ import { RepeatControl } from './detail/RepeatControl';
 import { PinnedAnswer, useMarkAnswer } from './detail/AnswerControls';
 import { ReviewSteps, useReviewWaitingOn } from './detail/ReviewSteps';
 import { TimePanel } from './detail/TimePanel';
+import { AttachmentsPanel } from './attachments/AttachmentsPanel';
 import { draftBasis, followDraft, type DraftBase } from './detail/draft-basis';
 import { AssigneePicker, CyclePicker, GoalPicker, LabelsPicker, MilestonePicker, PriorityPicker, StatePicker, TypePicker, WaitingOnPicker } from './pickers';
 import { AncestryBreadcrumb } from './detail/AncestryBreadcrumb';
@@ -492,6 +493,8 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                         <ReviewSteps workItemId={item.id} projectId={item.projectId} viewerId={viewerId} />
                         {/* Time (3.4b): beside an hours team's estimate; the panel follows its own read's viewer. */}
                         <TimePanel itemId={item.id} itemKey={item.key} estimateMinutes={estimateUnit === 'HOURS' ? (item.estimateMinutes ?? null) : null} />
+                        {/* Attachments (4.4b): the item's own files; the panel follows its own read's viewer. */}
+                        <AttachmentsPanel workItemId={item.id} />
                         <WatchersPanel workItemId={item.id} projectId={item.projectId} />
                     </div>
                 );

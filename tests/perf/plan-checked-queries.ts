@@ -340,6 +340,60 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // budget, as the items' does. Decision 496: both 100k budgets are set ONCE from the nightly 100k run's
     // first measurement (about twice it), even if that is above these estimates, recorded with its figures;
     // after that they only go down. (PageContent's (tenantId, pageId) index the rebuild walks: decision 495.)
+    // ── 4.4b attachments and the search over file names (decision 452) ──
+    // The palette's and the list's file-name matches (`searchAttachmentNames`, the list's `q`): listed attachments'
+    // names through `search_attachment_names` (decision 250's bound, as the items' contents), then the items' rows
+    // by id. The detail's attachments read (`listWorkItemAttachments`) and its comments' (`commentAttachmentsInTx`):
+    // one read each on (tenantId, workItemId, createdAt) and (tenantId, commentId). The rebuild's attachment walk:
+    // one keyset page of a workspace's listed attachments on (tenantId, id), their vectors joined (by the unique key,
+    // or the workspace's vectors hashed), and the page's names. Budgets: about twice the first measurement on a fresh
+    // 10k seed (2026-12-05; docs/performance.md, "Attachments (4.4b)"): 1,713 to 1,842 buffers for the names' search
+    // (4,118 when run alone, the function's first plan in a cold session), 44 for the attachments read, 12,713 for the
+    // purge (its walk reads the workspace's stored files: the seed's are all attached), 1,644 for the rebuild page.
+    // The 100k budgets are estimates (the 10k figure times the volume) until the nightly 100k run measures them.
+    {
+        name: 'search: attachment names',
+        methods: ['SearchVectorRepository.matchAttachmentNames', 'WorkItemRepository.findSearchRows'],
+        indexes: ['AttachmentSearchVector_search_lexemes', 'WorkItem_search_live_ids'],
+        maxBuffers: 3700,
+        maxBuffers100k: 37000,
+        conditions: [{ index: 'AttachmentSearchVector_search_lexemes', operator: '@@' }],
+    },
+    {
+        // The list's paperclip (owner decision 517): the first page of a project's list, then one grouped
+        // count of its items' own live, listed files by `workItemId IN`, read after the page on the
+        // item's attachment index; never a `_count` in the list's own read.
+        name: "list: the page's paperclip counts",
+        methods: ['FileRepository.countListedByItems'],
+        indexes: ['Attachment_tenantId_workItemId_createdAt_idx'],
+        maxBuffers: 600,
+        maxBuffers100k: 900,
+    },
+    {
+        name: "attachments: an item's and its comments'",
+        methods: ['FileRepository.listItemAttachments', 'FileRepository.listCommentAttachments'],
+        indexes: ['Attachment_tenantId_workItemId_createdAt_idx', 'Attachment_tenantId_commentId_idx|Attachment_tenantId_workItemId_createdAt_idx'],
+        maxBuffers: 100,
+        maxBuffers100k: 100,
+    },
+    {
+        // The nightly attachment purge (4.4a): one page of attachments removed before the window on
+        // Attachment_tenantId_deletedAt_idx, then one page of stored files no attachment names, each probed on
+        // Attachment_tenantId_storedFileId_idx. The second walks the workspace's stored files in id order until
+        // it finds a page of unattached ones (StoredFile is not a guarded table; the probe is).
+        name: 'job: the attachment purge',
+        methods: ['FileRepository.purgeDeletedAttachmentsPage', 'FileRepository.lockUnattachedFilesPage'],
+        indexes: ['Attachment_tenantId_deletedAt_idx', 'Attachment_tenantId_storedFileId_idx'],
+        maxBuffers: 15000,
+        maxBuffers100k: 150000,
+    },
+    {
+        name: 'job: the search-index rebuild (attachment names)',
+        methods: ['SearchVectorRepository.staleAttachmentPage', 'SearchVectorRepository.attachmentNameTexts'],
+        indexes: ['Attachment_tenantId_id_idx', 'AttachmentSearchVector_attachmentId_key|AttachmentSearchVector_tenantId_revision_idx'],
+        maxBuffers: 3300,
+        maxBuffers100k: 6000,
+    },
     {
         name: 'search: page contents and snippets',
         methods: ['PageSearchVectorRepository.matchPages', 'PageRepository.findSearchRows', 'PageCommentRepository.searchSnippetBodies'],
@@ -492,6 +546,17 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'ItemTextConversionRepository.writeDescriptions': "one conversion page's locked items by primary key, written conditionally on their stored ciphertext",
     'ItemTextConversionRepository.writeComments': "one conversion page's locked comments by primary key, written conditionally on their stored ciphertext",
     // ── end of the 4.1g exemptions ──
+    // ── 4.4b attachments (the Attachment table joined the guarded set with 4.4b's list reads) ──
+    'FileRepository.attachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx, at most FILE_SWEEP_PAGE (the check's outcome, 4.4a)",
+    'FileRepository.checkFollowUp': "one stored file's live attachments and uploads on their (tenantId, storedFileId) indexes, at most FILE_SWEEP_PAGE each (the held-file bell, 4.4b)",
+    'FileRepository.countItemAttachments': "one item's live listed attachments on Attachment_tenantId_workItemId_createdAt_idx and its uploads in flight, counted (at most ATTACHMENTS_PER_PARENT) when an upload starts",
+    'FileRepository.deleteAttachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx (a held file's removal, 4.4a)",
+    'FileRepository.deleteAttachmentsOfFiles': "a page of removed stored files' attachments on Attachment_tenantId_storedFileId_idx, returning their items for the change notices (4.4a's removal, 4.4b's notices)",
+    'FileRepository.deleteUnattachedFile': 'one stored file by primary key, probed for an attachment on Attachment_tenantId_storedFileId_idx',
+    'FileRepository.deleteUnattachedFiles': "one locked purge page's stored files by primary key, each probed on Attachment_tenantId_storedFileId_idx",
+    'FileRepository.findAttachment': 'one attachment by primary key (a read, a removal or a download re-reads it)',
+    'FileRepository.lockAttachment': 'one attachment by primary key, locked FOR UPDATE (a removal)',
+    // ── end of the 4.4b exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

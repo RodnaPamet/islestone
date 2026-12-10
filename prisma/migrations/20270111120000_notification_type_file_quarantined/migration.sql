@@ -1,0 +1,11 @@
+-- Sub-phase 4.4b: uploads and attachments on items and comments
+-- (docs/porting/maps/4.4.md, "Notifications and live updates"; ADR 0017).
+-- A bare ADD VALUE, alone in its migration
+-- (tests/guards/migration-enum-isolation.test.ts).
+--
+-- A file you attached was quarantined by the malware check; to the
+-- workspace's Owners when the uploader has left. Bell only: no email type is
+-- added, and the preference CHECK is not widened. Its writer ships in the
+-- same release; a previous image never reads a row of this type it did not
+-- write, and the bell list reads the type as a string.
+ALTER TYPE "NotificationType" ADD VALUE 'FILE_QUARANTINED';

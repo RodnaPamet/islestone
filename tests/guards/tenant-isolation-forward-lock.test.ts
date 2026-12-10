@@ -80,6 +80,7 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     PageItemMention: 'tests/integration/page-mentions.test.ts',
     // Sub-phase 4.4a.
     StoredFile: 'tests/integration/files-isolation.test.ts',
+    AttachmentSearchVector: 'tests/integration/files-isolation.test.ts',
     Attachment: 'tests/integration/files-isolation.test.ts',
     FileUpload: 'tests/integration/files-isolation.test.ts',
     TenantFileUsage: 'tests/integration/files-isolation.test.ts',

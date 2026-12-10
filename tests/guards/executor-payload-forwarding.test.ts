@@ -61,6 +61,8 @@ describe('GUARD: executors read their payload', () => {
             'file-check',
             'file-check-sweep',
             'file-removal',
+            'file-thumbnail',
+            'file-upload-expiry',
             'goal-purge',
             'health-check',
             'intake-email-fetch',

@@ -32,6 +32,7 @@ import { TIMESHEET_NOTIFICATION_COPY, type TimesheetNotificationType } from './t
 import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from './time-off';
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from './page-mention';
 import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from './page-comment';
+import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './file-held';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -64,5 +65,9 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
         { type: TIME_OFF_NOTIFICATION_TYPE, title: TIME_OFF_NOTIFICATION_TITLE },
         { type: PAGE_MENTION_NOTIFICATION_TYPE, title: PAGE_MENTION_NOTIFICATION_TITLE },
         { type: PAGE_COMMENT_NOTIFICATION_TYPE, title: PAGE_COMMENT_NOTIFICATION_TITLE },
+        ...(Object.keys(FILE_HELD_NOTIFICATION_COPY) as FileHeldNotificationType[]).map((type) => ({
+            type,
+            title: FILE_HELD_NOTIFICATION_COPY[type].title,
+        })),
     ];
 }

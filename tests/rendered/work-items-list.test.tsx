@@ -62,6 +62,16 @@ describe('the work-item list', () => {
         expect(await axe(container, { rules: { 'empty-table-header': { enabled: false } } })).toHaveNoViolations();
     });
 
+    it("marks a row whose item holds files of its own with the paperclip and their number, and no other (owner decision 517)", async () => {
+        routes({ 'GET /work-items': { body: page([row(1, { attachmentCount: 0 }), row(2, { attachmentCount: 3 }), row(3)]) } });
+        renderList();
+        const marked = await screen.findByRole('link', { name: /Item 2/ });
+        expect(within(marked).getByLabelText('3 files attached')).toHaveTextContent('3');
+        expect(screen.getByRole('link', { name: 'Item 1' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Item 3' })).toBeInTheDocument();
+        expect(screen.getAllByLabelText(/files? attached/)).toHaveLength(1);
+    });
+
     it('writes nothing to the URL on its own: a no-op replace cancelled the person\'s navigation', async () => {
         routes();
         renderList();

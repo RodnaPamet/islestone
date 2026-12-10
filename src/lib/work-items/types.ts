@@ -13,6 +13,7 @@ import type { CustomFieldType, WorkflowStateCategory, WorkItemPriority } from '@
 
 import type { ReviewOutcomeValue, ReviewRoundStatusValue, ReviewStepModeValue, ReviewSummary } from '@/app-layer/domain/review-steps';
 
+import type { AttachmentData } from '@/lib/files/attachments';
 import type { ViewGoal, ViewInitiative } from '@/lib/goals/types';
 import type { ItemTextDocument } from '@/lib/pages/item-text';
 
@@ -59,6 +60,8 @@ export interface WorkItemRow {
     occurrenceOn?: string | null;
     /** A repeat is set on this item (2.5d). */
     repeats?: boolean;
+    /** The item's own live, listed attachments (4.4b): the row's paperclip, carried only by the list's reads (owner decision 517; a write's answer has none). */
+    attachmentCount?: number;
     /** Where the item's review stands (2.8b, `reviewSummaryOf`): the list column and the card's mark. */
     review?: ReviewSummary | null;
     sortKey: string;
@@ -274,6 +277,8 @@ export interface CommentRow {
     createdAt: string;
     /** The people this comment mentions (2.7d): the renderer's authority for its chips. */
     mentions?: string[];
+    /** The files attached to this comment (4.4b), each with its state and whether the caller may remove it. */
+    attachments?: AttachmentData[];
 }
 
 export interface ActivityEntryRow {

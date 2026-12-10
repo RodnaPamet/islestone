@@ -21,13 +21,20 @@
  * and a key links to its item (decision 131). The Activity renders comments
  * the same way, its mentions as names, never chips.
  *
+ * Files are attached while a comment is written (4.4b): each upload names the
+ * item, and the comment binds the finished ones it is posted with
+ * (`uploadIds`). "Attach files" shows only where the server said the caller
+ * may (`viewer.attachToComment` of the item's attachments read); a comment's
+ * files are listed under it, removed by their author through the undo toast
+ * where the server said so (`removable`).
+ *
  * The comment and activity lists follow inflect-compliance's task detail
  * page (lines 1586–1678) and `PanelActivityFeed.tsx` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e; written fresh here.
  */
 import NextLink from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
@@ -55,6 +62,9 @@ import { activityPhraseKey } from './activity-phrases';
 import { useUsableRecipientLists } from '@/components/recipient-lists/use-recipient-lists';
 import { itemTextHasContent, type ItemTextDocument } from '@/lib/pages/item-text';
 import { ItemRichText, ItemTextBox, ItemTextPrompt } from '../mentions/ItemText';
+import { useAttachmentRemoval, useWorkItemAttachments } from '../data/use-attachments';
+import { useUploads } from '../data/use-uploads';
+import { AttachmentList, UploadingRows } from '../attachments/AttachmentList';
 
 function useMemberName() {
     const tName = useTranslations('workItems');
@@ -96,7 +106,14 @@ export function CommentsPanel({
     const [editing, setEditing] = useState<{ id: string; initial: ItemTextDocument | null; body: ItemTextDocument | null } | null>(null);
 
     const canComment = perms.work_items.comment === true;
-    const draftReady = draft !== null && itemTextHasContent(draft);
+    const attachments = useWorkItemAttachments(workItemId);
+    const mayAttach = attachments.data?.viewer.attachToComment === true;
+    const uploads = useUploads({ workItemId, parent: 'COMMENT' });
+    const { remove: removeFile } = useAttachmentRemoval(workItemId);
+    // A comment's file taken away at once, put back on undo.
+    const [hiddenFiles, setHiddenFiles] = useState<ReadonlySet<string>>(new Set());
+    const fileInput = useRef<HTMLInputElement>(null);
+    const draftReady = draft !== null && itemTextHasContent(draft) && !uploads.busy;
     const writing = draftReady || editing !== null;
     useEffect(() => {
         onWriting?.(writing);
@@ -106,10 +123,11 @@ export function CommentsPanel({
     const submit = async () => {
         if (!draft || !itemTextHasContent(draft)) return;
         // The text stays in the box until the server accepts it.
-        const ok = await collab.addComment(draft, userId);
+        const ok = await collab.addComment(draft, userId, uploads.finishedUploadIds);
         if (ok) {
             setDraft(null);
             setDraftKey((k) => k + 1);
+            uploads.clearDone();
         }
     };
 
@@ -125,7 +143,30 @@ export function CommentsPanel({
                     ) : (
                         <ItemTextPrompt label={tComments('detail.newComment')} text={tComments('detail.commentPlaceholder')} onOpen={() => setComposing(true)} />
                     )}
-                    {composing && <Button variant="secondary" onClick={submit} disabled={!draftReady} text={tComments('detail.addComment')} />}
+                    {composing && <UploadingRows files={uploads.files} onDismiss={uploads.dismiss} />}
+                    {composing && (
+                        <div className="flex gap-tight">
+                            <Button variant="secondary" onClick={submit} disabled={!draftReady} text={tComments('detail.addComment')} />
+                            {mayAttach && (
+                                <>
+                                    <input
+                                        ref={fileInput}
+                                        type="file"
+                                        multiple
+                                        className="sr-only"
+                                        tabIndex={-1}
+                                        aria-label={tComments('attachments.attachToComment')}
+                                        onChange={(e) => {
+                                            const chosen = Array.from(e.target.files ?? []);
+                                            e.target.value = '';
+                                            void uploads.add(chosen);
+                                        }}
+                                    />
+                                    <Button variant="ghost" text={tComments('attachments.attachToComment')} onClick={() => fileInput.current?.click()} />
+                                </>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
             {error && <p role="alert">{tComments('detail.loadFailed')}</p>}
@@ -171,6 +212,26 @@ export function CommentsPanel({
                                 </div>
                             ) : (
                                 <ItemRichText document={c.body} mentions={c.mentions} className="mt-1 text-sm text-content-default" />
+                            )}
+                            {(c.attachments ?? []).some((a) => !hiddenFiles.has(a.id)) && (
+                                <div className="mt-2">
+                                    <AttachmentList
+                                        attachments={(c.attachments ?? []).filter((a) => !hiddenFiles.has(a.id))}
+                                        nameOf={nameOf}
+                                        label={tComments('attachments.commentFiles', { name: nameOf(c.authorUserId) })}
+                                        onRemove={(a) =>
+                                            removeFile(a, {
+                                                hide: () => setHiddenFiles((h) => new Set(h).add(a.id)),
+                                                restore: () =>
+                                                    setHiddenFiles((h) => {
+                                                        const next = new Set(h);
+                                                        next.delete(a.id);
+                                                        return next;
+                                                    }),
+                                            })
+                                        }
+                                    />
+                                </div>
                             )}
                             {allowed.isAnswer && <p className="mt-1 text-xs text-content-muted">{tComments('answer.locked')}</p>}
                             {!isEditing && (mayEdit || deleteBasis || markAnswer) && (

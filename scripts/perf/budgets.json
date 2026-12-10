@@ -96,6 +96,14 @@
         }
       }
     },
+    "search-files": {
+      "label": "Search, the command palette's file names (4.4b; limit 20; the search's budget)",
+      "budgets": { "10k": { "p50": 100, "p95": 250 }, "100k": { "p50": 200, "p95": 330 } }
+    },
+    "attachments-list": {
+      "label": "Detail, an item's attachments (the Attachments section, 4.4b; the detail's budget)",
+      "budgets": { "10k": { "p50": 50, "p95": 120 }, "100k": { "p50": 50, "p95": 120 } }
+    },
     "detail": {
       "label": "Detail, the item",
       "budgets": {

@@ -18,8 +18,11 @@
 import { buildTenantSystemJobContext } from '../context-system';
 import { FileRepository } from '../repositories/FileRepository';
 import { purgeWorkspaceAttachments, type AttachmentPurgeCounts } from '../usecases/attachment-purge';
+import { afterFileCheck } from '../usecases/attachment-effects';
 import { checkUpload, type FileCheckOutcome } from '../usecases/file-check';
 import { drainFileRemovals, type FileRemovalResult } from '../usecases/file-removal';
+import { makeFileThumbnail, type FileThumbnailOutcome } from '../usecases/file-thumbnail';
+import { expireWorkspaceUploads } from '../usecases/file-upload-expiry';
 import { enqueue } from './queue';
 import { runWithoutRls } from '@/lib/db/rls-middleware';
 import { attachmentPurgeDays, fileCheckConcurrency } from '@/lib/files/config';
@@ -54,6 +57,14 @@ export async function processFileCheck(payload: { tenantId: string; uploadId: st
                 scheduleRetry: async (uploadId, at) => {
                     await enqueue('file-check', { tenantId: payload.tenantId, uploadId }, { delay: Math.max(0, at.getTime() - Date.now()) });
                 },
+                afterCheck: (storedFileId, outcome) =>
+                    outcome === 'CLEAN' || outcome === 'QUARANTINED' || outcome === 'UNCHECKED'
+                        ? afterFileCheck(ctx, storedFileId, outcome, {
+                              enqueueThumbnail: async (id) => {
+                                  await enqueue('file-thumbnail', { tenantId: payload.tenantId, storedFileId: id });
+                              },
+                          })
+                        : Promise.resolve(),
             });
         }),
     );
@@ -113,6 +124,41 @@ export async function processAttachmentPurge(options: { tenantId?: string; now?:
             result.bytes += r.bytes;
         }
         logger.info('attachment purge finished', { component: 'jobs', ...result, windowDays });
+        return result;
+    });
+}
+
+// ─── file-thumbnail (4.4b) ──────────────────────────────────────────
+
+export async function processFileThumbnail(payload: { tenantId: string; storedFileId: string }): Promise<FileThumbnailOutcome> {
+    return runJob('file-thumbnail', async () => {
+        const ctx = await buildTenantSystemJobContext({ tenantId: payload.tenantId, job: 'file-thumbnail' });
+        return makeFileThumbnail(ctx, payload.storedFileId);
+    });
+}
+
+// ─── file-upload-expiry (4.4b) ──────────────────────────────────────
+
+export interface FileUploadExpiryResult {
+    tenants: number;
+    uploads: number;
+    bytes: number;
+}
+
+export async function processFileUploadExpiry(options: { tenantId?: string; now?: Date } = {}): Promise<FileUploadExpiryResult> {
+    return runJob('file-upload-expiry', async () => {
+        const now = options.now ?? new Date();
+        const tenantIds = await runWithoutRls({ reason: 'cross-tenant-sweep' }, (db) => FileRepository.workspacesWithExpiredUploads(db, now));
+        const result: FileUploadExpiryResult = { tenants: 0, uploads: 0, bytes: 0 };
+        for (const tenantId of tenantIds) {
+            if (options.tenantId && tenantId !== options.tenantId) continue;
+            const ctx = await buildTenantSystemJobContext({ tenantId, job: 'file-upload-expiry' });
+            const r = await expireWorkspaceUploads(ctx, now);
+            result.tenants += 1;
+            result.uploads += r.uploads;
+            result.bytes += r.bytes;
+        }
+        logger.info('upload expiry finished', { component: 'jobs', ...result });
         return result;
     });
 }

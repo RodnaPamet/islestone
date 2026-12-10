@@ -235,7 +235,7 @@ E14 follows E11 to E13. The 4.4 map (`docs/porting/maps/4.4.md`, decisions 448 t
 
 ## Consequences
 
-- The state of the gate: `ALLOWED_LICENCES` holds roadmap 0.3's list plus `0BSD` (E2b), `Unlicense` (E6), `BlueOak-1.0.0` (E7), `MIT-0` (E8) and `FSL-1.1-Apache-2.0` (E9). `scripts/licence-exemptions.json` holds 25 entries: 19 cite this ADR (the 14 sharp packages, E1a; `caniuse-lite`, E3a; `@visx/vendor` at two versions, E6 and E7; `elkjs`, E7; `fractional-indexing-jittered`, E11; `argparse`, E13) and six cite ADR 0001 (`@inflect/ui`, the BUSL-1.1 mirror, and tldraw's five packages, D3). There is no `tslib` entry (E2b).
+- The state of the gate: `ALLOWED_LICENCES` holds roadmap 0.3's list plus `0BSD` (E2b), `Unlicense` (E6), `BlueOak-1.0.0` (E7), `MIT-0` (E8) and `FSL-1.1-Apache-2.0` (E9). `scripts/licence-exemptions.json` holds 26 entries: 20 cite this ADR (the 14 sharp packages, E1a; `caniuse-lite`, E3a; `@visx/vendor` at two versions, E6 and E7; `elkjs`, E7; `fractional-indexing-jittered`, E11; `argparse`, E13; `combine-errors`, E14) and six cite ADR 0001 (`@inflect/ui`, the BUSL-1.1 mirror, and tldraw's five packages, D3). There is no `tslib` entry (E2b).
 - The gate accepts an exemption only when the ADR it cites exists, names the package, and has an Accepted status line. An exemption that cites a Proposed ADR fails the gate.
 - The LGPL entries are pinned to versions, so a `next` or `sharp` upgrade that moves them fails the gate until a person re-reads the new versions.
 - The `caniuse-lite` entry is bound to its declared licence. A licence change fails the gate; a version change does not.
@@ -243,7 +243,7 @@ E14 follows E11 to E13. The 4.4 map (`docs/porting/maps/4.4.md`, decisions 448 t
 - E10 admits one data file set, bgOffice's Bulgarian dictionary used under MPL-2.0, outside the npm gate; a guard and the Postgres image's build hold its hashes and this record together.
 - E11 admits one CC0-1.0 package at one version (4.2a adds its entry); E12 admits one OFL-1.1 font family (its regular and bold files) for 4.6g's and 4.5c's PDFs, rendered with PDFKit, its entry written when the font is installed. Neither widens `ALLOWED_LICENCES`.
 - E13 admits one PSF-2.0 package at one version, `argparse` 3.0.4, reached only by `markdown-it`'s command line under tldraw; it does not widen `ALLOWED_LICENCES`.
-- E14 admits one package with no declared licence, `combine-errors` 3.0.4, on the MIT text its tarball ships; its entry is written when 4.4b installs it. `sharp`'s direct use in 4.4b stays inside E1's pins.
+- E14 admits one package with no declared licence, `combine-errors` 3.0.4, on the MIT text its tarball ships; 4.4b installed it and wrote its entry (the hash re-read from the installed package on 2026-12-05). `sharp`'s direct use in 4.4b stays inside E1's pins: `sharp` stays at 0.35.5 and libvips at 1.3.4, the fourteen entries' reasons were re-read and now name the worker's `file-thumbnail` job, `scripts/build-worker.mjs` keeps `sharp` external, and the worker image carries the LGPL notice as the app image does.
 - Widening `ALLOWED_LICENCES` stays an amendment to this ADR, never a change made to get a build through.
 
 ## What would change this decision

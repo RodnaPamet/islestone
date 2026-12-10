@@ -22,6 +22,7 @@ import { createWatcherNotifications, type WatcherActivityKind } from '../notific
 import { createWorkItemDueNotification } from '../notifications/work-item-due';
 import { enqueueEmail } from '../notifications/enqueue';
 import { emailDeliveryFor, memberDeliveries } from '../notifications/settings';
+import { FileRepository } from '../repositories/FileRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import {
     WorkItemRepository,
@@ -123,6 +124,25 @@ export function toWorkItemDto(row: WorkItemListRow) {
 }
 
 export type WorkItemDto = ReturnType<typeof toWorkItemDto>;
+
+/** A list row with the item's own live, listed files counted (the paperclip; owner decision 517). */
+export type WorkItemListDto = WorkItemDto & { attachmentCount: number };
+
+/**
+ * The paperclip (owner decision 517): one grouped count of a page's items'
+ * own attachments, read after the page by `workItemId IN`, never a join or
+ * a `_count` in the page's own read (Prisma's aggregated every attachment of
+ * the workspace and took the list off its indexes). Only the list's reads
+ * carry it: the list, a board column, My Work and the two live reads.
+ */
+export async function withAttachmentCounts<T extends { id: string }>(
+    db: PrismaTx,
+    ctx: RequestContext,
+    rows: readonly T[],
+): Promise<Array<T & { attachmentCount: number }>> {
+    const counts = await FileRepository.countListedByItems(db, ctx, rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, attachmentCount: counts.get(r.id) ?? 0 }));
+}
 
 /** The reminder zone, falling back to UTC when unset. */
 export function notificationsTz(): string {

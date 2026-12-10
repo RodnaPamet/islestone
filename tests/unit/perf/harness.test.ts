@@ -76,6 +76,10 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
     // its first measurement and reported, not enforced, until the owner settles question 511.
     'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
+    // 4.4b's (docs/porting/maps/4.4.md, "Performance (H2's rules)"), in decision 167's terms: an item's attachments
+    // at the detail's budget, the palette's file-name search at the search's.
+    'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },
+    'search-files': { '10k': { p50: 100, p95: 250 }, '100k': { p50: 200, p95: 500 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**

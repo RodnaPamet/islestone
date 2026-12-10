@@ -20,7 +20,7 @@ import { gitFiles } from '../helpers/git-files';
 
 const ROOT = path.resolve(__dirname, '../..');
 const T = 'src/app/api/t/[tenantSlug]';
-const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage'].map((r) => `${T}/${r}/`);
+const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
 
 type Spec = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', string>>;
 const W = `${T}/work-items`;
@@ -119,6 +119,14 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/workload/cell/route.ts`]: { GET: 'workload.view' },
     [`${T}/workload-settings/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
     [`${T}/file-settings/route.ts`]: { GET: 'admin.view', PUT: 'admin.manage' },
+    // Sub-phase 4.4b: uploads, file reads and attachments (the usecases ask the parent's own key).
+    [`${T}/uploads/route.ts`]: { POST: 'work_items.view' },
+    [`${T}/uploads/[uploadId]/route.ts`]: { PATCH: 'work_items.view', DELETE: 'work_items.view' },
+    [`${T}/files/[attachmentId]/route.ts`]: { GET: 'work_items.view' },
+    [`${T}/files/[attachmentId]/content/route.ts`]: { GET: 'work_items.view' },
+    [`${W}/[workItemId]/attachments/route.ts`]: { GET: 'work_items.view' },
+    [`${W}/[workItemId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.edit' },
+    [`${W}/[workItemId]/comments/[commentId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.comment' },
     [`${T}/file-usage/route.ts`]: { GET: 'admin.view' },
     [`${T}/members/[userId]/capacity/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
     [`${T}/members/[userId]/capacity/[capacityId]/route.ts`]: { DELETE: 'workload.manage' },
@@ -193,6 +201,7 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/search/route.ts`]: { GET: 'projects.view' },
     // Sub-phase 4.1f: the palette's Pages group, under the pages key.
     [`${T}/search/pages/route.ts`]: { GET: 'pages.view' },
+    [`${T}/search/files/route.ts`]: { GET: 'projects.view' },
     [`${T}/views/[viewId]/route.ts`]: { GET: 'views.view', PATCH: 'views.edit', DELETE: 'views.edit' },
     [`${T}/projects/route.ts`]: { GET: 'projects.view', POST: 'projects.create' },
     [`${T}/projects/[projectId]/route.ts`]: { GET: 'projects.view', PATCH: 'projects.edit', DELETE: 'projects.archive' },
