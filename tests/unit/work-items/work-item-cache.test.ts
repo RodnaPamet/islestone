@@ -94,6 +94,18 @@ describe('placeRow', () => {
         expect(compareRows('manual', row('x', { sortKey: 'Z' }), row('y', { sortKey: 'a' }))).toBe(-1);
     });
 
+    it("keeps the loaded paperclip count when a write's answer, which carries none, is placed (owner decision 517)", () => {
+        const list = pages({ rows: [row('a', { sortKey: 'b', attachmentCount: 3 }), row('b', { sortKey: 'd' })] });
+        const placed = placeRow(list, { order: 'manual' }, row('a', { sortKey: 'b', title: 'renamed' }));
+        expect(placed[0]!.items[0]).toMatchObject({ id: 'a', title: 'renamed', attachmentCount: 3 });
+        // A read that carries a count wins, zero included.
+        const read = placeRow(list, { order: 'manual' }, row('a', { sortKey: 'b', attachmentCount: 0 }));
+        expect(read[0]!.items[0]!.attachmentCount).toBe(0);
+        // A row the list did not hold takes nothing from another.
+        const entered = placeRow(list, { order: 'manual' }, row('c', { sortKey: 'c' }));
+        expect(entered[0]!.items.find((r) => r.id === 'c')!.attachmentCount).toBeUndefined();
+    });
+
     it('removes a row from every page', () => {
         expect(ids(removeRowFromPages(pages({ rows: [row('a')] }, { rows: [row('b')] }), 'b'))).toEqual(['a']);
     });

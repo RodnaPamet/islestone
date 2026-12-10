@@ -13,7 +13,11 @@
  * and from sub-phase 4.1f, when the shell registered that the member reads
  * pages (`mayReadPages`), a second one beside it to `GET
  * /api/t/<slug>/search/pages?q=` (the Pages group: titles, bodies and page
- * comments; decision 347). The two answers are merged in the order they
+ * comments; decision 347). From 4.4b, when it registered that the member
+ * reads work items (`mayReadWorkItems`), a third call, `GET
+ * /api/t/<slug>/search/files?q=`, finds work items by a listed attachment's
+ * name (decision 452): its hits follow the items' and an item the first call
+ * already found keeps that hit. The answers are merged in the order they
  * came: each route ranks its own kinds, and the palette groups by kind.
  *
  * ON SINCE SUB-PHASE 2.7b, which shipped the route (work-item titles and
@@ -43,9 +47,9 @@ export interface EntitySearchResult {
     secondary?: string;
     badge?: string;
     href: string;
-    /** Found in a work item's description, a page's body (4.1f) or a comment, not its title (2.7f). */
-    matchedIn?: 'description' | 'body' | 'comment';
-    /** A window of the matched text, for a description, body or comment match. */
+    /** Found in a work item's description, a page's body (4.1f), a comment or (4.4b) an attachment's name, not its title (2.7f). */
+    matchedIn?: 'description' | 'body' | 'comment' | 'attachment';
+    /** A window of the matched text, for a description, body or comment match; the file's name for an attachment. */
     snippet?: string;
 }
 
@@ -67,9 +71,9 @@ export interface EntitySearchState {
      */
     failed: boolean;
     /**
-     * More descriptions and comments matched than the search ranks (owner
-     * decision 250, `meta.contentMatchesBounded`): the palette says it is
-     * showing recent matches.
+     * More descriptions and comments (or, 4.4b, attachments' names) matched
+     * than the search ranks (owner decision 250, `meta.contentMatchesBounded`):
+     * the palette says it is showing recent matches.
      */
     contentMatchesBounded: boolean;
     /** The same for page bodies and page comments (4.1f, `/search/pages`). */
@@ -97,7 +101,7 @@ function adaptHit(h: SearchHit): EntitySearchResult {
         secondary: h.subtitle ?? undefined,
         badge: h.badge ?? undefined,
         href: h.href,
-        ...(h.matchedIn === 'description' || h.matchedIn === 'body' || h.matchedIn === 'comment' ? { matchedIn: h.matchedIn } : {}),
+        ...(h.matchedIn === 'description' || h.matchedIn === 'body' || h.matchedIn === 'comment' || h.matchedIn === 'attachment' ? { matchedIn: h.matchedIn } : {}),
         ...(h.snippet ? { snippet: h.snippet } : {}),
     };
 }
@@ -130,9 +134,10 @@ async function fetchSearch(url: string, signal: AbortSignal): Promise<SearchResp
 export function useEntitySearch(
     query: string,
     tenantSlug: string | null,
-    options: { pages?: boolean } = {},
+    options: { pages?: boolean; files?: boolean } = {},
 ): EntitySearchState {
     const searchPages = options.pages === true;
+    const searchFiles = options.files === true;
     const [state, setState] = useState<EntitySearchState>({
         loading: false,
         results: [],
@@ -167,20 +172,24 @@ export function useEntitySearch(
             setState((prev) => ({ ...prev, loading: true, disabled: false }));
             const base = `/api/t/${encodeURIComponent(tenantSlug)}/search`;
             const q = `?q=${encodeURIComponent(trimmed)}`;
-            const [items, pages] = await Promise.all([
+            const [items, files, pages] = await Promise.all([
                 fetchSearch(`${base}${q}`, signal),
+                searchFiles ? fetchSearch(`${base}/files${q}`, signal) : Promise.resolve(undefined),
                 searchPages ? fetchSearch(`${base}/pages${q}`, signal) : Promise.resolve(undefined),
             ]);
             if (signal.aborted || seq !== seqRef.current) return;
 
-            const answered = pages === undefined ? [items] : [items, pages];
+            // An item the first call found by its title or text keeps that hit (4.4b).
+            const found = new Set((items?.hits ?? []).map((h) => `${h.type}:${h.id}`));
+            const fileHits = (files?.hits ?? []).filter((h) => !found.has(`${h.type}:${h.id}`));
+            const answered = [items, files, pages].filter((payload) => payload !== undefined);
             setState({
                 loading: false,
                 disabled: false,
                 unavailable: false,
-                results: answered.flatMap((payload) => payload?.hits ?? []).map(adaptHit),
+                results: [...(items?.hits ?? []), ...fileHits, ...(pages?.hits ?? [])].map(adaptHit),
                 failed: answered.some((payload) => payload === null),
-                contentMatchesBounded: items?.meta?.contentMatchesBounded === true,
+                contentMatchesBounded: items?.meta?.contentMatchesBounded === true || files?.meta?.contentMatchesBounded === true,
                 pageMatchesBounded: pages?.meta?.contentMatchesBounded === true,
             });
         }, DEBOUNCE_MS);
@@ -189,7 +198,7 @@ export function useEntitySearch(
             clearTimeout(timer);
             controller.abort();
         };
-    }, [query, tenantSlug, searchPages]);
+    }, [query, tenantSlug, searchPages, searchFiles]);
 
     return state;
 }

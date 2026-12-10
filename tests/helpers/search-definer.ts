@@ -37,7 +37,7 @@ export interface SearchDefinerSpec {
     /** The one module under `src/` that calls it. */
     caller: string;
     /** The tables its body reads, by alias. */
-    tables: Readonly<Record<string, 'WorkItem' | 'Project' | 'Comment' | 'SearchVector' | 'Page' | 'PageSearchVector'>>;
+    tables: Readonly<Record<string, 'WorkItem' | 'Project' | 'Comment' | 'SearchVector' | 'Page' | 'PageSearchVector' | 'AttachmentSearchVector' | 'Attachment'>>;
     /** Its hard cap on rows. */
     cap: number;
     /** The columns it returns: ids and ranks only. */
@@ -130,6 +130,20 @@ export const SEARCH_DEFINER_FUNCTIONS: readonly SearchDefinerSpec[] = [
         cap: 1000,
         returns: ['pageId', 'commentId', 'rank', 'bounded'],
         bodySha256: 'e10c8c199268b18a4a0536707b8685a4df233d70b0c8a1fab69a5591480612d3',
+        candidates: { bound: 2000, walkWindow: 50000, largeWorkspace: 100000, denseSample: 2000, denseMatches: 100 },
+        planSettings: true,
+    },
+    // Sub-phase 4.4b (decision 452; migration `20270111120200_attachment_search`):
+    // the names of live, listed attachments of items and items' comments, one
+    // row per item (its best attachment), bounded as decision 250 bounds the items'.
+    {
+        name: 'search_attachment_names',
+        argTypes: 'text, boolean, text[], integer',
+        caller: 'src/app-layer/repositories/SearchVectorRepository.ts',
+        tables: { s: 'AttachmentSearchVector', a: 'Attachment', w: 'WorkItem', p: 'Project', c: 'Comment' },
+        cap: 1000,
+        returns: ['attachmentId', 'workItemId', 'pageId', 'commentId', 'rank', 'bounded'],
+        bodySha256: 'e51a195bde9e765e872f18e0b6a282984571e431f0fd8cfc46653bd2a0cc13fa',
         candidates: { bound: 2000, walkWindow: 50000, largeWorkspace: 100000, denseSample: 2000, denseMatches: 100 },
         planSettings: true,
     },
@@ -259,7 +273,17 @@ export function definerProblems(spec: SearchDefinerSpec, def: Pick<SearchDefiner
     ) {
         problems.push('does not keep a page to the workspace\'s tree or a live, visible project\'s');
     }
-    if ((spec.tables.s === 'SearchVector' || spec.tables.s === 'PageSearchVector') && !flat.includes(`s."configName" = 'islestone_bg_en'`)) problems.push('does not name the configuration');
+    if ((spec.tables.s === 'SearchVector' || spec.tables.s === 'PageSearchVector' || spec.tables.s === 'AttachmentSearchVector') && !flat.includes(`s."configName" = 'islestone_bg_en'`)) {
+        problems.push('does not name the configuration');
+    }
+    // An attachment's name (4.4b): only a live, listed attachment, in the walk and in the full match.
+    const attachmentAlias = Object.entries(spec.tables).find(([, t]) => t === 'Attachment')?.[0];
+    if (attachmentAlias) {
+        const live = `${attachmentAlias}."deletedAt" IS NULL AND ${attachmentAlias}."placement" = 'LISTED'`;
+        if (flat.split(live).length - 1 !== 2) problems.push('does not keep both the walk and the full match to live, listed attachments');
+        const join = `JOIN public."Attachment" ${attachmentAlias} ON ${attachmentAlias}."id" = s."attachmentId" AND ${attachmentAlias}."tenantId" = s."tenantId"`;
+        if (flat.split(join).length - 1 !== 2) problems.push("does not join each vector's attachment in its workspace");
+    }
 
     // ── The bound ────────────────────────────────────────────────────
     // Every LIMIT is either the cap on what is returned (once, the last
@@ -280,7 +304,7 @@ export function definerProblems(spec: SearchDefinerSpec, def: Pick<SearchDefiner
         const count = (needle: string) => flat.split(needle).length - 1;
         // The vectors' parent: a work item (`search_item_contents`) or, from 4.1f, a page (`search_page_contents`).
         const page = spec.tables.s === 'PageSearchVector';
-        const vectors = page ? 'PageSearchVector' : 'SearchVector';
+        const vectors = spec.tables.s ?? 'SearchVector';
         const parent = page ? 'g' : 'w';
         const parentKey = page ? 'pageId' : 'workItemId';
         const projectJoin = page

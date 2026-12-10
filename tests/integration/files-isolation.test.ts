@@ -1,8 +1,9 @@
 /**
  * Two-tenant isolation of the file tables (sub-phase 4.4a; ISOLATION_TESTED:
  * StoredFile, Attachment, FileUpload, TenantFileUsage, TenantFileSettings,
- * StoredFileRemoval). Workspace A holds a checked file, its attachment, its
- * upload, its usage, its settings and a queued removal; workspace B, in its
+ * StoredFileRemoval; 4.4b: AttachmentSearchVector). Workspace A holds a checked file, its attachment, its
+ * upload, its usage, its settings, a queued removal and (4.4b) its
+ * attachment's name vector; workspace B, in its
  * own context, neither reads, changes, deletes nor plants any of them, and
  * its own file check cannot claim A's upload.
  */
@@ -13,6 +14,7 @@ import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
 
 import { buildTenantSystemJobContext } from '@/app-layer/context-system';
+import { SearchVectorRepository } from '@/app-layer/repositories/SearchVectorRepository';
 import { checkUpload } from '@/app-layer/usecases/file-check';
 import { setFileSettings } from '@/app-layer/usecases/file-settings';
 import { reserveUpload } from '@/app-layer/usecases/file-upload';
@@ -58,7 +60,7 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
         await fs.rm(root, { recursive: true, force: true });
     });
 
-    it('an outsider workspace neither reads, changes, deletes nor plants StoredFile, Attachment, FileUpload, TenantFileUsage, TenantFileSettings or StoredFileRemoval rows', async () => {
+    it('an outsider workspace neither reads, changes, deletes nor plants StoredFile, Attachment, FileUpload, TenantFileUsage, TenantFileSettings, StoredFileRemoval or AttachmentSearchVector rows', async () => {
         const tenantId = (await createTenantWithDek({ name: TAG, slug: TAG })).id;
         const u = await prisma.user.create({ data: { email: `owner-${TAG}@example.test`, name: 'owner' } });
         await prisma.tenantMembership.create({ data: { tenantId, userId: u.id, role: 'OWNER' } });
@@ -78,6 +80,10 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
         await setFileSettings(owner, { maxFileBytes: null, maxWorkspaceBytes: 1_000_000_000, attachmentsOn: true, intakeEmailAttachments: true });
         await prisma.storedFileRemoval.create({ data: { tenantId, storageKey: `tenants/${tenantId}/files/2026/12/gone`, provider: 'LOCAL' } });
         const fileId = (await prisma.fileUpload.findUniqueOrThrow({ where: { id: upload.id } })).storedFileId!;
+        const attachmentId = (await prisma.attachment.findFirstOrThrow({ where: { tenantId } })).id;
+        await runInTenantContext(owner, (db) =>
+            SearchVectorRepository.replaceForSource(db, owner, { kind: 'attachmentName', attachmentId, workItemId: item.id, commentId: null }, 'quarterly-report.txt'),
+        );
 
         const otherTenant = (await createTenantWithDek({ name: `${TAG}x`, slug: `${TAG}x` })).id;
         const ou = await prisma.user.create({ data: { email: `outsider-${TAG}@example.test`, name: 'outsider' } });
@@ -91,6 +97,9 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
             expect(await db.tenantFileUsage.count({ where: { tenantId } })).toBe(0);
             expect(await db.tenantFileSettings.count({ where: { tenantId } })).toBe(0);
             expect(await db.storedFileRemoval.count({ where: { tenantId } })).toBe(0);
+            expect(await db.attachmentSearchVector.count({ where: { tenantId } })).toBe(0);
+            expect((await db.attachmentSearchVector.updateMany({ where: { tenantId }, data: { revision: 99 } })).count).toBe(0);
+            expect((await db.attachmentSearchVector.deleteMany({ where: { tenantId } })).count).toBe(0);
             expect((await db.storedFile.updateMany({ where: { tenantId }, data: { checkAttempts: 5 } })).count).toBe(0);
             expect((await db.fileUpload.updateMany({ where: { tenantId }, data: { failure: 'PARENT_GONE' } })).count).toBe(0);
             expect((await db.tenantFileUsage.updateMany({ where: { tenantId }, data: { byteCount: 0 } })).count).toBe(0);
@@ -104,6 +113,12 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
         await expect(
             runInTenantContext(outsider, (db) => db.attachment.create({ data: { tenantId, storedFileId: fileId, parent: 'WORK_ITEM', workItemId: item.id, createdByUserId: ou.id } })),
         ).rejects.toThrow();
+        await expect(
+            runInTenantContext(outsider, (db) =>
+                db.$executeRaw`INSERT INTO "AttachmentSearchVector" ("id", "tenantId", "attachmentId", "workItemId", "lexemes", "configName", "revision", "updatedAt")
+                               VALUES (${`${TAG}-planted`}, ${tenantId}, ${attachmentId}, ${item.id}, to_tsvector('islestone_bg_en', 'planted'), 'islestone_bg_en', 1, now())`,
+            ),
+        ).rejects.toThrow();
         // The outsider's own check cannot reach A's upload.
         const outsiderSystem = await buildTenantSystemJobContext({ tenantId: otherTenant, job: 'file-check' });
         expect(await checkUpload(outsiderSystem, staged.id, { scanner: new FakeScanner(), storage })).toBe('NOT_FOUND');
@@ -112,6 +127,8 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
         expect(await prisma.attachment.count({ where: { tenantId } })).toBe(1);
         expect(await prisma.fileUpload.count({ where: { tenantId } })).toBe(2);
         expect(await prisma.storedFileRemoval.count({ where: { tenantId } })).toBe(1);
+        expect((await prisma.attachmentSearchVector.findMany({ where: { tenantId }, select: { revision: true } })).map((r) => r.revision)).toEqual([expect.any(Number)]);
+        expect((await prisma.attachmentSearchVector.findMany({ where: { tenantId }, select: { revision: true } }))[0]!.revision).not.toBe(99);
         expect((await prisma.tenantFileSettings.findUniqueOrThrow({ where: { tenantId } })).attachmentsOn).toBe(true);
     });
 });

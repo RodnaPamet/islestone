@@ -1,0 +1,210 @@
+'use client';
+
+/**
+ * Uploads in flight (sub-phase 4.4b; docs/porting/maps/4.4.md, "The upload
+ * path (4.4b)"; decision 453): Uppy's headless core with its tus plugin,
+ * loaded on demand the first time a person chooses a file, so neither
+ * reaches a page's first load. One Uppy per section (an item's attachments,
+ * a comment's composer), never a dashboard or a drop UI of Uppy's own: the
+ * section draws its rows from {@link UploadingFile}.
+ *
+ *   - The creation goes to `POST /api/t/<slug>/uploads` with the metadata
+ *     the route reads (`filename`, `parent`, `workItemId`), and nothing else
+ *     Uppy would add; the chunks follow the `Location` the server answered.
+ *   - Chunks of {@link UPLOAD_CHUNK_BYTES} (under the proxy's 10 MB body
+ *     limit), retried after {@link UPLOAD_RETRY_DELAYS_MS}; a refusal
+ *     (4xx but 409's conflict of offsets, 423 and 429) is never retried.
+ *   - A finished upload names its id (the `Location`'s last segment): an
+ *     item's file is already attached when it finishes; a comment's draft is
+ *     bound when the comment is posted (`uploadIds`).
+ *   - Stopping a file in flight is Uppy's own `DELETE` of the upload, which
+ *     returns the reservation; a stopped or failed file leaves the list.
+ *
+ * Written fresh for Islestone.
+ */
+import { useTranslations } from 'next-intl';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { Body, Meta, Uppy } from '@uppy/core';
+import { UPLOAD_CHUNK_BYTES, UPLOAD_RETRY_DELAYS_MS } from '@/lib/files/attachments';
+import { useTenantApiUrl } from '@/lib/tenant-context-provider';
+
+/** One file the person chose, as the section shows it. */
+export interface UploadingFile {
+    /** Uppy's id for the file (not the upload's). */
+    id: string;
+    name: string;
+    byteCount: number;
+    /** 0 to 1. */
+    progress: number;
+    status: 'uploading' | 'done' | 'failed';
+    /** The upload's id once it finished (a comment's draft is bound by it). */
+    uploadId: string | null;
+    /** Why it failed, in words the person can act on. */
+    error: string | null;
+}
+
+export interface UseUploadsOptions {
+    workItemId: string;
+    parent: 'WORK_ITEM' | 'COMMENT';
+    /** A file finished (an item's file is attached by now). */
+    onUploaded?: (uploadId: string) => void;
+}
+
+type UppyInstance = Uppy<Meta, Body>;
+
+/** The refusal the server named, read from tus's error (its `originalResponse`), or `null`. */
+export function refusalOf(error: unknown): { status: number; code: string | null; message: string | null } | null {
+    const response = (error as { originalResponse?: { getStatus?: () => number; getBody?: () => string } } | null)?.originalResponse;
+    if (!response?.getStatus) return null;
+    const status = response.getStatus();
+    let code: string | null = null;
+    let message: string | null = null;
+    try {
+        const body = JSON.parse(response.getBody?.() ?? '') as { error?: { code?: unknown; message?: unknown; details?: { reason?: unknown } } };
+        const reason = body.error?.details?.reason;
+        code = typeof reason === 'string' ? reason : typeof body.error?.code === 'string' ? body.error.code : null;
+        message = typeof body.error?.message === 'string' ? body.error.message : null;
+    } catch {
+        // tus answers some refusals in plain text.
+    }
+    return { status, code, message };
+}
+
+/** The upload's id from the `Location` the server answered (`…/uploads/<id>`). */
+export function uploadIdOf(uploadURL: string | undefined): string | null {
+    if (!uploadURL) return null;
+    const last = uploadURL.split('?')[0]!.replace(/\/+$/, '').split('/').pop();
+    return last ? decodeURIComponent(last) : null;
+}
+
+/** Whether tus should try a failed request again: never a refusal the server meant. */
+export function shouldRetry(status: number | null): boolean {
+    if (status === null) return true;
+    if (status === 409 || status === 423 || status === 429) return true;
+    return status >= 500;
+}
+
+export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions) {
+    const t = useTranslations('workItems.attachments');
+    const apiUrl = useTenantApiUrl();
+    const [files, setFiles] = useState<UploadingFile[]>([]);
+    const uppyRef = useRef<UppyInstance | null>(null);
+    const loading = useRef<Promise<UppyInstance> | null>(null);
+    const onUploadedRef = useRef(onUploaded);
+    useEffect(() => {
+        onUploadedRef.current = onUploaded;
+    }, [onUploaded]);
+
+    const patch = useCallback((id: string, change: Partial<UploadingFile>) => {
+        setFiles((current) => current.map((f) => (f.id === id ? { ...f, ...change } : f)));
+    }, []);
+
+    const errorText = useCallback(
+        (error: unknown): string => {
+            const refusal = refusalOf(error);
+            if (!refusal) return t('uploadFailed');
+            if (refusal.status === 413 || refusal.code === 'FILE_TOO_LARGE') return t('tooLarge');
+            if (refusal.code === 'FILE_LIMIT_REACHED') return t('workspaceFull');
+            if (refusal.code === 'TOO_MANY_ATTACHMENTS') return t('tooMany');
+            if (refusal.code === 'ATTACHMENTS_OFF') return t('attachmentsOff');
+            if (refusal.status === 503 || refusal.code === 'FILE_STORAGE_OFF' || refusal.code === 'FILE_CHECKS_UNAVAILABLE') return t('unavailable');
+            return refusal.message ?? t('uploadFailed');
+        },
+        [t],
+    );
+
+    const load = useCallback(async (): Promise<UppyInstance> => {
+        if (uppyRef.current) return uppyRef.current;
+        if (!loading.current) {
+            loading.current = (async () => {
+                const [{ default: UppyClass }, { default: Tus }] = await Promise.all([import('@uppy/core'), import('@uppy/tus')]);
+                const uppy: UppyInstance = new UppyClass<Meta, Body>({
+                    autoProceed: true,
+                    allowMultipleUploadBatches: true,
+                    meta: { parent, workItemId },
+                });
+                uppy.use(Tus, {
+                    endpoint: apiUrl('/uploads'),
+                    chunkSize: UPLOAD_CHUNK_BYTES,
+                    retryDelays: [...UPLOAD_RETRY_DELAYS_MS],
+                    // Only what the route reads; never Uppy's `name`, `type` or a relative path.
+                    allowedMetaFields: ['filename', 'parent', 'workItemId'],
+                    removeFingerprintOnSuccess: true,
+                    onShouldRetry: (err) => shouldRetry(refusalOf(err)?.status ?? null),
+                });
+                uppy.on('upload-progress', (file, progress) => {
+                    if (!file || !progress.bytesTotal) return;
+                    patch(file.id, { progress: Math.min(1, (progress.bytesUploaded ?? 0) / progress.bytesTotal) });
+                });
+                uppy.on('upload-success', (file, response) => {
+                    if (!file) return;
+                    const uploadId = uploadIdOf(response.uploadURL);
+                    patch(file.id, { status: 'done', progress: 1, uploadId });
+                    if (uploadId) onUploadedRef.current?.(uploadId);
+                });
+                uppy.on('upload-error', (file, error) => {
+                    if (!file) return;
+                    patch(file.id, { status: 'failed', error: errorText(error) });
+                });
+                uppyRef.current = uppy;
+                return uppy;
+            })();
+        }
+        return loading.current!;
+    }, [apiUrl, parent, workItemId, patch, errorText]);
+
+    useEffect(
+        () => () => {
+            uppyRef.current?.destroy();
+            uppyRef.current = null;
+            loading.current = null;
+        },
+        [],
+    );
+
+    /** Start uploading the chosen files. */
+    const add = useCallback(
+        async (chosen: readonly File[]) => {
+            if (chosen.length === 0) return;
+            const uppy = await load();
+            for (const file of chosen) {
+                try {
+                    const id = uppy.addFile({ name: file.name, type: file.type || 'application/octet-stream', data: file, meta: { filename: file.name } });
+                    setFiles((current) => [...current, { id, name: file.name, byteCount: file.size, progress: 0, status: 'uploading', uploadId: null, error: null }]);
+                } catch {
+                    // Uppy refuses the same file twice in one batch; the first one is already listed.
+                }
+            }
+        },
+        [load],
+    );
+
+    /** Stop a file in flight (tus DELETE returns the reservation), or forget a finished or failed one. */
+    const dismiss = useCallback((id: string) => {
+        const uppy = uppyRef.current;
+        if (uppy?.getFile(id)) uppy.removeFile(id);
+        setFiles((current) => current.filter((f) => f.id !== id));
+    }, []);
+
+    /** Forget every finished file (a comment was posted with them). */
+    const clearDone = useCallback(() => {
+        const uppy = uppyRef.current;
+        setFiles((current) => {
+            for (const f of current) if (f.status === 'done' && uppy?.getFile(f.id)) uppy.removeFile(f.id);
+            return current.filter((f) => f.status !== 'done');
+        });
+    }, []);
+
+    return useMemo(
+        () => ({
+            files,
+            add,
+            dismiss,
+            clearDone,
+            busy: files.some((f) => f.status === 'uploading'),
+            finishedUploadIds: files.flatMap((f) => (f.status === 'done' && f.uploadId ? [f.uploadId] : [])),
+        }),
+        [files, add, dismiss, clearDone],
+    );
+}

@@ -2,7 +2,8 @@
 
 /**
  * The work-item list's columns (key, title linking to the item's page, state,
- * priority, assignee, due date), shared by the list layout and My Work's
+ * priority, assignee, due date), with the repeat and paperclip marks
+ * beside the title (2.5d, 4.4b), shared by the list layout and My Work's
  * sections so every list reads the same.
  *
  * Written fresh for Islestone (sub-phase 2.3; shared with My Work by owner
@@ -11,6 +12,7 @@
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useMemo } from 'react';
+import { Paperclip } from 'lucide-react';
 
 import { createColumns } from '@/components/ui/table';
 import type { ColumnDef } from '@/components/ui/table/types';
@@ -59,6 +61,17 @@ export function useWorkItemColumns(extended = false, options: { review?: boolean
                         {(row.original.repeats || row.original.recurrenceId) && (
                             <span className="ml-2 rounded border border-border-subtle px-1 text-xs text-content-muted">
                                 {row.original.repeats ? tCols('repeat.badgeRepeats') : tCols('repeat.badgeOccurrence')}
+                            </span>
+                        )}
+                        {/* Sub-phase 4.4b: the item's own live, listed files, a count and no column or filter; read with the list (owner decision 517). */}
+                        {(row.original.attachmentCount ?? 0) > 0 && (
+                            <span
+                                className="ml-2 inline-flex items-center gap-0.5 text-xs text-content-muted"
+                                aria-label={tCols('attachments.paperclip', { count: row.original.attachmentCount ?? 0 })}
+                                title={tCols('attachments.paperclip', { count: row.original.attachmentCount ?? 0 })}
+                            >
+                                <Paperclip className="size-3" aria-hidden />
+                                {row.original.attachmentCount}
                             </span>
                         )}
                     </a>

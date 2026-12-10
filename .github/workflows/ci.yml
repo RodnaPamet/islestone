@@ -275,9 +275,10 @@ jobs:
           path: .next
       # The artifact holds .next only; the canvas's tldraw assets are copied into
       # public/ by `npm run build`'s prebuild, so a job that downloads the build
-      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a).
-      - name: Copy the canvas assets into public/
-        run: node scripts/canvas-assets.mjs
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a), and so
+      # pdf.js's worker for the PDF preview (scripts/pdfjs-assets.mjs, 4.4b).
+      - name: Copy the canvas assets and pdf.js's worker into public/
+        run: node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs
       - name: Configure Redis (noeviction, password)
         run: |
           docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET maxmemory-policy noeviction
@@ -581,9 +582,10 @@ jobs:
           path: .next
       # The artifact holds .next only; the canvas's tldraw assets are copied into
       # public/ by `npm run build`'s prebuild, so a job that downloads the build
-      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a).
-      - name: Copy the canvas assets into public/
-        run: node scripts/canvas-assets.mjs
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a), and so
+      # pdf.js's worker for the PDF preview (scripts/pdfjs-assets.mjs, 4.4b).
+      - name: Copy the canvas assets and pdf.js's worker into public/
+        run: node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs
       - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_e2e --pgbouncer
       # A service container takes no command line, so docker-compose.yml's

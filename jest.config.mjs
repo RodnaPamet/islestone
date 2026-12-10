@@ -120,6 +120,11 @@ const ESM_PACKAGES = [
     '@tokenizer/inflate',
     'uint8array-extras',
     '@borewit/text-codec',
+    // The upload route's tus server (4.4b, src/lib/files/tus.ts): @tus/server,
+    // @tus/file-store, @tus/utils and srvx (its request adapter) ship ESM only (Jest 30 loads them on
+    // Node 24.9+ natively; a contributor on Node 22 needs them compiled).
+    '@tus/[^/]+',
+    'srvx',
 ];
 
 const moduleNameMapper = {

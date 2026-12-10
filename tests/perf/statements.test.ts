@@ -283,25 +283,41 @@ function canvasItems(n: number): Scenario {
 const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 36, 10: 296, 100: 2_906 };
 
 const SCENARIOS: Scenario[] = [
-    { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 8 },
-    { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 8 },
+    // The list's reads (the list, a board column, My Work and the two live reads below) each read the paperclip's
+    // count after the page: one grouped statement over the page's ids (owner decision 517 raised these five from 8 to 9).
+    { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 9 },
+    { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 9 },
     { name: 'search: the command palette', file: `${ROUTES}/search/route.ts`, method: 'GET', path: () => `/search?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 6 },
     // The palette's Pages group (4.1f), a route of its own so `/search` keeps its 6: the binding, the titles, the
     // content match, the matched pages' rows and the snippets' texts (5, measured on a fresh 10k seed, 2026-12-04;
     // estimated 7).
     { name: "search: the palette's Pages group", file: `${ROUTES}/search/pages/route.ts`, method: 'GET', path: () => `/search/pages?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 5 },
+    // Files (4.4b): the file-name search, a route of its own so `/search` keeps its 6 (the binding, the match, the
+    // items' rows and their projects, the attachments and their files' names), and the detail's attachments read (the binding, the visible projects, the
+    // item's gate and its project, the attachments and their files (Prisma's relation reads), the uploaders' names,
+    // the file settings).
+    // Measured on a fresh 10k seed, 2026-12-05: 6 and 8 (docs/performance.md, "Attachments (4.4b)").
+    { name: 'search: file names', file: `${ROUTES}/search/files/route.ts`, method: 'GET', path: () => `/search/files?q=${encodeURIComponent('отчет')}&limit=20`, budget: 6 },
+    {
+        name: "detail: the item's attachments",
+        file: `${ROUTES}/work-items/[workItemId]/attachments/route.ts`,
+        method: 'GET',
+        path: (w) => `/work-items/${w.attachmentItemId}/attachments`,
+        params: (w) => ({ workItemId: w.attachmentItemId }),
+        budget: 8,
+    },
     { name: 'detail: the item', file: `${ROUTES}/work-items/[workItemId]/route.ts`, method: 'GET', path: (w) => `/work-items/${w.itemId}`, params: (w) => ({ workItemId: w.itemId }), budget: 14 },
     // Live updates (4.3a, decision 430): the rows read of 100 changed items, and the list asked which of them it holds.
     // Both are the list's own select over the given ids: whatever the number of ids, never a statement per row (8 each,
-    // measured on a fresh 10k seed).
-    { name: 'live: the rows read, 100 ids', file: `${ROUTES}/work-items/rows/route.ts`, method: 'GET', path: (w) => `/work-items/rows?ids=${w.changedItemIds.join(',')}`, budget: 8 },
-    { name: "live: the list's ids filter, 100 ids", file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?ids=${w.changedItemIds.join(',')}&limit=50`, budget: 8 },
+    // measured on a fresh 10k seed; 9 since owner decision 517's paperclip count).
+    { name: 'live: the rows read, 100 ids', file: `${ROUTES}/work-items/rows/route.ts`, method: 'GET', path: (w) => `/work-items/rows?ids=${w.changedItemIds.join(',')}`, budget: 9 },
+    { name: "live: the list's ids filter, 100 ids", file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?ids=${w.changedItemIds.join(',')}&limit=50`, budget: 9 },
     {
         name: 'my work: assigned to me',
         file: `${ROUTES}/work-items/route.ts`,
         method: 'GET',
         path: (w) => `/work-items?assigneeId=${w.heavyUserId}&stateCategory=BACKLOG,UNSTARTED,STARTED&limit=50`,
-        budget: 8,
+        budget: 9,
     },
     // Pages (4.1a; the map: "the page route in a fixed number of statements whatever the depth"). Measured on H3's
     // fresh 10k seed (issue #134): the deepest page 5 (the tenant binding, the page, its project, the breadcrumb in

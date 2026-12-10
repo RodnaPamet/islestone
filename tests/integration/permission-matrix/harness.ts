@@ -71,6 +71,9 @@ import { getPermissionsForRole } from '@/lib/permissions';
 import { SetRecurrenceSchema } from '@/lib/schemas/recurrence';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
+import { createDownloadToken } from '@/lib/files/download-token';
+
+import { availableAttachment, stagedUploadOf } from '../../helpers/file-fixture';
 import { prismaTestClient, resetDatabase } from '../../helpers/db';
 import { makeRequestContext } from '../../helpers/make-context';
 
@@ -395,6 +398,30 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const row = await setMemberCapacity(owner, w.users.ANN, { effectiveFrom: monday(Number(nextSeq())), weeklyMinutes: 1200, calendarTeamId: null });
             return { userId: w.users.ANN, capacityId: row.id };
         }
+        case 'itemAttachment': {
+            const workItemId = await freshItem(w);
+            const file = await availableAttachment(ctxAs(w, 'ANN'), { workItemId });
+            return { workItemId, attachmentId: file.attachmentId };
+        }
+        case 'ownCommentAttachment':
+        case 'othersCommentAttachment': {
+            const author = name === 'ownCommentAttachment' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const comment = await addComment(author, s.sharedItemId!, { body: `with a file ${nextSeq()}` });
+            const file = await availableAttachment(author, { workItemId: s.sharedItemId!, commentId: comment.id });
+            return { workItemId: s.sharedItemId!, commentId: comment.id, attachmentId: file.attachmentId };
+        }
+        case 'availablePdf':
+        case 'availablePdfToken': {
+            const file = await availableAttachment(ctxAs(w, 'ANN'), { workItemId: s.sharedItemId! });
+            const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
+            return { attachmentId: file.attachmentId, token };
+        }
+        case 'ownUpload':
+        case 'othersUpload': {
+            const uploader = name === 'ownUpload' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const upload = await stagedUploadOf(uploader, { workItemId: s.sharedItemId!, bytes: Buffer.from('hello'), fileName: 'draft.txt', completed: false });
+            return { uploadId: upload.id };
+        }
         case 'ownComment': {
             // Written while the caller could comment (a MEMBER context with their id).
             const comment = await addComment(ctxAs(w, caller, 'MEMBER'), s.sharedItemId!, { body: `mine ${nextSeq()}` });
@@ -700,6 +727,7 @@ export async function callAs(row: MatrixRow, role: MatrixRole, w: World, prisma:
         'sec-fetch-site': 'same-origin',
     };
     if (row.ifMatch) headers['if-match'] = `"${row.ifMatch(subject)}"`;
+    if (row.headers) Object.assign(headers, row.headers(subject));
     const abort = new AbortController();
     const req = new NextRequest(url, { method: row.method, headers, signal: abort.signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 

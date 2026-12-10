@@ -827,6 +827,24 @@ executorRegistry.register('file-removal', async (payload) => {
     return makeResult('file-removal', startedAt, startMs, r.removed + r.kept, r.removed, r.kept, { workspaces: r.workspaces, removed: r.removed, kept: r.kept });
 });
 
+executorRegistry.register('file-thumbnail', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileThumbnail } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, storedFileId: payload.storedFileId };
+    const outcome = await processFileThumbnail(forwarded);
+    return makeResult('file-thumbnail', startedAt, startMs, 1, outcome === 'MADE' ? 1 : 0, 0, { outcome });
+});
+
+executorRegistry.register('file-upload-expiry', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileUploadExpiry } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileUploadExpiry(forwarded);
+    return makeResult('file-upload-expiry', startedAt, startMs, r.uploads, r.uploads, 0, { tenants: r.tenants, uploads: r.uploads, bytes: r.bytes });
+});
+
 executorRegistry.register('attachment-purge', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

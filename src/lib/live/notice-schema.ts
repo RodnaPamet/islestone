@@ -16,7 +16,7 @@ const Version = z.number().int().min(0).max(2_147_483_647);
 const UpsertOrDelete = z.enum(['upsert', 'delete']);
 
 /** The sub-resources of a work item whose change moves no version (decision 428). */
-export const WORK_ITEM_PARTS = ['comments', 'activity', 'watchers', 'links', 'relations', 'labels', 'review', 'fields', 'subItems'] as const;
+export const WORK_ITEM_PARTS = ['comments', 'activity', 'watchers', 'links', 'relations', 'labels', 'review', 'fields', 'subItems', 'attachments'] as const;
 export type WorkItemPart = (typeof WORK_ITEM_PARTS)[number];
 
 /** A `page` notice's operations: 4.1b's three that touch access, and 4.3a's `comments` (decision 487). */

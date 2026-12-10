@@ -44,7 +44,7 @@ export type SearchHitType = 'workItem' | 'project' | 'page';
  * one of its comments (an item's or a page's). Content matches rank below
  * every title match.
  */
-export type SearchMatchSource = 'title' | 'key' | 'description' | 'body' | 'comment';
+export type SearchMatchSource = 'title' | 'key' | 'description' | 'body' | 'comment' | 'attachment';
 
 // ─── Hit shape ─────────────────────────────────────────────────────────
 

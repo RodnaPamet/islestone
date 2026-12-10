@@ -71,6 +71,9 @@ function latestDefinitions() {
 
 /** The columns the owner may read, and nothing else. */
 const OWNER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+    // Sub-phase 4.4b: attachments' names (`search_attachment_names`, decision 452).
+    Attachment: ['deletedAt', 'id', 'placement', 'tenantId'],
+    AttachmentSearchVector: ['attachmentId', 'commentId', 'configName', 'id', 'lexemes', 'pageId', 'tenantId', 'updatedAt', 'workItemId'],
     Comment: ['deletedAt', 'id', 'tenantId'],
     // Sub-phase 4.1a: page titles (`search_page_titles`).
     Page: ['deletedAt', 'id', 'projectId', 'tenantId', 'title'],
@@ -123,7 +126,7 @@ describeFn('the search functions (decision 245)', () => {
             expect(definerProblems(spec, { ...def, body: fn.prosrc })).toEqual([]);
         });
 
-        it('no other function is owned by the definer role, and no search function exists outside the pinned seven', async () => {
+        it('no other function is owned by the definer role, and no search function exists outside the pinned ones', async () => {
             const owned = await prisma.$queryRaw<Array<{ proname: string }>>`
                 SELECT p.proname::text AS proname FROM pg_proc p JOIN pg_roles r ON r.oid = p.proowner WHERE r.rolname = ${SEARCH_DEFINER_ROLE} ORDER BY 1`;
             expect(owned.map((o) => o.proname)).toEqual(SEARCH_DEFINER_FUNCTIONS.map((s) => s.name).sort());
@@ -316,9 +319,74 @@ describeFn('the search functions (decision 245)', () => {
                     await n(`search_project_names('${PATTERN_WORD}', '%${PATTERN_WORD}%', '${PATTERN_WORD}%', true, '{}', 100)`),
                     await n(`search_item_contents('${WORD}', true, '{}', 1000)`),
                     await n(`search_page_contents('${WORD}', true, '{}', 1000)`),
+                    await n(`search_attachment_names('${WORD}', true, '{}', 1000)`),
                 ];
             });
-            expect(counts).toEqual([0, 0, 0, 0, 0, 0]);
+            expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0]);
+        });
+
+        it("attachments' names (4.4b): its own workspace's live, listed attachments of live items and comments in live, visible projects, each item once", async () => {
+            // Stored files and attachments as the check leaves them (CLEAN, a derived key); the name
+            // itself is never read by the function, so a ciphertext-shaped placeholder stands in.
+            const attach = async (ctx: RequestContext, key: string, workItemId: string, commentId: string | null, name: string, opts: { deleted?: boolean; embedded?: boolean } = {}) => {
+                const fileId = `${TAG}f${key}`.replace(/[^a-z0-9]/gi, '');
+                const at = new Date('2026-12-01T00:00:00Z');
+                await prisma.storedFile.create({
+                    data: {
+                        id: fileId,
+                        tenantId: ctx.tenantId,
+                        storageKey: `tenants/${ctx.tenantId}/files/2026/12/${fileId}`,
+                        provider: 'LOCAL',
+                        fileName: 'v1:placeholder',
+                        contentType: 'application/pdf',
+                        byteCount: 10n,
+                        sha256: '0'.repeat(64),
+                        check: 'CLEAN',
+                        checkEngine: 'test',
+                        checkedAt: at,
+                        uploadedByUserId: ctx.userId,
+                        createdAt: at,
+                    },
+                });
+                const attachment = await prisma.attachment.create({
+                    data: {
+                        tenantId: ctx.tenantId,
+                        storedFileId: fileId,
+                        parent: commentId ? 'COMMENT' : 'WORK_ITEM',
+                        workItemId,
+                        commentId,
+                        createdByUserId: ctx.userId,
+                        ...(opts.deleted ? { deletedAt: new Date(), deletionId: `${TAG}-adel-${key}` } : {}),
+                    },
+                });
+                await runInTenantContext(ctx, (db) =>
+                    SearchVectorRepository.replaceForSource(db, ctx, { kind: 'attachmentName', attachmentId: attachment.id, workItemId, commentId }, name),
+                );
+                return attachment.id;
+            };
+            const files = {
+                a1: await attach(ownerA, 'a1', ids.a1!, null, `${WORD}_договор.pdf`),
+                // The same item through its comment: found once, by its own attachment.
+                a1Comment: await attach(ownerA, 'a1c', ids.a1!, ids['a1:comment']!, `${WORD} бележка.png`),
+                // A removed attachment, a deleted comment's, a deleted item's and an archived project's.
+                removed: await attach(ownerA, 'a2r', ids.a2!, null, `${WORD}.pdf`, { deleted: true }),
+                deletedComment: await attach(ownerA, 'a2c', ids.a2!, ids['a2:comment']!, `${WORD}.pdf`),
+                deletedItem: await attach(ownerA, 'a3', ids.a3!, null, `${WORD}.pdf`),
+                archived: await attach(ownerA, 'a4', ids.a4!, null, `${WORD}.pdf`),
+                b: await attach(ownerB, 'b1', ids.b1!, null, `${WORD}.pdf`),
+            };
+            const read = (ctx: RequestContext, named: RequestContext, v: ProjectVisibility) =>
+                runInTenantContext(ctx, async (db) => (await SearchVectorRepository.matchAttachmentNames(db, named, v, WORD, 100)).matches.map((m) => `${m.workItemId}:${m.attachmentId}`).sort());
+            expect(await read(ownerA, ownerA, ALL)).toEqual([`${ids.a1}:${files.a1}`]);
+            expect(await read(ownerB, ownerA, ALL)).toEqual([`${ids.b1}:${files.b}`]);
+            // The comment's file alone still finds its item.
+            expect(await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchAttachmentNames(db, ownerA, ALL, 'бележка', 100)).matches.map((m) => `${m.workItemId}:${m.commentId}`))).toEqual([
+                `${ids.a1}:${ids['a1:comment']}`,
+            ]);
+            // A word split out of a file name's underscore matches; outside the visibility input nothing does.
+            expect(await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchAttachmentNames(db, ownerA, ALL, 'договор', 100)).matches.length)).toBe(1);
+            expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [] })).toEqual([]);
+            expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [projects.b1!] })).toEqual([]);
         });
 
         it('the bound holds whatever the caller asks', async () => {

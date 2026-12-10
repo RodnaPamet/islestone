@@ -1,5 +1,5 @@
 {
-  "$comment": "Each route's first-load JavaScript (gzip level 9, and raw bytes), recorded by `node scripts/first-load-js.mjs --write scripts/first-load-js.json` from `next build` with NEXT_PUBLIC_APP_URL=http://127.0.0.1:3100 (docs/canvas.md, \"The bundle\"). Recorded from the canvas build of sub-phase 4.2a by owner decision 444 (2026-12-03): the canvas's next/dynamic import made Turbopack cut the shared framework chunks into more pieces, so every route grew by 2,115 to 2,382 gzip bytes over the pre-canvas record with the same modules and no tldraw in any first load; the 1 KB rule holds from this record on. Re-recorded on Hardening H3 (issue #73): its preload of the timeline's code beside the read, in WorkItemsView and work-item-cache.ts, adds 1,120 to 1,215 gzip bytes to Work items, a project, a cycle, a milestone and Workload. Re-recorded on sub-phase 4.1c by owner decision 481 (2026-12-03, shrink first, then re-record): after the page editor's references and the item detail's page panels were moved to on-demand chunks, the remaining growth is the Links panel's page-link rows, `addPageLink` and the lazy panels' loaders in the shared work-item code: 1,307 gzip bytes on an item's page, 553 to 742 on My Work, Work items, a project, a cycle, a milestone and Workload; every other route is unchanged (`/_global-error`) or 190 to 1,088 gzip bytes smaller, the same modules in differently cut chunks. Re-recorded on sub-phase 4.3a by owner decision 486 (2026-12-03): each change passed the 1 KB rule against its own base, but the record had not moved since 4.1c, so two growths added up: sub-phase 4.1d's on-demand comment modules (about 610 gzip bytes on most routes, 919 on a page) and 4.3a's change-notice client, the stream provider, its hooks and the \"Updates paused\" chip (about 770); together 652 to 1,695 gzip bytes over the 4.1c record, 1,378 on most routes and 1,697 on a page. Re-recorded on sub-phase 4.1e by owner decision 488 (2026-12-03): two new routes, a page's Versions page (331,688 gzip bytes) and its print view (286,556), and Projects 514 gzip bytes larger from chunks cut differently around 4.1e's two navigation entries; every other route within 260 bytes of the 4.3a record. Re-recorded on sub-phase 4.3b by owner decision 497 (2026-12-04), from its build rebased onto 4.1f: the live views' hooks in the shell and every view that hears notices (useLiveRevalidate, the refetch mark, useLiveWorkItems; the placement handler, about 3.1 KB gzipped, loads on the first notice only), on top of 4.1f's command-palette Pages group, which was within 1 KB of the 4.1e record by itself; together 1,565 gzip bytes on most workspace routes and up to 2,473 on a cycle, a milestone, a project, Work items, Workload, My Work and an item; routes outside a workspace grew 146 bytes. Re-recorded on sub-phase 4.2b by owner decision 507 (2026-12-04), from its build on 4.1g: canvas editing (the canvas page's status line, small-screen query and fallback, about 2.1 KB on a page's view) and shared chunks cut differently around the larger on-demand canvas editor group, together with 4.1g's rich-text growth, which was within 1 KB of the 4.3b record by itself; up to 2,155 gzip bytes on a page's view, 1,176 to 1,775 on an item, Workload, My Work, a project, a cycle, a milestone and Work items, and at most 791 elsewhere. Settings → Files recorded on sub-phase 4.4a by owner decision 510 (2026-12-05), from its build on 4.2b, at 330,762 gzip bytes (521 more than Settings → Notifications, the nearest page of its shape); every other route kept as 4.2b recorded it.",
+  "$comment": "Each route's first-load JavaScript (gzip level 9, and raw bytes), recorded by `node scripts/first-load-js.mjs --write scripts/first-load-js.json` from `next build` with NEXT_PUBLIC_APP_URL=http://127.0.0.1:3100 (docs/canvas.md, \"The bundle\"). Recorded from the canvas build of sub-phase 4.2a by owner decision 444 (2026-12-03): the canvas's next/dynamic import made Turbopack cut the shared framework chunks into more pieces, so every route grew by 2,115 to 2,382 gzip bytes over the pre-canvas record with the same modules and no tldraw in any first load; the 1 KB rule holds from this record on. Re-recorded on Hardening H3 (issue #73): its preload of the timeline's code beside the read, in WorkItemsView and work-item-cache.ts, adds 1,120 to 1,215 gzip bytes to Work items, a project, a cycle, a milestone and Workload. Re-recorded on sub-phase 4.1c by owner decision 481 (2026-12-03, shrink first, then re-record): after the page editor's references and the item detail's page panels were moved to on-demand chunks, the remaining growth is the Links panel's page-link rows, `addPageLink` and the lazy panels' loaders in the shared work-item code: 1,307 gzip bytes on an item's page, 553 to 742 on My Work, Work items, a project, a cycle, a milestone and Workload; every other route is unchanged (`/_global-error`) or 190 to 1,088 gzip bytes smaller, the same modules in differently cut chunks. Re-recorded on sub-phase 4.3a by owner decision 486 (2026-12-03): each change passed the 1 KB rule against its own base, but the record had not moved since 4.1c, so two growths added up: sub-phase 4.1d's on-demand comment modules (about 610 gzip bytes on most routes, 919 on a page) and 4.3a's change-notice client, the stream provider, its hooks and the \"Updates paused\" chip (about 770); together 652 to 1,695 gzip bytes over the 4.1c record, 1,378 on most routes and 1,697 on a page. Re-recorded on sub-phase 4.1e by owner decision 488 (2026-12-03): two new routes, a page's Versions page (331,688 gzip bytes) and its print view (286,556), and Projects 514 gzip bytes larger from chunks cut differently around 4.1e's two navigation entries; every other route within 260 bytes of the 4.3a record. Re-recorded on sub-phase 4.3b by owner decision 497 (2026-12-04), from its build rebased onto 4.1f: the live views' hooks in the shell and every view that hears notices (useLiveRevalidate, the refetch mark, useLiveWorkItems; the placement handler, about 3.1 KB gzipped, loads on the first notice only), on top of 4.1f's command-palette Pages group, which was within 1 KB of the 4.1e record by itself; together 1,565 gzip bytes on most workspace routes and up to 2,473 on a cycle, a milestone, a project, Work items, Workload, My Work and an item; routes outside a workspace grew 146 bytes. Re-recorded on sub-phase 4.2b by owner decision 507 (2026-12-04), from its build on 4.1g: canvas editing (the canvas page's status line, small-screen query and fallback, about 2.1 KB on a page's view) and shared chunks cut differently around the larger on-demand canvas editor group, together with 4.1g's rich-text growth, which was within 1 KB of the 4.3b record by itself; up to 2,155 gzip bytes on a page's view, 1,176 to 1,775 on an item, Workload, My Work, a project, a cycle, a milestone and Work items, and at most 791 elsewhere. Settings → Files recorded on sub-phase 4.4a by owner decision 510 (2026-12-05), from its build on 4.2b, at 330,762 gzip bytes (521 more than Settings → Notifications, the nearest page of its shape); every other route kept as 4.2b recorded it. Re-recorded on sub-phase 4.4b by owner decision 516 (2026-12-05), from its build on 4.2d: the detail's Attachments section and its loaders, the list's paperclip column (decision 517) and the upload and preview loaders in the shared work-item code; 1,176 gzip bytes on an item, 1,440 on Workload, 1,826 on My Work, 1,860 on Work items, 1,893 on a project, 2,028 on a cycle and 2,607 on a milestone; every other route kept as recorded.",
   "/": {
     "gzip": 287875,
     "bytes": 937310
@@ -77,8 +77,8 @@
     "bytes": 1319071
   },
   "/t/[tenantSlug]/(app)/cycles/[cycleId]": {
-    "gzip": 592628,
-    "bytes": 1902689
+    "gzip": 594656,
+    "bytes": 1915313
   },
   "/t/[tenantSlug]/(app)/forms": {
     "gzip": 325142,
@@ -101,8 +101,8 @@
     "bytes": 1342776
   },
   "/t/[tenantSlug]/(app)/my-work": {
-    "gzip": 504303,
-    "bytes": 1624790
+    "gzip": 506129,
+    "bytes": 1637067
   },
   "/t/[tenantSlug]/(app)/pages": {
     "gzip": 386686,
@@ -121,8 +121,8 @@
     "bytes": 1461440
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]": {
-    "gzip": 585873,
-    "bytes": 1884812
+    "gzip": 587766,
+    "bytes": 1897436
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/intake": {
     "gzip": 417968,
@@ -133,8 +133,8 @@
     "bytes": 1145026
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/milestones/[milestoneId]": {
-    "gzip": 582746,
-    "bytes": 1874022
+    "gzip": 585353,
+    "bytes": 1886646
   },
   "/t/[tenantSlug]/(app)/projects/[projectKey]/pages": {
     "gzip": 386686,
@@ -253,16 +253,16 @@
     "bytes": 1355225
   },
   "/t/[tenantSlug]/(app)/work-items": {
-    "gzip": 579334,
-    "bytes": 1863799
+    "gzip": 581194,
+    "bytes": 1876309
   },
   "/t/[tenantSlug]/(app)/work-items/[workItemKey]": {
-    "gzip": 453058,
-    "bytes": 1451795
+    "gzip": 454234,
+    "bytes": 1463307
   },
   "/t/[tenantSlug]/(app)/workload": {
-    "gzip": 524137,
-    "bytes": 1682577
+    "gzip": 525577,
+    "bytes": 1694203
   },
   "/t/[tenantSlug]/(mfa)/auth/mfa": {
     "gzip": 293830,

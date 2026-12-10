@@ -85,6 +85,8 @@ model Tenant {
   searchVectors                   SearchVector[]
   // Sub-phase 4.1f: page bodies' and page comments' search vectors (decision 347).
   pageSearchVectors               PageSearchVector[]
+  // Sub-phase 4.4b: listed attachments' names' search vectors (decision 452).
+  attachmentSearchVectors         AttachmentSearchVector[]
   recipientLists                  RecipientList[]
   recipientListMembers            RecipientListMember[]
   // Sub-phase 2.8a: review steps (ADR 0009).

@@ -53,6 +53,8 @@ export const PREFERENCE_TYPES = [
     'TIME_OFF_CHANGED_BY_OTHER',
     'PAGE_MENTIONED',
     'PAGE_COMMENTED',
+    'FILE_QUARANTINED',
+    'FILE_UNCHECKED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -89,9 +91,10 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * from 3.5a (decision 300) time off someone else changed for you. The CHECK
  * `NotificationPreference_in_app_only_types` (migrations
  * `20261219120100_calendar_read_back`, `20261223120100_workload`) holds the
- * same list.
+ * same list; from 4.4b the two file bells (migration
+ * `20270111120200_attachment_search`).
  */
-export const IN_APP_ONLY_TYPES = ['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER'] as const satisfies readonly PreferenceType[];
+export const IN_APP_ONLY_TYPES = ['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED'] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
     return !(IN_APP_ONLY_TYPES as readonly string[]).includes(type);
@@ -155,6 +158,9 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     // Sub-phase 4.1d (decision 364): a page comment in the bell and the
     // digest, as a watched item's update; never at once by email.
     PAGE_COMMENTED: { inApp: true, email: 'DAILY' },
+    // Sub-phase 4.4b: a held file you attached, in the bell only.
+    FILE_QUARANTINED: { inApp: true, email: 'OFF' },
+    FILE_UNCHECKED: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

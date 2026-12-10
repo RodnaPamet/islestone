@@ -76,7 +76,7 @@ export interface LiveEnv {
 }
 
 /** The parts whose change shows on the list row: the row is read again even at the same version. */
-const ROW_PARTS: ReadonlySet<WorkItemPart> = new Set<WorkItemPart>(['labels', 'review', 'fields', 'watchers', 'subItems']);
+const ROW_PARTS: ReadonlySet<WorkItemPart> = new Set<WorkItemPart>(['labels', 'review', 'fields', 'watchers', 'subItems', 'attachments']);
 
 /** The detail's sections a part re-reads, under `/work-items/<id>` (`''` is the detail itself). */
 export const PART_SECTIONS: Readonly<Record<WorkItemPart, readonly string[]>> = {
@@ -89,6 +89,8 @@ export const PART_SECTIONS: Readonly<Record<WorkItemPart, readonly string[]>> = 
     review: ['/review', '', '/activity'],
     fields: ['', '/activity'],
     subItems: ['', '/activity'],
+    // 4.4b: the attachments section, the comments (a comment's files), the activity.
+    attachments: ['/attachments', '/comments', '/activity'],
 };
 
 interface PendingRow {

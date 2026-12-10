@@ -58,6 +58,8 @@ export interface PerfWorld {
     namingPageIds: string[];
     /** Issue #137: the project's live page with the most live comments (the comments panel). */
     commentedPageId: string;
+    /** Sub-phase 4.4b: the live item with the most live attachments, on it and its comments (the detail's attachments read). */
+    attachmentItemId: string;
 }
 
 export function perfShape(): string {
@@ -172,6 +174,12 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
         project.id,
     );
+    const attachmentItem = await one<{ id: string }>(
+        db,
+        `SELECT a."workItemId" AS "id" FROM "Attachment" a JOIN "WorkItem" w ON w."id" = a."workItemId" AND w."deletedAt" IS NULL
+          WHERE a."tenantId" = $1 AND a."deletedAt" IS NULL GROUP BY a."workItemId" ORDER BY count(*) DESC, a."workItemId" LIMIT 1`,
+        tenantId,
+    );
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -208,5 +216,6 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         namedItemIds: named.map((r) => r.id),
         namingPageIds: naming.map((r) => r.id),
         commentedPageId: commented.id,
+        attachmentItemId: attachmentItem.id,
     };
 }

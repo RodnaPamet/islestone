@@ -13,25 +13,28 @@ import { assertCanReadWorkItems } from '../policies/work-item.policies';
 import { visibleProjects } from '../policies/project-visibility';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
-import { toWorkItemDto, type WorkItemDto } from './work-item-shared';
+import { toWorkItemDto, withAttachmentCounts, type WorkItemListDto } from './work-item-shared';
 import { runInTenantReadContext } from '@/lib/db-context';
 import { badRequest } from '@/lib/errors/types';
 import { WORK_ITEM_ROWS_MAX } from '@/lib/work-items/rows';
 
 /** One answered id (the client's shape is `WorkItemRowAnswer` in `@/lib/work-items/rows`). */
-export type WorkItemRowsAnswer = (WorkItemDto & { access: 'read' }) | { id: string; access: 'none' };
+export type WorkItemRowsAnswer = (WorkItemListDto & { access: 'read' }) | { id: string; access: 'none' };
 
 export async function getWorkItemRows(ctx: RequestContext, ids: readonly string[]): Promise<{ rows: WorkItemRowsAnswer[] }> {
     assertCanReadWorkItems(ctx);
     const unique = [...new Set(ids)];
     if (unique.length > WORK_ITEM_ROWS_MAX) throw badRequest(`At most ${WORK_ITEM_ROWS_MAX} work items at once.`, { reason: 'TOO_MANY_ROWS' });
     if (unique.length === 0) return { rows: [] };
-    const rows = await runInTenantReadContext(ctx, async (db) => WorkItemRepository.rowsByIds(db, ctx, await visibleProjects(ctx, db), unique));
+    // The paperclip's count (owner decision 517) is read after the rows, in the same read context.
+    const rows = await runInTenantReadContext(ctx, async (db) =>
+        withAttachmentCounts(db, ctx, (await WorkItemRepository.rowsByIds(db, ctx, await visibleProjects(ctx, db), unique)).map(toWorkItemDto)),
+    );
     const byId = new Map(rows.map((r) => [r.id, r]));
     return {
         rows: unique.map((id): WorkItemRowsAnswer => {
             const r = byId.get(id);
-            return r ? { ...toWorkItemDto(r), access: 'read' } : { id, access: 'none' };
+            return r ? { ...r, access: 'read' } : { id, access: 'none' };
         }),
     };
 }

@@ -37,6 +37,8 @@ export interface SearchIndexRebuildJobResult {
     comments: number;
     pageBodies: number;
     pageComments: number;
+    /** Listed attachments' names (4.4b). */
+    attachmentNames: number;
     removed: number;
 }
 
@@ -59,7 +61,7 @@ async function tenantsToRebuild(tenantId: string | undefined) {
 
 export async function processSearchIndexRebuild(options: SearchIndexRebuildOptions = {}): Promise<SearchIndexRebuildJobResult> {
     return runJob('search-index-rebuild', async () => {
-        const result: SearchIndexRebuildJobResult = { tenants: 0, failedTenants: 0, descriptions: 0, comments: 0, pageBodies: 0, pageComments: 0, removed: 0 };
+        const result: SearchIndexRebuildJobResult = { tenants: 0, failedTenants: 0, descriptions: 0, comments: 0, pageBodies: 0, pageComments: 0, attachmentNames: 0, removed: 0 };
 
         if (options.requestedByUserId) {
             // An admin's request: one workspace, as them, or nothing.
@@ -70,7 +72,7 @@ export async function processSearchIndexRebuild(options: SearchIndexRebuildOptio
                 throw new NonRetryableJobError('search-index-rebuild: the requesting admin is no longer an active member holding admin.manage', 'terminal');
             }
             const r = await rebuildSearchIndex(ctx, { force: options.force === true });
-            return { ...result, tenants: 1, descriptions: r.descriptions, comments: r.comments, pageBodies: r.pageBodies, pageComments: r.pageComments, removed: r.removed };
+            return { ...result, tenants: 1, descriptions: r.descriptions, comments: r.comments, pageBodies: r.pageBodies, pageComments: r.pageComments, attachmentNames: r.attachmentNames, removed: r.removed };
         }
 
         for (const tenant of await tenantsToRebuild(options.tenantId)) {
@@ -83,6 +85,7 @@ export async function processSearchIndexRebuild(options: SearchIndexRebuildOptio
                 result.comments += r.comments;
                 result.pageBodies += r.pageBodies;
                 result.pageComments += r.pageComments;
+                result.attachmentNames += r.attachmentNames;
                 result.removed += r.removed;
             } catch (err) {
                 result.failedTenants += 1;

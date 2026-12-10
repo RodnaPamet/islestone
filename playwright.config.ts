@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { defineConfig, devices } from '@playwright/test';
@@ -24,6 +25,12 @@ const BASE_URL = `http://127.0.0.1:${PORT}`;
 const COLLAB_PORT = Number(process.env.E2E_COLLAB_PORT || PORT + 1);
 const COLLAB_INTERNAL_PORT = Number(process.env.E2E_COLLAB_INTERNAL_PORT || PORT + 2);
 const isCI = !!process.env.CI;
+/**
+ * Sub-phase 4.4b: the app's file store and upload staging for the run, in the
+ * system's temporary directory (the local provider), one per app port so two
+ * runs side by side never share files.
+ */
+const E2E_FILES_ROOT = path.join(os.tmpdir(), `islestone-e2e-files-${PORT}`);
 
 const CHROMIUM_BINARY_NAMES = new Set(['chrome', 'chromium', 'chrome-headless-shell', 'headless_shell']);
 
@@ -143,6 +150,14 @@ export default defineConfig({
                 // Hardening H2g: one "today" for the whole run, honoured only
                 // because NEXT_TEST_MODE=1 (src/env.ts refuses it otherwise).
                 E2E_TODAY,
+                // Sub-phase 4.4b: uploads need a store and a scanner. The local
+                // provider in a temporary directory, and the in-process scanner,
+                // which production refuses unless NEXT_TEST_MODE=1. No worker
+                // runs beside the E2E server, so a file stays "checking".
+                STORAGE_PROVIDER: 'local',
+                FILE_STORAGE_PATH: path.join(E2E_FILES_ROOT, 'store'),
+                FILE_UPLOAD_STAGING_PATH: path.join(E2E_FILES_ROOT, 'staging'),
+                FILE_CHECK_FAKE_SCANNER: '1',
             },
         },
         {

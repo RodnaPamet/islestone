@@ -206,6 +206,14 @@ describe('other notices', () => {
         expect(mutate.mock.calls.map(([k]) => k)).toEqual(['/api/t/acme/work-items/a/comments', '/api/t/acme/work-items/a/activity']);
     });
 
+    it("a file attached or removed reads the row even at the same version, so the paperclip's count moves (owner decision 517)", async () => {
+        const list = mountList({}, [row('a', { version: 2, attachmentCount: 1 })]);
+        rowsHeld.set('a', row('a', { version: 2, attachmentCount: 2 }));
+        hear({ kind: 'workItemPart', id: 'a', projectId: 'p1', part: 'attachments' });
+        await jest.advanceTimersByTimeAsync(ROW_BATCH_MS);
+        expect(list.pages[0]!.items[0]!.attachmentCount).toBe(2);
+    });
+
     it('an order change reads the row even at the same version', async () => {
         const list = mountList({}, [row('a', { sortKey: 'a', version: 2 }), row('b', { sortKey: 'b' })]);
         rowsHeld.set('a', row('a', { sortKey: 'c', version: 2 }));

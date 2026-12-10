@@ -139,8 +139,11 @@ export function useWorkItemCollab(id: string) {
 
         return {
             // ── Comments (decision 53: the author edits; the author or an admin deletes) ──
-            /** A comment's item-text document (4.1g); the server validates it and records its mentions. */
-            addComment(body: ItemTextDocument, authorUserId: string) {
+            /**
+             * A comment's item-text document (4.1g); the server validates it and records its mentions.
+             * `uploadIds` are the files the person uploaded while writing it (4.4b), bound in its transaction.
+             */
+            addComment(body: ItemTextDocument, authorUserId: string, uploadIds: readonly string[] = []) {
                 const temp: CommentRow = {
                     id: `pending-${Date.now()}`,
                     workItemId: id,
@@ -152,7 +155,7 @@ export function useWorkItemCollab(id: string) {
                 return optimistic<CommentsPage>(
                     paths.comments,
                     (c) => ({ items: [temp, ...(c?.items ?? [])], pageInfo: c?.pageInfo ?? { hasNextPage: false } }),
-                    () => apiSend('POST', apiUrl(paths.comments), { body }),
+                    () => apiSend('POST', apiUrl(paths.comments), uploadIds.length > 0 ? { body, uploadIds } : { body }),
                 );
             },
             editComment(commentId: string, body: ItemTextDocument) {

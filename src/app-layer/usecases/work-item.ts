@@ -104,6 +104,7 @@ import {
     preconditionRequired,
     throwWriteConflict,
     toWorkItemDto,
+    withAttachmentCounts,
     type WorkItemDto,
 } from './work-item-shared';
 import type { RequestContext } from '../types';
@@ -278,11 +279,16 @@ function sortCursorOf(raw: string | undefined, spec: SortSpec): SortCursor | und
 async function fullTextMatchIdsFor(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, q: string): Promise<{ ids: string[]; contentMatchesBounded: boolean }> {
     const query = normaliseSearchQuery(q);
     if (!query) return { ids: [], contentMatchesBounded: false };
-    const [titles, content] = await Promise.all([
+    const [titles, content, names] = await Promise.all([
         WorkItemRepository.titleFullTextIds(db, ctx, v, query, SEARCH_MATCH_CAP),
         SearchVectorRepository.matchItems(db, ctx, v, query, SEARCH_MATCH_CAP),
+        // Listed attachments' names (4.4b, decision 452), the same bound as the contents.
+        SearchVectorRepository.matchAttachmentNames(db, ctx, v, query, SEARCH_MATCH_CAP),
     ]);
-    return { ids: [...new Set([...titles, ...content.matches.map((m) => m.workItemId)])], contentMatchesBounded: content.bounded };
+    return {
+        ids: [...new Set([...titles, ...content.matches.map((m) => m.workItemId), ...names.matches.map((m) => m.workItemId)])],
+        contentMatchesBounded: content.bounded || names.bounded,
+    };
 }
 
 /**
@@ -457,7 +463,7 @@ export async function listWorkItems(ctx: RequestContext, query: ListWorkItemsQue
             });
             const items = page.rows.slice(0, limit);
             return {
-                items: items.map(toWorkItemDto),
+                items: await withAttachmentCounts(db, ctx, items.map(toWorkItemDto)),
                 pageInfo: page.next ? { hasNextPage: true, nextCursor: encodeSortCursor(page.next) } : { hasNextPage: false },
                 contentMatchesBounded,
             };
@@ -467,7 +473,7 @@ export async function listWorkItems(ctx: RequestContext, query: ListWorkItemsQue
         const rows = await WorkItemRepository.list(db, ctx, v, listFilters, { limit, sort, cursor, keyHit, today });
         const page = computeSortPage(rows, limit, sort);
         // Decision 250: `q`'s description and comment matches are the most recent ones only.
-        return { items: page.items.map(toWorkItemDto), pageInfo: page.pageInfo, contentMatchesBounded };
+        return { items: await withAttachmentCounts(db, ctx, page.items.map(toWorkItemDto)), pageInfo: page.pageInfo, contentMatchesBounded };
     });
 }
 

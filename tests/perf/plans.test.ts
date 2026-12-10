@@ -24,6 +24,7 @@ import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
+import { FileRepository } from '@/app-layer/repositories/FileRepository';
 import { PAGE_COMMENTS_MAX, PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
 import { PageContentRepository } from '@/app-layer/repositories/PageContentRepository';
 import { PageItemMentionRepository } from '@/app-layer/repositories/PageItemMentionRepository';
@@ -69,6 +70,8 @@ const list = (filters: WorkItemFilters, sort: ListSort = 'manual'): Runner => (w
 
 /** The phrase every content search uses: two common Bulgarian words, stemmed. */
 const CONTENT_QUERY = 'задачата проекта';
+/** A word the seed's file names carry (scripts/seed-scale/attachments.ts). */
+const FILE_NAME_QUERY = 'отчет';
 
 /** An analytics read's scope (3.6a): recorded filters as given, no filter on current values. */
 const recordScope = (v: ProjectVisibility, over: Partial<RecordScope> = {}): RecordScope => ({ visibility: v, projectIds: null, teamIds: null, cycle: null, milestone: null, itemIds: null, ...over });
@@ -197,6 +200,22 @@ const RUNNERS: Record<string, Runner> = {
             descriptionItemIds: hits.filter((h) => h.commentId === null).slice(0, 5).map((h) => h.workItemId),
             commentIds: hits.flatMap((h) => (h.commentId ? [h.commentId] : [])).slice(0, 5),
         });
+    },
+    // As `searchAttachmentNames` reads them (4.4b): the names' matches, then the items' rows by id.
+    'search: attachment names': async (w, db, ctx, v) => {
+        const hits = (await SearchVectorRepository.matchAttachmentNames(db, ctx, v, FILE_NAME_QUERY, 20)).matches;
+        return WorkItemRepository.findSearchRows(db, ctx, v, hits.map((h) => h.workItemId));
+    },
+    // As the detail reads them (4.4b): the item's own, then its first page of comments' attachments.
+    // As `listWorkItems` reads them (owner decision 517): the page, then one grouped count of its items' own files.
+    "list: the page's paperclip counts": async (w, db, ctx, v) => {
+        const rows = await WorkItemRepository.list(db, ctx, v, { projectId: w.projectId }, page('manual'));
+        return FileRepository.countListedByItems(db, ctx, [w.attachmentItemId, ...rows.slice(0, 50).map((r) => r.id)]);
+    },
+    "attachments: an item's and its comments'": async (w, db, ctx) => {
+        await FileRepository.listItemAttachments(db, ctx, w.attachmentItemId);
+        const comments = await db.comment.findMany({ where: { tenantId: ctx.tenantId, workItemId: w.attachmentItemId, deletedAt: null }, select: { id: true }, take: 50 });
+        return FileRepository.listCommentAttachments(db, ctx, w.attachmentItemId, comments.map((c) => c.id));
     },
     // As `searchPages` reads them (4.1f): the content matches, their rows by id, the comment snippets' bodies.
     'search: page contents and snippets': async (w, db, ctx, v) => {
@@ -373,6 +392,18 @@ const RUNNERS: Record<string, Runner> = {
         // reads its own rows only, so its cost does not grow with the workspace (issue #79).
         await SearchVectorRepository.staleDescriptionPage(db, ctx, 'c', { force: false });
         return SearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: true });
+    },
+    'job: the attachment purge': async (w, db, ctx) => {
+        // Both pages as the purge takes them (a removal ninety days back finds none on the seed: the walk is the cost).
+        await FileRepository.purgeDeletedAttachmentsPage(db, ctx, new Date(Date.now() - 90 * DAY));
+        return FileRepository.lockUnattachedFilesPage(db, ctx);
+    },
+    'job: the search-index rebuild (attachment names)': async (w, db, ctx) => {
+        // One page through the keyset (4.4b), each vector probed (an unforced page: a forced one never reads the
+        // vectors, its staleness folded to true), then a forced page's names: a page reads its own rows only.
+        await SearchVectorRepository.staleAttachmentPage(db, ctx, 'c', { force: false });
+        const page = await SearchVectorRepository.staleAttachmentPage(db, ctx, 'c', { force: true });
+        return SearchVectorRepository.attachmentNameTexts(db, ctx, page.ids);
     },
     'job: the search-index rebuild (pages)': async (w, db, ctx) => {
         // One page of each kind (4.1f): the stored bodies' page ids, checked against their vectors, and the
