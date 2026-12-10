@@ -105,19 +105,61 @@ export async function safeGoto(page: Page, url: string, options?: Parameters<Pag
  * detached fires against a no-op DOM node, and a form submits natively.
  */
 export async function waitForHydration(page: Page, selector = 'main', timeoutMs = 15_000) {
-    await page.waitForFunction(
-        (sel) => {
-            const el = document.querySelector(sel as string);
-            return (
-                !!el &&
-                Object.keys(el).some(
-                    (k) => k.startsWith('__reactEvents') || k.startsWith('__reactFiber') || k.startsWith('__reactProps'),
-                )
-            );
-        },
-        selector,
-        { timeout: timeoutMs },
-    );
+    await page.waitForFunction(isHydrated, selector, { timeout: timeoutMs, polling: 100 });
+}
+
+/**
+ * Whether React has COMMITTED the element matching `selector`, on two polls
+ * in a row. Runs in the page.
+ *
+ * A `__reactFiber$…` or `__reactProps$…` key on the element does not say so
+ * (issue #170): React writes both while it RENDERS the hydration, element by
+ * element, and that render stops for as long as a client component's script
+ * has not arrived. Until it commits nothing on the page answers: a click
+ * opens nothing and is not replayed, and no effect has run, so no shortcut is
+ * registered. With one of the page's scripts held back four seconds the keys
+ * were on the sidebar after 0.4 s and a click on the account menu then was
+ * lost.
+ *
+ * Committed means the element's fiber is in the root's CURRENT tree: a tree
+ * still being hydrated is not, and neither is anything inside a Suspense
+ * boundary that has not hydrated yet (a dehydrated boundary has no children
+ * there). Two polls in a row, 100 ms apart, so the effects the commit
+ * scheduled have run too.
+ */
+function isHydrated(selector: string): boolean {
+    type Fiber = { tag: number; stateNode: unknown; child: Fiber | null; sibling: Fiber | null; return: Fiber | null };
+    const HOST_COMPONENT = 5;
+    const committed = (): boolean => {
+        const el = document.querySelector(selector);
+        if (!el) return false;
+        // The root's container (Next.js hydrates the document) holds its host root fiber.
+        let rootFiber: Fiber | undefined;
+        for (let node: Node | null = el; node && !rootFiber; node = node.parentNode) {
+            const key = Object.keys(node).find((k) => k.startsWith('__reactContainer$'));
+            if (key) rootFiber = (node as unknown as Record<string, Fiber>)[key];
+        }
+        const current = (rootFiber?.stateNode as { current?: Fiber } | undefined)?.current;
+        if (!current) return false;
+        // Depth first over the current tree, without recursion.
+        let fiber: Fiber | null = current;
+        while (fiber) {
+            if (fiber.tag === HOST_COMPONENT && fiber.stateNode === el) return true;
+            if (fiber.child) {
+                fiber = fiber.child;
+                continue;
+            }
+            while (fiber && !fiber.sibling) fiber = fiber.return;
+            fiber = fiber?.sibling ?? null;
+        }
+        return false;
+    };
+    const seen = window as unknown as { __e2eHydrated?: Record<string, boolean> };
+    const before = (seen.__e2eHydrated ??= {});
+    const now = committed();
+    const settled = now && before[selector] === true;
+    before[selector] = now;
+    return settled;
 }
 
 /** Open `/login` and wait until the credentials form is hydrated. */

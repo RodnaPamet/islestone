@@ -22,7 +22,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { Button } from '@inflect/ui/components/ui/button';
 import { BoxArchive, CirclePercentage, CircleDotted, Plus, UserCheck } from '@inflect/ui/components/ui/icons/nucleo';
 import { EntityListPage } from '@/components/layout/EntityListPage';
-import { FilterProvider, createFilterDefs, useFilterContext, useFilters } from '@/components/ui/filter';
+import { FilterProvider, createFilterDefs, useFilters } from '@/components/ui/filter';
+import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 import { createColumns } from '@/components/ui/table';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
 import type { GoalSummary, RoadmapAffordances, ViewGoal } from '@/lib/goals/types';
@@ -99,7 +100,7 @@ export function useRoadmapListQuery(): string {
 
 export function GoalsView(props: { initialGoals: GoalSummary[]; goalOptions: ViewGoal[]; affordances: RoadmapAffordances }) {
     const defs = useGoalFilterDefs();
-    const filterCtx = useFilterContext(defs.filters, defs.filterKeys, { syncUrl: true });
+    const filterCtx = useUrlFilterContext(defs.filters, defs.filterKeys);
     const [deletedView, setDeletedView] = useState(false);
     return (
         <FilterProvider value={filterCtx}>
