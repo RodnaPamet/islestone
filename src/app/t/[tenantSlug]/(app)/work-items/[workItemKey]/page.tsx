@@ -30,7 +30,7 @@ export default async function WorkItemPage({ params }: { params: Promise<{ tenan
     if (!id) notFound();
 
     return (
-        <WorkConfigProvider config={config}>
+        <WorkConfigProvider live config={config}>
             <WorkItemDetail workItemId={id} variant="page" />
         </WorkConfigProvider>
     );

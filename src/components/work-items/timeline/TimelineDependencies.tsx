@@ -7,7 +7,9 @@
  *   - `AddDependencyDialog`: a link drawn between two bars asks "ISL-1 blocks
  *     ISL-2?" first; confirming calls the relation route, whose graph lock
  *     refuses a cycle (409 `RELATION_WOULD_CYCLE`), and the refusal is shown
- *     here. The link appears only after the server accepts.
+ *     here. The link appears only after the server accepts. A canvas's
+ *     "Make it a dependency" (4.2c, decision 394) asks the same question
+ *     about a connector's two items through the same dialog.
  *   - `DependenciesDialog`: the keyboard way (the schedule table's
  *     "Dependencies" on a row): the row's "blocked by" and "blocks" relations
  *     on the timeline, each removable through the undo toast, and an add form
@@ -32,8 +34,9 @@ export function AddDependencyDialog({
     onAdd,
     onClose,
 }: {
-    from: TimelineRow;
-    to: TimelineRow;
+    /** The two items, as the timeline's rows or a canvas's item shapes (4.2c) name them. */
+    from: Pick<TimelineRow, 'id' | 'key' | 'title'>;
+    to: Pick<TimelineRow, 'id' | 'key' | 'title'>;
     /** Resolves `null` when the server accepted, else the refusal to show. */
     onAdd: (fromId: string, toId: string) => Promise<string | null>;
     onClose: () => void;

@@ -37,10 +37,12 @@ import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { CustomFieldValueData } from '@/lib/work-items/custom-fields';
 import type { WorkItemDetailData, WorkItemRow, WorkflowStateCategory } from '@/lib/work-items/types';
 import { estimateColumnOf, type EstimateUnitValue } from '@/lib/work-items/estimate';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 
 import { useWorkConfig, type WorkConfigIndex } from './use-work-config';
 import { useWorkItemCache, type WorkItemCache } from './work-item-cache';
 import { waitsOnMe } from './list-filters';
+import { enqueueItemWrite } from './item-write-queue';
 
 /** The row fields of a detail (or a row) answer. */
 export function toRow(item: WorkItemRow): WorkItemRow {
@@ -93,21 +95,9 @@ export function detailExtrasFor(config: WorkConfigIndex, row: WorkItemRow): Part
     };
 }
 
-// ─── Per-item write queue (ADR 0005 §3) ───────────────────────────────────
+// ─── Per-item write queue (ADR 0005 §3): `item-write-queue.ts` ───────────
 
-const queues = new Map<string, Promise<unknown>>();
-
-/** Run `task` after every earlier write for the same item settles. */
-export function enqueueItemWrite<T>(id: string, task: () => Promise<T>): Promise<T> {
-    const previous = queues.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(task);
-    const tail = next.catch(() => undefined);
-    queues.set(id, tail);
-    void tail.then(() => {
-        if (queues.get(id) === tail) queues.delete(id);
-    });
-    return next;
-}
+export { enqueueItemWrite } from './item-write-queue';
 
 function sameValue(a: unknown, b: unknown): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
@@ -221,7 +211,7 @@ export function useWorkItemMutations() {
 
         return {
             /** Edit title, description, priority, type or dates (`PATCH`, `If-Match`). */
-            updateFields(item: WorkItemRow, patch: Partial<Pick<WorkItemRow, 'title' | 'priority' | 'typeId' | 'dueDate' | 'startDate'>> & { description?: string | null }) {
+            updateFields(item: WorkItemRow, patch: Partial<Pick<WorkItemRow, 'title' | 'priority' | 'typeId' | 'dueDate' | 'startDate'>> & { description?: ItemTextDocument | null }) {
                 const { description, ...rowFields } = patch;
                 // A description edit is never retried on its own: the conflict
                 // answer carries no description, so the client cannot tell

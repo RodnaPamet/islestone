@@ -142,8 +142,13 @@ export function planAcceptedFields(
     return { customFields, lines };
 }
 
-/** The accepted item's description: the request's text, then the answers that filled no field. */
+/**
+ * The accepted item's description as plain text for the converter: the
+ * request's text, then each answer that filled no field as a paragraph of its
+ * own (4.1g: the converter reads a blank line as a paragraph break, decision
+ * 370), never mentioning anybody (decision 129).
+ */
 export function acceptedDescription(body: string | null, lines: readonly string[]): string | null {
-    const parts = [body?.trim() ?? '', lines.join('\n')].filter((p) => p.length > 0);
+    const parts = [body?.trim() ?? '', ...lines].filter((p) => p.length > 0);
     return parts.length > 0 ? parts.join('\n\n') : null;
 }

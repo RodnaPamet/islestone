@@ -52,11 +52,18 @@ describe('GUARD: executors read their payload', () => {
         // cannot read would otherwise escape the check.
         const calls = code.match(/executorRegistry\.register\(/g) ?? [];
         expect(regs.map((r) => r.job).sort()).toEqual([
+            'attachment-purge',
             'audit-outbox-flush',
             'calendar-sync-connection',
             'calendar-sync-dispatch',
             'calendar-teardown',
             'cycle-rollover',
+            'file-check',
+            'file-check-sweep',
+            'file-recheck',
+            'file-removal',
+            'file-thumbnail',
+            'file-upload-expiry',
             'goal-purge',
             'health-check',
             'intake-email-fetch',
@@ -68,6 +75,8 @@ describe('GUARD: executors read their payload', () => {
             'notification-purge',
             'page-purge',
             'page-sortkey-rebalance',
+            'page-version-compaction',
+            'rich-text-conversion',
             'search-index-rebuild',
             'tenant-dek-rotation',
             'timesheet-reminder',

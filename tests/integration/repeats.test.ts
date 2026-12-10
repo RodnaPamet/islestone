@@ -33,6 +33,7 @@ import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
 import { makeRequestContext } from '../helpers/make-context';
+import { textOf } from '../helpers/item-text';
 
 import { DB_AVAILABLE } from './db-helper';
 
@@ -153,9 +154,9 @@ describeFn('repeats', () => {
             const [made] = await copiesOf(ruleId);
             expect(made).toMatchObject({ occurrenceOn: addDays(today, 1), createdByUserId: member.userId });
             const copy = await getWorkItem(member, made!.id);
+            expect(textOf(copy.description)).toBe('Every pot');
             expect(copy).toMatchObject({
                 title: 'Water the plants',
-                description: 'Every pot',
                 priority: 'HIGH',
                 labelIds: [label.id],
                 assigneeId: other.userId,

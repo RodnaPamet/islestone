@@ -46,6 +46,10 @@ const PUBLIC_PATH_PREFIXES = [
     // (`resolvePublicIntakeForm`), and the edge meters every method at
     // `intakeform:<id>` / `intakeconfirm` before this allowlist returns.
     '/f/',
+    // Sub-phase 4.2a: the verbatim tldraw licence and trademark policy
+    // (`public/licences/tldraw/`), which its licence asks to travel with the
+    // SDK and NOTICE points to. Third-party text, no workspace data.
+    '/licences/',
     '/_next',            // Next.js internals
 ];
 

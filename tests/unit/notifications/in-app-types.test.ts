@@ -32,6 +32,9 @@ import { REVIEW_NOTIFICATION_COPY } from '@/app-layer/notifications/review';
 import { CALENDAR_CHANGE_NOTIFICATION_TITLE, CALENDAR_CHANGE_NOTIFICATION_TYPE } from '@/app-layer/notifications/calendar-change';
 import { TIMESHEET_NOTIFICATION_COPY } from '@/app-layer/notifications/timesheet';
 import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from '@/app-layer/notifications/time-off';
+import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-mention';
+import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-comment';
+import { FILE_HELD_NOTIFICATION_COPY } from '@/app-layer/notifications/file-held';
 
 import { codeOf } from '../../helpers/source-blocks';
 
@@ -63,6 +66,12 @@ describe('the in-app type catalogue', () => {
             ...Object.entries(TIMESHEET_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
             // Sub-phase 3.5a: time off changed by someone else (decision 300).
             { type: TIME_OFF_NOTIFICATION_TYPE, title: TIME_OFF_NOTIFICATION_TITLE },
+            // Sub-phase 4.1c: a person mentioned on a page (decision 354).
+            { type: PAGE_MENTION_NOTIFICATION_TYPE, title: PAGE_MENTION_NOTIFICATION_TITLE },
+            // Sub-phase 4.1d: a new comment on a page a person watches (decision 364).
+            { type: PAGE_COMMENT_NOTIFICATION_TYPE, title: PAGE_COMMENT_NOTIFICATION_TITLE },
+            // Sub-phase 4.4b: a file held by the check (quarantined or not checked).
+            ...Object.entries(FILE_HELD_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
         ]);
     });
 
@@ -84,6 +93,9 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/calendar-change.ts',
             'src/app-layer/notifications/timesheet.ts',
             'src/app-layer/notifications/time-off.ts',
+            'src/app-layer/notifications/page-mention.ts',
+            'src/app-layer/notifications/page-comment.ts',
+            'src/app-layer/notifications/file-held.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

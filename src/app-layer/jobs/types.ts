@@ -223,6 +223,11 @@ export interface PagePurgePayload {
     tenantId?: string;
 }
 
+/** Nightly thinning of automatic page versions (4.1e; decisions 348, 349 and 362). */
+export interface PageVersionCompactionPayload {
+    tenantId?: string;
+}
+
 /** Daily rebalance of page sibling groups whose sort keys passed the length bound (4.1a; ADR 0002 §5). */
 export interface PageSortKeyRebalancePayload {
     tenantId?: string;
@@ -312,6 +317,17 @@ export interface SearchIndexRebuildPayload {
 }
 
 /**
+ * The one-time conversion of stored plain text to item-text documents
+ * (sub-phase 4.1g, decisions 370 and 373). Nightly: every live workspace with
+ * text left, as its system user. On demand: one workspace (`tenantId`), as
+ * the admin who asked, re-resolved when it runs (`requestedByUserId`).
+ */
+export interface RichTextConversionPayload {
+    tenantId?: string;
+    requestedByUserId?: string;
+}
+
+/**
  * Calendar sync (roadmap 3.3b; ADR 0011; decision 233): every 15 minutes the
  * dispatcher enqueues one run per live connection (and a teardown per
  * connection being disconnected); a run pushes one connection's items and
@@ -326,6 +342,54 @@ export interface CalendarSyncConnectionPayload {
     tenantId: string;
     connectionId: string;
 }
+/**
+ * One upload's malware check, detection, hash and promotion (sub-phase 4.4a;
+ * docs/porting/maps/4.4.md, "The upload path", step 4). Enqueued when an
+ * upload finishes (4.4b), by its own retry and by `file-check-sweep`.
+ */
+export interface FileCheckPayload {
+    tenantId: string;
+    uploadId: string;
+}
+
+/** Every 15 minutes: re-queue unclaimed finished uploads and PENDING files due a retry (4.4a). No `tenantId` sweeps every live workspace. */
+export interface FileCheckSweepPayload {
+    tenantId?: string;
+}
+
+/** Every 15 minutes: drain `StoredFileRemoval` into the store (4.4a). No `tenantId` drains every workspace and the orphans. */
+export interface FileRemovalPayload {
+    tenantId?: string;
+}
+
+/** Nightly: held files after 30 days, attachments past `ATTACHMENT_PURGE_DAYS`, then unattached stored files (4.4a). */
+export interface AttachmentPurgePayload {
+    tenantId?: string;
+}
+
+/** One available image's thumbnail and stripped preview copy (4.4b, decisions 458 and 459). */
+export interface FileThumbnailPayload {
+    tenantId: string;
+    storedFileId: string;
+}
+
+/**
+ * A person asked for a re-check of a held file (4.4c, decision 462): the held
+ * bytes are scanned again, as that person re-resolved when the job runs.
+ */
+export interface FileRecheckPayload {
+    tenantId: string;
+    storedFileId: string;
+    /** The attachment the person reached the file through: its parent's view rule is asked again. */
+    attachmentId: string;
+    requestedByUserId: string;
+}
+
+/** Hourly: end uploads older than 24 hours, return their reservations (4.4b). No `tenantId` sweeps every workspace that has some. */
+export interface FileUploadExpiryPayload {
+    tenantId?: string;
+}
+
 export interface CalendarTeardownPayload {
     tenantId: string;
     connectionId: string;
@@ -370,6 +434,7 @@ export interface JobPayloadMap {
     'goal-purge': GoalPurgePayload;
     'page-purge': PagePurgePayload;
     'page-sortkey-rebalance': PageSortKeyRebalancePayload;
+    'page-version-compaction': PageVersionCompactionPayload;
     'work-item-sortkey-rebalance': WorkItemSortKeyRebalancePayload;
     'cycle-rollover': CycleRolloverPayload;
     'intake-snooze-wake': IntakeSnoozeWakePayload;
@@ -380,9 +445,17 @@ export interface JobPayloadMap {
     'notification-purge': NotificationPurgePayload;
     'timesheet-reminder': TimesheetReminderPayload;
     'search-index-rebuild': SearchIndexRebuildPayload;
+    'rich-text-conversion': RichTextConversionPayload;
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
     'calendar-sync-connection': CalendarSyncConnectionPayload;
     'calendar-teardown': CalendarTeardownPayload;
+    'file-check': FileCheckPayload;
+    'file-check-sweep': FileCheckSweepPayload;
+    'file-removal': FileRemovalPayload;
+    'attachment-purge': AttachmentPurgePayload;
+    'file-thumbnail': FileThumbnailPayload;
+    'file-upload-expiry': FileUploadExpiryPayload;
+    'file-recheck': FileRecheckPayload;
 }
 
 /** Union of all valid job names */
@@ -498,6 +571,14 @@ export const JOB_DEFAULTS: Record<JobName, {
         removeOnComplete: 30,
         removeOnFail: 100,
     },
+    'page-version-compaction': {
+        // One attempt: the next nightly run is the retry, and every page it
+        // thinned is already committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
     'page-sortkey-rebalance': {
         attempts: 1,
         backoff: { type: 'fixed', delay: 60_000 },
@@ -537,6 +618,14 @@ export const JOB_DEFAULTS: Record<JobName, {
     'search-index-rebuild': {
         // Two attempts: a retry rewrites only what is still missing or old
         // (a forced run rewrites every row again, which changes nothing).
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'rich-text-conversion': {
+        // Two attempts: a retry converts only what still has no document
+        // (every write is conditional on it), so it changes nothing twice.
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,
@@ -610,6 +699,62 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'exponential', delay: 60_000 },
         removeOnComplete: 200,
         removeOnFail: 500,
+    },
+    'file-check': {
+        // Three attempts for a crash or a database error; a check that gave
+        // no answer is not a failure here: it records its own retry by
+        // `nextCheckAt` (1, 5, 30 minutes, 2 and 6 hours) and returns.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 500,
+        removeOnFail: 500,
+    },
+    'file-check-sweep': {
+        // One attempt: the next quarter hour is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'file-removal': {
+        // One attempt: the next quarter hour is the retry, and every row it
+        // drained is already gone.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'attachment-purge': {
+        // One attempt: the next nightly run is the retry, and every page it
+        // finished is already committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'file-recheck': {
+        // One attempt: a scanner that gives no answer leaves the file held,
+        // and the person may ask again.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+    },
+    'file-thumbnail': {
+        // Three attempts for a store or database error; an image sharp cannot
+        // read is not retried (it ends with no thumbnail, and the file is
+        // still downloaded).
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+    },
+    'file-upload-expiry': {
+        // One attempt: the next hour is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
     },
 };
 

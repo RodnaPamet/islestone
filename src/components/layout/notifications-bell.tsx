@@ -12,11 +12,12 @@
  * (sub-phase 1.6's workspace routes). Outside a workspace the bell renders
  * nothing: Islestone has no flat `/api/notifications` route, and the org
  * chrome (sub-phase 8.3) decides what it shows there. A fetch on mount
- * seeds the badge; a fixed-cadence poll (NOTIFICATIONS_POLL_INTERVAL_MS)
- * keeps the unread count live without the user opening the popover;
- * and every popover-open pulls a fresh list. The poll pauses while
- * the browser tab is hidden and refetches on return, so a
- * backgrounded tab never hammers the endpoint.
+ * seeds the badge; a `notification` change notice on the tab's stream
+ * refetches it (4.3a, decision 426); a fallback poll (60 s while the stream
+ * is not up, 5 minutes while it is) covers a lost notice; and every
+ * popover-open pulls a fresh list. The poll pauses while the browser tab is
+ * hidden and refetches on return, so a backgrounded tab never hammers the
+ * endpoint.
  *
  * Each notification:
  *
@@ -30,10 +31,9 @@
  * Mark-all-read action lives in the popover footer (bulk verb).
  *
  * Out of scope (separate roadmaps — do not blur in here):
- *   • Real-time push. The bell REST-polls by design; SSE / WebSocket
- *     streaming is a separate infrastructure roadmap. When it lands
- *     it replaces the poll interval below and nothing else — the
- *     fetch/merge/render path is already the seam.
+ *   • A stream of its own. Since 4.3a the bell hears the shared
+ *     change-notice stream through `useChangeNotices`; notices carry no
+ *     content, so the list is always the REST read's.
  *   • Notification preferences / settings.
  *   • Per-channel filtering — the count is unread-total only.
  */
@@ -49,7 +49,7 @@ import { EmptyState } from '@inflect/ui/components/ui/empty-state';
 import { formatDateCompact } from '@inflect/ui/lib/format-date';
 import { noteUnauthorized } from '@/lib/auth/session-expiry';
 import { MARK_NOTIFICATION_READ_REQUEST } from '@/lib/notifications/mark-read';
-import { env } from '@/env-client';
+import { useChangeNotices, useLiveResync, useLiveUpdatesStatus } from '@/components/live/live-updates';
 import { NAV_BAR_SLOT_PRESS } from './nav-bar';
 import { HIT_AREA_CLASS } from '@inflect/ui/components/ui/hit-area';
 
@@ -69,22 +69,19 @@ interface NotificationRow {
 // ─── Polling ───────────────────────────────────────────────────────
 
 /**
- * REST-poll cadence for the unread badge. 60s is frequent enough
- * that the count feels live without meaningfully loading the
- * endpoint. This interval IS the real-time mechanism today — a
- * future SSE / WebSocket roadmap would replace it.
+ * REST-poll cadence for the unread badge while the tab's change-notice
+ * stream is not up (no stream yet, down, or a hidden tab's stream closed).
  */
 const NOTIFICATIONS_POLL_INTERVAL_MS = 60_000;
 
 /**
- * 2026-05-27 (PR-C) — when the SSE channel is open and healthy,
- * the poll throttles to 5 minutes — coverage for the cross-pod
- * gap (a notification created on a pod whose bus subscribers
- * don't include this client will reach the bell within 5 min via
- * the fallback poll). When SSE errors, this drops back to the
- * original 60s.
+ * While the stream is up the poll throttles to 5 minutes: notices are at
+ * most once, so a lost one still reaches the bell within five minutes.
  */
 const NOTIFICATIONS_FALLBACK_POLL_INTERVAL_MS = 5 * 60_000;
+
+/** A burst of `notification` notices refetches the list once (decision 426). */
+const NOTICE_REFETCH_DEBOUNCE_MS = 500;
 
 // ─── Recipes ───────────────────────────────────────────────────────
 
@@ -242,168 +239,55 @@ function WorkspaceNotificationsBell({
         }
     }, [notificationsUrl]);
 
-    // 2026-05-27 (PR-C) — SSE-first with REST poll as a fallback.
-    // Primary signal: an EventSource subscription to
-    // `/api/t/<slug>/notifications/stream`. Each server-side notification
-    // create emits an event; the bell prepends it to the list the
-    // moment it lands — no 60s wait. The browser's EventSource
-    // handles reconnect automatically after network blips.
-    //
-    // Fallback path: the original 60s REST poll stays in place but
-    // throttled to ~5 minutes when SSE is healthy (so a cross-pod
-    // notification — produced on a pod whose bus subscribers don't
-    // include us — still reaches the bell within five minutes).
-    // If the SSE connection errors (single-process bus on a
-    // restart-friendly platform, or a corporate proxy stripping
-    // text/event-stream), we drop back to the 60s cadence so the
-    // user keeps seeing the unread count tick.
+    // Sub-phase 4.3a (owner decision 426): the bell rides the tab's
+    // change-notice stream. A `notification` notice (content-free: it names
+    // only this person) refetches the list, debounced 500 ms; a revalidation
+    // the stream asks for (a reconnect after a gap, a tab shown again)
+    // refetches too. The REST poll stays as the fallback: every 60 seconds
+    // while the stream is not up, every 5 minutes while it is. The bell no
+    // longer opens a stream of its own.
+    const { status: liveStatus } = useLiveUpdatesStatus();
+    const streamUp = liveStatus === 'live';
+    const noticeTimerRef = useRef(0);
+    useChangeNotices(['notification'], () => {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = window.setTimeout(() => void fetchList(), NOTICE_REFETCH_DEBOUNCE_MS);
+    });
+    useLiveResync(() => void fetchList());
+    useEffect(() => () => window.clearTimeout(noticeTimerRef.current), []);
+
     useEffect(() => {
         // Seeding the list on mount is the point of this effect: the fetch
         // sets state when the request ANSWERS, asynchronously.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void fetchList();
-
-        let es: EventSource | null = null;
-        // Assigned below, once the interval exists. Declared here so the SSE
-        // handlers — created before it — can close over the binding.
-        let onSseHealthChange: ((healthy: boolean) => void) | null = null;
-        // typeof check — SSR + jsdom unit tests both lack EventSource.
-        // Feature flag: NEXT_PUBLIC_NOTIFICATIONS_SSE=1 opts the
-        // client into the SSE channel. Defaults OFF so the bell keeps
-        // polling — the server-side bus + endpoint stay wired (so
-        // future opt-in is one env-var flip), but E2E specs that wait
-        // on `networkidle` aren't blocked by a long-lived stream that
-        // never lets the page settle. Flip when the client integration
-        // has been manually verified end-to-end (browser → bell →
-        // event arriving inside <1s).
-        const sseEnabled = env.NEXT_PUBLIC_NOTIFICATIONS_SSE === '1';
-        if (sseEnabled && typeof EventSource !== 'undefined') {
-            try {
-                es = new EventSource(`${notificationsUrl}/stream`, {
-                    withCredentials: true,
-                });
-                es.onopen = () => onSseHealthChange?.(true);
-                es.onmessage = (msg) => {
-                    try {
-                        const event = JSON.parse(msg.data) as NotificationRow;
-                        // Prepend if not already present (dedupe by id —
-                        // the server includes the row id OR the dedupeKey
-                        // as id so cross-channel duplicates collapse).
-                        setItems((prev) => {
-                            const list = prev ?? [];
-                            if (list.some((n) => n.id === event.id)) return list;
-                            return [event, ...list];
-                        });
-                    } catch {
-                        // Malformed event — refetch to recover.
-                        void fetchList();
-                    }
-                };
-                es.onerror = () => onSseHealthChange?.(false);
-            } catch {
-                // Construction itself threw (a blocked scheme, a proxy that
-                // refuses text/event-stream at connect time). There is no
-                // stream and no health signal, so the poll simply stays at the
-                // 60s cadence armed below — nothing to re-arm.
-            }
-        }
-
-        // The cadence is re-armed when the stream's health CHANGES, rather than
-        // read once here.
-        //
-        // Reading it once was a dead branch: the health flag is false at this
-        // point in the effect ALWAYS, because `es.onopen` cannot have fired on
-        // a socket opened microseconds earlier in the same synchronous block.
-        // So `NOTIFICATIONS_FALLBACK_POLL_INTERVAL_MS` was unreachable and the
-        // poll stayed at 60s even with SSE healthy — the opposite of what the
-        // comment on that constant promises. Currently masked because
-        // NEXT_PUBLIC_NOTIFICATIONS_SSE defaults off, so the only way to meet
-        // it is to flip the flag and wonder why traffic did not drop 5x.
-        //
-        // There is no separate `sseHealthy` variable: the handlers call
-        // `arm()` with the cadence they want and `arm()` owns the current
-        // one. A flag read by nobody is how the dead branch above happened.
-        let intervalId = 0;
-        // The cadence currently armed. Zero is not a cadence any caller asks
-        // for, so the first arm() below always installs a timer.
-        let armedMs = 0;
-        const poll = () => {
-            // Stop the timer from inside itself. The auth failure can land on
-            // any tick, and there is no outer signal to react to.
-            if (authFailedRef.current) {
-                window.clearInterval(intervalId);
-                return;
-            }
-            if (typeof document !== 'undefined' && document.hidden) return;
-            void fetchList();
-        };
-        /**
-         * Install the poll at `ms` — or leave the running timer alone when it
-         * is already at that cadence.
-         *
-         * The no-op is the load-bearing half, because both health handlers can
-         * fire far more often than they change anything, and clearing and
-         * reinstalling an interval discards its elapsed countdown. Repeat that
-         * faster than the period and the timer never fires at all.
-         *
-         * WHAT THIS CLOSES — the two flat cases, which are the endpoints:
-         *   • a stream that repeatedly fails to CONNECT. When the failure is
-         *     network-level the browser retries on its own (~3s by default;
-         *     the stream route sends no `retry:` field to widen
-         *     it), so `onerror` arrives about twenty times a minute, each one
-         *     asking for 60s again. Without the no-op the 60s poll would never
-         *     elapse — the fallback dead in a case it exists to cover.
-         *   • a stream that connects and STAYS healthy, where a proxy
-         *     recycling the connection re-fires `onopen` and would likewise
-         *     restart the 5-minute countdown forever.
-         *
-         * WHAT IT DOES NOT CLOSE, stated because the flag-flip will meet it:
-         * a stream that ALTERNATES open→error→open. Each transition is a
-         * genuine cadence change, so it still clears and reinstalls, and if
-         * the drop period sits between the reconnect backoff and 300s the poll
-         * can be starved indefinitely. Fixing that needs the remaining delay
-         * carried across a cadence change, not an equality check. It is pinned
-         * as known behaviour by a test rather than left to be rediscovered.
-         *
-         * Note the asymmetry in the first bullet: only a network-level failure
-         * retries. A non-200, or a proxy stripping `text/event-stream`, fails
-         * the connection permanently with a SINGLE `error` and no retry — and
-         * those are the two scenarios the comment above names as the reason
-         * the fallback exists at all. So the twenty-a-minute case and the
-         * motivating case are not the same case.
-         */
-        const arm = (ms: number) => {
-            // Terminal auth failure outranks every cadence: `poll` clears the
-            // interval from inside itself when it lands, and an SSE health
-            // change arriving afterwards must not install a fresh one.
-            if (authFailedRef.current) return;
-            if (ms === armedMs) return;
-            armedMs = ms;
-            window.clearInterval(intervalId);
-            intervalId = window.setInterval(poll, ms);
-        };
-        arm(NOTIFICATIONS_POLL_INTERVAL_MS);
-        // Re-arm at the slower cadence once SSE actually reports healthy, and
-        // back to 60s if it drops.
-        onSseHealthChange = (healthy: boolean) =>
-            arm(
-                healthy
-                    ? NOTIFICATIONS_FALLBACK_POLL_INTERVAL_MS
-                    : NOTIFICATIONS_POLL_INTERVAL_MS,
-            );
-
         const onVisibility = () => {
             if (authFailedRef.current) return;
             if (!document.hidden) void fetchList();
         };
         document.addEventListener('visibilitychange', onVisibility);
-        return () => {
-            window.clearInterval(intervalId);
-            document.removeEventListener('visibilitychange', onVisibility);
-            onSseHealthChange = null;
-            if (es) es.close();
-        };
-    }, [fetchList, notificationsUrl]);
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+    }, [fetchList]);
+
+    // The fallback poll, re-armed only when the stream goes up or down: its
+    // status changes on a real connect or failure, not on every heartbeat.
+    useEffect(() => {
+        if (authFailedRef.current) return;
+        const intervalId = window.setInterval(
+            () => {
+                // Stop the timer from inside itself. The auth failure can land
+                // on any tick, and there is no outer signal to react to.
+                if (authFailedRef.current) {
+                    window.clearInterval(intervalId);
+                    return;
+                }
+                if (typeof document !== 'undefined' && document.hidden) return;
+                void fetchList();
+            },
+            streamUp ? NOTIFICATIONS_FALLBACK_POLL_INTERVAL_MS : NOTIFICATIONS_POLL_INTERVAL_MS,
+        );
+        return () => window.clearInterval(intervalId);
+    }, [fetchList, streamUp]);
 
     // Opening the popover always pulls a fresh list — the user is
     // looking now, so show current data, not the last poll's.

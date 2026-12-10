@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { useCallback, useMemo } from 'react';
 import { useSWRConfig } from 'swr';
 
+import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
@@ -28,9 +29,27 @@ export const CYCLE_PATHS = {
     schedule: (teamId: string) => `/teams/${encodeURIComponent(teamId)}/cycle-schedule`,
 } as const;
 
-export const useCycles = (fallback?: CycleData[]) => useTenantSWR<CycleData[]>(CYCLE_PATHS.list, fallback ? { fallbackData: fallback } : {});
-export const useCycle = (id: string, fallback?: CycleData) => useTenantSWR<CycleData>(CYCLE_PATHS.one(id), fallback ? { fallbackData: fallback } : {});
-export const useBurnUp = (id: string, measure: BurnUpMeasure = 'items') => useTenantSWR<BurnUpData>(CYCLE_PATHS.burnUp(id, measure), { keepPreviousData: true });
+const CYCLE_KINDS = ['cycle'] as const;
+
+/** The workspace's cycles, re-read when one changes (4.3b, decision 429). */
+export function useCycles(fallback?: CycleData[]) {
+    useLiveRevalidate(CYCLE_KINDS, () => [`${CYCLE_PATHS.list}$`]);
+    return useTenantSWR<CycleData[]>(CYCLE_PATHS.list, fallback ? { fallbackData: fallback } : {});
+}
+
+/** One cycle, re-read when it changes (4.3b). */
+export function useCycle(id: string, fallback?: CycleData) {
+    const path = CYCLE_PATHS.one(id);
+    useLiveRevalidate(CYCLE_KINDS, (notice) => (notice.kind === 'cycle' && notice.id === id ? [`${path}$`] : null));
+    return useTenantSWR<CycleData>(path, fallback ? { fallbackData: fallback } : {});
+}
+
+/** A cycle's burn-up, re-read when the cycle changes (4.3b). */
+export function useBurnUp(id: string, measure: BurnUpMeasure = 'items') {
+    const path = CYCLE_PATHS.burnUp(id, measure);
+    useLiveRevalidate(CYCLE_KINDS, (notice) => (notice.kind === 'cycle' && notice.id === id ? [`${path}$`] : null));
+    return useTenantSWR<BurnUpData>(path, { keepPreviousData: true });
+}
 export const useCycleSchedule = (teamId: string | null) => useTenantSWR<CycleScheduleData>(teamId ? CYCLE_PATHS.schedule(teamId) : null);
 
 /** The refusal a person reads: the server's sentence, or `fallback`. */

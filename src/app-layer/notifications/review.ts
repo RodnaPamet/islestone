@@ -23,7 +23,7 @@
  * Written fresh for Islestone, in the shape of `mention.ts`.
  */
 import type { PrismaClient } from '@prisma/client';
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 import { insertedNotificationIds } from './inserted-ids';
 import { isInAppTypeEnabled } from './settings';
 
@@ -149,7 +149,7 @@ export async function createReviewNotificationBatch(
 ): Promise<{ created: number; written: string[] }> {
     if (entries.length === 0) return { created: 0, written: [] };
     // Above the write, not filtered after it: a muted row would still reach
-    // the bell list, the badge and the SSE stream.
+    // the bell list, the badge and the change-notice stream.
     const enabled = await isInAppTypeEnabled(db, tenantId, type, entries.map((e) => e.userId));
     const rows = entries
         .filter((e) => e.target.tenantId === tenantId && typeOf(e.notice) === type && enabled.has(e.userId))
@@ -175,16 +175,8 @@ export async function createReviewNotificationBatch(
             const got = inserted.get(row.dedupeKey);
             if (!got) continue;
             written.push(row.userId);
-            publishNotificationEvent(tenantId, row.userId, {
-                id: got.id,
-                type: row.type,
-                title: row.title,
-                body: row.body,
-                read: false,
-                linkUrl: row.linkUrl,
-                createdAt: got.createdAt.toISOString(),
-            });
         }
+        recordNotice(db, tenantId, ...notificationNotices(written));
     }
     return { created: result.count, written };
 }

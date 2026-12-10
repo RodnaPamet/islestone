@@ -6,10 +6,11 @@
  * Islestone's two hit types: work items (code: the key) and projects (code:
  * the key prefix). The relative bands MUST keep their pecking order — exact
  * > prefix > title-substring > subtitle-substring — or the palette starts
- * surfacing weak matches before strong ones.
+ * surfacing weak matches before strong ones. Sub-phase 4.1f adds pages, a
+ * third type answered by its own route.
  */
 
-import { capPerType, computeRankScore, sortHits } from '@/lib/search/rank';
+import { capPerType, computeContentScore, computeRankScore, sortHits } from '@/lib/search/rank';
 import type { SearchHit } from '@/lib/search/types';
 
 describe('computeRankScore — match bands', () => {
@@ -123,5 +124,27 @@ describe('capPerType', () => {
 
     it('respects the input order — caller must pre-sort by score', () => {
         expect(capPerType([hit('low', 'workItem', 10), hit('high', 'workItem', 90)], 1).kept.map((h) => h.id)).toEqual(['low']);
+    });
+});
+
+describe('pages (4.1f)', () => {
+    it('a page title ranks in the title bands, between a work item and a project on a tie', () => {
+        const page = computeRankScore('runbook', { type: 'page', title: 'Runbook' });
+        expect(page).toBeGreaterThan(computeRankScore('runbook', { type: 'page', title: 'The runbook' }));
+        expect(sortHits([hit('p1', 'project', 30), hit('g1', 'page', 30), hit('w1', 'workItem', 30)]).map((h) => h.id)).toEqual(['w1', 'g1', 'p1']);
+    });
+
+    it("a page's body or comment ranks below every page title match, ordered by its full-text rank", () => {
+        const weakestTitle = computeRankScore('zz', { type: 'page', title: 'aa bb' });
+        expect(computeContentScore(1, 'page')).toBeLessThan(weakestTitle);
+        expect(computeContentScore(0.9, 'page')).toBeGreaterThan(computeContentScore(0.1, 'page'));
+        expect(computeContentScore(Number.NaN, 'page')).toBe(computeContentScore(0, 'page'));
+    });
+
+    it('capPerType counts the kinds the route names, zero-filled', () => {
+        expect(capPerType([], 5, ['page'])).toEqual({ kept: [], perTypeCounts: { page: 0 }, truncated: false });
+        const out = capPerType([hit('g1', 'page', 9), hit('g2', 'page', 8)], 1, ['page']);
+        expect(out).toMatchObject({ perTypeCounts: { page: 1 }, truncated: true });
+        expect(out.kept.map((h) => h.id)).toEqual(['g1']);
     });
 });

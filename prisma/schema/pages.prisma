@@ -10,7 +10,14 @@
 /// INITIALLY DEFERRED (a subtree move or purge is one transaction), the
 /// deferred constraint trigger `page_same_scope` (a page's parent is in its
 /// own tree), the length and deletion-group CHECKs, the two partial tree
-/// indexes, the title search indexes and `search_page_titles`.
+/// indexes, the title search indexes and `search_page_titles`. Migration
+/// `20270103120100_page_kind` (4.2a) adds `kind` and its write-once trigger
+/// `page_kind_immutable`. Migrations `20270106120000_page_version_origin_enum`
+/// and `20270106120100_page_versions` (4.1e) add `PageVersion`, its CHECKs and
+/// write-once trigger, and `PageContent.editingSince` / `contributorIds`.
+/// Migration `20270107120000_page_search_vectors` (4.1f) adds
+/// `PageSearchVector`, `search_page_contents`, `Page_search_live_ids`,
+/// `Comment_page_search_live_ids` and `PageContent`'s `(tenantId, pageId)` index.
 
 /// A page (ADR 0006 "Page"; never Doc, Document, Wiki, Note or Article).
 /// Nested at most ten levels (decision 341), held by the usecases under the
@@ -29,6 +36,9 @@ model Page {
   /// Plaintext (the tree, the breadcrumb, notifications, search), sanitised;
   /// 1..200 characters (CHECK, decision 343).
   title            String
+  /// A text page or a canvas (sub-phase 4.2a, decision 376); write-once by
+  /// the trigger `page_kind_immutable`. Every page made before 4.2 is TEXT.
+  kind             PageKind  @default(TEXT)
   /// The row's title and placement, not the body: a rename names it (`If-Match`).
   version          Int       @default(1)
   /// An actor stamp, like an audit row's user id: a plain column, no FK.
@@ -44,11 +54,26 @@ model Page {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  tenant   Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project  Project?     @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  parent   Page?        @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  children Page[]       @relation("PageTree")
-  content  PageContent?
+  tenant        Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project       Project?           @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  parent        Page?              @relation("PageTree", fields: [parentId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  children      Page[]             @relation("PageTree")
+  content       PageContent?
+  /// The people its body mentions (4.1c, decision 354).
+  mentions      Mention[]
+  /// Who watches it (4.1c, decision 364).
+  watchers      PageWatcher[]
+  /// The work items its body names (4.1c, decision 353).
+  itemMentions  PageItemMention[]
+  /// Its comments and replies (4.1d, decision 355).
+  comments      Comment[]
+  notifications Notification[]
+  /// Its versions (4.1e, decisions 348 to 350).
+  versions      PageVersion[]
+  /// Its body's and its comments' search vectors (4.1f, decision 347).
+  searchVectors PageSearchVector[]
+  /// Its attachments and embedded images (4.4a, ADR 0017).
+  attachments   Attachment[]
 
   @@unique([id, tenantId])
   /// Target for comments and mentions that must match a page's tree (4.1c, 4.1d).
@@ -70,9 +95,9 @@ model Page {
 /// `src/lib/security/encrypted-fields.ts`, decision 346).
 model PageContent {
   /// Its own key: the key-rotation sweeps page every manifest table by `id`.
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   /// One content row per page.
-  pageId         String   @unique
+  pageId         String    @unique
   tenantId       String
   /// The encoded Yjs state, base64, then encrypted (decision 346). NULL: never stored.
   state          String?
@@ -81,15 +106,157 @@ model PageContent {
   /// The text projection, encrypted (decisions 345 and 347).
   plainText      String?
   /// `PAGE_SCHEMA_REVISION` the projections were built with; 0: none built yet.
-  schemaRevision Int      @default(0)
+  schemaRevision Int       @default(0)
   /// The decoded state's size in bytes, for the cap (decision 362); 0 while empty.
-  stateBytes     Int      @default(0)
-  updatedAt      DateTime @updatedAt
+  stateBytes     Int       @default(0)
+  /// When the editing session the stored content belongs to began: the first
+  /// store after ten quiet minutes (4.1e, decision 349). NULL: never stored.
+  /// Written only by the store path.
+  editingSince   DateTime?
+  /// The people whose edits are in the stored content and in no version yet
+  /// (4.1e): a version made from the content takes them as its contributors.
+  /// User ids, never names. Written only by the store path.
+  contributorIds String[]  @default([])
+  updatedAt      DateTime  @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   page   Page   @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
 
   /// The one-to-one key Prisma asks of the composite relation.
   @@unique([pageId, tenantId])
-  @@index([tenantId])
+  /// Tenant-leading; since 4.1f also the search rebuild's keyset walk in page id order.
+  @@index([tenantId, pageId])
+}
+
+/// A member watching a page (sub-phase 4.1c; ADR 0006 "Page watcher"; ADR
+/// 0015 §11; owner decision 364). The creator watches from the create, a
+/// mentioned person from the store that records the mention (and, from 4.1d,
+/// every commenter); anyone who may read the page may watch or stop
+/// watching. The page and the membership cascade.
+model PageWatcher {
+  tenantId  String
+  pageId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page   Page             @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  member TenantMembership @relation("PageWatcherMember", fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@id([tenantId, pageId, userId])
+  /// A person's watched pages (and the membership key).
+  @@index([tenantId, userId])
+}
+
+/// A work item a page's body names, by a chip or an embed (sub-phase 4.1c;
+/// ADR 0006 "Item mention"; ADR 0015 §6; owner decision 353): the projection
+/// behind "Mentioned in pages". Written only by the collaboration server's
+/// store path from the validated content (the ids the page names, those it
+/// dropped removed); `firstSeenAt` is when the page first named the item.
+/// The page and the item cascade. Never a notification (decision 353).
+model PageItemMention {
+  tenantId    String
+  pageId      String
+  workItemId  String
+  firstSeenAt DateTime @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page     Page     @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  workItem WorkItem @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([tenantId, pageId, workItemId])
+  /// "Mentioned in pages": an item's pages (and the item key).
+  @@index([tenantId, workItemId])
+}
+
+/// A version of a page (sub-phase 4.1e; ADR 0006 "Page version"; ADR 0015 §4;
+/// owner decisions 348 to 350): the page's content JSON at one moment, never a
+/// Yjs state (decision 348, a departure from ADR 0005 §6.9). Made by the
+/// collaboration server's store path only, in the store's transaction:
+/// automatically when an editing session goes quiet (ten minutes without a
+/// store) and at most once an hour while it continues, when a person saves
+/// one (with an optional name), and before every restore (decision 349).
+///
+/// Write-once (the trigger `page_version_write_once`, migration
+/// `20270106120100_page_versions`): the only change admitted is the key
+/// rotations' re-wrap of `contentJson`; a delete only of an AUTOMATIC version
+/// (`page-version-compaction`) or by a cascade (the page's purge, the
+/// workspace's delete). Numbered from 1 per page (pattern only:
+/// inflect-compliance's `PolicyVersion`).
+model PageVersion {
+  id              String            @id @default(cuid())
+  tenantId        String
+  pageId          String
+  /// Per page, from 1, in the order versions are made; never reused.
+  number          Int
+  origin          PageVersionOrigin
+  /// A saved version's name: plaintext, sanitised, 1..120 characters (CHECK);
+  /// NULL for the others and for a saved version without one.
+  name            String?
+  /// The page's ProseMirror JSON projection at that moment, schema-validated,
+  /// ENCRYPTED (manifest, decision 346); a canvas's validated projection (its
+  /// records, sorted) since 4.2d.
+  contentJson     String
+  /// A canvas version's Yjs document at that moment, base64, ENCRYPTED
+  /// (manifest; sub-phase 4.2d, decision 395): what a restore applies. NULL on
+  /// a text page's versions, whose projection is all a restore needs.
+  state           String?
+  /// `PAGE_SCHEMA_REVISION` the content was projected with (a canvas's:
+  /// `CANVAS_SCHEMA_REVISION`).
+  schemaRevision  Int
+  /// The person who saved or restored; NULL for an automatic version. An
+  /// actor stamp, like an audit row's user id: a plain column, no FK.
+  createdByUserId String?
+  /// Who edited the content since the version before it (user ids).
+  contributorIds  String[]          @default([])
+  /// When the content was the page's: for an automatic version of a session
+  /// that went quiet, the time of that session's last store.
+  createdAt       DateTime          @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page   Page   @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  /// A page's versions in order (the list, the newest, the next number).
+  @@unique([tenantId, pageId, number])
+  /// The compaction's sweep of old automatic versions.
+  @@index([tenantId, origin, createdAt])
+}
+
+/// The full-text search vector of a page's body or of one live page comment
+/// (sub-phase 4.1f; ADR 0008, "Pages, and rich-text descriptions and
+/// comments"; owner decision 347): `commentId` NULL is the page's body (its
+/// plain-text projection, `PageContent.plainText`; a canvas's shape texts by
+/// decision 396), otherwise one live comment or reply of the page (its
+/// plain-text projection, `Comment.body`). `lexemes` is a PLAINTEXT derivative
+/// of those encrypted fields: the stemmed words of the text with their
+/// positions, readable in the database, its dumps and its backups by decision
+/// 347. A sibling of `SearchVector` rather than a second parent on it, so the
+/// item functions and their pinned hashes do not change. Built with
+/// `configName` (`islestone_bg_en`, CHECKed) at `revision`. One row per source
+/// (two partial uniques in migration `20270107120000_page_search_vectors`,
+/// with the tenant-leading GIN index over `lexemes` and the recency index,
+/// each partial on `configName`, which Prisma cannot declare). Written only
+/// by `PageSearchVectorRepository`: by the collaboration server's store path
+/// and the page-comment usecases, in the transaction that writes the text,
+/// and by `search-index-rebuild`; the page, the comment and the workspace
+/// cascade.
+model PageSearchVector {
+  id         String                  @id @default(cuid())
+  tenantId   String
+  pageId     String
+  commentId  String?
+  lexemes    Unsupported("tsvector")
+  configName String
+  revision   Int
+  /// When the source's text was last written (the content match's recency, decision 250's rule); kept by the rebuild.
+  updatedAt  DateTime                @updatedAt
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  page    Page     @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, pageId])
+  @@index([tenantId, commentId])
+  /// The rebuild's page: rows built at an older revision.
+  @@index([tenantId, revision])
 }

@@ -8,25 +8,53 @@ import * as Y from 'yjs';
 import { getSchema } from '@tiptap/react';
 
 import { PAGE_SCHEMA_REVISION, isAllowedPageUri, itemTextSchemaExtensions, pageSchemaExtensions } from '@/lib/pages/schema';
-import { pageSchema, projectDoc, projectDocumentJson, projectState, replaceDocContent } from '@/lib/pages/projection';
+import { pageReferences, pageSchema, projectDoc, projectDocumentJson, projectState, replaceDocContent } from '@/lib/pages/projection';
 
 function para(text: string, marks?: unknown[]) {
     return { type: 'paragraph', content: [{ type: 'text', text, ...(marks ? { marks } : {}) }] };
 }
 
 describe('the page schema', () => {
-    it("holds decision 351's blocks and nothing for images, embeds or checkbox lists", () => {
+    it("holds decision 351's blocks and 4.1c's references, the page image of 4.4c, and nothing for external embeds or checkbox lists", () => {
         const nodes = Object.keys(pageSchema().nodes).sort();
         expect(nodes).toEqual(
-            ['blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'listItem', 'orderedList', 'paragraph', 'table', 'tableCell', 'tableHeader', 'tableOfContents', 'tableRow', 'text'].sort(),
+            [
+                'blockquote', 'bulletList', 'callout', 'codeBlock', 'details', 'detailsContent', 'detailsSummary', 'doc', 'hardBreak', 'heading', 'horizontalRule', 'image', 'listItem', 'orderedList', 'pageLink',
+                'paragraph', 'personMention', 'table', 'tableCell', 'tableHeader', 'tableOfContents', 'tableRow', 'text', 'workItemEmbed', 'workItemMention',
+            ].sort(),
         );
         expect(Object.keys(pageSchema().marks).sort()).toEqual(['bold', 'code', 'italic', 'link', 'strike']);
-        expect(PAGE_SCHEMA_REVISION).toBe(1);
+        expect(PAGE_SCHEMA_REVISION).toBe(3);
     });
 
-    it('item text is the subset: no table, toggle, callout or table of contents', () => {
+    it("an image holds one attribute, its attachment's id: a src, an alt, a title, a URL or a data: URI never survives (4.4c, ADR 0005 §6.7)", () => {
+        expect(Object.keys(pageSchema().nodes.image!.spec.attrs ?? {})).toEqual(['attachmentId']);
+        const own = 'cmpageimageattachment0001';
+        const image = (attrs: Record<string, unknown>) => ({ type: 'doc', content: [{ type: 'image', attrs }, { type: 'paragraph', content: [{ type: 'text', text: 'after' }] }] });
+        const kept = projectDocumentJson(image({ attachmentId: own, src: 'https://evil.test/x.png', alt: 'x', title: 'y' }), { embeddedIds: new Set([own]) });
+        expect(kept.ok).toBe(true);
+        if (!kept.ok) return;
+        expect(JSON.stringify(kept.contentJson)).toContain(`"attachmentId":"${own}"`);
+        expect(JSON.stringify(kept.contentJson)).not.toMatch(/evil|src|alt|title/);
+        // An image is no text: the plain text, and so the search vector and the Markdown, leave it out.
+        expect(kept.plainText).toBe('after');
+        for (const attrs of [{ src: 'https://evil.test/x.png' }, { src: 'data:image/png;base64,AAAA' }, { attachmentId: 'https://evil.test/x.png' }, { attachmentId: '' }, {}]) {
+            const out = projectDocumentJson(image(attrs), { embeddedIds: new Set([own]) });
+            expect(out.ok && JSON.stringify(out.contentJson)).not.toMatch(/"image"|evil|data:/);
+            expect(out.ok && out.drops.nodes).toBe(1);
+        }
+        // Another page's attachment, or one removed since: dropped by the store path, which passes the page's own ids.
+        const foreign = projectDocumentJson(image({ attachmentId: 'cmanotherpagesattachment01' }), { embeddedIds: new Set([own]) });
+        expect(foreign.ok && JSON.stringify(foreign.contentJson)).not.toContain('"image"');
+        // With no ids given (the browser, a version's read) a well-formed id is kept; the read route still decides what is served.
+        const unchecked = projectDocumentJson(image({ attachmentId: 'cmanotherpagesattachment01' }));
+        expect(unchecked.ok && JSON.stringify(unchecked.contentJson)).toContain('"image"');
+    });
+
+    it('item text is the subset: no table, toggle, callout, table of contents, work-item chip, embed or page link; person mentions yes', () => {
         const nodes = Object.keys(getSchema(itemTextSchemaExtensions()).nodes);
-        for (const n of ['table', 'details', 'callout', 'tableOfContents']) expect(nodes).not.toContain(n);
+        for (const n of ['table', 'details', 'callout', 'tableOfContents', 'workItemMention', 'workItemEmbed', 'pageLink']) expect(nodes).not.toContain(n);
+        expect(nodes).toContain('personMention');
         for (const n of ['paragraph', 'heading', 'bulletList', 'orderedList', 'blockquote', 'codeBlock', 'horizontalRule', 'hardBreak']) expect(nodes).toContain(n);
         expect(getSchema(pageSchemaExtensions()).nodes.callout).toBeDefined();
     });
@@ -36,6 +64,49 @@ describe('the page schema', () => {
         for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', '/\\evil.test', 'ftp://x', '', ' ', 'x'.repeat(3000), 42, null]) {
             expect(isAllowedPageUri(bad)).toBe(false);
         }
+    });
+});
+
+describe('reference nodes (4.1c)', () => {
+    it('keep only an id; a node without a valid id is dropped and counted; no text reaches plainText', () => {
+        const out = projectDocumentJson({
+            type: 'doc',
+            content: [
+                {
+                    type: 'paragraph',
+                    content: [
+                        { type: 'text', text: 'Ask ' },
+                        { type: 'personMention', attrs: { id: 'user_1', name: 'Ada Secret' } },
+                        { type: 'text', text: ' about ' },
+                        { type: 'workItemMention', attrs: { id: 'wi_1', key: 'ISL-1', title: 'leak' } },
+                        { type: 'pageLink', attrs: { id: 'bad id!' } },
+                        { type: 'personMention', attrs: {} },
+                    ],
+                },
+                { type: 'workItemEmbed', attrs: { id: 'wi_2' } },
+            ],
+        });
+        expect(out.ok).toBe(true);
+        if (!out.ok) return;
+        const json = JSON.stringify(out.contentJson);
+        expect(json).not.toMatch(/Ada Secret|ISL-1|leak|bad id/);
+        expect(json).toContain('"personMention"');
+        expect(json).toContain('"workItemEmbed"');
+        expect(out.plainText).not.toMatch(/user_1|wi_1|wi_2/);
+        expect(out.drops.nodes).toBe(2);
+        expect(pageReferences(out.contentJson)).toEqual({ people: ['user_1'], workItems: ['wi_1', 'wi_2'], pages: [] });
+    });
+
+    it('pageReferences dedupes and reads every kind, nested', () => {
+        const refs = pageReferences({
+            type: 'doc',
+            content: [
+                { type: 'callout', content: [{ type: 'paragraph', content: [{ type: 'pageLink', attrs: { id: 'p1' } }, { type: 'pageLink', attrs: { id: 'p1' } }] }] },
+                { type: 'paragraph', content: [{ type: 'personMention', attrs: { id: 'u1' } }, { type: 'personMention', attrs: { id: 'u1' } }] },
+                { type: 'workItemEmbed', attrs: { id: 'w1' } },
+            ],
+        });
+        expect(refs).toEqual({ people: ['u1'], workItems: ['w1'], pages: ['p1'] });
     });
 });
 

@@ -14,16 +14,27 @@
  * comment until the answer is cleared, and "Mark as answer" is offered where
  * the field set shows the answer: `commentAffordances`, the same module.
  *
- * A comment's text is written in `MentionTextarea` (the `@` picker) and shown
- * by `MentionText`: a token is a chip only for a person the server recorded
- * for that comment (`mentions`), and a key links to its item (2.7d).
+ * A comment is rich text since 4.1g (decision 340): written in the editor's
+ * item-text mode (`ItemTextBox`, loaded when a person starts writing, never
+ * with the detail's first paint) and shown by `ItemRichText`: a mention is a
+ * chip only for a person the server recorded for that comment (`mentions`),
+ * and a key links to its item (decision 131). The Activity renders comments
+ * the same way, its mentions as names, never chips.
+ *
+ * Files are attached while a comment is written (4.4b): each upload names the
+ * item, and the comment binds the finished ones it is posted with
+ * (`uploadIds`). "Attach files" shows only where the server said the caller
+ * may (`viewer.attachToComment` of the item's attachments read); a comment's
+ * files are listed under it, removed by their author through the undo toast
+ * where the server said so (`removable`).
  *
  * The comment and activity lists follow inflect-compliance's task detail
  * page (lines 1586–1678) and `PanelActivityFeed.tsx` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e; written fresh here.
  */
+import NextLink from 'next/link';
 import { useTranslations } from 'next-intl';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
@@ -31,10 +42,12 @@ import { commentAffordances } from '@/app-layer/policies/comment.policies';
 import { Input } from '@/components/ui/input';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
-import { useCurrentUserId, usePermissions, useTenantContext } from '@/lib/tenant-context-provider';
+import { pagePath } from '@/lib/pages/paths';
+import { useCurrentUserId, usePermissions, useTenantContext, useTenantHref } from '@/lib/tenant-context-provider';
 import type { ActivityEntryRow, RelationRow } from '@/lib/work-items/types';
 
 import { memberLabel, useMembers, useWorkConfig } from '../data/use-work-config';
+import { LazyPageLinkPicker } from './lazy-page-panels';
 import {
     itemPaths,
     useWorkItemCollab,
@@ -47,8 +60,11 @@ import { AssigneePicker } from '../pickers';
 import { WorkItemPicker } from '../WorkItemPicker';
 import { activityPhraseKey } from './activity-phrases';
 import { useUsableRecipientLists } from '@/components/recipient-lists/use-recipient-lists';
-import { MentionText } from '../mentions/MentionText';
-import { MentionTextarea } from '../mentions/MentionTextarea';
+import { itemTextHasContent, type ItemTextDocument } from '@/lib/pages/item-text';
+import { ItemRichText, ItemTextBox, ItemTextPrompt } from '../mentions/ItemText';
+import { useAttachmentRemoval, useWorkItemAttachments } from '../data/use-attachments';
+import { useUploads } from '../data/use-uploads';
+import { AttachmentList, UploadingRows } from '../attachments/AttachmentList';
 
 function useMemberName() {
     const tName = useTranslations('workItems');
@@ -66,24 +82,53 @@ export interface CommentsAnswerProps {
     onMark: (commentId: string) => void;
 }
 
-export function CommentsPanel({ workItemId, answer }: { workItemId: string; answer?: CommentsAnswerProps }) {
+export function CommentsPanel({
+    workItemId,
+    answer,
+    onWriting,
+}: {
+    workItemId: string;
+    answer?: CommentsAnswerProps;
+    /** Whether the person is writing a comment (a draft, or a comment being edited), for "Here now" (4.3c). */
+    onWriting?: (writing: boolean) => void;
+}) {
     const tComments = useTranslations('workItems');
     const { data, error } = useWorkItemComments(workItemId);
     const collab = useWorkItemCollab(workItemId);
     const perms = usePermissions();
     const { userId, permissions } = useTenantContext();
     const nameOf = useMemberName();
-    const [draft, setDraft] = useState('');
-    const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+    // The editor mounts (and its code loads) when a person starts writing.
+    const [composing, setComposing] = useState(false);
+    const [draft, setDraft] = useState<ItemTextDocument | null>(null);
+    // A new editor per sent comment: it starts empty.
+    const [draftKey, setDraftKey] = useState(0);
+    const [editing, setEditing] = useState<{ id: string; initial: ItemTextDocument | null; body: ItemTextDocument | null } | null>(null);
 
     const canComment = perms.work_items.comment === true;
+    const attachments = useWorkItemAttachments(workItemId);
+    const mayAttach = attachments.data?.viewer.attachToComment === true;
+    const uploads = useUploads({ workItemId, parent: 'COMMENT' });
+    const { remove: removeFile } = useAttachmentRemoval(workItemId);
+    // A comment's file taken away at once, put back on undo.
+    const [hiddenFiles, setHiddenFiles] = useState<ReadonlySet<string>>(new Set());
+    const fileInput = useRef<HTMLInputElement>(null);
+    const draftReady = draft !== null && itemTextHasContent(draft) && !uploads.busy;
+    const writing = draftReady || editing !== null;
+    useEffect(() => {
+        onWriting?.(writing);
+    }, [onWriting, writing]);
+    useEffect(() => () => onWriting?.(false), [onWriting]);
 
     const submit = async () => {
-        const body = draft.trim();
-        if (!body) return;
+        if (!draft || !itemTextHasContent(draft)) return;
         // The text stays in the box until the server accepts it.
-        const ok = await collab.addComment(body, userId);
-        if (ok) setDraft('');
+        const ok = await collab.addComment(draft, userId, uploads.finishedUploadIds);
+        if (ok) {
+            setDraft(null);
+            setDraftKey((k) => k + 1);
+            uploads.clearDone();
+        }
     };
 
     return (
@@ -93,8 +138,35 @@ export function CommentsPanel({ workItemId, answer }: { workItemId: string; answ
             </h2>
             {canComment && (
                 <div className="space-y-tight">
-                    <MentionTextarea aria-label={tComments('detail.newComment')} value={draft} onValueChange={setDraft} rows={3} />
-                    <Button variant="secondary" onClick={submit} disabled={!draft.trim()} text={tComments('detail.addComment')} />
+                    {composing ? (
+                        <ItemTextBox key={draftKey} initial={null} onChange={setDraft} onSubmit={() => void submit()} label={tComments('detail.newComment')} placeholder={tComments('detail.commentPlaceholder')} autoFocus />
+                    ) : (
+                        <ItemTextPrompt label={tComments('detail.newComment')} text={tComments('detail.commentPlaceholder')} onOpen={() => setComposing(true)} />
+                    )}
+                    {composing && <UploadingRows files={uploads.files} onDismiss={uploads.dismiss} />}
+                    {composing && (
+                        <div className="flex gap-tight">
+                            <Button variant="secondary" onClick={submit} disabled={!draftReady} text={tComments('detail.addComment')} />
+                            {mayAttach && (
+                                <>
+                                    <input
+                                        ref={fileInput}
+                                        type="file"
+                                        multiple
+                                        className="sr-only"
+                                        tabIndex={-1}
+                                        aria-label={tComments('attachments.attachToComment')}
+                                        onChange={(e) => {
+                                            const chosen = Array.from(e.target.files ?? []);
+                                            e.target.value = '';
+                                            void uploads.add(chosen);
+                                        }}
+                                    />
+                                    <Button variant="ghost" text={tComments('attachments.attachToComment')} onClick={() => fileInput.current?.click()} />
+                                </>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
             {error && <p role="alert">{tComments('detail.loadFailed')}</p>}
@@ -118,19 +190,20 @@ export function CommentsPanel({ workItemId, answer }: { workItemId: string; answ
                             </p>
                             {isEditing ? (
                                 <div className="mt-2 space-y-tight">
-                                    <MentionTextarea
-                                        aria-label={tComments('detail.editComment')}
-                                        value={editing.body}
-                                        onValueChange={(body) => setEditing({ id: c.id, body })}
-                                        rows={3}
+                                    <ItemTextBox
+                                        initial={editing.initial}
+                                        onChange={(body) => setEditing((e) => (e && e.id === c.id ? { ...e, body } : e))}
+                                        label={tComments('detail.editComment')}
+                                        autoFocus
                                     />
                                     <div className="flex gap-tight">
                                         <Button
                                             variant="secondary"
                                             text={tComments('detail.saveComment')}
-                                            disabled={!editing.body.trim()}
+                                            disabled={!editing.body || !itemTextHasContent(editing.body)}
                                             onClick={async () => {
-                                                const ok = await collab.editComment(c.id, editing.body.trim());
+                                                if (!editing.body) return;
+                                                const ok = await collab.editComment(c.id, editing.body);
                                                 if (ok) setEditing(null);
                                             }}
                                         />
@@ -138,7 +211,27 @@ export function CommentsPanel({ workItemId, answer }: { workItemId: string; answ
                                     </div>
                                 </div>
                             ) : (
-                                <MentionText text={c.body} mentions={c.mentions} className="mt-1 whitespace-pre-wrap text-sm text-content-default" />
+                                <ItemRichText document={c.body} mentions={c.mentions} className="mt-1 text-sm text-content-default" />
+                            )}
+                            {(c.attachments ?? []).some((a) => !hiddenFiles.has(a.id)) && (
+                                <div className="mt-2">
+                                    <AttachmentList
+                                        attachments={(c.attachments ?? []).filter((a) => !hiddenFiles.has(a.id))}
+                                        nameOf={nameOf}
+                                        label={tComments('attachments.commentFiles', { name: nameOf(c.authorUserId) })}
+                                        onRemove={(a) =>
+                                            removeFile(a, {
+                                                hide: () => setHiddenFiles((h) => new Set(h).add(a.id)),
+                                                restore: () =>
+                                                    setHiddenFiles((h) => {
+                                                        const next = new Set(h);
+                                                        next.delete(a.id);
+                                                        return next;
+                                                    }),
+                                            })
+                                        }
+                                    />
+                                </div>
                             )}
                             {allowed.isAnswer && <p className="mt-1 text-xs text-content-muted">{tComments('answer.locked')}</p>}
                             {!isEditing && (mayEdit || deleteBasis || markAnswer) && (
@@ -158,7 +251,7 @@ export function CommentsPanel({ workItemId, answer }: { workItemId: string; answ
                                             size="sm"
                                             text={tComments('detail.edit')}
                                             aria-label={tComments('detail.editCommentBy', { name: nameOf(c.authorUserId) })}
-                                            onClick={() => setEditing({ id: c.id, body: c.body })}
+                                            onClick={() => setEditing({ id: c.id, initial: c.body, body: c.body })}
                                         />
                                     )}
                                     {deleteBasis && (
@@ -210,6 +303,8 @@ export function ActivityPanel({ workItemId }: { workItemId: string }) {
                         <li key={`${e.kind}-${e.id}`} className="text-sm text-content-default">
                             <span className="font-medium">{nameOf(e.actorUserId)}</span> {phrase}
                             <span className="text-content-muted"> · {formatDateTime(e.createdAt)}</span>
+                            {/* The comment's text (4.1g): its mentions as names, never chips (the Activity reads no rows). */}
+                            {e.kind === 'comment' && e.comment?.body && <ItemRichText document={e.comment.body} className="mt-1 text-sm text-content-muted" />}
                         </li>
                     );
                 })}
@@ -297,6 +392,9 @@ export function RelationsPanel({ workItemId, canEdit }: { workItemId: string; ca
 
 export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdit: boolean }) {
     const tLinks = useTranslations('workItems');
+    const tenantHref = useTenantHref();
+    const perms = usePermissions();
+    const readsPages = perms.pages?.view === true;
     const { data } = useWorkItemLinks(workItemId);
     const collab = useWorkItemCollab(workItemId);
     const [location, setLocation] = useState('');
@@ -318,15 +416,25 @@ export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdi
             <ul className="space-y-tight" aria-label={tLinks('detail.links')}>
                 {(data ?? []).map((l) => (
                     <li key={l.id} className="flex items-center justify-between gap-2 text-sm">
-                        <a href={l.location} target="_blank" rel="noopener noreferrer nofollow" className="text-content-info underline">
-                            {l.title || l.location}
-                        </a>
+                        {l.type === 'PAGE' ? (
+                            l.access === 'read' && l.title !== null ? (
+                                <NextLink href={tenantHref(pagePath(l.location))} className="text-content-info underline">
+                                    {l.title}
+                                </NextLink>
+                            ) : (
+                                <span className="text-content-muted">{tLinks('detail.pageNoAccess')}</span>
+                            )
+                        ) : (
+                            <a href={l.location} target="_blank" rel="noopener noreferrer nofollow" className="text-content-info underline">
+                                {l.title || l.location}
+                            </a>
+                        )}
                         {canEdit && (
                             <Button
                                 variant="ghost"
                                 size="sm"
                                 text={tLinks('detail.remove')}
-                                aria-label={tLinks('detail.removeLink', { name: l.title || l.location })}
+                                aria-label={tLinks('detail.removeLink', { name: l.type === 'PAGE' ? (l.title ?? tLinks('detail.pageNoAccess')) : l.title || l.location })}
                                 onClick={() => collab.removeLink(l.id)}
                             />
                         )}
@@ -339,6 +447,7 @@ export function LinksPanel({ workItemId, canEdit }: { workItemId: string; canEdi
                     <Input aria-label={tLinks('detail.linkUrl')} placeholder={tLinks('detail.linkUrlPlaceholder')} value={location} onChange={(e) => setLocation(e.target.value)} />
                     <Input aria-label={tLinks('detail.linkTitle')} value={title} onChange={(e) => setTitle(e.target.value)} />
                     <Button variant="secondary" text={tLinks('detail.addLink')} disabled={!location.trim()} onClick={add} />
+                    {readsPages && <LazyPageLinkPicker workItemId={workItemId} />}
                 </div>
             )}
         </section>

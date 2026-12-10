@@ -51,9 +51,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      # Reads the lockfile only; installs nothing. Fails on a moderate or
-      # worse advisory in a production dependency.
-      - run: npm audit --omit=dev --audit-level=moderate
+      # Reads the lockfile only; installs nothing. `npm audit --omit=dev`
+      # through the gate (sub-phase 4.2a, decision 386): fails on a moderate
+      # or worse advisory in a production dependency that
+      # security/audit-allowlist.json does not record, on an expired or stale
+      # entry, and when the registry gave no report.
+      - run: node scripts/audit-gate.mjs
 
   typecheck:
     name: Typecheck
@@ -98,7 +101,7 @@ jobs:
   integration:
     name: Integration
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     # The DB-backed suites (tests/integration) against a real Postgres, the
@@ -126,6 +129,10 @@ jobs:
       DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:6432/islestone_test
       DIRECT_DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_test
       REDIS_URL: redis://:islestone_ci@127.0.0.1:6379
+      # Sub-phase 4.4a: the file check against a real clamd
+      # (tests/integration/file-check-clamav.test.ts fails, rather than skips,
+      # under CI without it).
+      CLAMAV_HOST: 127.0.0.1:3310
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,6 +141,20 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # ClamAV (decision 450), the image production runs, pinned by index
+      # digest. Started first: clamd takes a minute to load its signatures,
+      # which the install below covers. The image carries its own signature
+      # database, so freshclam is off here: no download from
+      # database.clamav.net on every run (it throttles CI), and the EICAR test
+      # string is in the main database the image ships.
+      - name: Start ClamAV
+        run: |
+          docker run -d --name islestone-ci-clamav -p 127.0.0.1:3310:3310 \
+            -e CLAMAV_NO_FRESHCLAMD=true \
+            -e CLAMD_CONF_ConcurrentDatabaseReload=no \
+            -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
+            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
       # `postinstall` runs `prisma generate`.
       - run: npm ci
       # Islestone's Postgres image, built from this pull request, with
@@ -141,6 +162,14 @@ jobs:
       # role a member of it), and PgBouncer in front of it.
       - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_test --pgbouncer
+      - name: Wait for clamd
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec islestone-ci-clamav clamdcheck.sh >/dev/null 2>&1; then echo "clamd answers"; exit 0; fi
+            sleep 5
+          done
+          docker logs islestone-ci-clamav | tail -50
+          exit 1
       # A service container takes no command line, so docker-compose.yml's
       # flags are set at run time: the policy BullMQ needs, then the
       # password REDIS_URL names (a throwaway CI value).
@@ -207,6 +236,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # ClamAV beside the harness (4.4c, decision 519): `upload-start` is refused
+      # while the scanner does not answer. The image and flags are the
+      # Integration job's; started early, clamd takes a minute to load.
+      - name: Start ClamAV
+        run: |
+          docker run -d --name islestone-ci-clamav -p 127.0.0.1:3310:3310 \
+            -e CLAMAV_NO_FRESHCLAMD=true \
+            -e CLAMD_CONF_ConcurrentDatabaseReload=no \
+            -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
+            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
       - run: npm ci
       - name: Build and start Postgres (pg_stat_statements) and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_perf --pgbouncer --pg-stat-statements
@@ -244,10 +284,31 @@ jobs:
         with:
           name: next-build
           path: .next
+      # The artifact holds .next only; the canvas's tldraw assets are copied into
+      # public/ by `npm run build`'s prebuild, so a job that downloads the build
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a), and so
+      # pdf.js's worker for the PDF preview (scripts/pdfjs-assets.mjs, 4.4b).
+      - name: Copy the canvas assets and pdf.js's worker into public/
+        run: node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs
       - name: Configure Redis (noeviction, password)
         run: |
           docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET maxmemory-policy noeviction
           docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET requirepass islestone_ci
+      # The sampled attachments' bytes in the local store the harness's app
+      # serves (4.4c, decision 519): a dump holds rows, never objects.
+      - name: Write the seed's sampled file bytes
+        run: npm run seed:scale -- --shape 10k --file-bytes
+        env:
+          STORAGE_PROVIDER: local
+          FILE_STORAGE_PATH: ${{ github.workspace }}/.perf-cache/files/store
+      - name: Wait for clamd
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec islestone-ci-clamav clamdcheck.sh >/dev/null 2>&1; then echo "clamd answers"; exit 0; fi
+            sleep 5
+          done
+          docker logs islestone-ci-clamav | tail -50
+          exit 1
       - name: Start the built app (scripts/perf/serve.sh)
         run: scripts/perf/serve.sh start
       # Latency at 10k, reported (decision 168); a run that measured nothing fails.
@@ -256,6 +317,18 @@ jobs:
       - name: Stop the app
         if: always()
         run: scripts/perf/serve.sh stop
+      # The harness has written to the seed (issue #146): production looks like
+      # this seed, not the freshly made one, and a plan that holds only on a
+      # fresh seed is a plan that flips in use. Its report goes beside the first.
+      # The plans' shape blocks here (no sequential scan, the named indexes,
+      # their conditions); the buffer budgets, measured on the fresh seed and
+      # blocking above, are reported only (PERF_PLAN_BUFFERS=report).
+      - name: Plan checks on the seed the harness wrote to (blocking)
+        env:
+          PERF_REPORT_DIR: perf-report/after-harness
+          PERF_PLAN_RUN: after the harness
+          PERF_PLAN_BUFFERS: report
+        run: npm run test:perf -- --ci tests/perf/plans.test.ts
       - name: Upload the performance report
         if: always()
         uses: actions/upload-artifact@v7
@@ -350,6 +423,23 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Sub-phase 4.2a: no route's first-load JavaScript grows by more than
+      # 1 KB over its record, and none carries tldraw (docs/canvas.md, "The
+      # bundle"). Growth that is meant is recorded again with --write.
+      - name: First-load JavaScript
+        run: node scripts/first-load-js.mjs --check scripts/first-load-js.json
+      # Sub-phase 4.4a: a dynamic path in server code makes Turbopack trace
+      # the whole repository into the standalone server (docs, sources,
+      # tests); that build only warns. The standalone output holds the server
+      # and what it traced, nothing from the repository's own tree.
+      - name: The standalone server carries no repository files
+        run: |
+          extra=$(ls -A .next/standalone | grep -vxE '\.next|node_modules|package\.json|server\.js' || true)
+          if [ -n "$extra" ]; then
+            echo "::error::.next/standalone carries repository files (a dynamic filesystem path traced the whole project; see the build's warnings):"
+            echo "$extra"
+            exit 1
+          fi
       # The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs,
       # sub-phase 1.6), into dist/; not uploaded.
       - run: npm run build:worker
@@ -464,14 +554,14 @@ jobs:
       - name: Upload the app scan to GitHub Security
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-app.sarif
           category: trivy-image-app
       - name: Upload the worker scan to GitHub Security
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-worker.sarif
           category: trivy-image-worker
@@ -516,6 +606,12 @@ jobs:
         with:
           name: next-build
           path: .next
+      # The artifact holds .next only; the canvas's tldraw assets are copied into
+      # public/ by `npm run build`'s prebuild, so a job that downloads the build
+      # copies them itself (scripts/canvas-assets.mjs, sub-phase 4.2a), and so
+      # pdf.js's worker for the PDF preview (scripts/pdfjs-assets.mjs, 4.4b).
+      - name: Copy the canvas assets and pdf.js's worker into public/
+        run: node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs
       - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
         run: scripts/ci-postgres.sh islestone_e2e --pgbouncer
       # A service container takes no command line, so docker-compose.yml's

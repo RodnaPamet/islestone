@@ -6,8 +6,8 @@
  *   2. duplicate calls within one day collapse (skipDuplicates).
  *   3. the row carries the caller's tenant-scoped link and the item label.
  *   4. a muted type writes nothing and publishes nothing.
- *   5. a fresh insert reaches the SSE bus with the ROW's id; a duplicate and
- *      another user's subscription do not.
+ *   5. a fresh insert records a content-free `notification` notice for the
+ *      assignee (4.3a, decision 426); a duplicate records none.
  *
  * Copied from inflect-compliance `tests/unit/notifications/assignment.test.ts`
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e and rewritten over Islestone's
@@ -21,11 +21,7 @@ import {
     createAssignmentNotification,
     type AssignmentTarget,
 } from '@/app-layer/notifications/assignment';
-import {
-    __resetNotificationBusForTests,
-    subscribeToNotifications,
-    type NotificationEvent,
-} from '@/lib/notifications/notification-bus';
+import { openNoticeCollector } from '@/lib/live/collector';
 
 const NOW = new Date('2026-05-28T12:00:00Z');
 
@@ -72,10 +68,6 @@ function makeDb(opts: { count?: number; muted?: string[]; prefs?: Array<{ userId
         },
     };
 }
-
-beforeEach(() => {
-    __resetNotificationBusForTests();
-});
 
 describe('buildAssignmentDedupeKey', () => {
     it('formats as tenantId:TYPE:entityId:userId:YYYY-MM-DD', () => {
@@ -130,14 +122,13 @@ describe('createAssignmentNotification', () => {
 
     it('writes NOTHING and publishes NOTHING when the workspace muted the type', async () => {
         const db = makeDb({ muted: ['WORK_ITEM_ASSIGNED'] });
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'user-1', send: (e) => received.push(e) });
+        const collector = openNoticeCollector(db, 'tenant-1');
 
         const result = await createAssignmentNotification(db as never, 'WORK_ITEM_ASSIGNED', makeTarget(), NOW);
 
         expect(result).toEqual({ status: 'muted' });
         expect(db.notification.createMany).not.toHaveBeenCalled();
-        expect(received).toEqual([]);
+        expect(collector.intents).toEqual([]);
         expect(db.tenantNotificationSettings.findUnique).toHaveBeenCalledWith(
             expect.objectContaining({ where: { tenantId: 'tenant-1' } }),
         );
@@ -161,50 +152,24 @@ describe('createAssignmentNotification', () => {
     });
 });
 
-describe('createAssignmentNotification — SSE publish', () => {
-    it('fans the event to the SSE bus when the row inserts, with the ROW id', async () => {
+describe('createAssignmentNotification — the change notice (4.3a)', () => {
+    it('records a content-free `notification` notice for the assignee when the row inserts', async () => {
         const db = makeDb();
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'user-1', send: (e) => received.push(e) });
+        const collector = openNoticeCollector(db, 'tenant-1');
 
         await createAssignmentNotification(db as never, 'WORK_ITEM_ASSIGNED', makeTarget(), NOW);
 
-        expect(received).toHaveLength(1);
-        expect(received[0]).toEqual({
-            id: 'notif-row-1',
-            type: 'WORK_ITEM_ASSIGNED',
-            title: 'You were assigned a work item',
-            body: 'ISL-42 "Patch firewall" is now yours.',
-            read: false,
-            linkUrl: '/t/acme/work-items/wi-1',
-            createdAt: '2026-05-28T12:00:05.000Z',
-        });
-        expect(db.notification.findMany).toHaveBeenCalledWith(
-            expect.objectContaining({
-                where: { tenantId: 'tenant-1', dedupeKey: { in: ['tenant-1:WORK_ITEM_ASSIGNED:wi-1:user-1:2026-05-28'] } },
-            }),
-        );
-    });
-
-    it('SKIPS the bus publish when skipDuplicates collapses the insert', async () => {
-        const db = makeDb({ count: 0 });
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'user-1', send: (e) => received.push(e) });
-
-        await createAssignmentNotification(db as never, 'WORK_ITEM_ASSIGNED', makeTarget(), NOW);
-
-        expect(received).toEqual([]);
+        expect(collector.intents).toEqual([{ kind: 'notification', userId: 'user-1' }]);
+        // No read-back of the inserted rows: the notice names the person only.
         expect(db.notification.findMany).not.toHaveBeenCalled();
     });
 
-    it('does NOT publish to a subscriber on a different (tenant, user)', async () => {
-        const db = makeDb();
-        const other: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'someone-else', send: (e) => other.push(e) });
-        subscribeToNotifications({ tenantId: 'tenant-2', userId: 'user-1', send: (e) => other.push(e) });
+    it('records nothing when skipDuplicates collapses the insert', async () => {
+        const db = makeDb({ count: 0 });
+        const collector = openNoticeCollector(db, 'tenant-1');
 
         await createAssignmentNotification(db as never, 'WORK_ITEM_ASSIGNED', makeTarget(), NOW);
 
-        expect(other).toEqual([]);
+        expect(collector.intents).toEqual([]);
     });
 });

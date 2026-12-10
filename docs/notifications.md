@@ -69,10 +69,13 @@ Each one, in order:
 2. inserts with `createMany({ skipDuplicates: true })`, so a repeat the same
    day collapses and the caller's transaction is never aborted by a unique
    violation;
-3. only when a row was inserted, reads the row's real id back
-   (`inserted-ids.ts`) and publishes it to the in-process bus
-   (`src/lib/notifications/notification-bus.ts`), filtered by workspace AND
-   user. The event carries the row id, which the bell needs to mark it read.
+3. for each person whose row it inserted, records a content-free
+   `{ kind: 'notification', userId }` change notice in the transaction it
+   writes in (`recordNotice`, sub-phase 4.3a, decision 426), published after
+   the commit on the workspace's change-notice channel, so a bell a job
+   writes reaches the person's open tabs too. Nothing is read back: the
+   bell refetches its rows through the API (docs/live-updates.md, "The
+   bell").
 
 The work-item writers fill `workItemId` (2.7c); the intake bells leave it
 NULL.
@@ -106,17 +109,20 @@ by a zone; only "today" is computed in `NOTIFICATIONS_TZ`.
 | `/api/t/<slug>/notifications/<id>` | PATCH | 2.7c: `{ read?, done? }`: read or unread, Done or back in the Inbox; Done also marks it read. Another member's row is a silent no-op. |
 | `/api/t/<slug>/notifications/bulk` | POST | 2.7c: `{ action: 'mark-all-read' }`, or `{ action: 'update', ids (≤ 200), read?, done? }`; only the caller's rows change. |
 | `/api/t/<slug>/notification-preferences` | GET, PUT | 2.7c: the caller's preferences (see "Preferences"). |
-| `/api/t/<slug>/notifications/stream` | GET | The SSE stream: subscribes on connect, a heartbeat comment every 25 s, unsubscribes on abort. Node runtime, never cached. |
 
 Every role may read and change its own bell and Inbox (`assertCanRead`); no
 route takes a permission key, because nobody acts on anybody else's rows: the
 repository filters every read and write by user and workspace
 (`tests/integration/notification-per-user-scope.test.ts`).
-The stream authenticates at connect only: a session revoked while a stream is
-open keeps receiving that user's events until the connection drops (a known
-limitation, ADR 0005). The bus is in-process, so with several web processes a
-user sees live events only from the process their stream is on; the list is
-always complete.
+The bell hears its live updates through the change-notice stream
+(`GET /api/t/<slug>/change-notices`, sub-phase 4.3a; docs/live-updates.md):
+a `notification` notice naming the person makes it refetch its rows,
+debounced 500 ms, and it polls every 5 minutes while the stream is live and
+every 60 seconds while it is down. The stream re-checks its person's
+membership and session every minute and ends at once on an `access` notice,
+and the notices travel through Redis, so every process's streams hear every
+process's writes. 1.6's in-process bus, the `/notifications/stream` route and
+`NEXT_PUBLIC_NOTIFICATIONS_SSE` are retired.
 
 ## Email
 
@@ -427,6 +433,14 @@ Immediate email is offered for a returned week: `IMMEDIATE_EMAIL_TYPES` and the 
 ## Time off changed for you (3.5a)
 
 Owner decision 300 ([docs/workload.md](workload.md); ADR 0013 §8). One bell type, `TIME_OFF_CHANGED_BY_OTHER` (migration `20261223120000_notification_type_time_off`, alone), written by `createTimeOffChangedNotification` (`src/app-layer/notifications/time-off.ts`) after the commit of a time-off write whose writer (a holder of `workload.manage`) is not the person, asking `isInAppTypeEnabled` first like every writer. It names who and the dates ("Ana recorded time off for you on 7 Dec 2026.", "Ana removed your time off on …"), never the type, and links to the Workload page; `workItemId` is NULL. **In-app only, never email**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in migration `20261223120100_workload` naming both in-app-only types). One per write (the request id in the dedupe key). No over-capacity notification exists.
+
+## Page mentions (4.1c)
+
+Owner decisions 354 and 364 ([docs/pages.md](pages.md), "Mentions, embeds and links"). One bell type, `PAGE_MENTIONED` (migration `20270104120000_notification_type_page_mentioned`, alone), and one email type of the same name (`20270104120100_email_type_page_mentioned`, alone). After the collaboration server's store commits a newly recorded person mention, `emitPageMentionBells` (`src/app-layer/usecases/page-mention.ts`) rings each newly mentioned person (never the author) through `createPageMentionNotifications` (`src/app-layer/notifications/page-mention.ts`, asking `isInAppTypeEnabled` first): "You were mentioned on a page", "Ana mentioned you on "Plans".", linking to the page; the row carries `pageId` (`Notification.pageId`, `(pageId, tenantId)` → `Page`, `ON DELETE SET NULL ("pageId")`, migration `20270104120200_page_mentions_and_watchers`) and no `workItemId`. Then, for those whose preference is `IMMEDIATE` (the default; `IMMEDIATE_EMAIL_TYPES` and the CHECK `NotificationPreference_immediate_types` name it), one `PAGE_MENTIONED` email (`page-mentioned.tsx`) naming who and which page and linking to it, never the page's text (decision 130). The daily digest lists a `DAILY` member's unread `PAGE_MENTIONED` rows only when they still hold `pages.view` and the page is live and theirs to read (a workspace page, or one of a project their role sees). Page watchers (`PageWatcher`) are rung by a new comment (`PAGE_COMMENTED`, below). A mention in a page comment rings `PAGE_MENTIONED` the same way, from the comment's own write (4.1d).
+
+## Page comments (4.1d)
+
+Owner decision 364 ([docs/pages.md](pages.md), "Comments"). One bell type, `PAGE_COMMENTED` (migration `20270105120000_notification_type_page_commented`, alone), and no email type: in the bell and the daily digest only, so the preference CHECK is unchanged and its default is `DAILY` (`PREFERENCE_DEFAULTS`). After a page comment or reply commits, `addPageComment` (`src/app-layer/usecases/page-comment.ts`) first rings the people it newly mentions (`PAGE_MENTIONED`, above), then each of the page's watchers who is an ACTIVE member with `pages.view` and may still read the page (`pageMentionableAmong`), never the author and never someone the comment just mentioned, through `createPageCommentNotifications` (`src/app-layer/notifications/page-comment.ts`, asking `isInAppTypeEnabled` first): "New comment on a page", "Ana commented on "Plans"." or "Ana replied to a comment on "Plans".", linking to the page with `?comment=<id>`, which opens that conversation; the row carries `pageId`, deduped per comment and person. The commenter becomes a watcher, so a reply rings whoever started the conversation. An edit rings only the people it newly mentions; resolving, reopening and deleting ring nobody. Never the comment's text (decision 130). The digest lists a `DAILY` member's unread `PAGE_COMMENTED` rows under the same check as page mentions (`pages.view`, the page live and theirs to read).
 
 ## Retention (2.7c)
 

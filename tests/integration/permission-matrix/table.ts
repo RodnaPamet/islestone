@@ -92,6 +92,15 @@ export type Subject = Readonly<Record<string, string>>;
  */
 export type FixtureName =
     | 'item'
+    | 'heldItemFile'
+    | 'heldPageFile'
+    | 'pageAttachment'
+    | 'pagePdf'
+    | 'pagePdfToken'
+    | 'ownPageUpload'
+    | 'othersPageUpload'
+    | 'ownPageCommentAttachment'
+    | 'othersPageCommentAttachment'
     | 'itemWithDue'
     | 'itemWithRecurrence'
     | 'deletedItem'
@@ -118,6 +127,9 @@ export type FixtureName =
     | 'deletedGoal'
     | 'freshPage'
     | 'deletedPage'
+    | 'canvasPage'
+    | 'ownPageComment'
+    | 'othersPageComment'
     | 'freshInitiative'
     | 'finishedInitiative'
     | 'deletedInitiative'
@@ -168,10 +180,21 @@ export type FixtureName =
     | 'ownTimeOff'
     | 'annTimeOff'
     | 'futureCapacity'
-    | 'annOverWeek';
+    | 'annOverWeek'
+    | 'itemAttachment'
+    | 'ownCommentAttachment'
+    | 'othersCommentAttachment'
+    | 'availablePdf'
+    | 'availablePdfToken'
+    | 'ownUpload'
+    | 'othersUpload'
+    | 'freshWorkspaceChecklist'
+    | 'archivedWorkspaceChecklist'
+    | 'freshProjectChecklist'
+    | 'archivedProjectChecklist';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
-export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages';
+export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists';
 
 export interface MatrixRow {
     /** Relative to `src/app/api/t/[tenantSlug]/`. */
@@ -187,6 +210,8 @@ export interface MatrixRow {
     readonly query?: (s: Subject) => Record<string, string>;
     readonly body?: (s: Subject) => unknown;
     readonly ifMatch?: (s: Subject) => string;
+    /** Request headers beside the harness's own (the tus protocol's, 4.4b); a row with headers sends no JSON body unless it names one. */
+    readonly headers?: (s: Subject) => Record<string, string>;
     /** An id the response carries for a caller who may see the subject (lists). */
     readonly reveals?: (s: Subject) => string;
     /** For `refused` cells: does the refusal write an `AUTHZ_DENIED` row? Default true. */
@@ -203,7 +228,37 @@ export interface MatrixRow {
  */
 const GUEST_DENIED = g('denied');
 /** A read under `work_items.view` / `projects.view` of something in a visible project: every workspace-wide role. */
+/** A page comment's body: one paragraph of plain text, an item-text document (4.1d, decision 356). */
+function matrixDoc(text: string) {
+    return { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+}
+
+/** A tus creation's headers (4.4b): five bytes, its name and what it is attached to. */
+function tusCreation(fileName: string, parent: 'WORK_ITEM' | 'COMMENT', workItemId: string): Record<string, string> {
+    const b64 = (v: string) => Buffer.from(v, 'utf8').toString('base64');
+    return {
+        'tus-resumable': '1.0.0',
+        'upload-length': '5',
+        'upload-metadata': `filename ${b64(fileName)},parent ${b64(parent)},workItemId ${b64(workItemId)}`,
+    };
+}
+/** The headers of a page's tus creation (4.4c): the length and the metadata the page route reads. */
+function pageTusCreation(fileName: string, target: 'LISTED' | 'EMBEDDED' | 'COMMENT'): Record<string, string> {
+    const b64 = (v: string) => Buffer.from(v, 'utf8').toString('base64');
+    return { 'tus-resumable': '1.0.0', 'upload-length': '5', 'upload-metadata': `filename ${b64(fileName)},target ${b64(target)}` };
+}
+const TUS_PATCH = { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' };
+
 const READ = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
+/**
+ * A workspace checklist's change (4.5a): `checklists.manage` at the route, which Members and the narrowed member
+ * hold, and `admin.manage` in the usecase, refused past the key with an audited 403.
+ */
+const WS_CHECKLIST_MANAGE = c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied');
+/** A checklist's whole content: one section of one check. */
+function CHECKLIST_BODY(name: string) {
+    return { name, sections: [{ title: 'Before', checks: [{ title: 'Doors shut' }] }] };
+}
 /** A list filtered by project visibility: every workspace-wide role sees the subject. */
 const LIST = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
 /**
@@ -353,6 +408,11 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             fixture: 'itemWithDue', query: () => ({ from: '2051-05-15', to: '2051-06-15' }), reveals: (s) => s.workItemId, expect: LIST,
         },
         { route: 'work-items/by-key/[key]/route.ts', method: 'GET', key: 'work_items.view', subject: 'an item by its key', expect: READ },
+        // 4.1c (decision 353): a page's work-item chips, read under visibility.
+        { route: 'work-items/refs/route.ts', method: 'GET', key: 'work_items.view', subject: "an item's chip", query: (s) => ({ ids: s.workItemId }), expect: READ },
+        { route: 'work-items/rows/route.ts', method: 'GET', key: 'work_items.view', subject: "a changed item's list row", query: (s) => ({ ids: s.workItemId }), expect: READ },
+        // 4.3c (decision 434): an item's presence token, for every reader of the item, always read.
+        { route: 'work-items/[workItemId]/presence-token/route.ts', method: 'POST', key: 'work_items.view', subject: "an item's presence room", expect: READ },
         { route: 'work-items/bulk/assign/route.ts', method: 'POST', key: 'work_items.assign', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], assigneeId: s.annId }), expect: ITEM_ASSIGN },
         { route: 'work-items/bulk/state/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], stateCategory: 'STARTED' }), expect: ITEM_EDIT },
         { route: 'work-items/bulk/due/route.ts', method: 'POST', key: 'work_items.edit', subject: 'a fresh item', fixture: 'item', body: (s) => ({ workItemIds: [s.workItemId], dueDate: '2051-01-02' }), expect: ITEM_EDIT },
@@ -408,6 +468,37 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             // An admin moderates; anyone else is refused, audited.
             expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'refused'),
         },
+        // Sub-phase 4.4b: uploads, attachments and file reads. The routes take work_items.view; the usecases ask
+        // the parent's own key (edit for an item, comment for a comment's draft) and audit the refusal.
+        {
+            route: 'uploads/route.ts', method: 'POST', key: 'work_items.view', subject: 'an upload to a fresh item', fixture: 'item',
+            headers: (s) => tusCreation('matrix.txt', 'WORK_ITEM', s.workItemId!),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'refused', 'refused'),
+        },
+        {
+            route: 'uploads/route.ts', method: 'POST', key: 'work_items.view', subject: "a comment's draft upload on a fresh item", fixture: 'item',
+            headers: (s) => tusCreation('matrix.txt', 'COMMENT', s.workItemId!),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'ok'),
+        },
+        { route: 'uploads/[uploadId]/route.ts', method: 'PATCH', key: 'work_items.view', subject: "another member's upload", fixture: 'othersUpload', headers: () => TUS_PATCH, expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'uploads/[uploadId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "the caller's own unfinished upload", fixture: 'ownUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: READ },
+        { route: 'uploads/[uploadId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "another member's upload", fixture: 'othersUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'files/[attachmentId]/route.ts', method: 'GET', key: 'work_items.view', subject: "an available PDF's preview", fixture: 'availablePdf', query: () => ({ as: 'preview' }), expect: READ },
+        { route: 'files/[attachmentId]/content/route.ts', method: 'GET', key: 'work_items.view', subject: "the local store's download, by the caller's own token", fixture: 'availablePdfToken', query: (s) => ({ token: s.token! }), expect: READ },
+        // 4.4c (decision 462): "Allow this file" is an Owner's alone; a re-check may be asked by anyone who sees the file.
+        { route: 'files/[attachmentId]/allow/route.ts', method: 'POST', key: 'admin.tenant_lifecycle', subject: "an item's held file", fixture: 'heldItemFile', body: () => ({ reason: 'A supplier form the scanner misreads.' }), expect: OWNER_ONLY },
+        { route: 'files/[attachmentId]/recheck/route.ts', method: 'POST', key: 'work_items.view', subject: "an item's held file", fixture: 'heldItemFile', expect: READ },
+        { route: `${W}/attachments/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's attachments", expect: READ },
+        { route: `${W}/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.edit', subject: "a fresh item's attachment", fixture: 'itemAttachment', expect: ITEM_EDIT },
+        {
+            route: `${W}/comments/[commentId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.comment', subject: "a file of the caller's own comment", fixture: 'ownCommentAttachment',
+            expect: c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'ok'),
+        },
+        {
+            route: `${W}/comments/[commentId]/attachments/[attachmentId]/route.ts`, method: 'DELETE', key: 'work_items.comment', subject: "a file of another member's comment", fixture: 'othersCommentAttachment',
+            // Only the comment's author changes its files (decision 53), an admin included; the refusal is audited.
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'refused'),
+        },
         { route: `${W}/watchers/route.ts`, method: 'GET', key: 'work_items.view', subject: 'an item', expect: READ },
         { route: `${W}/watchers/route.ts`, method: 'POST', key: 'work_items.view', subject: 'the caller watching a visible item (self)', expect: READ },
         { route: `${W}/watchers/route.ts`, method: 'DELETE', key: 'work_items.view', subject: 'the caller unwatching a visible item (self)', expect: READ },
@@ -442,6 +533,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // Sub-phase 3.4a (decision 257): an item's estimate is a work-item field, in its team's unit (the matrix team estimates in points).
         { route: `${W}/estimate/route.ts`, method: 'PUT', key: 'work_items.edit', subject: 'a fresh item of a team that estimates', fixture: 'item', body: () => ({ value: 3, unit: 'POINTS' }), expect: ITEM_EDIT },
         { route: `${W}/ancestry/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's ancestry", expect: READ },
+        // 4.1c (decision 353): the pages that name an item, filtered by page visibility (none without pages.view).
+        { route: `${W}/pages/route.ts`, method: 'GET', key: 'work_items.view', subject: '"Mentioned in pages" of an item', expect: READ },
     ],
 
     reviews: [
@@ -619,6 +712,9 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // The pickers' roster: every workspace-wide member reads it, names and emails; never a GUEST (decision 204).
         { route: 'users/assignable/route.ts', method: 'GET', key: 'work_items.view', subject: 'the member roster', expect: WS_READ },
         { route: 'search/route.ts', method: 'GET', key: 'projects.view', subject: 'a search matching a visible item', query: (s) => ({ q: s.searchTerm }), reveals: (s) => s.sharedItemId, expect: LIST },
+        // 4.1f (decision 347): the palette's Pages group, for every reader of pages.
+        { route: 'search/files/route.ts', method: 'GET', key: 'projects.view', subject: 'a file-name search (4.4b)', query: () => ({ q: 'zebra' }), expect: WS_READ },
+        { route: 'search/pages/route.ts', method: 'GET', key: 'pages.view', subject: 'a page search matching a workspace page', query: () => ({ q: 'zebra' }), reveals: (s) => s.pageId, expect: WS_READ },
         { route: 'views/route.ts', method: 'GET', key: 'views.view', subject: 'the saved views', reveals: (s) => s.viewId, expect: c('ok', 'ok', 'ok', 'ok', g('denied'), 'ok', 'ok') },
         {
             route: 'views/route.ts', method: 'POST', key: 'views.create', subject: 'a personal view',
@@ -679,7 +775,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // Another member's row is never the caller's: absent from the bell, and a change to it changes nothing (the repository's user predicate).
         { route: 'notifications/route.ts', method: 'GET', key: null, subject: "another member's notification, in the caller's bell", fixture: 'othersNotification', reveals: (s) => s.id, expect: c('empty', 'empty', 'empty', 'empty', g('empty'), 'empty', 'empty') },
         { route: 'notifications/route.ts', method: 'GET', key: null, subject: "the caller's Inbox", fixture: 'ownNotification', query: () => ({ view: 'all' }), reveals: (s) => s.id, expect: SELF },
-        { route: 'notifications/stream/route.ts', method: 'GET', key: null, subject: "the caller's stream", expect: SELF },
+        // The change-notice stream (4.3a, decision 424): no key, a guest's included; each notice is filtered by its record's key.
+        { route: 'change-notices/route.ts', method: 'GET', key: null, subject: "the caller's change-notice stream", expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PUT', key: null, subject: "the caller's own notification", fixture: 'ownNotification', body: () => ({}), expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PATCH', key: null, subject: "the caller's own notification", fixture: 'ownNotification', body: () => ({ read: true, done: true }), reveals: () => '"updated":1', expect: SELF },
         { route: 'notifications/[id]/route.ts', method: 'PATCH', key: null, subject: "another member's notification", fixture: 'othersNotification', body: () => ({ read: true, done: true }), reveals: () => '"updated":1', expect: c('empty', 'empty', 'empty', 'empty', g('empty'), 'empty', 'empty') },
@@ -716,6 +813,7 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'admin/roles/[roleId]/route.ts', method: 'PATCH', key: 'admin.manage', subject: 'a fresh custom role', fixture: 'freshCustomRole', body: () => ({ description: 'Changed by the matrix' }), expect: ADMIN },
         { route: 'admin/roles/[roleId]/route.ts', method: 'DELETE', key: 'admin.manage', subject: 'a fresh custom role', fixture: 'freshCustomRole', expect: ADMIN },
         { route: 'admin/search-index/rebuild/route.ts', method: 'POST', key: 'admin.manage', subject: 'a forced rebuild', expect: ADMIN },
+        { route: 'admin/rich-text-conversion/route.ts', method: 'POST', key: 'admin.manage', subject: 'a conversion run', expect: ADMIN },
         { route: 'admin/security-settings/route.ts', method: 'GET', key: 'admin.manage', subject: "the workspace's security settings", expect: ADMIN },
         { route: 'admin/security-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's security settings", body: () => ({ mfaFailClosed: false }), expect: ADMIN },
         { route: 'admin/sessions/route.ts', method: 'GET', key: 'admin.members', subject: "the workspace's sessions", expect: ADMIN },
@@ -853,6 +951,10 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'workload/members/route.ts', method: 'GET', key: 'workload.manage', subject: "Settings → Workload's members", expect: WORKLOAD_MANAGE },
         { route: 'workload-settings/route.ts', method: 'GET', key: 'workload.view', subject: 'the default weekly capacity', expect: WORKLOAD },
         { route: 'workload-settings/route.ts', method: 'PUT', key: 'workload.manage', subject: 'the default weekly capacity, changed', body: () => ({ defaultWeeklyMinutes: 2400 }), expect: WORKLOAD_MANAGE },
+        // Sub-phase 4.4a: Settings → Files (decision 453), `admin.view` and `admin.manage`: OWNER and ADMIN.
+        { route: 'file-settings/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file settings", expect: ADMIN },
+        { route: 'file-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's file settings, changed", body: () => ({ maxFileBytes: null, maxWorkspaceBytes: null, attachmentsOn: true, intakeEmailAttachments: true }), expect: ADMIN },
+        { route: 'file-usage/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file usage", expect: ADMIN },
         { route: 'members/[userId]/capacity/route.ts', method: 'GET', key: 'workload.view', subject: "a member's capacity rows", params: (s) => ({ userId: s.annId! }), expect: WORKLOAD },
         {
             route: 'members/[userId]/capacity/route.ts', method: 'PUT', key: 'workload.manage', subject: "a member's capacity from a Monday",
@@ -972,8 +1074,123 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/route.ts', method: 'DELETE', key: 'pages.delete', subject: 'a fresh page', fixture: 'freshPage', expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/move/route.ts', method: 'POST', key: 'pages.edit', subject: 'a fresh page', fixture: 'freshPage', body: (s) => ({ projectId: s.projectId, parentId: null }), expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/restore/route.ts', method: 'POST', key: 'pages.delete', subject: 'a fresh deleted page', fixture: 'deletedPage', expect: MEMBER_WRITE },
+        // 4.2c (decision 393): "Create work items" from a canvas's shapes takes work_items.create at the route and
+        // pages.edit and projects.view in the usecase. OWNER, ADMIN, MEMBER and the narrowed member hold all three
+        // (the narrowed member loses work_items.edit only); a VIEWER and the widened viewer lack work_items.create.
+        {
+            route: 'pages/[pageId]/canvas/work-items/route.ts', method: 'POST', key: 'work_items.create', subject: "a fresh canvas's shapes made items",
+            fixture: 'canvasPage', body: (s) => ({ projectId: s.projectId, typeId: s.typeId, items: [{ shapeId: `shape:m${s.seq}`, title: `From a sticky ${s.seq}` }] }),
+            expect: MEMBER_WRITE,
+        },
         // 4.1b: a collaboration token for every reader of the page (a Viewer's says `read`).
         { route: 'pages/[pageId]/collaboration-token/route.ts', method: 'POST', key: 'pages.view', subject: 'a workspace page', expect: WS_READ },
+        // 4.1c (decision 364): page links' chips, and watching a page, for every reader of it.
+        { route: 'pages/refs/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's chip", query: (s) => ({ ids: s.pageId }), expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'GET', key: 'pages.view', subject: 'whether the caller watches a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'PUT', key: 'pages.view', subject: 'watching a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/watch/route.ts', method: 'DELETE', key: 'pages.view', subject: 'stopping watching a workspace page', expect: WS_READ },
+        { route: 'pages/[pageId]/mentions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's recorded mentions", expect: WS_READ },
+        // 4.4c: a page's files. The upload and read routes take pages.view and the usecase asks the page's own
+        // key (pages.edit for the page's files and images, pages.comment for a comment's draft), auditing the refusal:
+        // the narrowed member keeps both (its base is MEMBER), a Viewer and the widened viewer hold neither.
+        {
+            route: 'pages/[pageId]/uploads/route.ts', method: 'POST', key: 'pages.view', subject: 'an upload to a fresh page', fixture: 'freshPage',
+            headers: () => pageTusCreation('matrix.txt', 'LISTED'),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'refused'),
+        },
+        {
+            route: 'pages/[pageId]/uploads/route.ts', method: 'POST', key: 'pages.view', subject: "a comment's draft upload on a fresh page", fixture: 'freshPage',
+            headers: () => pageTusCreation('matrix.txt', 'COMMENT'),
+            expect: c('ok', 'ok', 'ok', 'refused', g('denied'), 'ok', 'refused'),
+        },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'PATCH', key: 'pages.view', subject: "another member's upload to a page", fixture: 'othersPageUpload', headers: () => TUS_PATCH, expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'DELETE', key: 'pages.view', subject: "the caller's own unfinished upload to a page", fixture: 'ownPageUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: WS_READ },
+        { route: 'pages/[pageId]/uploads/[uploadId]/route.ts', method: 'DELETE', key: 'pages.view', subject: "another member's upload to a page", fixture: 'othersPageUpload', headers: () => ({ 'tus-resumable': '1.0.0' }), expect: c('hidden', 'hidden', 'hidden', 'hidden', g('denied'), 'hidden', 'hidden') },
+        { route: 'pages/[pageId]/attachments/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's attachments", expect: WS_READ },
+        { route: 'pages/[pageId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.edit', subject: "a fresh page's attachment", fixture: 'pageAttachment', expect: MEMBER_WRITE },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "a file of the caller's own page comment", fixture: 'ownPageCommentAttachment',
+            expect: c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'denied'),
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/attachments/[attachmentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "a file of another member's page comment", fixture: 'othersPageCommentAttachment',
+            // Only the comment's author changes its files (decision 53), an admin included; the refusal is audited.
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        { route: 'pages/[pageId]/files/[attachmentId]/route.ts', method: 'GET', key: 'pages.view', subject: "a page's available PDF's preview", fixture: 'pagePdf', query: () => ({ as: 'preview' }), expect: WS_READ },
+        { route: 'pages/[pageId]/files/[attachmentId]/content/route.ts', method: 'GET', key: 'pages.view', subject: "the local store's download of a page's file, by the caller's own token", fixture: 'pagePdfToken', query: (s) => ({ token: s.token! }), expect: WS_READ },
+        { route: 'pages/[pageId]/files/[attachmentId]/allow/route.ts', method: 'POST', key: 'admin.tenant_lifecycle', subject: "a page's held file", fixture: 'heldPageFile', body: () => ({ reason: 'A supplier form the scanner misreads.' }), expect: OWNER_ONLY },
+        { route: 'pages/[pageId]/files/[attachmentId]/recheck/route.ts', method: 'POST', key: 'pages.view', subject: "a page's held file", fixture: 'heldPageFile', expect: WS_READ },
+        { route: 'search/page-files/route.ts', method: 'GET', key: 'pages.view', subject: "pages by a file's name (4.4c)", query: () => ({ q: 'zebra' }), expect: WS_READ },
+        // 4.1d (decisions 53 and 355): a page's comments for every reader; commenting, replying, resolving and
+        // reopening take pages.comment, which the narrowed member keeps (its base is MEMBER) and the widened viewer
+        // lacks (it is granted work_items.comment, not pages.comment). An edit is the author's alone; a delete the
+        // author's or an admin's; past the key, anyone else is refused with an audited 403.
+        { route: 'pages/[pageId]/comments/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's comments", expect: WS_READ },
+        {
+            route: 'pages/[pageId]/comments/route.ts', method: 'POST', key: 'pages.comment', subject: 'a comment on a workspace page',
+            body: (s) => ({ body: matrixDoc(`matrix page comment ${s.seq}`) }),
+            expect: MEMBER_WRITE,
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'PATCH', key: 'pages.comment', subject: "the caller's own page comment", fixture: 'ownPageComment',
+            body: () => ({ body: matrixDoc('edited by its author') }),
+            expect: MEMBER_WRITE,
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'PATCH', key: 'pages.comment', subject: "another member's page comment", fixture: 'othersPageComment',
+            body: () => ({ body: matrixDoc('edited by someone else') }),
+            expect: c('refused', 'refused', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        { route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "the caller's own page comment", fixture: 'ownPageComment', expect: MEMBER_WRITE },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/route.ts', method: 'DELETE', key: 'pages.comment', subject: "another member's page comment", fixture: 'othersPageComment',
+            expect: c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied'),
+        },
+        {
+            route: 'pages/[pageId]/comments/[commentId]/resolution/route.ts', method: 'PUT', key: 'pages.comment', subject: "another member's page conversation", fixture: 'othersPageComment',
+            body: () => ({ resolved: true }),
+            expect: MEMBER_WRITE,
+        },
+        // 4.1e (decisions 348 to 350 and 365): a page's versions, a version's content and the Markdown export for
+        // every reader; saving and restoring take pages.edit, which the narrowed member keeps (its base is MEMBER).
+        // The collaboration server is not running here: the suite answers its private port.
+        { route: 'pages/[pageId]/versions/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's versions", reveals: (s) => s.versionId, expect: WS_READ },
+        { route: 'pages/[pageId]/versions/route.ts', method: 'POST', key: 'pages.edit', subject: 'saving a version of a workspace page', body: () => ({ name: 'Matrix save' }), expect: MEMBER_WRITE },
+        { route: 'pages/[pageId]/versions/[versionId]/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's saved version", expect: WS_READ },
+        { route: 'pages/[pageId]/versions/[versionId]/restore/route.ts', method: 'POST', key: 'pages.edit', subject: 'restoring a workspace page to a version', expect: MEMBER_WRITE },
+        { route: 'pages/[pageId]/export/route.ts', method: 'GET', key: 'pages.view', subject: 'a workspace page as Markdown', query: () => ({ format: 'md' }), expect: WS_READ },
+    ],
+    // Sub-phase 4.5a (decision 467): checklists.view for every workspace-wide role; checklists.record and
+    // checklists.manage for Owners, Admins and Members, so the narrowed member keeps them (its base is MEMBER) and the
+    // widened viewer has view alone (its base is VIEWER). A workspace checklist is changed only by a holder of
+    // admin.manage as well: past the route's key, a Member is refused with an audited 403. A GUEST holds no key (204).
+    checklists: [
+        { route: 'checklists/route.ts', method: 'GET', key: 'checklists.view', subject: "the workspace's and the projects' checklists", reveals: (s) => s.projectChecklistId, expect: LIST },
+        { route: 'checklists/route.ts', method: 'POST', key: 'checklists.manage', subject: 'a new workspace checklist', body: (s) => CHECKLIST_BODY(`Workspace ${s.seq}`), expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/route.ts', method: 'GET', key: 'checklists.view', subject: "a project's checklist", params: (s) => ({ checklistId: s.projectChecklistId }), expect: READ },
+        {
+            route: 'checklists/[checklistId]/route.ts', method: 'PUT', key: 'checklists.manage', subject: 'a fresh workspace checklist saved as version 2', fixture: 'freshWorkspaceChecklist',
+            ifMatch: (s) => s.version!, body: (s) => CHECKLIST_BODY(`Saved ${s.seq}`), expect: WS_CHECKLIST_MANAGE,
+        },
+        { route: 'checklists/[checklistId]/archive/route.ts', method: 'POST', key: 'checklists.manage', subject: 'a fresh workspace checklist', fixture: 'freshWorkspaceChecklist', expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/restore/route.ts', method: 'POST', key: 'checklists.manage', subject: 'an archived workspace checklist', fixture: 'archivedWorkspaceChecklist', expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/versions/route.ts', method: 'GET', key: 'checklists.view', subject: "a workspace checklist's versions", params: (s) => ({ checklistId: s.workspaceChecklistId }), expect: WS_READ },
+        { route: 'checklists/[checklistId]/versions/[number]/route.ts', method: 'GET', key: 'checklists.view', subject: "a workspace checklist's version 1", params: (s) => ({ checklistId: s.workspaceChecklistId, number: '1' }), expect: WS_READ },
+        { route: `${PJ}/checklists/route.ts`, method: 'GET', key: 'checklists.view', subject: "a project's checklists", reveals: (s) => s.projectChecklistId, expect: READ },
+        { route: `${PJ}/checklists/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a new project checklist', body: (s) => CHECKLIST_BODY(`Project ${s.seq}`), expect: MEMBER_WRITE },
+        {
+            route: `${PJ}/checklists/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a new checklist in an archived project',
+            params: (s) => ({ projectId: s.archivedProjectId }), body: (s) => CHECKLIST_BODY(`Archived ${s.seq}`),
+            refusedAudit: false,
+            expect: c('archived', 'archived', 'archived', 'denied', g('denied'), 'archived', 'denied'),
+        },
+        {
+            route: `${PJ}/checklists/[checklistId]/route.ts`, method: 'PUT', key: 'checklists.manage', subject: 'a fresh project checklist saved as version 2', fixture: 'freshProjectChecklist',
+            ifMatch: (s) => s.version!, body: (s) => CHECKLIST_BODY(`Saved ${s.seq}`), expect: MEMBER_WRITE,
+        },
+        { route: `${PJ}/checklists/[checklistId]/archive/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a fresh project checklist', fixture: 'freshProjectChecklist', expect: MEMBER_WRITE },
+        { route: `${PJ}/checklists/[checklistId]/restore/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'an archived project checklist', fixture: 'archivedProjectChecklist', expect: MEMBER_WRITE },
     ],
 };
 

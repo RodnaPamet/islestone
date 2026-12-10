@@ -27,7 +27,7 @@ import { SHUTDOWN_AUDIT_FLUSH_MS, SHUTDOWN_COLLAB_STORE_MS } from '../src/lib/ob
 import { createProcessLogger } from '../src/lib/observability/process-logger';
 import { createCollabServer, type CollabServer } from '../src/collab/server';
 import { createInternalServer } from '../src/collab/internal-server';
-import { subscribeToChangeNotices, type NoticeSubscription } from '../src/collab/notice-subscriber';
+import { subscribeToChangeNotices, type NoticeSubscription } from '../src/lib/live/notice-subscriber';
 
 const log = createProcessLogger('collab');
 
@@ -44,6 +44,16 @@ if (!APP_URL) {
     log.fatal('APP_URL is not set: the collaboration server admits upgrades from the app\'s own origin only.');
     process.exit(1);
 }
+
+/**
+ * The E2E server's bypass (4.3c): every spec reaches the collaboration server
+ * from the one loopback address, and every item detail now opens a socket
+ * (its presence room), so the per-IP upgrade limit would make the specs share
+ * one budget and fail by order. As the app's own rate limits, it is lifted
+ * only beside `AUTH_TEST_MODE=1` and `NEXT_TEST_MODE=1`, which only the
+ * Playwright config sets (`tests/guards/e2e-isolation.test.ts`, rule 3).
+ */
+const UPGRADE_LIMIT_BYPASSED = process.env.AUTH_TEST_MODE === '1' && process.env.NEXT_TEST_MODE === '1';
 
 async function startupChecks(): Promise<void> {
     if (process.env.NODE_ENV !== 'production') return;
@@ -62,7 +72,12 @@ let internal: ReturnType<typeof createInternalServer> | null = null;
 async function bootstrap(): Promise<void> {
     await startupChecks();
     await initTelemetry();
-    collab = createCollabServer({ allowedOrigin: new URL(APP_URL!).origin, port: PORT });
+    if (UPGRADE_LIMIT_BYPASSED) log.warn('AUTH_TEST_MODE=1 and NEXT_TEST_MODE=1: the per-IP upgrade limit is off (the E2E server only)');
+    collab = createCollabServer({
+        allowedOrigin: new URL(APP_URL!).origin,
+        port: PORT,
+        ...(UPGRADE_LIMIT_BYPASSED ? { upgradesPerIpPerMinute: null } : {}),
+    });
     internal = createInternalServer(collab);
     await collab.server.listen();
     await new Promise<void>((resolve) => internal!.listen(INTERNAL_PORT, resolve));

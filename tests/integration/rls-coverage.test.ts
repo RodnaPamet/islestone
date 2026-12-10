@@ -84,7 +84,26 @@ const NO_DELETE_TABLES: readonly string[] = [
     // Sub-phase 4.1a: a page's content row goes with its page's purge (the
     // cascade runs as the table owner), never on its own.
     'PageContent',
+    // Sub-phase 4.4a: a workspace's file usage counter and its file settings
+    // row are changed, never deleted (the workspace's cascade runs as the
+    // owner).
+    'TenantFileUsage',
+    'TenantFileSettings',
+    // Sub-phase 4.5a: a checklist is archived and restored, never deleted, and
+    // a version, its sections and its checks are frozen (their rows go only
+    // with a project's or the workspace's cascade, as the owner).
+    'Checklist',
+    'ChecklistVersion',
+    'ChecklistSection',
+    'ChecklistCheck',
 ];
+
+/**
+ * Tenant tables app_user may read and delete, and nothing more (sub-phase
+ * 4.4a): the removal queue is written only by the SECURITY DEFINER trigger
+ * `stored_file_removal_record`, and the `file-removal` job drains it.
+ */
+const DRAIN_ONLY_TABLES: readonly string[] = ['StoredFileRemoval'];
 
 describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
     let prisma: PrismaClient;
@@ -293,11 +312,17 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
         // enumeration broke, every check above would pass over nothing).
         // An exact list, ratcheted up as tenant tables land.
         expect([...TENANT_SCOPED_MODELS].sort()).toEqual([
+            'Attachment',
+            'AttachmentSearchVector',
             'AuditLog',
             'AuditOutbox',
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'Checklist',
+            'ChecklistCheck',
+            'ChecklistSection',
+            'ChecklistVersion',
             'Comment',
             'CustomField',
             'CustomFieldOption',
@@ -306,6 +331,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'CycleSchedule',
             'Dashboard',
             'DashboardWidget',
+            'FileUpload',
             'Goal',
             'Initiative',
             'IntakeBlockedSender',
@@ -323,6 +349,10 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'NotificationPreference',
             'Page',
             'PageContent',
+            'PageItemMention',
+            'PageSearchVector',
+            'PageVersion',
+            'PageWatcher',
             'Project',
             'ProjectIntake',
             'ProjectKeyPrefix',
@@ -332,9 +362,13 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'RecipientListMember',
             'SavedView',
             'SearchVector',
+            'StoredFile',
+            'StoredFileRemoval',
             'Team',
             'TenantCalendarSettings',
             'TenantCustomRole',
+            'TenantFileSettings',
+            'TenantFileUsage',
             'TenantInvite',
             'TenantMembership',
             'TenantNotificationSettings',
@@ -377,7 +411,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
         // it explicitly; this is the check that it did. The append-only audit
         // trail is the exception: SELECT and INSERT, asserted in the next test.
         const tables = [...TENANT_SCOPED_MODELS, ...ORG_SCOPED_MODELS.keys()].filter(
-            (t) => !APPEND_ONLY_TABLES.includes(t) && !READ_ONLY_TABLES.includes(t),
+            (t) => !APPEND_ONLY_TABLES.includes(t) && !READ_ONLY_TABLES.includes(t) && !DRAIN_ONLY_TABLES.includes(t),
         );
         const missing: string[] = [];
         for (const table of tables) {
@@ -424,6 +458,21 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             }
         }
         expect(held).toEqual(READ_ONLY_TABLES.map((t) => `SELECT ON "${t}"`));
+    });
+
+    test('app_user holds SELECT and DELETE, and nothing more, on the drained removal queue', async () => {
+        const held: string[] = [];
+        for (const table of DRAIN_ONLY_TABLES) {
+            for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+                const [row] = await prisma.$queryRawUnsafe<Array<{ ok: boolean }>>(
+                    `SELECT has_table_privilege('app_user', $1, $2) AS ok`,
+                    `"${table}"`,
+                    privilege,
+                );
+                if (row?.ok) held.push(`${privilege} ON "${table}"`);
+            }
+        }
+        expect(held).toEqual(DRAIN_ONLY_TABLES.flatMap((t) => [`SELECT ON "${t}"`, `DELETE ON "${t}"`]));
     });
 
     test('app_user holds SELECT and INSERT, and nothing more, on the append-only audit trails', async () => {

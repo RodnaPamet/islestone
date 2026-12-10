@@ -36,13 +36,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { gitFiles } from '../helpers/git-files';
 import { codeOf } from '../helpers/source-blocks';
 
 import { ENCRYPTED_FIELDS } from '@/lib/security/encrypted-fields';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
-type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyContent';
+type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyContent' | 'sanitizeRichTextDocument';
 
 /**
  * Encrypted-content model → the usecase file(s) that route its
@@ -55,15 +56,41 @@ type Sanitizer = 'sanitizeRichTextHtml' | 'sanitizePlainText' | 'sanitizePolicyC
  * every `ENCRYPTED_FIELDS` model is classified.
  */
 const RICH_TEXT_COVERAGE: Readonly<
-    Record<string, { usecases: readonly string[]; sanitizer: Sanitizer }>
+    Record<string, { usecases: readonly string[]; sanitizer: Sanitizer; perUsecase?: Readonly<Record<string, Sanitizer>> }>
 > = {
-    // Sub-phase 2.2: the work-item description and the comment body.
-    WorkItem: { usecases: ['src/app-layer/usecases/work-item.ts'], sanitizer: 'sanitizePlainText' },
-    Comment: { usecases: ['src/app-layer/usecases/work-item-collab.ts'], sanitizer: 'sanitizePlainText' },
+    // Sub-phase 2.2: the work-item description and the comment body; since
+    // 4.1g (decision 368) both are item-text documents, validated and
+    // sanitised node by node by sanitizeRichTextDocument in the one seam,
+    // `itemTextFromInput` (usecases/item-text.ts), which every writer of a
+    // description, a comment or a template's description calls
+    // (`ITEM_TEXT_WRITERS` below). The plain-text projection stored beside
+    // the document is derived from the sanitised document, never from input.
+    WorkItem: {
+        usecases: ['src/app-layer/usecases/work-item.ts', 'src/app-layer/usecases/item-text.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
+    },
+    // Sub-phase 4.1d: a page comment is a rich-text document from the start
+    // (decision 356); since 4.1g an item comment too, through the same seam.
+    Comment: { usecases: ['src/app-layer/usecases/item-text.ts'], sanitizer: 'sanitizeRichTextDocument' },
+    // Sub-phase 4.4a: a file's name, cleaned once when its upload is recorded
+    // (`cleanFileName`) and copied to its stored file by the check. Plain
+    // text (decision 451). The allowance's reason (4.4b) joins this entry.
+    FileUpload: { usecases: ['src/app-layer/usecases/file-upload.ts'], sanitizer: 'sanitizePlainText' },
+    StoredFile: { usecases: ['src/app-layer/usecases/file-upload.ts'], sanitizer: 'sanitizePlainText' },
     // Sub-phase 2.5c: an item template's description, and a project
-    // template's content, sanitised field by field before it is serialised.
-    WorkItemTemplate: { usecases: ['src/app-layer/usecases/work-item-template.ts'], sanitizer: 'sanitizePlainText' },
-    ProjectTemplate: { usecases: ['src/app-layer/usecases/project-template.ts'], sanitizer: 'sanitizePlainText' },
+    // template's content, sanitised field by field before it is serialised
+    // (names as plain text; descriptions as documents since 4.1g).
+    WorkItemTemplate: {
+        usecases: ['src/app-layer/usecases/work-item-template.ts', 'src/app-layer/usecases/item-text.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
+    },
+    ProjectTemplate: {
+        usecases: ['src/app-layer/usecases/project-template.ts', 'src/app-layer/usecases/item-text.ts'],
+        sanitizer: 'sanitizePlainText',
+        perUsecase: { 'src/app-layer/usecases/item-text.ts': 'sanitizeRichTextDocument' },
+    },
     // Sub-phase 2.6a: a request's text, its answers and both notes.
     IntakeRequest: { usecases: ['src/app-layer/usecases/intake-request.ts'], sanitizer: 'sanitizePlainText' },
     Goal: { usecases: ['src/app-layer/usecases/goal.ts'], sanitizer: 'sanitizePlainText' },
@@ -80,6 +107,11 @@ const RICH_TEXT_COVERAGE: Readonly<
     TimeEntry: { usecases: ['src/app-layer/usecases/time-entry.ts'], sanitizer: 'sanitizePlainText' },
     // Sub-phase 3.4c: why a week was returned or reopened (decision 270).
     Timesheet: { usecases: ['src/app-layer/usecases/timesheet.ts'], sanitizer: 'sanitizePlainText' },
+    // Sub-phase 4.5a: a checklist version's description and a check's guidance,
+    // plain text (docs/porting/maps/4.5.md, "Encryption"), sanitised before
+    // they are stored, on a save and when a project template is applied.
+    ChecklistVersion: { usecases: ['src/app-layer/usecases/checklist.ts'], sanitizer: 'sanitizePlainText' },
+    ChecklistCheck: { usecases: ['src/app-layer/usecases/checklist.ts'], sanitizer: 'sanitizePlainText' },
 };
 
 /**
@@ -93,6 +125,8 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
         'tokenEncrypted is a calendar provider\'s OAuth token pair (3.3b, decision 238): a secret from the provider, never rendered, never markup.',
     PageContent:
         'state is the encoded Yjs state (base64) and contentJson and plainText its projections, built by the collaboration server\'s store path through the shared page schema, which drops what it does not know (4.1b, decision 345); HTML is rendered at use through sanitizeRichTextHtml (ADR 0015 §2); src/lib/pages/projection.ts drops every link outside the sanitiser\'s schemes.',
+    PageVersion:
+        'contentJson is a copy of PageContent.contentJson taken by the collaboration server\'s store path (4.1e, decision 348): the shared page schema\'s projection, never a person\'s markup; it is rendered only through the export\'s Markdown escaping or sanitizeRichTextHtml (src/lib/pages/page-html.ts). A canvas version (4.2d, decision 395) holds the canvas schema\'s projection of its records in contentJson and the encoded Yjs state (base64) in state, both built by the store path through the canvas schema, which refuses what it does not know; the records are drawn by tldraw, never set as markup.',
     TimeOff:
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
 };
@@ -186,16 +220,16 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
     });
 
     const coverageEntries = Object.entries(RICH_TEXT_COVERAGE).flatMap(
-        ([model, { usecases, sanitizer }]) =>
-            usecases.map((u) => [model, u, sanitizer] as const),
+        ([model, { usecases, sanitizer, perUsecase }]) =>
+            usecases.map((u) => [model, u, perUsecase?.[u] ?? sanitizer] as const),
     );
 
     it('has a population to check, or says why it has none', () => {
         // The population is the two bodies sub-phase 2.2 encrypts and the
         // two template columns of 2.5c and the intake request of 2.6a; another
         // encrypted free-text model must be classified before it lands.
-        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['Comment', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate']);
-        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'TimeOff']);
+        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['ChecklistCheck', 'ChecklistVersion', 'Comment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
+        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff']);
     });
 
     it.each(coverageEntries.length > 0 ? coverageEntries : [['(none)', '(none)', 'sanitizePlainText'] as const])(
@@ -229,4 +263,35 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
             }
         },
     );
+});
+
+/**
+ * The writers of item text (4.1g, decision 368): every usecase that stores a
+ * work item's description, an item or page comment's body, or an item or
+ * project template's description takes the text through `itemTextFromInput`
+ * (the seam that calls sanitizeRichTextDocument) and never stores the
+ * request's own string or document.
+ */
+const ITEM_TEXT_WRITERS = [
+    'src/app-layer/usecases/work-item.ts',
+    'src/app-layer/usecases/work-item-collab.ts',
+    'src/app-layer/usecases/page-comment.ts',
+    'src/app-layer/usecases/work-item-template.ts',
+    'src/app-layer/usecases/project-template.ts',
+] as const;
+
+describe('item-text writers go through the one seam (4.1g)', () => {
+    it.each(ITEM_TEXT_WRITERS)('%s imports AND calls itemTextFromInput', (relPath) => {
+        const src = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+        const importRe = /import\s+\{[^}]*\bitemTextFromInput\b[^}]*\}\s+from\s+['"]\.\/item-text['"]/;
+        expect(importRe.test(src)).toBe(true);
+        expect(/\bitemTextFromInput\s*\(/.test(readFile(relPath))).toBe(true);
+    });
+
+    it('no other usecase calls sanitizeRichTextDocument itself', () => {
+        const callers = gitFiles(REPO_ROOT)
+            .filter((f) => f.startsWith('src/app-layer/') && f.endsWith('.ts'))
+            .filter((f) => /\bsanitizeRichTextDocument\s*\(/.test(readFile(f)));
+        expect(callers).toEqual(['src/app-layer/usecases/item-text.ts']);
+    });
 });

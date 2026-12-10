@@ -1,6 +1,6 @@
 # 0002 — Work item model
 
-Status: Accepted (owner decisions, 2026-11-19; amended by owner decisions 100 to 119, 2026-11-20: field sets in §1 and §7, waiting on in §14, the marked answer in §15; and by owner decisions 148 to 165, 2026-11-20: review steps in §1, §3 and §14, ADR 0009; and by owner decisions 183, 188 and 200, 2026-11-20: blocks read as finish-to-start in §6 and the project's due date in §16, ADR 0010; and by owner decisions 205 to 224, 2026-11-21: an item's direct goal, health and the lifecycle in §2, goals, initiatives and progress in §17; and by owner decisions 255 to 279, 2026-11-26: the team's estimate unit and the item's two estimate columns in §12, estimates and time in §18, ADR 0012; and by owner decision 310, 2026-11-27: the transition record's `fromStateCategory` in §14, ADR 0014; and by owner decisions 340 and 353 to 356, 2026-11-27: descriptions and comments as rich text in §11, `Comment` and `Mention` with a page parent, `WorkItemLink` type `PAGE` and `Notification.pageId` in §12 and §19, ADR 0015)
+Status: Accepted (owner decisions, 2026-11-19; amended by owner decisions 100 to 119, 2026-11-20: field sets in §1 and §7, waiting on in §14, the marked answer in §15; and by owner decisions 148 to 165, 2026-11-20: review steps in §1, §3 and §14, ADR 0009; and by owner decisions 183, 188 and 200, 2026-11-20: blocks read as finish-to-start in §6 and the project's due date in §16, ADR 0010; and by owner decisions 205 to 224, 2026-11-21: an item's direct goal, health and the lifecycle in §2, goals, initiatives and progress in §17; and by owner decisions 255 to 279, 2026-11-26: the team's estimate unit and the item's two estimate columns in §12, estimates and time in §18, ADR 0012; and by owner decision 310, 2026-11-27: the transition record's `fromStateCategory` in §14, ADR 0014; and by owner decisions 340 and 353 to 356, 2026-11-27: descriptions and comments as rich text in §11, `Comment` and `Mention` with a page parent, `WorkItemLink` type `PAGE` and `Notification.pageId` in §12 and §19, ADR 0015; and by owner decisions 376 and 392, 2026-12-03: the `CANVAS` link type removed and a canvas linked as `PAGE`, its work item shapes recorded as item mentions, in §12 and §19, ADR 0016; and by owner decisions 448 to 465, 2026-12-03: attachments on items and comments in §20, ADR 0017; and by owner decisions 469 and 474, 2026-12-03: a check result and a checklist walkthrough as attachment parents, and the `GENERATED` placement, in §20, ADR 0018)
 
 ## Context
 
@@ -470,7 +470,7 @@ model WorkItemLink {
   id          String @id @default(cuid())
   tenantId    String
   workItemId  String
-  kind        String   // URL, PULL_REQUEST, COMMIT, PAGE, CANVAS; validated in the usecase
+  kind        String   // URL, PULL_REQUEST, COMMIT, PAGE; validated in the usecase (CANVAS removed, decision 376: a canvas is a page)
   target      String
   @@index([tenantId, workItemId])
 }
@@ -548,6 +548,18 @@ Roadmap 4.1; owner decisions 340 and 353 to 356, 2026-11-27 (`docs/porting/maps/
 - **A comment's body is rich text** (decision 340 for item comments, decision 356 for page comments; §11).
 - **A mention has exactly one parent.** `Mention.workItemId` becomes nullable and `Mention.pageId` is added, a CHECK requiring exactly one; its comment key gains a twin, `(commentId, pageId, tenantId)` → `Comment(id, pageId, tenantId)`. A mention in a page body is recorded for the person whose edit inserted it (decision 354); decision 129 holds everywhere.
 - **Links and notifications.** `WorkItemLink` gains type `PAGE` (its location the page id, shown with the page's current title or "No access"; decision 353); `Notification.pageId` (`ON DELETE SET NULL ("pageId")`) links a page bell. A page names work items by id only (ADR 0005 §6.3): a work item never stores a copy of a page and a page never stores a copy of an item's fields.
+- **Canvases** (roadmap 4.2; owner decisions 376 and 392, 2026-12-03; ADR 0016). A canvas is a page kind, so everything above holds for it: the `CANVAS` value of the link type is removed (it was refused by the usecase, so no stored row holds it; the migration that removes it checks) and a canvas is linked as type `PAGE`; a work item shape stores the item's id only and is recorded as an item mention (`PageItemMention`), listed on the item as "Mentioned in pages and canvases".
+
+### 20. Attachments
+
+Roadmap 4.4; owner decisions 448 to 465, 2026-12-03 (`docs/porting/maps/4.4.md`; ADR 0017).
+
+- **An attachment is a file placed on a parent, never an item field and never a link.** `Attachment` names one `StoredFile` and exactly one parent by CHECK: a work item, a comment (carrying its comment's item, or page from 4.1d, under a composite key), a page, an intake request, or (4.5) a check result or a checklist walkthrough.
+- **Reading and writing take the parent's keys** (decision 456). A file is visible exactly when its parent is.
+- **Lifetime.** A work item moved to another project keeps its attachments. Repeats and templates copy none. An intake accept copies the request's attachments as new rows naming the same file.
+- **Deletion.** An item's or comment's soft delete keeps them, and its restore brings them back under the same `deletionId`. The item's purge cascades to them.
+- **Checklists** (roadmap 4.5; owner decisions 469 and 474, 2026-12-03; ADR 0018): the attachment's parents gain `CHECK_RESULT` (evidence) and `CHECKLIST_WALKTHROUGH` (the PDF), and its placement `GENERATED`, written only by the PDF job and never removable by a person; a check result's attachments are frozen with its walkthrough or section.
+- **The Link row stands** (ADR 0006): a link is to something that is not a file.
 
 ### Open questions for the owner
 

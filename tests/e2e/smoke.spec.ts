@@ -1,6 +1,8 @@
 import type { APIResponse, Response } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 
+import { waitForHydration } from './e2e-utils';
+
 function expectSecurityHeaders(headers: Record<string, string>) {
     expect(headers['x-content-type-options']).toBe('nosniff');
     expect(headers['x-frame-options']).toBe('DENY');
@@ -71,9 +73,11 @@ test('the sign-in page hydrates under a nonce policy, with no CSP violation', as
     expect(scriptNonces.length).toBeGreaterThan(0);
     expect(scriptNonces.every((n) => n === nonce)).toBe(true);
 
-    // Every chunk has loaded and run; a refused one would be a violation.
-    // (auth.spec.ts signs in through this form, which needs it hydrated.)
-    await page.waitForLoadState('networkidle');
+    // The form is hydrated, so the page's chunks have loaded and run; a
+    // refused one would be a violation. (auth.spec.ts signs in through this
+    // form, which needs it hydrated.) A wait on content, never on an idle
+    // network: since 4.3a a signed-in page holds a change-notice stream open.
+    await waitForHydration(page, '#credentials-form', 30_000);
     await expect(page.getByRole('textbox', { name: 'Email', exact: true })).toBeVisible();
     expect(violations).toEqual([]);
 

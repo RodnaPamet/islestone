@@ -39,6 +39,7 @@ import { verifyAuditChain } from '@/lib/audit';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { textOf } from '../helpers/item-text';
 import { makeRequestContext } from '../helpers/make-context';
 
 import { DB_AVAILABLE } from './db-helper';
@@ -190,7 +191,7 @@ describeFn('work-item usecases', () => {
             const item = await newItem('described', { description: 'plain secret words' });
             const [raw] = await prisma.$queryRaw<{ description: string }[]>`SELECT description FROM "WorkItem" WHERE id = ${item.id}`;
             expect(raw!.description).not.toContain('plain secret words');
-            expect((await getWorkItem(owner, item.id)).description).toBe('plain secret words');
+            expect(textOf((await getWorkItem(owner, item.id)).description)).toBe('plain secret words');
             await updateWorkItem(owner, item.id, { description: 'new hidden words' }, 1);
             const audit = await prisma.auditLog.findMany({ where: { tenantId, entityId: item.id } });
             expect(JSON.stringify(audit)).not.toContain('new hidden words');
@@ -201,7 +202,8 @@ describeFn('work-item usecases', () => {
             const item = await newItem('<script>alert(1)</script>Safe', { description: '<img src=x onerror=alert(1)>Body' });
             const stored = await getWorkItem(owner, item.id);
             expect(stored.title).not.toMatch(/<script/i);
-            expect(stored.description).not.toMatch(/onerror/i);
+            expect(textOf(stored.description)).not.toMatch(/onerror/i);
+            expect(textOf(stored.description)).toBe('Body');
         });
     });
 
@@ -364,7 +366,7 @@ describeFn('work-item usecases', () => {
             await assignWorkItem(owner, item.id, { assigneeId: memberUserId });
             const activity = await getWorkItemActivity(owner, item.id);
             expect(activity.items[0]).toMatchObject({ kind: 'change', action: 'WORK_ITEM_ASSIGNED' });
-            expect(activity.items.find((e) => e.kind === 'comment')?.comment?.body).toBe('first, edited');
+            expect(textOf(activity.items.find((e) => e.kind === 'comment')?.comment?.body)).toBe('first, edited');
             const [raw] = await prisma.$queryRaw<{ body: string }[]>`SELECT body FROM "Comment" WHERE id = ${c.id}`;
             expect(raw!.body).not.toContain('first');
             await deleteComment(owner, item.id, c.id);

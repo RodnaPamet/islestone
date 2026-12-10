@@ -88,6 +88,14 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     { name: 'detail: comments', methods: ['CommentRepository.list'], indexes: ['Comment_tenantId_workItemId_createdAt_idx'], maxBuffers: 100, maxBuffers100k: 100 },
     { name: 'detail: sub-items and their progress', methods: ['WorkItemRepository.listSubItems', 'WorkItemRepository.subItemProgress'], indexes: ['WorkItem_tenantId_parentId_sortKey_idx'], maxBuffers: 100, maxBuffers100k: 100 },
     { name: 'detail: the subtree and ancestors', methods: ['WorkItemRepository.liveSubtree', 'WorkItemRepository.subtreeHeight', 'WorkItemRepository.ancestors'], indexes: ['WorkItem_tenantId_parentId_sortKey_idx'], maxBuffers: 150, maxBuffers100k: 150 },
+    // ── Live updates (4.3a, decision 430): the rows read and the list's `ids` filter, 100 changed items. Measured on the
+    // 10k seed: 73 and 68 buffers on a fresh seed, whose newest rows sit together on the last pages it wrote, and 851
+    // and 560 once the latency harness's writes had spread the 100 newest over the table (100 lookups by key, a heap
+    // page each, and the rows' labels and field values), which is what a live batch looks like. The 10k budget is
+    // twice the spread measurement; 100 lookups by key grow with the depth of the index, not the workspace, so the
+    // 100k budget adds one index level a lookup (100 buffers) to it, rounded up. ──
+    { name: 'live: the rows read (100 ids)', methods: ['WorkItemRepository.rowsByIds'], indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key|WorkItem_id_projectId_tenantId_key'], maxBuffers: 1700, maxBuffers100k: 1900 },
+    { name: "live: the list's ids filter (100 ids)", methods: ['WorkItemRepository.list'], indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key|WorkItem_id_projectId_tenantId_key'], maxBuffers: 1700, maxBuffers100k: 1900 },
     // ── Counts: metrics, cycles, milestones ────────────────────────────────
     { name: 'counts: list metrics (one project)', methods: ['WorkItemRepository.metrics'], indexes: ['WorkItem_tenantId_projectId_sortKey_id_idx|WorkItem_tenantId_projectId_stateId_sortKey_idx|WorkItem_tenantId_projectId_dueDate_id_idx'], maxBuffers: 1400, maxBuffers100k: 5300 },
     { name: 'counts: cycles', methods: ['WorkItemRepository.countsByCycle', 'WorkItemRepository.cycleIdsInUse'], indexes: ['WorkItem_tenantId_cycleId_stateCategory_idx'], maxBuffers: 1100, maxBuffers100k: 1800 },
@@ -238,16 +246,28 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // completions and counts 49,947 buffers (every completion of the window probed twice on the item's record:
     // its later rows and its latest row; the creations through WorkItemTransition_creations), one project's
     // 1,494, their first starts 2,747, the largest project's flow 5,264, the age of its started items 947, the
-    // counts now and a label filter 1,205, the current cycle's burn-up 2,118; each budget about twice that.
+    // counts now and a label filter 1,205 (since 4.1g, decision 499: below), the current cycle's burn-up 2,118;
+    // each budget about twice that.
     // 100k: NOT MEASURED (no disk for the 100k seed here): ten times the workspace's rows, twenty times the
     // largest project's (20,000 items against the 10k seed's 1,000), each budgeted at about twice that
     // multiple; replace with about twice the nightly's first 100k measurement.
-    { name: 'analytics: completions in a window, workspace', methods: ['WorkItemTransitionRepository.completionsPerDay', 'WorkItemTransitionRepository.windowCounts'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_creations'], maxBuffers: 100000, maxBuffers100k: 1000000 },
+    // Issue #146: the later-rows probe was a NOT EXISTS, which the planner pulled up into an anti-join and, on a
+    // seed the latency harness had written to (its estimate of the window's completions past about 1,050), ran
+    // as a hash anti-join over a sequential scan of the workspace's record. It is a correlated LIMIT 1 subquery
+    // now (completionsCte), never pulled up: every completion probes its item's rows on the index, on a fresh
+    // seed (50,022 buffers) and on a written-to one (51,063; CI checks both, the second after the harness).
+    { name: 'analytics: completions in a window, workspace', methods: ['WorkItemTransitionRepository.completionsPerDay', 'WorkItemTransitionRepository.windowCounts'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_creations', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 100000, maxBuffers100k: 1000000 },
     { name: 'analytics: completions in a window, one project', methods: ['WorkItemTransitionRepository.completionsPerDay'], indexes: ['WorkItemTransition_completions'], maxBuffers: 3000, maxBuffers100k: 60000 },
     { name: 'analytics: the first start of completed items', methods: ['WorkItemTransitionRepository.completionDurations'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 5500, maxBuffers100k: 110000 },
     { name: 'analytics: flow over a project', methods: ['WorkItemTransitionRepository.flowItemIds', 'WorkItemTransitionRepository.flowDeltas'], indexes: ['WorkItemTransition_tenantId_projectId_at_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 10500, maxBuffers100k: 210000 },
     { name: 'analytics: the age of started items', methods: ['WorkItemTransitionRepository.startedItemsByFirstStart'], indexes: ['WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 2000, maxBuffers100k: 40000 },
-    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx'], maxBuffers: 2500, maxBuffers100k: 25000 },
+    // Decision 499 (4.1g): the item-text document doubled a work item's row, and the label filter's 1,280
+    // primary-key lookups read 3,840 buffers (the check 4,098 to 4,115 against 2,500). The filter now merges the
+    // label index against the covering WorkItem_tenantId_id_covering in id order, index only: 476 buffers on a
+    // fresh 10k seed, 420 on its restored dump; the 10k budget about twice that. The 100k budget stays the
+    // estimate until the nightly's first 100k measurement, then is set once at about twice it, as decision 496
+    // set the page checks'.
+    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx', 'WorkItem_tenantId_id_covering'], maxBuffers: 950, maxBuffers100k: 25000 },
     { name: "cycles: the burn-up's items and rows", methods: ['WorkItemTransitionRepository.itemIdsEverInCycle', 'WorkItemTransitionRepository.transitionsOf'], indexes: ['WorkItemTransition_tenantId_cycleId_workItemId_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 4500, maxBuffers100k: 45000 },
     // ── end of the 3.6a analytics block ──
     // ── Time waiting (3.6b, decision 331): the largest project's twelve weeks: the workspace's review spans in the window
@@ -290,8 +310,13 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // to its 10k budget that 4.1a's estimate assumed (the tree reads about three to four times, the breadcrumb
     // flat, a subtree and the Deleted list ten times, the title search as estimated); replace them with about
     // twice the nightly's first 100k measurement (docs/performance.md, "Plan checks").
-    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 30, maxBuffers100k: 120 },
-    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree'], maxBuffers: 40, maxBuffers100k: 120 },
+    // Either index for a project tree's children (4.2d, on the restored 10k dump): the partial `Page_live_project_tree`
+    // and the plain `Page_tenantId_projectId_parentId_sortKey_idx` (with `deletedAt IS NULL` as a filter) cost exactly
+    // the same for one parent's range (15.44 at 10k, a few deleted leaves), so the planner keeps the one with the higher
+    // OID: a fresh seed creates the partial one last and uses it, `pg_restore --jobs=4` in no fixed order. Both are one
+    // index range on the parent's key, never a scan (docs/performance.md, "Either index for a tree's children").
+    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 30, maxBuffers100k: 120 },
+    { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 40, maxBuffers100k: 120 },
     { name: "pages: the workspace's tree, top level", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_workspace_tree'], maxBuffers: 35, maxBuffers100k: 105 },
     { name: 'pages: the breadcrumb (one statement)', methods: ['PageRepository.chainUp'], indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'], maxBuffers: 30, maxBuffers100k: 30 },
     { name: 'pages: a subtree (delete, move)', methods: ['PageRepository.subtree'], indexes: ['Page_tenantId_parentId_idx'], maxBuffers: 100, maxBuffers100k: 1000 },
@@ -305,6 +330,176 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         conditions: [{ index: 'Page_search_title_trgm', operator: '~~*' }, { index: 'Page_search_title_fts', operator: '@@' }],
     },
     // ── end of the 4.1a pages block ──
+    // ── 4.1f search over pages ──
+    // The palette's Pages group (`searchPages`): page bodies and page comments through `search_page_contents`
+    // (decision 250's bound, as the items'), the matched pages' rows by id, and the comment snippets' bodies
+    // by id. The rebuild's page walks: one keyset page of stored projections and of live page comments, each
+    // source's vector probed by its own key. Measured on a fresh 10k seed (2026-12-04): 571 to 583 and 3,006 buffers;
+    // each 10k budget is about twice that. 100k: NOT MEASURED (no disk for the seed here); the content search
+    // keeps the items' 10k-to-100k ratio (about 10), the rebuild reads its own rows only and keeps its 10k
+    // budget, as the items' does. Decision 496: both 100k budgets are set ONCE from the nightly 100k run's
+    // first measurement (about twice it), even if that is above these estimates, recorded with its figures;
+    // after that they only go down. (PageContent's (tenantId, pageId) index the rebuild walks: decision 495.)
+    // ── 4.4b attachments and the search over file names (decision 452) ──
+    // The palette's and the list's file-name matches (`searchAttachmentNames`, the list's `q`): listed attachments'
+    // names through `search_attachment_names` (decision 250's bound, as the items' contents), then the items' rows
+    // by id. The detail's attachments read (`listWorkItemAttachments`) and its comments' (`commentAttachmentsInTx`):
+    // one read each on (tenantId, workItemId, createdAt) and (tenantId, commentId). The rebuild's attachment walk:
+    // one keyset page of a workspace's listed attachments on (tenantId, id), their vectors joined (by the unique key,
+    // or the workspace's vectors hashed), and the page's names. Budgets: about twice the first measurement on a fresh
+    // 10k seed (2026-12-05; docs/performance.md, "Attachments (4.4b)"): 1,713 to 1,842 buffers for the names' search
+    // (4,118 when run alone, the function's first plan in a cold session), 44 for the attachments read, 12,713 for the
+    // purge (its walk reads the workspace's stored files: the seed's are all attached), 1,644 for the rebuild page.
+    // The 100k budgets are estimates (the 10k figure times the volume) until the nightly 100k run measures them.
+    {
+        name: 'search: attachment names',
+        methods: ['SearchVectorRepository.matchAttachmentNames', 'WorkItemRepository.findSearchRows'],
+        indexes: ['AttachmentSearchVector_search_lexemes', 'WorkItem_search_live_ids'],
+        maxBuffers: 3700,
+        maxBuffers100k: 37000,
+        conditions: [{ index: 'AttachmentSearchVector_search_lexemes', operator: '@@' }],
+    },
+    {
+        // The list's paperclip (owner decision 517): the first page of a project's list, then one grouped
+        // count of its items' own live, listed files by `workItemId IN`, read after the page on the
+        // item's attachment index; never a `_count` in the list's own read.
+        name: "list: the page's paperclip counts",
+        methods: ['FileRepository.countListedByItems'],
+        indexes: ['Attachment_tenantId_workItemId_createdAt_idx'],
+        maxBuffers: 600,
+        maxBuffers100k: 900,
+    },
+    {
+        name: "attachments: an item's and its comments'",
+        methods: ['FileRepository.listItemAttachments', 'FileRepository.listCommentAttachments'],
+        indexes: ['Attachment_tenantId_workItemId_createdAt_idx', 'Attachment_tenantId_commentId_idx|Attachment_tenantId_workItemId_createdAt_idx'],
+        maxBuffers: 100,
+        maxBuffers100k: 100,
+    },
+    // Pages' files (4.4c). The palette's page hits by a file's name: `search_page_attachment_names` (decision 245's
+    // pattern, decision 250's bound, the page tree's visibility), then the pages' rows by id. A page's own
+    // attachments read: the listed and the embedded of the page on (tenantId, pageId, placement), its comments'
+    // on (tenantId, commentId), the embedded ids the store path reads, and the cap's count.
+    {
+        name: 'search: page attachment names',
+        methods: ['SearchVectorRepository.matchPageAttachmentNames', 'PageRepository.findSearchRows'],
+        indexes: ['AttachmentSearchVector_search_lexemes'],
+        maxBuffers: 2600,
+        maxBuffers100k: 26000,
+        conditions: [{ index: 'AttachmentSearchVector_search_lexemes', operator: '@@' }],
+    },
+    {
+        name: "attachments: a page's and its comments'",
+        methods: ['FileRepository.listPageFiles', 'FileRepository.listPageCommentAttachments', 'FileRepository.embeddedIdsOfPage', 'FileRepository.countPageAttachments'],
+        indexes: ['Attachment_tenantId_pageId_placement_idx'],
+        maxBuffers: 200,
+        maxBuffers100k: 200,
+    },
+    {
+        // The nightly attachment purge (4.4a): one page of attachments removed before the window on
+        // Attachment_tenantId_deletedAt_idx, then one page of stored files no attachment names, each probed on
+        // Attachment_tenantId_storedFileId_idx. The second walks the workspace's stored files in id order until
+        // it finds a page of unattached ones (StoredFile is not a guarded table; the probe is).
+        name: 'job: the attachment purge',
+        methods: ['FileRepository.purgeDeletedAttachmentsPage', 'FileRepository.lockUnattachedFilesPage'],
+        indexes: ['Attachment_tenantId_deletedAt_idx', 'Attachment_tenantId_storedFileId_idx'],
+        maxBuffers: 15000,
+        maxBuffers100k: 150000,
+    },
+    {
+        name: 'job: the search-index rebuild (attachment names)',
+        methods: ['SearchVectorRepository.staleAttachmentPage', 'SearchVectorRepository.attachmentNameTexts'],
+        indexes: ['Attachment_tenantId_id_idx', 'AttachmentSearchVector_attachmentId_key|AttachmentSearchVector_tenantId_revision_idx'],
+        maxBuffers: 3300,
+        maxBuffers100k: 6000,
+    },
+    {
+        name: 'search: page contents and snippets',
+        methods: ['PageSearchVectorRepository.matchPages', 'PageRepository.findSearchRows', 'PageCommentRepository.searchSnippetBodies'],
+        indexes: ['PageSearchVector_search_lexemes', 'PageSearchVector_search_recent', 'Page_search_live_ids'],
+        maxBuffers: 1200,
+        maxBuffers100k: 12000,
+        conditions: [{ index: 'PageSearchVector_search_lexemes', operator: '@@' }],
+    },
+    // A body's probe takes either (tenantId, pageId) index: the partial unique `PageSearchVector_one_per_body`
+    // or the plain `PageSearchVector_tenantId_pageId_idx` with `commentId IS NULL` as a filter. On the 10k seed
+    // the two cost exactly the same (0.28..8.31 a probe; 23 pages for 2,160 bodies against 24 deduplicated
+    // pages for all 2,809 vectors), so the planner keeps the index it considers first, the one with the higher
+    // OID: a fresh seed creates the unique one last and uses it, while `pg_restore --jobs=4` creates them in no
+    // fixed order (CI's restored dump on PR #152 used the plain one). Measured 2026-12-04: fresh, the unique
+    // index, 500 probes, 1,500 buffers, 3,006 for the check; restored with the plain index made last, the plain
+    // index, 500 probes, 1,514 buffers, 3,017 for the check. Either is one probe of the page's own key (a body
+    // and that page's comments' vectors at most), never a scan (issue #79's rule), so either is accepted.
+    // From 4.2b to 4.2d the walk read text pages only, probing each content row's page for its kind by a
+    // correlated scalar subquery (PR #157's perf job: Prisma's join had flipped the plan to a hash join over every
+    // page and a sequential scan of the content). Since 4.2d a canvas's body is indexed too (decision 396), so
+    // the walk (`PageContentRepository.storedBodyPage`) reads the content rows alone on
+    // `PageContent_tenantId_pageId_idx` and never the page: its 500 probes of the page are gone, and so is the method
+    // from `methods` (it reads no guarded table); the runner still runs it, so its plan is still judged.
+    {
+        name: 'job: the search-index rebuild (pages)',
+        methods: ['PageSearchVectorRepository.staleBodies', 'PageSearchVectorRepository.staleCommentPage'],
+        indexes: [
+            'PageContent_tenantId_pageId_idx',
+            'PageSearchVector_one_per_body|PageSearchVector_tenantId_pageId_idx',
+            'Comment_page_search_live_ids',
+            'PageSearchVector_one_per_comment',
+        ],
+        maxBuffers: 6000,
+        maxBuffers100k: 6000,
+    },
+    // ── end of the 4.1f block ──
+    // ── 4.1g rich text in work items ──
+    // The conversion's walk (decision 373) reads the pending rows on their partial indexes, which a converted
+    // row leaves: on the seed, whose texts are written as documents, the walk of a converted workspace reads
+    // (almost) nothing, which is the property the check holds. Budgets are a page's worst case, not the seed's.
+    {
+        name: 'job: the rich-text conversion',
+        methods: ['ItemTextConversionRepository.pendingDescriptionPage', 'ItemTextConversionRepository.pendingCommentPage'],
+        indexes: ['WorkItem_rich_text_pending', 'Comment_rich_text_pending'],
+        maxBuffers: 100,
+        maxBuffers100k: 100,
+    },
+    // ── end of the 4.1g block ──
+    // ── issue #137: page references at scale (decisions 447 and 512) ──
+    // The seed holds page references since issue #137 (`scripts/seed-scale/references.ts`): about 30 % of the
+    // live text pages name one to four items, and 50 canvases per 10,000 items name 20 each, every canvas naming
+    // the workspace's "hot" item, so "Mentioned in pages and canvases" is checked on the item the most pages name.
+    // The refs reads take 100 ids, the chips' batch (decision 353); the comments panel the project's most
+    // commented page, which the seed makes the panel's worst case (decision 525: 1,020 live comments, past
+    // PAGE_COMMENTS_MAX, so the read takes its whole bound plus one). Measured on a fresh 10k seed (160, 131, 60
+    // and 186 buffers), the 10k budgets about twice that. The 100k budgets are estimates (decision 524): the first
+    // nightly 100k run measures them, and each is then set to about twice its measurement, as decision 496 did,
+    // and only goes down (docs/performance.md, "Page references and canvases (issue #137)").
+    {
+        name: 'pages: "Mentioned in pages and canvases" (the most named item)',
+        methods: ['PageItemMentionRepository.pagesNaming'],
+        indexes: ['PageItemMention_tenantId_workItemId_idx'],
+        maxBuffers: 350,
+        maxBuffers100k: 2000,
+    },
+    {
+        name: 'refs: work items (100 ids)',
+        methods: ['WorkItemRepository.refsByIds'],
+        indexes: ['WorkItem_pkey|WorkItem_id_tenantId_key'],
+        maxBuffers: 300,
+        maxBuffers100k: 400,
+    },
+    {
+        name: 'refs: pages (100 ids) and the digest re-check',
+        methods: ['PageRepository.refsByIds', 'PageRepository.liveForDigest'],
+        indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'],
+        maxBuffers: 150,
+        maxBuffers100k: 200,
+    },
+    {
+        name: "pages: a page's comments",
+        methods: ['PageCommentRepository.listForPage'],
+        indexes: ['Comment_tenantId_pageId_createdAt_idx'],
+        maxBuffers: 400,
+        maxBuffers100k: 450,
+    },
+    // ── end of the issue #137 block ──
 ];
 
 /**
@@ -313,6 +508,10 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
  * "too hard to set up".
  */
 export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
+    'FileRepository.workItemIsLive': 'one item by primary key (the file check\'s claim, 4.4a)',
+    'FileRepository.pageIsLive': 'one page by primary key (the file check\'s claim, 4.4a)',
+    'PageCommentRepository.isLive': "one comment by primary key, narrowed to its page (a read of one of a page comment's files, 4.4c)",
+    'FileRepository.commentIsLive': 'one comment by primary key (the file check\'s claim, 4.4a)',
     'CalendarSyncRepository.connectedOfAssignees': 'the named items by primary key (at most 500, after a change to them), joined to their assignees\' calendar connections (3.3b)',
     'WorkItemRepository.findVisible': 'one item by primary key (the write gate)',
     'WorkItemRepository.findDeletedForRestore': 'one item by primary key',
@@ -353,6 +552,31 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     // ── 4.1b collaboration ──
     'PageRepository.idsInProject': "one project's live page ids after its archive, delete or restore (the collaboration server's scope notices, 4.1b), on Page_live_project_tree, at most NOTICE_BATCH_MAX",
     // ── end of the 4.1b exemptions ──
+    // ── 4.1d page comments ──
+    'PageCommentRepository.get': 'one comment by primary key, narrowed to its page (a write re-reads the row it changed)',
+    'PageCommentRepository.lock': 'one comment by primary key, narrowed to its page, locked FOR UPDATE (a reply locks its root; an edit, delete or resolution the comment)',
+    'PageCommentRepository.liveReplyIds': "one root's live replies on Comment_tenantId_parentCommentId_idx, at most PAGE_COMMENT_REPLIES_MAX + 1",
+    // ── end of the 4.1d exemptions ──
+    // ── 4.1f search over pages ──
+    'PageSearchVectorRepository.commentTexts': 'one rebuild page of page comment ids by primary key',
+    // ── end of the 4.1f exemptions ──
+    // ── 4.1g rich text in work items ──
+    'ItemTextConversionRepository.descriptions': "one conversion page's locked items by primary key (at most CONVERSION_PAGE_SIZE), their stored text",
+    'ItemTextConversionRepository.lockComments': "one conversion page's comments by primary key (at most CONVERSION_PAGE_SIZE), locked in id order",
+    'ItemTextConversionRepository.writeDescriptions': "one conversion page's locked items by primary key, written conditionally on their stored ciphertext",
+    'ItemTextConversionRepository.writeComments': "one conversion page's locked comments by primary key, written conditionally on their stored ciphertext",
+    // ── end of the 4.1g exemptions ──
+    // ── 4.4b attachments (the Attachment table joined the guarded set with 4.4b's list reads) ──
+    'FileRepository.attachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx, at most FILE_SWEEP_PAGE (the check's outcome, 4.4a)",
+    'FileRepository.checkFollowUp': "one stored file's live attachments and uploads on their (tenantId, storedFileId) indexes, at most FILE_SWEEP_PAGE each (the held-file bell, 4.4b)",
+    'FileRepository.countItemAttachments': "one item's live listed attachments on Attachment_tenantId_workItemId_createdAt_idx and its uploads in flight, counted (at most ATTACHMENTS_PER_PARENT) when an upload starts",
+    'FileRepository.deleteAttachmentsOfFile': "one stored file's attachments on Attachment_tenantId_storedFileId_idx (a held file's removal, 4.4a)",
+    'FileRepository.deleteAttachmentsOfFiles': "a page of removed stored files' attachments on Attachment_tenantId_storedFileId_idx, returning their items for the change notices (4.4a's removal, 4.4b's notices)",
+    'FileRepository.deleteUnattachedFile': 'one stored file by primary key, probed for an attachment on Attachment_tenantId_storedFileId_idx',
+    'FileRepository.deleteUnattachedFiles': "one locked purge page's stored files by primary key, each probed on Attachment_tenantId_storedFileId_idx",
+    'FileRepository.findAttachment': 'one attachment by primary key (a read, a removal or a download re-reads it)',
+    'FileRepository.lockAttachment': 'one attachment by primary key, locked FOR UPDATE (a removal)',
+    // ── end of the 4.4b exemptions ──
 };
 
 /** A query's buffer budget at a shape: 10k and 100k are judged, any other shape is reported only (`null`). */

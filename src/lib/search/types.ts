@@ -12,7 +12,9 @@
  * tunables are kept. The endpoint, `GET /api/t/<slug>/search`, shipped with
  * sub-phase 2.7b: work-item titles and keys and project names (ADR 0008 D1
  * item 1, docs/search.md); 2.7f added descriptions and comments (`matchedIn`,
- * `snippet`).
+ * `snippet`); 4.1f added pages (titles, bodies and page comments, decision
+ * 347), answered by a route of their own, `GET /api/t/<slug>/search/pages`
+ * under `pages.view`, which the palette calls beside this one.
  *
  * This contract is not a permission-evaluation surface: hits carry no
  * "you can/cannot edit this"; that lives on the detail page.
@@ -34,14 +36,15 @@
  * here AND a query branch in the usecase + display metadata in
  * `SEARCH_TYPE_DEFAULTS`; downstream code is type-checked.
  */
-export type SearchHitType = 'workItem' | 'project';
+export type SearchHitType = 'workItem' | 'project' | 'page';
 
 /**
  * Where a hit matched (2.7f): its title (or a project's name), its key (or a
- * project's key prefix), a work item's description, or one of its comments.
- * Description and comment matches rank below every title match.
+ * project's key prefix), a work item's description, a page's body (4.1f), or
+ * one of its comments (an item's or a page's). Content matches rank below
+ * every title match.
  */
-export type SearchMatchSource = 'title' | 'key' | 'description' | 'comment';
+export type SearchMatchSource = 'title' | 'key' | 'description' | 'body' | 'comment' | 'attachment';
 
 // ─── Hit shape ─────────────────────────────────────────────────────────
 
@@ -71,13 +74,13 @@ export interface SearchHit {
     /** Bounded relevance score. Implementation-specific magnitude; only ordering is part of the contract. */
     score: number;
     /** Stable icon key the renderer maps to a Lucide glyph (UI primitive defines the map). */
-    iconKey: 'work-item' | 'project';
-    /** Plural display name for grouping headers ("Work items", "Projects"). */
+    iconKey: 'work-item' | 'project' | 'page';
+    /** Plural display name for grouping headers ("Work items", "Projects", "Pages"). */
     category: string;
     /** Where it matched (2.7f). */
     matchedIn: SearchMatchSource;
     /**
-     * For a description or comment match: a short window of the matched text
+     * For a description, body or comment match: a short window of the matched text
      * (at most `SNIPPET_LENGTH` characters plus ellipses), read under the
      * caller's visibility and never stored; `null` otherwise.
      */
@@ -97,6 +100,7 @@ export const SEARCH_TYPE_DEFAULTS: Record<
 > = {
     workItem: { iconKey: 'work-item', category: 'Work items' },
     project: { iconKey: 'project', category: 'Projects' },
+    page: { iconKey: 'page', category: 'Pages' },
 };
 
 // ─── Top-level payload ─────────────────────────────────────────────────
@@ -104,17 +108,21 @@ export const SEARCH_TYPE_DEFAULTS: Record<
 export interface SearchResponseMeta {
     /** Echo of the trimmed query the API actually used. */
     query: string;
-    /** Per-type result count after capping. */
-    perTypeCounts: Record<SearchHitType, number>;
+    /**
+     * Per-type result count after capping, for each kind the route searches
+     * (`/search`: work items and projects; `/search/pages`: pages).
+     */
+    perTypeCounts: Partial<Record<SearchHitType, number>>;
     /** True when ANY type hit its per-type cap (so client can show "+more"). */
     truncated: boolean;
     /** Per-type cap actually applied. */
     perTypeLimit: number;
     /**
-     * More descriptions and comments matched than the content search ranks
-     * (owner decision 250): the content hits are the best of the most
-     * recently written matches, and the palette says so. Titles, keys and
-     * project names are always searched in full.
+     * More descriptions and comments (or, on `/search/pages`, page bodies and
+     * page comments) matched than the content search ranks (owner decision
+     * 250): the content hits are the best of the most recently written
+     * matches, and the palette says so. Titles, keys and project names are
+     * always searched in full.
      */
     contentMatchesBounded: boolean;
 }
@@ -157,11 +165,11 @@ export const MIN_QUERY_LENGTH = 1;
  */
 export const MAX_QUERY_LENGTH = 200;
 
-/** The longest snippet a description or comment hit carries (2.7f). */
+/** The longest snippet a description, body or comment hit carries (2.7f). */
 export const SNIPPET_LENGTH = 120;
 
 /**
- * How many of the best description and comment hits carry a snippet: each
+ * How many of the best content hits of a response carry a snippet: each
  * snippet is a decrypted read, so the rest carry `null`.
  */
 export const SNIPPET_HITS = 5;

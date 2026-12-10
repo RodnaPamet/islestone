@@ -12,7 +12,13 @@
  * break" renamed "Divider"; the copy keys moved to `pages.editor.*`; the
  * link prompt refuses a URL outside the page schema's schemes before Tiptap
  * does; a labelled `toolbar` role. The buttons keep inflect's
- * `aria-pressed` and `aria-label`.
+ * `aria-pressed` and `aria-label`. Since 4.1c (decision 446), "Create work
+ * item from selection", only when the editor passes `onCreateWorkItem`
+ * (the reader edits the page and may create work items). Since 4.1d,
+ * `mode="item-text"` (a comment's editor, `ItemTextEditor.tsx`) offers only
+ * the item-text set's formats: no table, toggle or callout. Since 4.4c,
+ * "Image", only when the editor passes `onImage` (the reader may attach
+ * to the page).
  */
 import { useTranslations } from 'next-intl';
 import type { Editor } from '@tiptap/react';
@@ -22,6 +28,7 @@ import {
     Heading1,
     Heading2,
     Heading3,
+    Image as ImageIcon,
     Italic,
     Link as LinkIcon,
     List,
@@ -31,16 +38,18 @@ import {
     Quote,
     SeparatorHorizontal,
     SquareCode,
+    SquarePlus,
     Strikethrough,
     Table as TableIcon,
 } from 'lucide-react';
 
 import { CALLOUT_TONES, isAllowedPageUri, normaliseCalloutTone } from '@/lib/pages/schema';
 
-export function EditorToolbar({ editor }: { editor: Editor }) {
+export function EditorToolbar({ editor, onCreateWorkItem, onImage, mode = 'page' }: { editor: Editor; onCreateWorkItem?: () => void; onImage?: () => void; mode?: 'page' | 'item-text' }) {
     const t = useTranslations('pages.editor');
     const chain = () => editor.chain().focus();
-    const inCallout = editor.isActive('callout');
+    const page = mode === 'page';
+    const inCallout = page && editor.isActive('callout');
     return (
         <div role="toolbar" aria-label={t('toolbarLabel')} className="flex flex-wrap items-center gap-1 border-b border-border-default px-2 py-1.5">
             <FormatButton action={() => chain().toggleBold().run()} active={editor.isActive('bold')} icon={<Bold size={12} />} label={t('bold')} />
@@ -58,14 +67,18 @@ export function EditorToolbar({ editor }: { editor: Editor }) {
             <FormatButton action={() => chain().toggleCodeBlock().run()} active={editor.isActive('codeBlock')} icon={<SquareCode size={12} />} label={t('codeBlock')} />
             <Divider />
             <FormatButton action={() => chain().setHorizontalRule().run()} active={false} icon={<SeparatorHorizontal size={12} />} label={t('divider')} />
-            <FormatButton action={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={editor.isActive('table')} icon={<TableIcon size={12} />} label={t('table')} />
-            <FormatButton action={() => chain().setDetails().run()} active={editor.isActive('details')} icon={<ListCollapse size={12} />} label={t('toggle')} />
-            <FormatButton
-                action={() => (inCallout ? chain().lift('callout').run() : chain().wrapIn('callout', { tone: 'info' }).run())}
-                active={inCallout}
-                icon={<MessageSquareWarning size={12} />}
-                label={t('callout')}
-            />
+            {page && (
+                <>
+                    <FormatButton action={() => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} active={editor.isActive('table')} icon={<TableIcon size={12} />} label={t('table')} />
+                    <FormatButton action={() => chain().setDetails().run()} active={editor.isActive('details')} icon={<ListCollapse size={12} />} label={t('toggle')} />
+                    <FormatButton
+                        action={() => (inCallout ? chain().lift('callout').run() : chain().wrapIn('callout', { tone: 'info' }).run())}
+                        active={inCallout}
+                        icon={<MessageSquareWarning size={12} />}
+                        label={t('callout')}
+                    />
+                </>
+            )}
             {inCallout && (
                 <label className="inline-flex items-center gap-1 text-[11px] text-content-muted">
                     <span>{t('calloutTone')}</span>
@@ -100,6 +113,31 @@ export function EditorToolbar({ editor }: { editor: Editor }) {
             >
                 <LinkIcon size={12} />
             </button>
+            {onImage && (
+                <button
+                    type="button"
+                    onClick={onImage}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-content-muted hover:bg-bg-muted hover:text-content-emphasis"
+                    aria-label={t('insertImage')}
+                    data-testid="page-editor-image"
+                >
+                    <ImageIcon size={12} />
+                </button>
+            )}
+            {onCreateWorkItem && (
+                <>
+                    <Divider />
+                    <button
+                        type="button"
+                        onClick={onCreateWorkItem}
+                        className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-content-muted hover:bg-bg-muted hover:text-content-emphasis"
+                        title={t('createFromSelection')}
+                    >
+                        <SquarePlus size={12} aria-hidden />
+                        <span>{t('createFromSelection')}</span>
+                    </button>
+                </>
+            )}
         </div>
     );
 }

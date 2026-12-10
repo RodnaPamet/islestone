@@ -36,3 +36,9 @@ npm-debug.log*
 !deploy/.env.prod.example
 /.perf-cache/
 /perf-report/
+
+# The canvas's tldraw assets, copied from @tldraw/assets by scripts/canvas-assets.mjs
+# before dev and build (sub-phase 4.2a)
+/public/canvas-assets/
+# pdf.js's worker, copied from pdfjs-dist by scripts/pdfjs-assets.mjs (4.4b)
+/public/pdfjs/

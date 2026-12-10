@@ -77,14 +77,32 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
     // ── Calendar sync (roadmap 3.3b, ADR 0011) ─────────────────────────
     'CalendarConnection.revokedReason':
         "A fixed code (ACCESS_WITHDRAWN or GRANT_INVALID, CHECKed in migration 20261218130100), never a provider's body.",
+    'ChecklistVersion.contentHash':
+        'SHA-256 of the version\'s canonical content (4.5a, decision 468): a digest, not text; it names nothing and is compared, never read.',
+    'ChecklistSection.contentHash':
+        'SHA-256 of a section\'s title, rule and checks (4.5a): what decides whether a sign-off carries over a move (4.5b); a digest, not text.',
     'CalendarSyncedEvent.contentHash':
         'A truncated sha256 over the pushed title, date and link (32 hex, CHECKed): it detects a change without storing the content; the title is plaintext on the item anyway (ADR 0002 §11).',
     // ── Search vectors (sub-phase 2.7f) ────────────────────────────────
     'SearchVector.commentId':
         'A pointer to the comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative SearchVector.lexemes.',
+    'PageSearchVector.commentId':
+        'A pointer to the page comment whose vector the row is (a cuid, FK-checked); the vector itself is the classified plaintext derivative PageSearchVector.lexemes.',
+    'AttachmentSearchVector.commentId':
+        "A pointer to the comment the named attachment sits on (a cuid, copied from the attachment for the visibility join); the vector itself is the classified plaintext derivative AttachmentSearchVector.lexemes.",
+    // ── Files (sub-phase 4.4a, ADR 0017) ───────────────────────────────
+    'StoredFile.contentType':
+        'The DETECTED type, a closed set of MIME strings file-type returns (or application/octet-stream, text/plain); never what a person typed, and it decides the download headers (decision 454).',
+    'Attachment.commentId':
+        'A pointer to the comment the file is attached to (a cuid, FK-checked to the comment\'s own item or page); the comment\'s text is Comment.body, encrypted.',
+    'FileUpload.commentId':
+        'A pointer to the comment an upload in flight is meant for (a cuid, checked again when the upload is claimed); the comment\'s text is Comment.body, encrypted.',
     // ── Recipient lists (sub-phase 2.7e) ───────────────────────────────
     'RecipientList.description':
         'Workspace configuration (what a named set of people is for), shown wherever the list is offered, sanitised on write (recipient-list.ts); like a custom role\'s description, not business content.',
+    // ── Page comments (sub-phase 4.1d) ─────────────────────────────────
+    'Comment.parentCommentId':
+        'A pointer to the root comment a reply answers (a cuid, FK-checked to a comment of the same page); the text is Comment.body and Comment.bodyJson, encrypted.',
     // ── Mentions (sub-phase 2.7d) ──────────────────────────────────────
     'Mention.commentId':
         'A pointer to the comment that mentions the person (a cuid, FK-checked); the comment\'s text is Comment.body, encrypted.',
@@ -132,6 +150,16 @@ const PLAINTEXT_DERIVATIVES: Readonly<Record<string, { adr: string; decision: st
         adr: 'docs/adr/0008-search-over-encrypted-fields.md',
         decision: 'Owner decision 124 (ADR 0008 D1, option C): the stemmed words of descriptions and comments, with positions, are readable in the database, its dumps and its backups, so they can be searched.',
         sources: ['WorkItem.description', 'Comment.body'],
+    },
+    'PageSearchVector.lexemes': {
+        adr: 'docs/adr/0008-search-over-encrypted-fields.md',
+        decision: "Owner decision 347 (ADR 0008's pages amendment; 396 for a canvas): the stemmed words of every page body and page comment, with positions, are readable in the database, its dumps and its backups, so they can be searched.",
+        sources: ['PageContent.plainText', 'Comment.body'],
+    },
+    'AttachmentSearchVector.lexemes': {
+        adr: 'docs/adr/0008-search-over-encrypted-fields.md',
+        decision: "Owner decision 452 (ADR 0008's file-names amendment, ADR 0017): the stemmed words of every listed attachment's name are readable in the database, its dumps and its backups, so they can be searched.",
+        sources: ['StoredFile.fileName'],
     },
 };
 

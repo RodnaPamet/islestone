@@ -114,6 +114,18 @@ describe('deploy/caddy/islestone.caddy', () => {
         );
     });
 
+    it('compresses every response but the change-notice stream, which leaves as it is written (4.3a)', () => {
+        const body = site('islestone.cloud').body;
+        const encodes = body.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('encode'));
+        expect(encodes).toEqual(['encode @compressible zstd gzip']);
+        const matcher = /@compressible not path_regexp \w+ (\S+)/.exec(body);
+        expect(matcher).not.toBeNull();
+        const re = new RegExp(matcher![1]!);
+        expect(re.test('/api/t/acme/change-notices')).toBe(true);
+        expect(re.test('/api/t/acme/work-items')).toBe(false);
+        expect(re.test('/api/t/acme/change-notices/x')).toBe(false);
+    });
+
     it('limits the request body', () => {
         expect(site('islestone.cloud').body).toMatch(/request_body \{\s*max_size \d+MB\s*\}/);
     });

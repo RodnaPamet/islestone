@@ -9,12 +9,12 @@ import { jsonResponse } from '@/lib/api-response';
 import { withApiErrorHandling } from '@/lib/errors/api';
 import { requirePermission } from '@/lib/security/permission-middleware';
 import { deleteComment, editComment } from '@/app-layer/usecases/work-item-collab';
-import { AddCommentSchema } from '@/lib/schemas/work-item';
+import { EditCommentSchema } from '@/lib/schemas/work-item';
 import { parseJsonBody } from '@/lib/validation/route';
 
 export const PATCH = withApiErrorHandling(
     requirePermission<{ tenantSlug: string; workItemId: string; commentId: string }>('work_items.comment', async (req: NextRequest, { params }, ctx) => {
-        const input = await parseJsonBody(req, AddCommentSchema);
+        const input = await parseJsonBody(req, EditCommentSchema);
         return jsonResponse(await editComment(ctx, params.workItemId, params.commentId, input));
     }),
 );

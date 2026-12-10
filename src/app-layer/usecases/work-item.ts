@@ -80,7 +80,9 @@ import { lockedSubset, type LockedWorkItemIds } from '../repositories/work-item-
 import { inProjectSequenceQueue } from './project-sequence-queue';
 import { inWorkItemGraphQueue } from './work-item-graph-queue';
 import { enqueueCalendarSync, enqueueCalendarSyncForItems } from './calendar-sync-enqueue';
-import { recordMentionsInTx } from './mention';
+import { recordMentionsInTx, writesAsPerson } from './mention';
+import { itemTextFromInput, itemTextFromStored, tokenAllowance, type ItemText, type ItemTextInput } from './item-text';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { endOpenRoundsOnClose, withdrawNewAssigneeRows, type ReviewNoticeOut } from './review-engine';
 import { assertReviewAllowsDone, copiedReviewDefaultsMetadata, copyTypeReviewDefaultsInTx } from './review-defaults';
 import {
@@ -102,6 +104,7 @@ import {
     preconditionRequired,
     throwWriteConflict,
     toWorkItemDto,
+    withAttachmentCounts,
     type WorkItemDto,
 } from './work-item-shared';
 import type { RequestContext } from '../types';
@@ -141,6 +144,8 @@ import { countedEstimate, estimateColumnOf } from '@/lib/work-items/estimate';
 import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import { assertFieldWrite, checkCreate, checkTypeChange, checkWrite, loadFieldSet, loadFieldSets, ESTIMATE_UNIT_IF_RULED, type LoadedFieldSet } from './field-set';
 import { todayClock } from '@/lib/clock';
+import { parseRefIds } from '@/lib/work-items/refs';
+import { WORK_ITEM_IDS_FILTER_MAX } from '@/lib/work-items/rows';
 
 // ─── Shared helpers ───────────────────────────────────────────────────────
 
@@ -274,11 +279,16 @@ function sortCursorOf(raw: string | undefined, spec: SortSpec): SortCursor | und
 async function fullTextMatchIdsFor(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, q: string): Promise<{ ids: string[]; contentMatchesBounded: boolean }> {
     const query = normaliseSearchQuery(q);
     if (!query) return { ids: [], contentMatchesBounded: false };
-    const [titles, content] = await Promise.all([
+    const [titles, content, names] = await Promise.all([
         WorkItemRepository.titleFullTextIds(db, ctx, v, query, SEARCH_MATCH_CAP),
         SearchVectorRepository.matchItems(db, ctx, v, query, SEARCH_MATCH_CAP),
+        // Listed attachments' names (4.4b, decision 452), the same bound as the contents.
+        SearchVectorRepository.matchAttachmentNames(db, ctx, v, query, SEARCH_MATCH_CAP),
     ]);
-    return { ids: [...new Set([...titles, ...content.matches.map((m) => m.workItemId)])], contentMatchesBounded: content.bounded };
+    return {
+        ids: [...new Set([...titles, ...content.matches.map((m) => m.workItemId), ...names.matches.map((m) => m.workItemId)])],
+        contentMatchesBounded: content.bounded || names.bounded,
+    };
 }
 
 /**
@@ -388,6 +398,12 @@ export async function resolveListFiltersInTx(
     void _dir;
     void _cursor;
     void _limit;
+    // The ids filter (4.3a, decision 430): at most 100 well-formed ids.
+    if (filters.ids !== undefined && filters.ids !== '') {
+        const ids = parseRefIds(filters.ids, WORK_ITEM_IDS_FILTER_MAX);
+        if (!ids) throw badRequest(`The ids filter names at most ${WORK_ITEM_IDS_FILTER_MAX} work items, by id.`, { reason: 'IDS_FILTER_INVALID' });
+        filters.ids = ids.join(',');
+    } else delete filters.ids;
     const keyHit = await keyHitFor(db, ctx, query.q);
     const today = todayInTz(todayClock(notificationsTz()), notificationsTz());
     const { conditions, sortField } = await resolveListCustomFields(db, ctx, rawConditions ?? {}, sortFieldId);
@@ -447,7 +463,7 @@ export async function listWorkItems(ctx: RequestContext, query: ListWorkItemsQue
             });
             const items = page.rows.slice(0, limit);
             return {
-                items: items.map(toWorkItemDto),
+                items: await withAttachmentCounts(db, ctx, items.map(toWorkItemDto)),
                 pageInfo: page.next ? { hasNextPage: true, nextCursor: encodeSortCursor(page.next) } : { hasNextPage: false },
                 contentMatchesBounded,
             };
@@ -457,7 +473,7 @@ export async function listWorkItems(ctx: RequestContext, query: ListWorkItemsQue
         const rows = await WorkItemRepository.list(db, ctx, v, listFilters, { limit, sort, cursor, keyHit, today });
         const page = computeSortPage(rows, limit, sort);
         // Decision 250: `q`'s description and comment matches are the most recent ones only.
-        return { items: page.items.map(toWorkItemDto), pageInfo: page.pageInfo, contentMatchesBounded };
+        return { items: await withAttachmentCounts(db, ctx, page.items.map(toWorkItemDto)), pageInfo: page.pageInfo, contentMatchesBounded };
     });
 }
 
@@ -492,9 +508,20 @@ export async function getWorkItem(ctx: RequestContext, id: string) {
         return {
             ...toWorkItemDto(item),
             answer: answer
-                ? { id: answer.id, authorUserId: answer.authorUserId, body: answer.body, editedAt: answer.editedAt, createdAt: answer.createdAt, mentions: [...answerMentions] }
+                ? {
+                      id: answer.id,
+                      authorUserId: answer.authorUserId,
+                      // Rich text since 4.1g (decision 340): the stored document, or its text read through the converter.
+                      body: itemTextFromStored(answer.body, answer.bodyJson, answerMentions),
+                      editedAt: answer.editedAt,
+                      createdAt: answer.createdAt,
+                      mentions: [...answerMentions],
+                  }
                 : null,
-            description: item.description,
+            // The item-text document (4.1g, decision 340): the stored one while
+            // its projection is the stored text, else the text converted, a
+            // token a mention only where a row backs it (`itemTextFromStored`).
+            description: itemTextFromStored(item.description, item.descriptionJson, descriptionMentions),
             descriptionMentions: [...descriptionMentions],
             createdByUserId: item.createdByUserId,
             project: item.project,
@@ -548,7 +575,11 @@ export interface CreateWorkItemInput {
     typeId?: string;
     /** Required unless a template gives one. */
     title?: string;
-    description?: string | null;
+    /**
+     * An item-text document, or a plain string converted by its lines and
+     * accepted for good (4.1g, decisions 340 and 372); `null` for none.
+     */
+    description?: ItemTextInput;
     stateId?: string;
     priority?: WorkItemPriority;
     assigneeId?: string | null;
@@ -718,10 +749,14 @@ function itemFieldValues(row: NonNullable<Awaited<ReturnType<typeof WorkItemRepo
     };
 }
 
-/** A create's values as the field set reads them; `estimate` is already the unit's value (3.4a). */
-function createValues(plan: CreateWorkItemInput & { estimate?: number | null }): FieldValues {
+/**
+ * A create's values as the field set reads them; `estimate` is already the
+ * unit's value (3.4a), the description its item text's projection (4.1g: a
+ * document holding text or a mention is present, an empty one is not).
+ */
+function createValues(plan: CreateWorkItemInput & { estimate?: number | null }, description: ItemText | null): FieldValues {
     return {
-        description: plan.description ?? null,
+        description: description?.plainText ?? null,
         assigneeId: plan.assigneeId ?? null,
         waitingOnUserId: plan.waitingOnUserId ?? null,
         priority: plan.priority ?? 'NONE',
@@ -842,12 +877,22 @@ export async function createWorkItemInTx(
     const fieldSet = await loadFieldSet(db, ctx, type.id, project.id, estimateUnit !== undefined ? estimateUnit : ESTIMATE_UNIT_IF_RULED);
     const projected = (key: FieldKey): boolean =>
         opts.projected === 'all' || (opts.projected === 'customFields' && key.startsWith('cf:')) || (fromTemplate !== null && !requestNames(input, key));
-    const checked = checkCreate(fieldSet, createValues({ ...plan, estimate }), { open: !isClosedCategory(state.category), projected });
+    // The description as item text (4.1g, decisions 340, 372 and 374): a
+    // document validated (400 `RICH_TEXT_INVALID`), a plain string converted
+    // by its lines; its tokens name people only when a person writes it in
+    // their own create request (`opts.mentions`), never a template's, an
+    // intake request's or a repeat's text (decision 129).
+    let descriptionText = itemTextFromInput(plan.description, {
+        field: 'description',
+        mentions: tokenAllowance(!!opts.mentions && input.description !== undefined && writesAsPerson(ctx)),
+    });
+    const checked = checkCreate(fieldSet, createValues({ ...plan, estimate }, descriptionText), { open: !isClosedCategory(state.category), projected });
     if (checked.skipped.length > 0) {
         const v2 = checked.values;
+        if (!v2.description) descriptionText = null;
         plan = {
             ...plan,
-            description: v2.description ?? null,
+            description: descriptionText?.document ?? null,
             assigneeId: v2.assigneeId ?? null,
             waitingOnUserId: v2.waitingOnUserId ?? null,
             priority: (v2.priority ?? 'NONE') as WorkItemPriority,
@@ -864,7 +909,7 @@ export async function createWorkItemInTx(
     const fieldSkipped = checked.skipped;
     // Start after due is refused (3.1a, ADR 0010 §3), whichever path brought the dates.
     assertStartNotAfterDue(plan.startDate, plan.dueDate);
-    const description = plan.description ? sanitizePlainText(plan.description) : null;
+    const description = descriptionText?.plainText ?? null;
     const labelIds = uniqueIds(plan.labelIds ?? []);
 
     if (plan.waitingOnUserId && isClosedCategory(state.category)) throw refuseWaitingOnClosed();
@@ -897,7 +942,9 @@ export async function createWorkItemInTx(
         number,
         typeId: type.id,
         title,
-        description,
+        // The projection and its document, together (4.1g, decision 369).
+        description: descriptionText?.plainText ?? null,
+        descriptionJson: descriptionText?.json ?? null,
         stateId: state.id,
         stateCategory: state.category,
         priority: plan.priority ?? 'NONE',
@@ -950,8 +997,8 @@ export async function createWorkItemInTx(
             ...(opts.metadata ?? {}),
         },
     });
-    if (opts.mentions && input.description !== undefined && description) {
-        const m = await recordMentionsInTx(db, ctx, { workItemId: row.id, projectId: project.id, key, commentId: null }, description);
+    if (opts.mentions && input.description !== undefined && descriptionText) {
+        const m = await recordMentionsInTx(db, ctx, { workItemId: row.id, projectId: project.id, key, commentId: null }, descriptionText.mentionIds);
         opts.mentions.notify.push(...m.notify);
     }
     // The template's sub-items, in its order, in this transaction.
@@ -1045,7 +1092,8 @@ export async function insertTemplateItemInTx(
         parentId: string | null;
         typeId: string;
         title: string;
-        description?: string | null;
+        /** A template's item text (a document, or a version 1 project template's text), never mentioning (decision 129). */
+        description?: ItemTextInput;
         priority?: WorkItemPriority;
         labelIds?: readonly string[];
         dueDate?: string | null;
@@ -1064,10 +1112,12 @@ export async function insertTemplateItemInTx(
     // The type's field set (2.4b-b, decision 111): checked like any create;
     // every value here came from a template, so a hidden one is skipped and named.
     const loaded = fieldSet ?? (await loadFieldSet(db, ctx, sub.typeId, project.id));
+    // A template's text names nobody (decision 129): its mention nodes render as text.
+    let descriptionText = itemTextFromInput(sub.description, { field: 'description' });
     const checked = checkCreate(
         loaded,
         {
-            description: sub.description ?? null,
+            description: descriptionText?.plainText ?? null,
             priority: sub.priority ?? 'NONE',
             labelIds: sub.labelIds ?? [],
             dueDate: sub.dueDate ?? null,
@@ -1081,9 +1131,9 @@ export async function insertTemplateItemInTx(
         },
         { open: !isClosedCategory(state.category), projected: () => true, subject: `The item "${sanitizePlainText(sub.title).trim()}" a template makes` },
     );
+    if (!checked.values.description) descriptionText = null;
     sub = {
         ...sub,
-        description: checked.values.description ?? null,
         priority: (checked.values.priority ?? 'NONE') as WorkItemPriority,
         labelIds: checked.values.labelIds ?? [],
         dueDate: (checked.values.dueDate as string | null | undefined) ?? null,
@@ -1095,14 +1145,15 @@ export async function insertTemplateItemInTx(
     const sortKey = await sortKeyForPosition(db, ctx, project.id, undefined);
     const effects = stateTransitionEffects('BACKLOG', state.category, {}, new Date());
     const title = sanitizePlainText(sub.title).trim();
-    const description = sub.description ? sanitizePlainText(sub.description) : null;
+    const description = descriptionText?.plainText ?? null;
     const row = await WorkItemRepository.create(db, ctx, {
         projectId: project.id,
         teamId: project.teamId,
         number,
         typeId: sub.typeId,
         title,
-        description,
+        description: descriptionText?.plainText ?? null,
+        descriptionJson: descriptionText?.json ?? null,
         stateId: state.id,
         stateCategory: state.category,
         priority: sub.priority ?? 'NONE',
@@ -1172,7 +1223,8 @@ export { assertLabelsUsable };
 
 export interface UpdateWorkItemInput {
     title?: string;
-    description?: string | null;
+    /** An item-text document, or a plain string accepted for good (4.1g, decision 372). */
+    description?: ItemTextInput;
     priority?: WorkItemPriority;
     typeId?: string;
     startDate?: string | null;
@@ -1207,7 +1259,13 @@ export async function updateWorkItem(ctx: RequestContext, id: string, input: Upd
         patch.title = sanitizePlainText(input.title).trim();
         if (!patch.title) throw badRequest('A work item needs a title.');
     }
-    if (input.description !== undefined) patch.description = input.description ? sanitizePlainText(input.description) : null;
+    // The description's document and projection, written together (4.1g); a
+    // person's plain string mentions through its tokens (decision 374).
+    const descriptionText = input.description !== undefined ? itemTextFromInput(input.description, { field: 'description', mentions: tokenAllowance(writesAsPerson(ctx)) }) : undefined;
+    if (descriptionText !== undefined) {
+        patch.description = descriptionText?.plainText ?? null;
+        patch.descriptionJson = descriptionText?.json ?? null;
+    }
     if (input.priority !== undefined) patch.priority = input.priority;
     if (input.startDate !== undefined) patch.startDate = parseDateOnly(input.startDate);
     if (input.dueDate !== undefined) patch.dueDate = parseDateOnly(input.dueDate);
@@ -1225,7 +1283,8 @@ export async function updateWorkItem(ctx: RequestContext, id: string, input: Upd
         if (origin && isClosedCategory(before.stateCategory)) {
             throw new ConflictError('The work item is closed; its due date is not changed from a calendar.', { reason: 'ITEM_CLOSED' });
         }
-        const changedFields = Object.keys(patch);
+        // The document is the description's own column: the audit names `description` only.
+        const changedFields = Object.keys(patch).filter((f) => f !== 'descriptionJson');
         if (changedFields.length === 0) return { item: before, changedFields, dueChanged: false, startChanged: false, mentioned: [] as string[] };
         // The field set (2.4b-b, decision 109): of the item's type, or of the
         // new type, whose whole set the item must then fill.
@@ -1271,8 +1330,8 @@ export async function updateWorkItem(ctx: RequestContext, id: string, input: Upd
         const dueChanged = input.dueDate !== undefined && (before.dueDate?.getTime() ?? null) !== (patch.dueDate?.getTime() ?? null);
         const startChanged = input.startDate !== undefined;
         // The description's mentions (2.7d): only people the edit adds are notified.
-        const mentioned = patch.description !== undefined
-            ? (await recordMentionsInTx(db, ctx, { workItemId: id, projectId: before.projectId, key: keyOf(before), commentId: null }, patch.description)).notify
+        const mentioned = descriptionText !== undefined
+            ? (await recordMentionsInTx(db, ctx, { workItemId: id, projectId: before.projectId, key: keyOf(before), commentId: null }, descriptionText?.mentionIds ?? [])).notify
             : [];
         return { item: before, changedFields, dueChanged, startChanged, mentioned };
     });
@@ -2073,7 +2132,8 @@ export interface ActivityEntry {
     actorUserId: string | null;
     action?: string;
     detailsJson?: unknown;
-    comment?: { id: string; body: string; editedAt: Date | null };
+    /** A comment's item-text document (4.1g); its mentions are not read here, so a mention shows as a name, never a chip. */
+    comment?: { id: string; body: ItemTextDocument | null; editedAt: Date | null };
 }
 
 /**
@@ -2106,7 +2166,7 @@ export async function getWorkItemActivity(ctx: RequestContext, id: string, query
                 id: c.id,
                 createdAt: c.createdAt,
                 actorUserId: c.authorUserId,
-                comment: { id: c.id, body: c.body, editedAt: c.editedAt },
+                comment: { id: c.id, body: itemTextFromStored(c.body, c.bodyJson), editedAt: c.editedAt },
             })),
         ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
         return computeKeysetPage(merged, limit, ACTIVITY_ORDER);

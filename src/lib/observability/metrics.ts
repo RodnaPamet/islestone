@@ -15,6 +15,9 @@
  *   api.request.duration   — Histogram (method, route, status) [ms]
  *   api.request.errors     — Counter   (method, route, errorCode)
  *
+ * ── CSP METRICS ── (`src/lib/security/csp-violations.ts`, sub-phase 4.2a)
+ *   csp.violation.count    — Counter   (csp.directive, csp.blocked: tldraw_tracking|other)
+ *
  * ── REPOSITORY METRICS (Epic OI-3) ──
  *   repo.method.duration     — Histogram (repo.method, outcome) [ms]
  *   repo.method.calls        — Counter   (repo.method, outcome)
@@ -490,6 +493,29 @@ export function recordAuditStreamDelivery(attrs: {
  */
 export function recordAuditStreamBufferOverflow(): void {
     getAuditStreamOverflow().add(1);
+}
+
+// ── CSP violations (sub-phase 4.2a) ──────────────────────────────────
+
+let _cspViolations: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+
+function getCspViolations() {
+    if (!_cspViolations) {
+        _cspViolations = getMeter().createCounter('csp.violation.count', {
+            description:
+                'CSP violation reports the sink stored, by directive and by what was blocked: `tldraw_tracking` is the canvas editor\'s watermark tracking request, refused by connect-src on every canvas opened (decision 383); counted, never alerted on.',
+            unit: '1',
+        });
+    }
+    return _cspViolations;
+}
+
+/**
+ * Count one stored CSP violation report (`csp-violations.ts`). `blocked` is a
+ * closed set, never the URI itself: the attribute's cardinality stays fixed.
+ */
+export function recordCspViolation(attrs: { directive: string; blocked: 'tldraw_tracking' | 'other' }): void {
+    getCspViolations().add(1, { 'csp.directive': attrs.directive, 'csp.blocked': attrs.blocked });
 }
 
 // ── Field decryption (Epic B) ─────────────────────────────────────────
@@ -1047,6 +1073,9 @@ export function recordDispatchEnqueueFailed(attrs: { component: string }): void 
 let _collabRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _collabStoreDuration: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
 let _collabStoreBytes: ReturnType<ReturnType<typeof getMeter>['createHistogram']> | null = null;
+let _canvasRecordsRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _canvasStoreRefused: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _canvasItemsCreated: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 
 /** A connection, upgrade, message or store the collaboration server refused, by reason. */
 export function recordCollabRefusal(reason: string): void {
@@ -1057,6 +1086,50 @@ export function recordCollabRefusal(reason: string): void {
         });
     }
     _collabRefusals.add(1, { reason });
+}
+
+/**
+ * Records a canvas store dropped because the canvas schema refused them
+ * (4.2b; `docs/canvas.md`, "The store path"), by reason: a record type or
+ * shape kind it does not hold, a record it refuses, a key that is not the
+ * record's id, a second page, a shape the canvas kind does not admit, an
+ * orphaned shape, a dangling binding. Never the record or the page.
+ */
+export function recordCanvasRecordsRefused(reason: string, count: number): void {
+    if (count <= 0) return;
+    if (!_canvasRecordsRefused) {
+        _canvasRecordsRefused = getMeter().createCounter('canvas.records_refused', {
+            description: 'Records a canvas store dropped because the canvas schema refused them, by reason',
+            unit: '1',
+        });
+    }
+    _canvasRecordsRefused.add(count, { reason });
+}
+
+/** A canvas store refused past a cap (decision 389), by cap: `shapes`, `bindings`, `workItemShapes`. */
+export function recordCanvasStoreRefused(cap: string): void {
+    if (!_canvasStoreRefused) {
+        _canvasStoreRefused = getMeter().createCounter('canvas.store_refused', {
+            description: 'Canvas stores refused because the canvas passed a cap, by cap',
+            unit: '1',
+        });
+    }
+    _canvasStoreRefused.add(1, { cap });
+}
+
+/**
+ * Work items made from a canvas's shapes ("Create work items", 4.2c, decision
+ * 393), counted once their transaction commits. Never the page or the person.
+ */
+export function recordCanvasItemsCreated(count: number): void {
+    if (count <= 0) return;
+    if (!_canvasItemsCreated) {
+        _canvasItemsCreated = getMeter().createCounter('canvas.items_created', {
+            description: 'Work items made from a canvas\'s shapes',
+            unit: '1',
+        });
+    }
+    _canvasItemsCreated.add(count);
 }
 
 /** One store of a page's state: its duration and the state's size. */
@@ -1073,4 +1146,123 @@ export function recordCollabStore(attrs: { outcome: 'stored' | 'unchanged' | 're
     }
     _collabStoreDuration.record(attrs.durationMs, { outcome: attrs.outcome });
     _collabStoreBytes?.record(attrs.stateBytes, { outcome: attrs.outcome });
+}
+
+let _collabConnectionsSource: (() => { page: number; item: number }) | null = null;
+let _collabConnectionsGaugeRegistered = false;
+
+/**
+ * Report the collaboration server's open connections on the
+ * `collab.connections.open` observable gauge, pages and item presence rooms
+ * apart (`kind`; decision 438: rooms are counted beside pages). Idempotent;
+ * the source is read at collection only.
+ */
+export function startCollabConnectionsReporting(source: () => { page: number; item: number }): void {
+    _collabConnectionsSource = source;
+    if (_collabConnectionsGaugeRegistered) return;
+    _collabConnectionsGaugeRegistered = true;
+    bindObservable(() => {
+        const gauge = getMeter().createObservableGauge('collab.connections.open', {
+            description: 'Open collaboration connections in this process, by kind (page, item)',
+            unit: '1',
+        });
+        gauge.addCallback((result) => {
+            const read = _collabConnectionsSource;
+            if (!read) return;
+            const counts = read();
+            result.observe(counts.page, { kind: 'page' });
+            result.observe(counts.item, { kind: 'item' });
+        });
+    });
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// LIVE UPDATES (sub-phase 4.3a; docs/live-updates.md; ADR 0005 §4)
+//
+// Never a workspace, item or person id as an attribute: the notice's kind,
+// the outcome and the reason only.
+// ════════════════════════════════════════════════════════════════════════
+
+let _liveNotices: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveStreamCloses: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveRefetches: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _liveStreamsGaugeRegistered = false;
+let _liveStreamsSource: (() => number) | null = null;
+
+/**
+ * Change notices by kind and what became of them: `published` on the
+ * workspace's channel, `coalesced` into another notice or a `resync`,
+ * `dropped` by the rate cap or an unknown kind, `failed` when Redis refused
+ * the publish, `unbound` when a writer recorded outside a collector, and
+ * `written` to an open stream.
+ */
+export function recordLiveNotices(kind: string, outcome: 'published' | 'coalesced' | 'dropped' | 'failed' | 'unbound' | 'written', count = 1): void {
+    if (count <= 0) return;
+    if (!_liveNotices) {
+        _liveNotices = getMeter().createCounter('live.notices', {
+            description: 'Change notices by kind and outcome',
+            unit: '1',
+        });
+    }
+    _liveNotices.add(count, { kind, outcome });
+}
+
+/** A change-notice stream refused at connect, by reason (a cap, no session). */
+export function recordLiveRefusal(reason: string): void {
+    if (!_liveRefusals) {
+        _liveRefusals = getMeter().createCounter('live.refusals', {
+            description: 'Change-notice stream connects refused, by reason',
+            unit: '1',
+        });
+    }
+    _liveRefusals.add(1, { reason });
+}
+
+/** A change-notice stream closed, by reason (access, renew, restart, client). */
+export function recordLiveStreamClose(reason: string): void {
+    if (!_liveStreamCloses) {
+        _liveStreamCloses = getMeter().createCounter('live.streams.closed', {
+            description: 'Change-notice streams closed, by reason',
+            unit: '1',
+        });
+    }
+    _liveStreamCloses.add(1, { reason });
+}
+
+/**
+ * A read a change notice caused (sub-phase 4.3b; ADR 0005 §7's reopen
+ * threshold: notice-driven refetches above half of API reads). Counted by
+ * `withApiErrorHandling` for a GET carrying `LIVE_REFETCH_HEADER`, by the
+ * normalised route, beside `api.request.count`.
+ */
+export function recordLiveRefetch(route: string): void {
+    if (!_liveRefetches) {
+        _liveRefetches = getMeter().createCounter('live.refetches', {
+            description: 'API reads a change notice caused, by route',
+            unit: '1',
+        });
+    }
+    _liveRefetches.add(1, { 'http.route': normalizeRoute(route) });
+}
+
+/**
+ * Report the process's open change-notice streams on the
+ * `live.streams.open` observable gauge. Idempotent; the source is read at
+ * collection only.
+ */
+export function startLiveStreamsReporting(source: () => number): void {
+    _liveStreamsSource = source;
+    if (_liveStreamsGaugeRegistered) return;
+    _liveStreamsGaugeRegistered = true;
+    bindObservable(() => {
+        const gauge = getMeter().createObservableGauge('live.streams.open', {
+            description: 'Open change-notice streams in this process',
+            unit: '1',
+        });
+        gauge.addCallback((result) => {
+            const read = _liveStreamsSource;
+            if (read) result.observe(read());
+        });
+    });
 }

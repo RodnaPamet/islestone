@@ -11,7 +11,7 @@ export default async function CyclePage({ params }: { params: Promise<{ tenantSl
     const { tenantSlug, cycleId } = await params;
     const { cycle, teamName, config, affordances, savedViews, forecast } = await cyclePageContext(tenantSlug, decodeURIComponent(cycleId));
     return (
-        <WorkConfigProvider config={config}>
+        <WorkConfigProvider live config={config}>
             <CycleView initialCycle={cycle} teamName={teamName} affordances={affordances} savedViews={savedViews} forecast={forecast} />
         </WorkConfigProvider>
     );

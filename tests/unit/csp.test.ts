@@ -95,6 +95,47 @@ describe('CSP Module', () => {
             expect(csp).toContain('blob:');
         });
 
+        describe('connect-src names its origins (sub-phase 4.2a, decision 383)', () => {
+            const sourcesOf = (csp: string, directive: string): string[] =>
+                (csp.split(';').map((d) => d.trim()).find((d) => d.startsWith(`${directive} `)) ?? '').split(/\s+/).slice(1);
+            const saved = { app: process.env.NEXT_PUBLIC_APP_URL, collab: process.env.NEXT_PUBLIC_COLLAB_URL };
+            afterEach(() => {
+                for (const [key, value] of [['NEXT_PUBLIC_APP_URL', saved.app], ['NEXT_PUBLIC_COLLAB_URL', saved.collab]] as const) {
+                    if (value === undefined) delete process.env[key];
+                    else process.env[key] = value;
+                }
+            });
+
+            it('is exactly the app, blob: and the collaboration origin in production', () => {
+                process.env.NEXT_PUBLIC_APP_URL = 'https://islestone.cloud';
+                delete process.env.NEXT_PUBLIC_COLLAB_URL;
+                expect(sourcesOf(buildCspHeader(nonce), 'connect-src')).toEqual(["'self'", 'blob:', 'wss://islestone.cloud']);
+            });
+
+            it('names no scheme-only source and no wildcard host, so the tldraw tracking request is refused', () => {
+                process.env.NEXT_PUBLIC_APP_URL = 'https://islestone.cloud';
+                process.env.NEXT_PUBLIC_COLLAB_URL = 'wss://collab.example.test/collab';
+                for (const dev of [false, true]) {
+                    const sources = sourcesOf(buildCspHeader(nonce, dev), 'connect-src');
+                    expect(sources.length).toBeGreaterThan(0);
+                    // A scheme alone (`https:`) or `*` would admit any host.
+                    expect(sources.filter((s) => /^[a-z][a-z0-9+.-]*:$/.test(s) && s !== 'blob:')).toEqual([]);
+                    expect(sources).not.toContain('*');
+                    // No source can match tldraw's CDN.
+                    expect(sources.filter((s) => s.includes('tldraw') || s.startsWith('https://*'))).toEqual([]);
+                    expect(sources).toContain('wss://collab.example.test');
+                }
+            });
+
+            it('still lets images come from https: (only connect-src narrowed)', () => {
+                expect(sourcesOf(buildCspHeader(nonce), 'img-src')).toContain('https:');
+            });
+
+            it("lets images come from the page's own blob: URLs (4.4b: an upload's preview before it is sent)", () => {
+                expect(sourcesOf(buildCspHeader(nonce), 'img-src')).toEqual(["'self'", 'data:', 'blob:', 'https:']);
+            });
+        });
+
         it('includes report-uri for violation reporting (sub-phase 1.6)', () => {
             const csp = buildCspHeader(nonce);
             expect(csp).toContain('report-uri');

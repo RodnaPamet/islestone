@@ -5,7 +5,8 @@
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (sub-phase 1.5). Sub-phase 1.6
  * brought the violation-report sink (`/api/security/csp-report`,
  * `csp-violations.ts`) and the `report-uri`/`report-to` directives that point
- * at it (owner decision, 2026-11-19).
+ * at it (owner decision, 2026-11-19). Sub-phase 4.2a narrowed `connect-src`
+ * to named origins (decision 383).
  *
  * Architecture:
  *   middleware.ts → generateNonce() → buildCspHeader(nonce)
@@ -170,12 +171,23 @@ export function buildCspHeader(nonce: string, isDev = false): string {
             // strict-dynamic).
             "'unsafe-inline'",
         ],
-        'img-src': ["'self'", 'data:', 'https:'],
+        // `blob:` (sub-phase 4.4b): a file chosen for an upload is shown from
+        // the browser's own copy (`URL.createObjectURL`) before it is sent,
+        // and the PDF preview draws pages it rendered itself. A blob URL is
+        // made by this page's own scripts and names nothing outside it.
+        'img-src': ["'self'", 'data:', 'blob:', 'https:'],
         'font-src': ["'self'", 'data:'],
+        // Named origins only (sub-phase 4.2a, decision 383): no blanket
+        // `https:`. The browser may reach the app itself, `blob:` URLs and
+        // the collaboration server, and nothing else, so tldraw's tracking
+        // request (`GET https://cdn.tldraw.com/<version>/watermarks/
+        // watermark-track.svg`, made by its `LicenseManager` and neither
+        // awaited nor read) is refused and reported to the CSP sink, which
+        // counts it (`csp-violations.ts`). A later feature that needs another
+        // origin adds it here by name.
         'connect-src': [
             "'self'",
             'blob:',
-            'https:',
             // The collaboration server's WebSocket origin, said explicitly
             // (sub-phase 4.1b, decision 358), so no browser depends on how it
             // reads 'self' for a WebSocket scheme.

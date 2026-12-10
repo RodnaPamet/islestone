@@ -96,6 +96,18 @@
         }
       }
     },
+    "search-files": {
+      "label": "Search, the command palette's file names (4.4b; limit 20; the search's budget)",
+      "budgets": { "10k": { "p50": 100, "p95": 250 }, "100k": { "p50": 200, "p95": 330 } }
+    },
+    "file-preview": {
+      "label": "A file's preview until its first byte: a seeded image's preview copy or a PDF (GET /files/:id?as=preview; 4.4c; decision 531)",
+      "budgets": { "10k": { "p50": 80, "p95": 200 }, "100k": { "p50": 80, "p95": 200 } }
+    },
+    "attachments-list": {
+      "label": "Detail, an item's attachments (the Attachments section, 4.4b; the detail's budget)",
+      "budgets": { "10k": { "p50": 50, "p95": 120 }, "100k": { "p50": 50, "p95": 120 } }
+    },
     "detail": {
       "label": "Detail, the item",
       "budgets": {
@@ -219,6 +231,18 @@
       "enforced": false,
       "reportedBecause": "3.6c's budget (docs/porting/maps/3.6.md, 'Performance'): reported and not enforced until the nightly 100k run has measured it, as the timeline's and the roadmap's were"
     },
+    "stream-connect": {
+      "label": "Live updates: connect a change-notice stream until its first event (GET /change-notices)",
+      "budgets": { "10k": { "p50": 80, "p95": 250 }, "100k": { "p50": 80, "p95": 250 } }
+    },
+    "notice-place": {
+      "label": "Live updates: the rows read of 20 changed items (GET /work-items/rows)",
+      "budgets": { "10k": { "p50": 60, "p95": 150 }, "100k": { "p50": 80, "p95": 200 } }
+    },
+    "canvas-open": {
+      "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
+      "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } }
+    },
     "create": {
       "write": true,
       "label": "Write: create with a description",
@@ -305,6 +329,32 @@
       "budgets": { "10k": { "p95": 400 }, "100k": { "p95": 400 } },
       "enforced": false,
       "reportedBecause": "3.6d's write (docs/porting/maps/3.6.md, 'Performance'), at the other writes' 400 ms: reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios"
+    },
+    "upload-start": {
+      "write": true,
+      "label": "Write: an upload started, the tus creation with its reservation and its row (POST /uploads; cancelled after each sample; 4.4c; decision 531)",
+      "budgets": { "10k": { "p95": 400 }, "100k": { "p95": 400 } }
+    },
+    "canvas-create-items-10": {
+      "write": true,
+      "label": "Write: \"Create work items\" from ten canvas shapes, one all-or-nothing create (POST /pages/:id/canvas/work-items)",
+      "budgets": { "10k": { "p95": 1000 }, "100k": { "p95": 1000 } },
+      "samples": 50,
+      "warmup": 5
+    },
+    "notice-delivery": {
+      "write": true,
+      "label": "Live updates: a write until a second session's open stream receives its notice",
+      "budgets": { "10k": { "p50": 150, "p95": 500 }, "100k": { "p50": 150, "p95": 500 } },
+      "samples": 100,
+      "warmup": 5
+    },
+    "notice-fanout": {
+      "write": true,
+      "label": "Live updates: 300 open streams in one workspace (30 accounts), one write, until the last stream receives it",
+      "budgets": { "10k": { "p95": 1000 }, "100k": { "p95": 1000 } },
+      "samples": 30,
+      "warmup": 3
     }
   },
   "ratios": [

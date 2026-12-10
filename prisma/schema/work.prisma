@@ -82,40 +82,40 @@ model WorkflowState {
 /// (`projectVisibilityWhere`); the items' own `deletedAt` is not touched, so a
 /// project restore brings every item back as it was.
 model Project {
-  id              String    @id @default(cuid())
-  tenantId        String
+  id                    String    @id @default(cuid())
+  tenantId              String
   /// The project's team. NULL only on a tombstone (issue #120, owner decision
   /// 305): the purge clears it, so the team can be deleted (CHECK
   /// `Project_team_unless_tombstone`). A live or deleted project always has one.
-  teamId          String?
-  name            String
+  teamId                String?
+  name                  String
   /// The current prefix of the project's keys (`ISL` in `ISL-123`). Every
   /// prefix it has had is in `ProjectKeyPrefix`; no prefix is ever reused.
-  keyPrefix       String
+  keyPrefix             String
   /// The project's due date (roadmap 3.1, owner decision 188, ADR 0002 §16):
   /// date-only, optional, a deadline for the schedule and nothing else.
-  dueDate         DateTime? @db.Date
+  dueDate               DateTime? @db.Date
   /// The initiative the project serves (sub-phase 3.2, ADR 0002 §2): at most
   /// one; `(initiativeId, tenantId)` → `Initiative(id, tenantId)`,
   /// `ON DELETE SET NULL ("initiativeId")` in SQL, so the purge (decision
   /// 219) clears the link. Kept while the initiative is soft-deleted.
-  initiativeId    String?
-  version         Int       @default(1)
-  archivedAt      DateTime?
-  deletedAt       DateTime?
+  initiativeId          String?
+  version               Int       @default(1)
+  archivedAt            DateTime?
+  deletedAt             DateTime?
   /// An actor stamp, like an audit row's user id: a plain column, no FK.
-  deletedByUserId String?
+  deletedByUserId       String?
   /// Set only on a tombstone (issue #117, owner decision 281): a deleted
   /// project the purge emptied but kept because time entries name it. It
   /// names no due date or initiative and is never restored (CHECK
   /// `Project_purged_is_tombstone`); only time totals read it.
-  purgedAt        DateTime?
+  purgedAt              DateTime?
   /// New time entries on this project are billable unless the person unticks
   /// one (sub-phase 3.4d, owner decision 271); off unless set. Set under
   /// `time.rates`.
-  timeBillableByDefault Boolean @default(false)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  timeBillableByDefault Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   team                 Team?                 @relation(fields: [teamId, tenantId], references: [id, tenantId], onDelete: Restrict)
@@ -139,6 +139,8 @@ model Project {
   billableRates        BillableRate[]
   /// The project's page tree (4.1a, decision 341); cascades with the purge.
   pages                Page[]
+  /// The project's checklists (4.5a); cascade with the purge.
+  checklists           Checklist[]
 
   @@unique([id, tenantId])
   /// Target of WorkItem's composite FK: an item's team is its project's team.
@@ -229,9 +231,14 @@ model WorkItem {
   typeId          String
   /// Plaintext: searched, shown in notifications, quoted in commits.
   title           String
-  /// ENCRYPTED (manifest `src/lib/security/encrypted-fields.ts`) and
-  /// sanitised on write. Audit entries record that it changed, never its text.
+  /// ENCRYPTED (manifest `src/lib/security/encrypted-fields.ts`): the plain-text
+  /// projection of `descriptionJson` (sub-phase 4.1g, decisions 340 and 369),
+  /// written with it. Audit entries record that it changed, never its text.
   description     String?
+  /// The description as an item-text document (JSON, ENCRYPTED; 4.1g), validated by
+  /// `sanitizeRichTextDocument`. NULL with a description only on a row not yet
+  /// converted (`rich-text-conversion`; `WorkItem_rich_text_pending`).
+  descriptionJson String?
   stateId         String
   /// Denormalised; held by the composite FK to `WorkflowState`.
   stateCategory   WorkflowStateCategory
@@ -343,6 +350,10 @@ model WorkItem {
   reviewers         WorkItemReviewer[]
   /// Time recorded on it (3.4b, ADR 0012).
   timeEntries       TimeEntry[]
+  /// The pages whose bodies name it (4.1c, decision 353).
+  pageMentions      PageItemMention[]
+  /// Its attachments, and its comments' (4.4a, ADR 0017).
+  attachments       Attachment[]
 
   @@unique([tenantId, projectId, number])
   @@unique([id, tenantId])
@@ -384,6 +395,12 @@ model WorkItem {
   /// goal's progress, 3.2b) is the partial `WorkItem_progress_project_path`,
   /// in migration `20261216120000_work_item_progress_index` only: Prisma
   /// cannot declare its predicate.
+  /// A workspace's items by id, covering the project and team the list's
+  /// visibility join reads (4.1g, decision 499), is
+  /// `WorkItem_tenantId_id_covering` with `INCLUDE ("projectId", "teamId")`, in
+  /// migration `20270108120100_work_item_covering_index` only: Prisma cannot
+  /// declare INCLUDE (its residue group in
+  /// `prisma/fresh-db-schema-drift.expected.sql`).
   /// The purge sweep across every workspace (ADR 0002 §13's one exception).
   @@index([deletedAt])
 }
@@ -467,33 +484,83 @@ model WorkItemLabel {
   @@index([tenantId, labelId, workItemId])
 }
 
-/// A person's comment on a work item. `body` is ENCRYPTED (manifest) and
-/// sanitised on write; a delete is soft.
+/// A person's comment on a work item, or on a page (sub-phase 4.1d; ADR 0006's
+/// Comment row; owner decisions 355 and 356): exactly one parent, by the
+/// CHECK `Comment_one_parent`. `body` is ENCRYPTED (manifest) and sanitised
+/// on write; a delete is soft. Every read of an item's comments names its
+/// `workItemId`, so a page comment never appears on an item, and the answer
+/// key still names a comment of the same item.
+///
+/// A page comment (4.1d) is rich text from its first row (decision 356):
+/// `bodyJson` holds the validated item-text document (ENCRYPTED, manifest;
+/// `sanitizeRichTextDocument`), and `body` its plain-text projection, written
+/// together. It may be anchored to a text range (`anchorFrom` / `anchorTo`, two
+/// Yjs relative positions in base64, both or neither, positions only, never
+/// text), answered by replies one level deep (`parentCommentId`, a page
+/// comment of the same page; a trigger refuses a reply to a reply), and
+/// resolved (`resolvedAt` / `resolvedByUserId`, a root page comment only;
+/// `resolvedByUserId` is an actor stamp, a plain column with no FK). The
+/// CHECKs are in migration `20270105120100_page_comments`.
 model Comment {
-  id           String    @id @default(cuid())
-  tenantId     String
-  workItemId   String
-  authorUserId String
-  body         String
-  editedAt     DateTime?
-  deletedAt    DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String
+  /// The work item it is on; NULL for a page comment (4.1d).
+  workItemId       String?
+  /// The page it is on (4.1d); NULL for a work item's comment.
+  pageId           String?
+  /// A reply's root comment, on the same page (4.1d); NULL for a root.
+  parentCommentId  String?
+  authorUserId     String
+  /// The plain-text projection (ENCRYPTED) of `bodyJson`, written with it; an item comment not yet converted holds its old text.
+  body             String
+  /// The rich text (4.1d, decision 356; item comments from 4.1g, decision 340): the item-text
+  /// document as JSON, ENCRYPTED, written with `body`. NULL only on an item comment not yet
+  /// converted (the `rich-text-conversion` job; `Comment_rich_text_pending`).
+  bodyJson         String?
+  /// The anchor's start and end (4.1d): Yjs relative positions, base64; never text.
+  anchorFrom       String?
+  anchorTo         String?
+  /// A root page comment's conversation, marked finished (4.1d); cleared by Reopen.
+  resolvedAt       DateTime?
+  /// Who resolved it: an actor stamp, a plain column, no FK.
+  resolvedByUserId String?
+  editedAt         DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  workItem      WorkItem       @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  author        User           @relation("CommentAuthor", fields: [authorUserId], references: [id])
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workItem          WorkItem?          @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  /// The page (4.1d); a purged page takes its comments with it.
+  page              Page?              @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  /// A reply's root, on the same page (4.1d).
+  parent            Comment?           @relation("CommentReplies", fields: [parentCommentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
+  replies           Comment[]          @relation("CommentReplies")
+  author            User               @relation("CommentAuthor", fields: [authorUserId], references: [id])
   /// The item that marks this comment as its answer (2.4b-c); at most one,
   /// and only the comment's own item (the FK names the item's id).
-  answerOf      WorkItem[]     @relation("WorkItemAnswer")
+  answerOf          WorkItem[]         @relation("WorkItemAnswer")
   /// The people this comment mentions (2.7d).
-  mentions      Mention[]
+  mentions          Mention[]          @relation("MentionItemComment")
+  /// The people this page comment mentions (4.1d).
+  pageMentions      Mention[]          @relation("MentionPageComment")
   /// Its search vector (2.7f), removed when it is deleted.
-  searchVectors SearchVector[]
+  searchVectors     SearchVector[]
+  /// A page comment's search vector (4.1f, decision 347), removed when it is deleted.
+  pageSearchVectors PageSearchVector[]
+  /// Its attachments (4.4a, ADR 0017), by its item's or its page's key.
+  itemAttachments   Attachment[]       @relation("AttachmentItemComment")
+  pageAttachments   Attachment[]       @relation("AttachmentPageComment")
 
   /// Target of the answer link: another item's comment cannot be stored.
   @@unique([id, workItemId, tenantId])
+  /// Target of a reply's and a page comment mention's key: the same page (4.1d).
+  @@unique([id, pageId, tenantId])
   @@index([tenantId, workItemId, createdAt])
+  /// A page's comments (4.1d).
+  @@index([tenantId, pageId, createdAt])
+  /// A root's replies (4.1d), and the reply key.
+  @@index([tenantId, parentCommentId])
   @@index([tenantId, authorUserId])
 }
 
@@ -537,24 +604,41 @@ model SearchVector {
 /// (two partial uniques in the migration). The item and the comment cascade,
 /// and so does the membership: a removed member's mentions go and render as
 /// plain text. `mentionedById` is an actor stamp, a plain column with no FK.
+///
+/// Sub-phase 4.1c (owner decision 354): a mention has one of two parents, a
+/// work item (`workItemId`) or a page (`pageId`), exactly one by the CHECK
+/// `Mention_one_parent`. A page body's mention (`pageId` set, `commentId`
+/// NULL) is recorded by the collaboration server's store path for the person
+/// whose Yjs client inserted its node. A page comment's mention (4.1d,
+/// decision 356) carries `pageId` and `commentId`, recorded by the page-comment
+/// usecases as the commenter's own write; its comment key is the twin
+/// `(commentId, pageId, tenantId)` → `Comment(id, pageId, tenantId)`.
 model Mention {
   id              String   @id @default(cuid())
   tenantId        String
-  workItemId      String
+  /// The work item whose description or comment mentions; NULL for a page.
+  workItemId      String?
+  /// The page whose body mentions (4.1c); NULL for a work item.
+  pageId          String?
   commentId       String?
   mentionedUserId String
   mentionedById   String
   createdAt       DateTime @default(now())
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  workItem WorkItem         @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  comment  Comment?         @relation(fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade)
-  member   TenantMembership @relation("MentionMember", fields: [tenantId, mentionedUserId], references: [tenantId, userId], onDelete: Cascade)
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workItem    WorkItem?        @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  page        Page?            @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  comment     Comment?         @relation("MentionItemComment", fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade)
+  /// A page comment's mention (4.1d): the comment must be on the same page.
+  pageComment Comment?         @relation("MentionPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade)
+  member      TenantMembership @relation("MentionMember", fields: [tenantId, mentionedUserId], references: [tenantId, userId], onDelete: Cascade)
 
   /// "Mentioned you", newest first, per person.
   @@index([tenantId, mentionedUserId, createdAt])
   @@index([tenantId, workItemId])
   @@index([tenantId, commentId])
+  /// A page's mentions (4.1c), and the page key.
+  @@index([tenantId, pageId])
 }
 
 /// A member watching a work item. The member FK cascades: a removed member
@@ -575,9 +659,9 @@ model WorkItemWatcher {
 }
 
 /// A reference from a work item to something that is not a work item: a URL,
-/// pull request, commit, page or canvas (ADR 0006 "Link"). `type` is one of
-/// `WORK_ITEM_LINK_TYPES`, validated in the usecase; `location` is the URL
-/// (or, from 4.1/4.2, the page or canvas id). ADR 0002's sketch names them
+/// pull request, commit or page (ADR 0006 "Link"; a canvas is a page and is
+/// linked as one, decision 376). `type` is one of `WORK_ITEM_LINK_TYPES`,
+/// validated in the usecase; `location` is the URL (or, from 4.1c, the page id). ADR 0002's sketch names them
 /// `kind` and `target`, two words ADR 0006 bans in the schema ("Kind" for a
 /// type, "Target" for a goal); the sketch is illustrative.
 model WorkItemLink {
@@ -902,7 +986,10 @@ model WorkItemTemplate {
   /// Plaintext, sanitised; unique in the project.
   name                  String
   title                 String
+  /// The plain-text projection of `descriptionJson` (ENCRYPTED; sub-phase 4.1g, decision 369).
   description           String?
+  /// The description's item-text document as JSON (ENCRYPTED, manifest; 4.1g, decisions 340 and 371), written with `description`.
+  descriptionJson       String?
   typeId                String?
   priority              WorkItemPriority @default(NONE)
   /// A member's user id, checked at save and at use; no FK (a removed member is cleared, `removeTenantMember`).

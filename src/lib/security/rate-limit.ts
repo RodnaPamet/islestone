@@ -370,6 +370,27 @@ export const INTAKE_CONFIRM_LIMIT: RateLimitConfig = {
     windowMs: 60 * 1000,
 };
 
+/**
+ * Starting an upload (4.4b, the tus creation `POST /uploads`): 60 an hour per
+ * member. Each reserves bytes on the workspace's counter and opens a staged
+ * file, so the start is the expensive step; the chunks that follow have
+ * their own, looser budget ({@link UPLOAD_CHUNK_LIMIT}).
+ */
+export const UPLOAD_START_LIMIT: RateLimitConfig = {
+    maxAttempts: 60,
+    windowMs: 60 * 60 * 1000,
+};
+
+/**
+ * An upload's chunks and resume probes (4.4b, tus `PATCH` and `HEAD`): 600 a
+ * minute per member. A 100 MB file in 5 MB chunks is 20 requests, so several
+ * files at once stay far inside it.
+ */
+export const UPLOAD_CHUNK_LIMIT: RateLimitConfig = {
+    maxAttempts: 600,
+    windowMs: 60 * 1000,
+};
+
 // ═══════════════════════════════════════════════════════════════════
 // Progressive rate limit — Epic A.3 auth brute-force protection
 // ═══════════════════════════════════════════════════════════════════

@@ -22,8 +22,14 @@ import type { PrismaClient } from '@prisma/client';
 
 import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
+import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
+import { FileRepository } from '@/app-layer/repositories/FileRepository';
+import { PAGE_COMMENTS_MAX, PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
+import { PageContentRepository } from '@/app-layer/repositories/PageContentRepository';
+import { PageItemMentionRepository } from '@/app-layer/repositories/PageItemMentionRepository';
 import { PageRepository } from '@/app-layer/repositories/PageRepository';
+import { PageSearchVectorRepository } from '@/app-layer/repositories/PageSearchVectorRepository';
 import { ProjectRepository } from '@/app-layer/repositories/ProjectRepository';
 import { ReviewRepository } from '@/app-layer/repositories/ReviewRepository';
 import { SearchVectorRepository } from '@/app-layer/repositories/SearchVectorRepository';
@@ -39,6 +45,7 @@ import { runInTenantContext } from '@/lib/db-context';
 import { prisma } from '@/lib/prisma';
 import { sortValuesOf, type SortCursor } from '@/lib/pagination';
 import type { ListSort } from '@/lib/work-items/list-sorts';
+import { MENTIONING_PAGES_MAX } from '@/lib/work-items/refs';
 
 import { conditionMisses, GUARDED_TABLES, judgePlans, type CapturedPlan, type PlanVerdict } from './plan-capture';
 import { bufferBudgetAt, PLAN_CHECKED_QUERIES, type PlanCheckedQuery } from './plan-checked-queries';
@@ -63,6 +70,8 @@ const list = (filters: WorkItemFilters, sort: ListSort = 'manual'): Runner => (w
 
 /** The phrase every content search uses: two common Bulgarian words, stemmed. */
 const CONTENT_QUERY = 'задачата проекта';
+/** A word the seed's file names carry (scripts/seed-scale/attachments.ts). */
+const FILE_NAME_QUERY = 'отчет';
 
 /** An analytics read's scope (3.6a): recorded filters as given, no filter on current values. */
 const recordScope = (v: ProjectVisibility, over: Partial<RecordScope> = {}): RecordScope => ({ visibility: v, projectIds: null, teamIds: null, cycle: null, milestone: null, itemIds: null, ...over });
@@ -120,6 +129,8 @@ const RUNNERS: Record<string, Runner> = {
         await WorkItemRepository.subtreeHeight(db, ctx, w.itemId);
         return WorkItemRepository.ancestors(db, ctx, w.leafId);
     },
+    'live: the rows read (100 ids)': (w, db, ctx, v) => WorkItemRepository.rowsByIds(db, ctx, v, w.changedItemIds),
+    "live: the list's ids filter (100 ids)": (w, db, ctx, v) => list({ ids: w.changedItemIds.join(',') })(w, db, ctx, v),
     'counts: list metrics (one project)': (w, db, ctx, v) => WorkItemRepository.metrics(db, ctx, v, { projectId: w.projectId }, today()),
     'counts: cycles': async (w, db, ctx, v) => {
         await WorkItemRepository.countsByCycle(db, ctx, v, [w.currentCycleId]);
@@ -154,6 +165,14 @@ const RUNNERS: Record<string, Runner> = {
         const hits = await PageRepository.searchTitleIds(db, ctx, v, 'проект', { limit: 100 });
         return PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.id));
     },
+    // Issue #137 (decisions 447 and 512): the seed's page references and canvases.
+    'pages: "Mentioned in pages and canvases" (the most named item)': (w, db, ctx, v) => PageItemMentionRepository.pagesNaming(db, ctx, v, w.mentionedItemId, MENTIONING_PAGES_MAX),
+    'refs: work items (100 ids)': (w, db, ctx, v) => WorkItemRepository.refsByIds(db, ctx, v, w.namedItemIds),
+    'refs: pages (100 ids) and the digest re-check': async (w, db, ctx, v) => {
+        await PageRepository.refsByIds(db, ctx, v, w.namingPageIds);
+        return PageRepository.liveForDigest(db, ctx.tenantId, w.namingPageIds);
+    },
+    "pages: a page's comments": (w, db, ctx) => PageCommentRepository.listForPage(db, ctx, w.commentedPageId, PAGE_COMMENTS_MAX + 1),
     "job: the goal purge's unlinked items": (w, db, ctx) => WorkItemRepository.lockItemsNamingGoals(db, ctx, ['no-such-goal']),
     // The project and the big project (initiatives' projects); the seed holds no goals, so the direct path names one no item names.
     'counts: progress, the project path': (w, db, ctx, v) => WorkItemRepository.countsByProjects(db, ctx, v, [w.projectId, w.bigProjectId]),
@@ -181,6 +200,42 @@ const RUNNERS: Record<string, Runner> = {
             descriptionItemIds: hits.filter((h) => h.commentId === null).slice(0, 5).map((h) => h.workItemId),
             commentIds: hits.flatMap((h) => (h.commentId ? [h.commentId] : [])).slice(0, 5),
         });
+    },
+    // As `searchAttachmentNames` reads them (4.4b): the names' matches, then the items' rows by id.
+    'search: attachment names': async (w, db, ctx, v) => {
+        const hits = (await SearchVectorRepository.matchAttachmentNames(db, ctx, v, FILE_NAME_QUERY, 20)).matches;
+        return WorkItemRepository.findSearchRows(db, ctx, v, hits.map((h) => h.workItemId));
+    },
+    // As the detail reads them (4.4b): the item's own, then its first page of comments' attachments.
+    // As `listWorkItems` reads them (owner decision 517): the page, then one grouped count of its items' own files.
+    "list: the page's paperclip counts": async (w, db, ctx, v) => {
+        const rows = await WorkItemRepository.list(db, ctx, v, { projectId: w.projectId }, page('manual'));
+        return FileRepository.countListedByItems(db, ctx, [w.attachmentItemId, ...rows.slice(0, 50).map((r) => r.id)]);
+    },
+    "attachments: an item's and its comments'": async (w, db, ctx) => {
+        await FileRepository.listItemAttachments(db, ctx, w.attachmentItemId);
+        const comments = await db.comment.findMany({ where: { tenantId: ctx.tenantId, workItemId: w.attachmentItemId, deletedAt: null }, select: { id: true }, take: 50 });
+        return FileRepository.listCommentAttachments(db, ctx, w.attachmentItemId, comments.map((c) => c.id));
+    },
+    // As `searchPageAttachmentNames` reads them (4.4c): the names' matches, then the pages' rows by id.
+    'search: page attachment names': async (w, db, ctx, v) => {
+        const hits = (await SearchVectorRepository.matchPageAttachmentNames(db, ctx, v, FILE_NAME_QUERY, 20)).matches;
+        return PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.pageId));
+    },
+    // As a page reads its files (4.4c): its own, its first comments', the ids the store path checks and the cap's count.
+    "attachments: a page's and its comments'": async (w, db, ctx) => {
+        await FileRepository.listPageFiles(db, ctx, w.attachmentPageId);
+        const comments = await db.comment.findMany({ where: { tenantId: ctx.tenantId, pageId: w.attachmentPageId, deletedAt: null }, select: { id: true }, take: 50 });
+        await FileRepository.listPageCommentAttachments(db, ctx, w.attachmentPageId, comments.map((c) => c.id));
+        await FileRepository.embeddedIdsOfPage(db, ctx, w.attachmentPageId);
+        return FileRepository.countPageAttachments(db, ctx, w.attachmentPageId, 'LISTED', new Date());
+    },
+    // As `searchPages` reads them (4.1f): the content matches, their rows by id, the comment snippets' bodies.
+    'search: page contents and snippets': async (w, db, ctx, v) => {
+        const hits = (await PageSearchVectorRepository.matchPages(db, ctx, v, CONTENT_QUERY, 20)).matches;
+        await PageRepository.findSearchRows(db, ctx, v, hits.map((h) => h.pageId));
+        await PageContentRepository.searchSnippetTexts(db, ctx, v, hits.filter((h) => h.commentId === null).slice(0, 5).map((h) => h.pageId));
+        return PageCommentRepository.searchSnippetBodies(db, ctx, v, hits.flatMap((h) => (h.commentId ? [h.commentId] : [])).slice(0, 5));
     },
     'timeline: scope, count and relations': async (w, db, ctx, v) => {
         const rows = await WorkItemRepository.listForTimeline(db, ctx, v, { projectId: w.projectId }, { take: 5001, today: today() });
@@ -351,6 +406,30 @@ const RUNNERS: Record<string, Runner> = {
         await SearchVectorRepository.staleDescriptionPage(db, ctx, 'c', { force: false });
         return SearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: true });
     },
+    'job: the attachment purge': async (w, db, ctx) => {
+        // Both pages as the purge takes them (a removal ninety days back finds none on the seed: the walk is the cost).
+        await FileRepository.purgeDeletedAttachmentsPage(db, ctx, new Date(Date.now() - 90 * DAY));
+        return FileRepository.lockUnattachedFilesPage(db, ctx);
+    },
+    'job: the search-index rebuild (attachment names)': async (w, db, ctx) => {
+        // One page through the keyset (4.4b), each vector probed (an unforced page: a forced one never reads the
+        // vectors, its staleness folded to true), then a forced page's names: a page reads its own rows only.
+        await SearchVectorRepository.staleAttachmentPage(db, ctx, 'c', { force: false });
+        const page = await SearchVectorRepository.staleAttachmentPage(db, ctx, 'c', { force: true });
+        return SearchVectorRepository.attachmentNameTexts(db, ctx, page.ids);
+    },
+    'job: the search-index rebuild (pages)': async (w, db, ctx) => {
+        // One page of each kind (4.1f): the stored bodies' page ids, checked against their vectors, and the
+        // page comments through the keyset; a page reads its own rows only.
+        const bodies = await PageContentRepository.storedBodyPage(db, ctx, 'c', 500);
+        await PageSearchVectorRepository.staleBodies(db, ctx, bodies.ids, { force: false });
+        return PageSearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: false });
+    },
+    'job: the rich-text conversion': async (w, db, ctx) => {
+        // One page of each kind from the start of the walk (4.1g): the pending rows on their partial indexes.
+        await ItemTextConversionRepository.pendingDescriptionPage(db, ctx, null);
+        return ItemTextConversionRepository.pendingCommentPage(db, ctx, null);
+    },
 };
 
 describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAPE || '10k'})`, () => {
@@ -378,7 +457,8 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         await direct?.$disconnect();
         await prisma.$disconnect();
         const lines = [
-            `### Plan checks (${world?.shape ?? '?'})`,
+            // PERF_PLAN_RUN names a second run on the same job (CI's run after the harness, issue #146).
+            `### Plan checks (${world?.shape ?? '?'}${process.env.PERF_PLAN_RUN ? `, ${process.env.PERF_PLAN_RUN}` : ''})`,
             '',
             '| Query | Statements | Buffers / budget | Indexes | Seq scans |',
             '|---|---:|---:|---|---|',
@@ -434,14 +514,18 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         return hit;
     };
 
+    const BUFFERS_REPORTED_ONLY = process.env.PERF_PLAN_BUFFERS === 'report';
+
     for (const q of PLAN_CHECKED_QUERIES) {
         it(`${q.name}: statements captured, its indexes used, within its buffer budget (${q.maxBuffers} at 10k, ${q.maxBuffers100k} at 100k)`, async () => {
             const verdict = judgePlans(await plansOf(q), q.indexes);
             expect({ name: q.name, statements: verdict.statements > 0 }).toEqual({ name: q.name, statements: true });
             expect({ name: q.name, missingIndexes: verdict.missingIndexes, used: verdict.indexes }).toEqual({ name: q.name, missingIndexes: [], used: verdict.indexes });
             // The 10k budgets block every pull request, the 100k ones the nightly (H2b); another shape is reported only.
+            // The budgets are measured on the fresh seed, so CI's second run on the seed the harness wrote to
+            // (PERF_PLAN_BUFFERS=report, issue #146) holds the plans' shape there and reports the buffers only.
             const budget = bufferBudgetAt(q, world.shape);
-            if (budget !== null) expect({ name: q.name, buffers: verdict.buffers <= budget, measured: verdict.buffers, budget }).toEqual({ name: q.name, buffers: true, measured: verdict.buffers, budget });
+            if (budget !== null && !BUFFERS_REPORTED_ONLY) expect({ name: q.name, buffers: verdict.buffers <= budget, measured: verdict.buffers, budget }).toEqual({ name: q.name, buffers: true, measured: verdict.buffers, budget });
         });
 
         const seqScans = async () => {

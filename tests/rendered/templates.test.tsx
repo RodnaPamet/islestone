@@ -19,12 +19,23 @@ jest.mock('next/navigation', () => ({
 
 import { ProjectCreateDialog } from '@/components/settings/ProjectCreateDialog';
 import { ProjectTemplatesSettings } from '@/components/settings/ProjectTemplatesSettings';
+jest.mock('@/components/pages/editor/ItemTextEditor', () => ({
+    __esModule: true,
+    default: ({ label, onChange, initial }: { label: string; onChange: (doc: unknown) => void; initial: { content: Array<{ content?: Array<{ text?: string }> }> } | null }) => (
+        <textarea
+            aria-label={label}
+            defaultValue={initial ? initial.content.map((b) => (b.content ?? []).map((n) => n.text ?? '').join('')).join('\n\n') : ''}
+            onChange={(e) => onChange({ type: 'doc', content: [{ type: 'paragraph', content: e.target.value ? [{ type: 'text', text: e.target.value }] : [] }] })}
+        />
+    ),
+}));
+
 import { __resetPendingUndoToastsForTest } from '@/components/ui/hooks/use-toast-with-undo';
 import { NewWorkItemModal } from '@/components/work-items/NewWorkItemModal';
 import { ItemTemplatesManager } from '@/components/work-items/templates/ItemTemplatesManager';
 import type { ProjectTemplateSummary, WorkItemTemplateData } from '@/lib/work-items/types';
 
-import { CONFIG, detail, installFetch, MEMBERS, PROJECT, renderWorkspace, row, TEAM } from '../helpers/work-items-harness';
+import { CONFIG, detail, installFetch, MEMBERS, PROJECT, renderWorkspace, row, TEAM, textDoc } from '../helpers/work-items-harness';
 
 const TYPE = CONFIG.types[0]!.id;
 const RELEASE: WorkItemTemplateData = {
@@ -32,7 +43,7 @@ const RELEASE: WorkItemTemplateData = {
     projectId: PROJECT,
     name: 'Release',
     title: 'Release checklist',
-    description: 'Ship it',
+    description: textDoc('Ship it'),
     typeId: TYPE,
     priority: 'HIGH',
     labelIds: [],
@@ -61,13 +72,13 @@ describe("the create dialog's template picker", () => {
         fireEvent.click(await within(dialog).findByRole('combobox', { name: 'No template' }));
         fireEvent.click(await screen.findByRole('option', { name: 'Release' }));
         expect(within(dialog).getByLabelText(/^Title/)).toHaveValue('Release checklist');
-        expect(within(dialog).getByLabelText(/^Description/)).toHaveValue('Ship it');
+        expect(await within(dialog).findByRole('textbox', { name: /^Description/ })).toHaveValue('Ship it');
         expect(within(dialog).getByText(/sub-items and field values are added/)).toBeInTheDocument();
-        fireEvent.change(within(dialog).getByLabelText(/^Description/), { target: { value: 'Ship it today' } });
+        fireEvent.change(within(dialog).getByRole('textbox', { name: /^Description/ }), { target: { value: 'Ship it today' } });
         fireEvent.click(within(dialog).getByRole('button', { name: 'Create work item' }));
         await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
         const body = calls.find((c) => c.method === 'POST')!.body as Record<string, unknown>;
-        expect(body).toMatchObject({ projectId: PROJECT, templateId: 'tpl-1', description: 'Ship it today' });
+        expect(body).toMatchObject({ projectId: PROJECT, templateId: 'tpl-1', description: textDoc('Ship it today') });
         // Untouched template fields are left to the server, which applies (and checks) them.
         expect(body).not.toHaveProperty('title');
         expect(body).not.toHaveProperty('priority');
@@ -181,10 +192,10 @@ describe('project templates', () => {
     });
 
     it('Settings → Project templates lists what each holds and deletes through the undo toast; a non-admin gets no actions', async () => {
-        const withCounts = { ...STANDARD, counts: { customFields: 2, milestones: 1, itemTemplates: 3, items: 4 } };
+        const withCounts = { ...STANDARD, counts: { customFields: 2, milestones: 1, itemTemplates: 3, items: 4, checklists: 5 } };
         const { calls } = installFetch({ 'GET /project-templates': { body: [withCounts] }, 'DELETE /project-templates/pt-1': { body: { deleted: true } } });
         const { unmount } = renderWorkspace(<ProjectTemplatesSettings templates={{ manageItemTemplates: true, useProjectTemplates: true, manageProjectTemplates: true }} />);
-        expect(await screen.findByText('Fields: 2 · milestones: 1 · item templates: 3 · work items: 4')).toBeInTheDocument();
+        expect(await screen.findByText('Fields: 2 · milestones: 1 · item templates: 3 · work items: 4 · checklists: 5')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Delete Standard' }));
         await waitFor(() => expect(screen.queryByText('Standard')).toBeNull());
         expect(calls.some((c) => c.method === 'DELETE')).toBe(false);

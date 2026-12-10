@@ -180,6 +180,13 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'page-version-compaction',
+        pattern: '30 3 * * *',    // 03:30 UTC
+        // After the 02:50 page purge, a quiet hour (docs/pages.md, "Versions").
+        description: 'Thin automatic page versions: every one for 7 days, then the last of each day to 90 days, then the last of each week, at most 500 a page. Saved and before-restore versions are kept. Counts-only audit entry per workspace.',
+        defaultPayload: {},
+    },
+    {
         name: 'page-sortkey-rebalance',
         pattern: '55 3 * * *',    // 03:55 UTC
         // After the work-item rebalance at 03:45, a quiet hour.
@@ -248,6 +255,36 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         // The start of the working week, off the hour (decision 276: a Monday reminder).
         tz: env.NOTIFICATIONS_TZ,
         description: 'While "Timesheets need approval" is on, remind every member who recorded time last week and has not submitted it (one bell per person and week, under their preference). Writes no time; idempotent through the dedupe key.',
+        defaultPayload: {},
+    },
+    {
+        name: 'rich-text-conversion',
+        pattern: '50 3 * * *',    // 03:50 UTC (decision 373), after the 03:10 purge
+        description: 'Convert every description, item comment and item-template description that holds text and no document to an item-text document, in each live workspace with any left, as its system user (4.1g, decisions 370 and 373): by lines only, a token a mention only where its row exists; no version, edit time, mention, bell or per-row audit; one counts-only RICH_TEXT_CONVERTED per workspace. A no-op once nothing is left.',
+        defaultPayload: {},
+    },
+    {
+        name: 'file-check-sweep',
+        pattern: '7,22,37,52 * * * *',  // every 15 minutes, off the calendar dispatcher's quarter hours
+        description: 'Queue a file check for every upload finished more than 10 minutes ago that no check claimed, and every PENDING file whose next attempt or lapsed lease is due (sub-phase 4.4a). Idempotent: a check that is not due does nothing.',
+        defaultPayload: {},
+    },
+    {
+        name: 'file-removal',
+        pattern: '11,26,41,56 * * * *', // every 15 minutes, after the sweep
+        description: 'Delete from the store every object a deleted stored file left in StoredFileRemoval, in pages of 200, per live workspace and then for workspaces that are gone (sub-phase 4.4a). A missing object counts as removed.',
+        defaultPayload: {},
+    },
+    {
+        name: 'attachment-purge',
+        pattern: '25 3 * * *',    // 03:25 UTC, after the 03:10 notification purge
+        description: 'Remove held files nobody allowed 30 days after their check, attachments soft-deleted more than ATTACHMENT_PURGE_DAYS (30) ago, then stored files no attachment names (their objects queued for file-removal), usage decreased; counts-only FILES_REMOVED per workspace (sub-phase 4.4a).',
+        defaultPayload: {},
+    },
+    {
+        name: 'file-upload-expiry',
+        pattern: '17 * * * *',    // hourly, off the quarter hours of the sweep and the drain
+        description: 'End every upload older than 24 hours that nothing will finish (unfinished, a comment\'s draft never posted, or lost): its reservation returned, its staged bytes deleted and a draft\'s pending file removed; one counts-only FILE_UPLOADS_EXPIRED per workspace (sub-phase 4.4b).',
         defaultPayload: {},
     },
     {

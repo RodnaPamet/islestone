@@ -127,6 +127,20 @@ enum NotificationType {
   /// Sub-phase 3.5a: someone else added, changed or removed your time off,
   /// in-app only, never naming the type (owner decision 300).
   TIME_OFF_CHANGED_BY_OTHER
+  /// Sub-phase 4.1c: someone mentioned you in a page's body (owner decisions
+  /// 354 and 364); never the page's text.
+  PAGE_MENTIONED
+  /// Sub-phase 4.1d: a new comment or reply on a page you watch, never to its
+  /// author (owner decision 364); in the bell and the daily digest, never by
+  /// immediate email, and never the comment's text.
+  PAGE_COMMENTED
+  /// Sub-phase 4.4b: a file you attached was quarantined by the malware check
+  /// (to the workspace's Owners when the uploader has left); bell only, never
+  /// the file's name.
+  FILE_QUARANTINED
+  /// Sub-phase 4.4b: a file you attached could not be checked for malware and
+  /// is held; bell only, never the file's name.
+  FILE_UNCHECKED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -169,6 +183,10 @@ enum EmailNotificationType {
   /// your preference says so (owner decision 276; the default); never the
   /// explanation's text.
   TIMESHEET_RETURNED
+  /// Sub-phase 4.1c: someone mentioned you in a page's body, mailed at once
+  /// when your preference says so (owner decision 364; the default); never
+  /// the page's text.
+  PAGE_MENTIONED
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,
@@ -493,4 +511,71 @@ enum DashboardWidgetType {
   BURN_UP
   FORECAST
   TIME_WAITING
+}
+
+/// What a page's body is (sub-phase 4.2a; ADR 0016 §1; owner decision 376):
+/// a text page, opened in the text editor (4.1b), or a canvas, opened in the
+/// canvas editor. Chosen when the page is made and never changed (the trigger
+/// `page_kind_immutable`): a text page's contents would not parse as a canvas.
+enum PageKind {
+  TEXT
+  CANVAS
+}
+
+/// How a page version was made (sub-phase 4.1e; ADR 0006 "Page version"; ADR
+/// 0015 §4; owner decision 349): automatically, when an editing session went
+/// quiet or after an hour of continued editing; saved by a person, with an
+/// optional name; or before a restore replaced the content.
+enum PageVersionOrigin {
+  AUTOMATIC
+  SAVED
+  BEFORE_RESTORE
+}
+
+/// Where a stored file's bytes live (sub-phase 4.4a; ADR 0017; owner decision
+/// 449): the provider that wrote the object, so a later change of the
+/// configured provider still reads old objects through `getProviderByName`.
+enum StorageProvider {
+  LOCAL
+  S3
+}
+
+/// A stored file's malware check (sub-phase 4.4a; ADR 0006 "File check";
+/// owner decisions 450, 462 and 463). PENDING while it is being checked;
+/// CLEAN when clamd found nothing; QUARANTINED when it found malware (kept
+/// under the held prefix, never served); UNCHECKED when the check gave no
+/// answer (encrypted, over the scanner's limits, or failed after the retries).
+enum FileCheck {
+  PENDING
+  CLEAN
+  QUARANTINED
+  UNCHECKED
+}
+
+/// What an attachment is placed on (sub-phase 4.4a; ADR 0017; ADR 0002: an
+/// attachment is a sub-resource of its parent). A CHECK names the parent
+/// columns each kind sets. 4.5 widens it with a check result.
+enum AttachmentParent {
+  WORK_ITEM
+  COMMENT
+  PAGE
+  INTAKE_REQUEST
+}
+
+/// How an attachment is shown (ADR 0017): LISTED under its parent, or
+/// EMBEDDED in a page's or canvas's content (never listed, kept with the
+/// content; 4.4c).
+enum AttachmentPlacement {
+  LISTED
+  EMBEDDED
+}
+
+/// Why an upload ended without a file (sub-phase 4.4a; a closed set).
+enum FileUploadFailure {
+  TOO_LARGE
+  LIMIT_REACHED
+  TYPE_REFUSED
+  PARENT_GONE
+  QUARANTINED
+  UNCHECKED
 }

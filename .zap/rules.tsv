@@ -17,6 +17,7 @@
 10027	IGNORE	Information Disclosure - Suspicious Comments: matches comments in framework-generated Next.js chunks, which carry no secrets.
 10109	IGNORE	Modern Web Application: informational (the app is JavaScript-driven), not a finding.
 10055	IGNORE	CSP: style-src keeps unsafe-inline by design (a style nonce would make browsers ignore it for style attributes the UI emits) and img-src/connect-src allow the https: scheme for OAuth avatars and Sentry; script-src stays nonce + strict-dynamic with no unsafe-inline (src/lib/security/csp.ts).
+10110	IGNORE	Dangerous JS Functions: matches mexp.eval() of math-expression-evaluator 1.4.0 (MIT), which @visx/text 4.0.0 reaches through reduce-css-calc 1.3.0 to work out CSS calc() for the charts; it parses arithmetic itself and never calls JavaScript eval or Function. Production script-src refuses 'unsafe-eval' (tests/unit/csp.test.ts) and ESLint refuses eval in src (owner decision 515).
 # 90004 Insufficient Site Isolation Against Spectre (owner decision 246).
 # Islestone sends Cross-Origin-Opener-Policy and Cross-Origin-Resource-Policy
 # `same-origin` on every response (src/lib/security-headers.ts, asserted by

@@ -9,6 +9,7 @@ import type { EstimateUnit, Prisma, WorkflowStateCategory } from '@prisma/client
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
 import type { LockedWorkItemIds } from './work-item-locks';
+import { itemNotices, recordNotice } from '@/lib/live/collector';
 
 /** A team's workflow is small; a page this size holds any real one. */
 export const TEAM_STATES_TAKE = 100;
@@ -219,6 +220,7 @@ export class TeamRepository {
                 data: { startedAt: stampStartedAt },
             });
         }
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemNotices('upsert', _locked));
         return result.count;
     }
 

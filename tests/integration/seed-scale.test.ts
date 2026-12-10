@@ -10,6 +10,9 @@
  */
 import type { PrismaClient } from '@prisma/client';
 
+import { PAGE_COMMENTS_MAX } from '@/app-layer/repositories/PageCommentRepository';
+import { PAGE_RATIOS } from '../../scripts/seed-scale/pages';
+import { canvasCount, REFERENCE_RATIOS } from '../../scripts/seed-scale/references';
 import { seedScale } from '../../scripts/seed-scale/seed';
 import { SHAPES, shapeItemCount } from '../../scripts/seed-scale/shapes';
 
@@ -49,6 +52,13 @@ describeFn('the scale seeder (mini shape)', () => {
             // Sub-phase 3.5b: estimates on about 60 % of the hours team's items, capacity and time off.
             expect(w.estimatedItems).toBeGreaterThan(w.items * 0.5);
             expect(w.capacityRows).toBeGreaterThan(0);
+            // Issue #137: page references, page mentions and canvases with item shapes (verify.ts checks their shapes).
+            expect(w.canvases).toBe(canvasCount(w.items));
+            expect(w.pageItemMentions).toBeGreaterThan(w.canvases * REFERENCE_RATIOS.canvasItemShapes);
+            expect(w.pageMentions).toBeGreaterThan(0);
+            // Decision 525: one page carries more comments than the comments read returns.
+            expect(w.busyPageComments).toBeGreaterThanOrEqual(PAGE_RATIOS.busyPageComments);
+            expect(w.busyPageComments).toBeGreaterThan(PAGE_COMMENTS_MAX);
             expect(w.timeOffDates).toBeGreaterThanOrEqual(25);
             // Sub-phase 3.6a: a back-dated year in the record, about six rows an item.
             expect(w.transitionRows).toBeGreaterThan(w.items * 3);

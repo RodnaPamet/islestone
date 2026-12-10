@@ -20,15 +20,28 @@
  *     deleted, the person lost access, the session was revoked): the
  *     provider is closed for good;
  *   - `tooLarge` when the page passed its 4 MB cap: later changes are not saved.
+ *     A canvas past one of its own caps (4.2b, decision 389) is told so first
+ *     (`canvas-full`, the cap, the count and the limit: `full`).
  *
- * A lapsed token or a rate refusal closes the document; the hook opens it
- * again with a fresh token. Written fresh for Islestone.
+ * Since 4.3c (decision 434) the provider rides the tab's one socket
+ * (`acquireCollabSocket`), beside every item's presence room; the hook never
+ * opens a socket of its own. A lapsed token or a rate refusal closes the
+ * document on that socket; the hook reattaches the same provider, so the same
+ * Y.Doc syncs again with a fresh token and nothing typed meanwhile is lost
+ * (issue #148: a new document there dropped what the server had not yet
+ * taken). Updates are sent in batches of `FLUSH_DELAY_MS`, merged, and the
+ * awareness collapsed to its latest state, so fast typing stays well inside
+ * the server's rates. The person's `idle` (decision 435) is set in the
+ * awareness for "Here now" (`useTabIdle`).
+ *
+ * Written fresh for Islestone.
  */
-import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { HocuspocusProvider } from '@hocuspocus/provider';
 import { useEffect, useState } from 'react';
 import * as Y from 'yjs';
 
-import { collabUrl } from '@/lib/collab/url';
+import { acquireCollabSocket, releaseCollabSocket } from '@/lib/collab/shared-socket';
+import { useTabIdle } from '@/lib/collab/use-tab-idle';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
@@ -42,37 +55,66 @@ interface MintedToken {
     refreshInMs: number;
 }
 
+/** The canvas cap a store passed (4.2b, the server's `canvas-full` message). */
+export interface CanvasFull {
+    cap: 'shapes' | 'bindings' | 'workItemShapes';
+    count: number;
+    limit: number;
+}
+
 export interface PageCollaboration {
     doc: Y.Doc | null;
     provider: HocuspocusProvider | null;
     status: CollaborationStatus;
     access: CollaborationAccess | null;
+    /** Set when the server refused a canvas's store past a cap. */
+    full: CanvasFull | null;
+}
+
+function readCanvasFull(message: { type?: unknown; cap?: unknown; count?: unknown; limit?: unknown }): CanvasFull | null {
+    if (message.type !== 'canvas-full') return null;
+    const { cap, count, limit } = message;
+    if ((cap !== 'shapes' && cap !== 'bindings' && cap !== 'workItemShapes') || typeof count !== 'number' || typeof limit !== 'number') return null;
+    return { cap, count, limit };
 }
 
 /** The close reasons the collaboration server sends (`CLOSE` in `src/collab/server.ts`). */
 const FOREVER = new Set(['forbidden', 'permission-denied']);
-const REOPEN = new Set(['token-expired', 'rate-limited']);
+/** Reopened on the same document: after a lapsed token at once, after a rate refusal in a second. */
+const REOPEN_AFTER_MS: Record<string, number> = { 'token-expired': 0, 'rate-limited': 1_000 };
+
+/** Updates typed within this window go to the server as one merged message (issue #148). */
+export const FLUSH_DELAY_MS = 100;
 
 export function usePageCollaboration(pageId: string): PageCollaboration {
     const apiUrl = useTenantApiUrl();
-    const [state, setState] = useState<PageCollaboration>({ doc: null, provider: null, status: 'connecting', access: null });
-    const [generation, setGeneration] = useState(0);
+    const [state, setState] = useState<PageCollaboration>({ doc: null, provider: null, status: 'connecting', access: null, full: null });
+    const idle = useTabIdle();
 
     useEffect(() => {
         let disposed = false;
         let provider: HocuspocusProvider | null = null;
-        let socket: HocuspocusProviderWebsocket | null = null;
+        let holdsSocket = false;
         let refresh: ReturnType<typeof setInterval> | null = null;
+        let reopen: ReturnType<typeof setTimeout> | null = null;
         const doc = new Y.Doc();
         const tokenUrl = apiUrl(`/pages/${encodeURIComponent(pageId)}/collaboration-token`);
         const update = (patch: Partial<PageCollaboration>) => {
             if (!disposed) setState((prev) => ({ ...prev, ...patch }));
         };
+        const release = () => {
+            if (refresh) clearInterval(refresh);
+            if (reopen) clearTimeout(reopen);
+            refresh = null;
+            reopen = null;
+            provider?.destroy();
+            provider = null;
+            if (holdsSocket) releaseCollabSocket();
+            holdsSocket = false;
+        };
         const stop = (status: CollaborationStatus) => {
             update({ status });
-            if (refresh) clearInterval(refresh);
-            provider?.destroy();
-            socket?.destroy();
+            release();
         };
         const mint = async (): Promise<MintedToken> => {
             const minted = await apiSend<MintedToken>('POST', tokenUrl);
@@ -92,11 +134,13 @@ export function usePageCollaboration(pageId: string): PageCollaboration {
             }
             if (disposed) return;
             let pending: string | null = first.token;
-            socket = new HocuspocusProviderWebsocket({ url: collabUrl() });
-            provider = new HocuspocusProvider({
+            const socket = acquireCollabSocket();
+            holdsSocket = true;
+            const opened: HocuspocusProvider = new HocuspocusProvider({
                 websocketProvider: socket,
                 name: first.documentName,
                 document: doc,
+                flushDelay: FLUSH_DELAY_MS,
                 token: async () => {
                     if (pending) {
                         const token = pending;
@@ -122,6 +166,8 @@ export function usePageCollaboration(pageId: string): PageCollaboration {
                     try {
                         const message = JSON.parse(payload) as { type?: unknown; access?: unknown };
                         if (message.type === 'access' && (message.access === 'read' || message.access === 'write')) update({ access: message.access });
+                        const full = readCanvasFull(message as Parameters<typeof readCanvasFull>[0]);
+                        if (full) update({ full });
                     } catch {
                         // Not one of the server's messages.
                     }
@@ -129,27 +175,38 @@ export function usePageCollaboration(pageId: string): PageCollaboration {
                 onClose: ({ event }) => {
                     if (FOREVER.has(event.reason)) stop('forbidden');
                     else if (event.reason === 'page-too-large') stop('tooLarge');
-                    else if (REOPEN.has(event.reason) && !disposed) {
-                        stop('connecting');
-                        setGeneration((g) => g + 1);
+                    else if (event.reason in REOPEN_AFTER_MS && !disposed && !reopen) {
+                        // The server closed this document only; the socket and the others on it stay.
+                        // Reattach the same provider and document: the sync sends what the server lacks.
+                        update({ status: 'connecting' });
+                        reopen = setTimeout(() => {
+                            reopen = null;
+                            if (disposed || provider !== opened) return;
+                            opened.detach();
+                            opened.attach();
+                        }, REOPEN_AFTER_MS[event.reason]);
                     }
                 },
             });
-            provider.attach();
+            provider = opened;
+            opened.attach();
             refresh = setInterval(() => {
                 void provider?.sendToken().catch(() => undefined);
             }, first.refreshInMs);
-            update({ doc, provider });
+            update({ doc, provider: opened });
         })();
 
         return () => {
             disposed = true;
-            if (refresh) clearInterval(refresh);
-            provider?.destroy();
-            socket?.destroy();
+            release();
             doc.destroy();
         };
-    }, [apiUrl, pageId, generation]);
+    }, [apiUrl, pageId]);
+
+    // Idle (decision 435) rides the person's awareness state; the server keeps the user its own.
+    useEffect(() => {
+        state.provider?.setAwarenessField('idle', idle);
+    }, [state.provider, idle]);
 
     return state;
 }

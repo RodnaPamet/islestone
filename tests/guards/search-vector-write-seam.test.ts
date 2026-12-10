@@ -10,11 +10,20 @@
  *   2. Every function under `src/app-layer/` that writes a description or a
  *      comment's body calls the seam in the same function, so in the same
  *      transaction: a call of `WorkItemRepository.create`,
- *      `CommentRepository.create` or `CommentRepository.edit`, or a versioned
+ *      `CommentRepository.create` or `CommentRepository.edit` (or, since
+ *      4.1g, the rich-text conversion's `writeDescriptions` / `writeComments`),
+ *      or a versioned
  *      update in a function that handles a `description`, must call
  *      `SearchVectorRepository.replaceForSource`; a comment's soft delete must
  *      call `removeForSource`. The writers found are pinned, so a new one is
  *      a reviewed change here.
+ *   2a. (4.4b, decision 452) The same for attachments' names: the
+ *      `AttachmentSearchVector` table and `search_attachment_names` are the
+ *      seam's alone, a function that creates an attachment
+ *      (`FileRepository.createAttachment`) calls `replaceForSource` and one
+ *      that removes one (`FileRepository.softDeleteAttachment`) calls
+ *      `removeForSource`; the bulk path `insertAttachmentNamesBulkForSeed` has
+ *      one caller, the scale seeder (`scripts/seed-scale/attachments.ts`).
  *   2b. The seam's bulk path, `insertBulkForSeed` (Hardening H2a, decision
  *      171), has one caller: the scale seeder (`scripts/seed-scale/bulk.ts`).
  *      No application code may write vectors in bulk, and nothing under
@@ -48,7 +57,11 @@ function tableTouchers(root: string): string[] {
         .filter((rel) => rel.startsWith('src/') && /\.tsx?$/.test(rel) && rel !== SEAM)
         .filter((rel) => {
             const src = fs.readFileSync(path.join(root, rel), 'utf8');
-            return /"SearchVector"/.test(src) || /\.searchVector\b/.test(src) || /\bsearch_item_contents\b/.test(src);
+            return (
+                /"(Attachment)?SearchVector"/.test(src) ||
+                /\.(searchVector|attachmentSearchVector)\b/.test(src) ||
+                /\b(search_item_contents|search_attachment_names)\b/.test(src)
+            );
         });
 }
 
@@ -58,24 +71,48 @@ function scriptWriters(root: string): string[] {
         .filter((rel) => rel.startsWith('scripts/') && /\.(ts|mts|mjs|js)$/.test(rel))
         .filter((rel) => {
             const src = fs.readFileSync(path.join(root, rel), 'utf8');
-            return /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"SearchVector"/i.test(src) || /\.searchVector\s*\.\s*(create|createMany|update|updateMany|upsert|delete|deleteMany)\b/.test(src);
+            return (
+                /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"(Attachment)?SearchVector"/i.test(src) ||
+                /\.(searchVector|attachmentSearchVector)\s*\.\s*(create|createMany|update|updateMany|upsert|delete|deleteMany)\b/.test(src)
+            );
         });
 }
 
-/** The one caller of the bulk path. */
+/** The one caller of each bulk path. */
 const BULK_CALLERS = ['scripts/seed-scale/bulk.ts'];
+const ATTACHMENT_BULK_CALLERS = ['scripts/seed-scale/attachments.ts'];
 
-/** Files other than the seam that call `insertBulkForSeed`. */
+/**
+ * Files other than the seam that call its `insertBulkForSeed` (the page
+ * search seam's own bulk path, 4.1f, is `page-search-vector-write-seam.test.ts`'s).
+ */
 function bulkCallers(root: string): string[] {
     return gitFiles(root)
         .filter((rel) => /\.(ts|tsx|mts)$/.test(rel) && rel !== SEAM && !rel.startsWith('tests/'))
-        .filter((rel) => /\binsertBulkForSeed\s*\(/.test(fs.readFileSync(path.join(root, rel), 'utf8')));
+        .filter((rel) => /(?<![A-Za-z])SearchVectorRepository\.insertBulkForSeed\s*\(/.test(fs.readFileSync(path.join(root, rel), 'utf8')));
+}
+
+/** Files other than the seam that call its attachment-name bulk path (4.4b). */
+function attachmentBulkCallers(root: string): string[] {
+    return gitFiles(root)
+        .filter((rel) => /\.(ts|tsx|mts)$/.test(rel) && rel !== SEAM && !rel.startsWith('tests/'))
+        .filter((rel) => /(?<![A-Za-z])SearchVectorRepository\.insertAttachmentNamesBulkForSeed\s*\(/.test(fs.readFileSync(path.join(root, rel), 'utf8')));
 }
 
 // ─── 2) The writers ───────────────────────────────────────────────────
 
-const ITEM_OR_COMMENT_WRITES = ['WorkItemRepository.create', 'CommentRepository.create', 'CommentRepository.edit'];
+/** Since 4.1g the rich-text conversion's page writes rewrite descriptions and comment bodies too (decision 373). */
+const ITEM_OR_COMMENT_WRITES = [
+    'WorkItemRepository.create',
+    'CommentRepository.create',
+    'CommentRepository.edit',
+    'ItemTextConversionRepository.writeDescriptions',
+    'ItemTextConversionRepository.writeComments',
+];
 const COMMENT_DELETE = 'CommentRepository.softDelete';
+/** An attachment's creation and removal (4.4b): its name's vector goes with it. */
+const ATTACHMENT_CREATE = 'FileRepository.createAttachment';
+const ATTACHMENT_REMOVE = 'FileRepository.softDeleteAttachment';
 
 interface Writer {
     file: string;
@@ -111,6 +148,8 @@ function writers(root: string): Writer[] {
                 let needs: Writer['needs'] | null = null;
                 if (ITEM_OR_COMMENT_WRITES.includes(callee)) needs = 'replaceForSource';
                 else if (callee === COMMENT_DELETE) needs = 'removeForSource';
+                else if (callee === ATTACHMENT_CREATE) needs = 'replaceForSource';
+                else if (callee === ATTACHMENT_REMOVE) needs = 'removeForSource';
                 // A work item's versioned write (a goal's or an initiative's, 3.2a, and a
                 // time entry's, 3.4b, are not search sources: ADR 0008 indexes none of their descriptions).
                 else if (/(^|\.)updateVersioned$/.test(callee) && !/^(GoalRepository|InitiativeRepository|TimeEntryRepository)\./.test(callee)) {
@@ -174,8 +213,16 @@ describe('search vectors — one seam', () => {
         expect(bulkCallers(REPO_ROOT)).toEqual(BULK_CALLERS);
     });
 
+    it("the attachment-name bulk path has exactly one caller, the scale seeder's attachments (4.4b)", () => {
+        expect(attachmentBulkCallers(REPO_ROOT)).toEqual(ATTACHMENT_BULK_CALLERS);
+    });
+
     it('finds the writers of descriptions and comments (the population is real)', () => {
         expect(writers(REPO_ROOT).map((w) => `${w.file}#${w.fn}`)).toEqual([
+            'src/app-layer/usecases/attachment-bind.ts#bindUploadInTx',
+            'src/app-layer/usecases/attachment.ts#removeLockedAttachmentInTx',
+            'src/app-layer/usecases/item-text-conversion.ts#commentsPage',
+            'src/app-layer/usecases/item-text-conversion.ts#descriptionsPage',
             'src/app-layer/usecases/work-item-collab.ts#addComment',
             'src/app-layer/usecases/work-item-collab.ts#deleteComment',
             'src/app-layer/usecases/work-item-collab.ts#editComment',
@@ -220,6 +267,19 @@ describe('the detectors, against a planted repository', () => {
             ].join('\n'),
         );
         plant('src/app-layer/usecases/sneaky.ts', 'export const q = Prisma.sql`DELETE FROM "SearchVector"`;\n');
+        plant('src/app-layer/usecases/sneaky-names.ts', 'export const q = Prisma.sql`DELETE FROM "AttachmentSearchVector"`;\n');
+        plant(
+            'src/app-layer/usecases/attach.ts',
+            [
+                'export async function attachQuietly(db, ctx, input) {',
+                '    return FileRepository.createAttachment(db, ctx, input);',
+                '}',
+                'export async function removeQuietly(db, ctx, id) {',
+                '    await FileRepository.softDeleteAttachment(db, ctx, id, null, new Date());',
+                '}',
+            ].join('\n'),
+        );
+        plant('src/app-layer/usecases/bulky-names.ts', 'await SearchVectorRepository.insertAttachmentNamesBulkForSeed(db, ctx, rows);\n');
         plant('src/app-layer/repositories/OtherRepository.ts', 'export const q = Prisma.sql`SELECT * FROM search_item_contents(${x})`;\n');
         plant('scripts/seed-other.ts', 'await db.$executeRawUnsafe(`INSERT INTO "SearchVector" ("id") VALUES (1)`);\n');
         plant('scripts/verify-other.ts', 'await db.$queryRawUnsafe(`SELECT count(*) FROM "SearchVector"`);\n');
@@ -233,12 +293,16 @@ describe('the detectors, against a planted repository', () => {
 
     it('flags a writer that skips the seam and passes one that calls it', () => {
         const found = writers(root);
-        expect(found.filter((w) => !w.calls).map((w) => w.fn).sort()).toEqual(['addNote', 'rewrite']);
+        expect(found.filter((w) => !w.calls).map((w) => w.fn).sort()).toEqual(['addNote', 'attachQuietly', 'removeQuietly', 'rewrite']);
         expect(found.find((w) => w.fn === 'careful')?.calls).toBe(true);
     });
 
     it('flags SQL against the table, or a call of its search function, outside the seam', () => {
-        expect(tableTouchers(root)).toEqual(['src/app-layer/repositories/OtherRepository.ts', 'src/app-layer/usecases/sneaky.ts']);
+        expect(tableTouchers(root)).toEqual([
+            'src/app-layer/repositories/OtherRepository.ts',
+            'src/app-layer/usecases/sneaky-names.ts',
+            'src/app-layer/usecases/sneaky.ts',
+        ]);
     });
 
     it('flags a script that writes the table, not one that reads it', () => {
@@ -247,6 +311,7 @@ describe('the detectors, against a planted repository', () => {
 
     it('flags a caller of the bulk path outside the seeder', () => {
         expect(bulkCallers(root)).toEqual(['src/app-layer/usecases/bulky.ts']);
+        expect(attachmentBulkCallers(root)).toEqual(['src/app-layer/usecases/bulky-names.ts']);
     });
 
     it('flags another configuration in source and in a later migration, not in 2.7b\'s', () => {

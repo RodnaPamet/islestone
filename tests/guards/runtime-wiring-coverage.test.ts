@@ -53,6 +53,15 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'calendar-teardown':
         "One connection's teardown (decision 239): dispatched by enqueueTeardowns after a disconnect, " +
         'a member removal, the switch turned off or the consent withdrawn, and by the dispatcher (roadmap 3.3b).',
+    'file-check':
+        "One upload's malware check (sub-phase 4.4a): dispatched by processFileCheckSweep every quarter hour " +
+        "and by the check's own retry (processFileCheck); 4.4b's upload finish enqueues it too.",
+    'file-recheck':
+        "One held file's re-check (sub-phase 4.4c, decision 462): enqueued by POST /files/:attachmentId/recheck and its page twin " +
+        '(requestFileRecheck), when a person who sees a held file asks.',
+    'file-thumbnail':
+        "One available image's thumbnail and stripped preview copy (sub-phase 4.4b, decisions 458 and 459): " +
+        'dispatched by processFileCheck after a CLEAN check of a previewable image (afterFileCheck).',
 };
 
 function registeredExecutorJobsIn(src: string): string[] {

@@ -10,17 +10,28 @@
  * status line says what the connection is doing in the server's words: read
  * only, offline, no longer allowed, or past its size.
  *
+ * Since 4.1c the loaded module is `PageEditorWithReferences`, which reads
+ * what the editor's references need (the view configuration, the roster `@`
+ * offers and the key resolver) for a reader of work items (`work`, asked on
+ * the server): none of it ships in a page's first load (decision 481).
+ *
+ * Since 4.3c it hands its provider up (`onProvider`), so the page's view can
+ * show "Here now" beside the title from the same awareness.
+ *
  * Written fresh for Islestone.
  */
+import type { HocuspocusProvider } from '@hocuspocus/provider';
 import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
-import { Component, type ReactNode } from 'react';
+import { Component, useEffect, type ReactNode } from 'react';
 
 import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 
+import type { CommentBridgeSlot } from '../comments/comment-bridge';
+import type { PageEditorWork } from './PageEditorWithReferences';
 import { usePageCollaboration } from './use-page-collaboration';
 
-const PageEditor = dynamic(() => import('./PageEditor'), {
+const PageEditor = dynamic(() => import('./PageEditorWithReferences'), {
     ssr: false,
     loading: () => <Skeleton className="h-64 w-full" />,
 });
@@ -35,9 +46,24 @@ class EditorBoundary extends Component<{ fallback: ReactNode; children: ReactNod
     }
 }
 
-export function PageBody({ pageId }: { pageId: string }) {
+export function PageBody({
+    pageId,
+    work,
+    comments = null,
+    onProvider,
+}: {
+    pageId: string;
+    work: PageEditorWork | null;
+    comments?: CommentBridgeSlot | null;
+    onProvider?: (provider: HocuspocusProvider | null) => void;
+}) {
     const t = useTranslations('pages.editor');
     const { doc, provider, status, access } = usePageCollaboration(pageId);
+    const live = status === 'forbidden' || status === 'tooLarge' ? null : provider;
+    useEffect(() => {
+        onProvider?.(live);
+    }, [onProvider, live]);
+    useEffect(() => () => onProvider?.(null), [onProvider]);
     const editable = access === 'write' && (status === 'connected' || status === 'offline');
     const note =
         status === 'forbidden'
@@ -60,7 +86,7 @@ export function PageBody({ pageId }: { pageId: string }) {
             )}
             {status !== 'forbidden' && doc && provider ? (
                 <EditorBoundary fallback={<p className="rounded-md border border-dashed border-border-subtle p-6 text-sm text-content-muted">{t('failedToLoad')}</p>}>
-                    <PageEditor doc={doc} provider={provider} editable={editable} />
+                    <PageEditor doc={doc} provider={provider} editable={editable} pageId={pageId} work={work} comments={comments} />
                 </EditorBoundary>
             ) : status === 'forbidden' ? null : (
                 <Skeleton className="h-64 w-full" />

@@ -16,13 +16,22 @@
  */
 import type { CustomFieldType, WorkItemPriority } from '@prisma/client';
 
+import type { ItemTextDocument } from '@/lib/pages/item-text';
+
 import { addDays, dayKey } from './cycle';
+
+/**
+ * A description as a template or a request carries it (4.1g, decisions 371
+ * and 372): an item-text document, a plain string (a request's, or a version
+ * 1 project template's), or nothing. The create converts and validates it.
+ */
+export type TemplateItemText = string | ItemTextDocument | Readonly<Record<string, unknown>> | null;
 
 /** What a template (or a starter item) says a new item should be. */
 export interface TemplateItemSource {
     templateId: string | null;
     title: string;
-    description: string | null;
+    description: TemplateItemText;
     typeId: string | null;
     priority: WorkItemPriority;
     labelIds: readonly string[];
@@ -41,7 +50,7 @@ export interface TemplateItemSource {
 /** The fields of a create a request may name, each overriding the template's. */
 export interface TemplateOverrides {
     title?: string;
-    description?: string | null;
+    description?: TemplateItemText;
     typeId?: string;
     priority?: WorkItemPriority;
     labelIds?: string[];
@@ -81,7 +90,7 @@ export interface TemplateUseContext {
 
 export interface TemplateProjection {
     title: string;
-    description: string | null;
+    description: TemplateItemText;
     typeId: string | null;
     priority: WorkItemPriority;
     labelIds: string[];

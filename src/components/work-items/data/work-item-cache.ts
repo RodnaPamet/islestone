@@ -39,6 +39,10 @@ import { compareRows, rowBelongs, type WorkItemListFilters } from './list-filter
 
 export interface RegisteredList {
     filters: WorkItemListFilters;
+    /** The list route's tenant-relative path (`/work-items`, or an item's `/sub-items`). */
+    path: string;
+    /** The loaded pages now, or `undefined` before the first answer (4.3b's placement reads them). */
+    pages: () => WorkItemPage[] | undefined;
     /** Apply a change to the list's pages without a refetch. */
     update: (fn: (pages: WorkItemPage[]) => WorkItemPage[]) => void;
     /** Refetch the list's loaded pages. */
@@ -54,6 +58,10 @@ const lists = new Set<RegisteredList>();
  * timeline does not hold, or a bulk change, re-reads it.
  */
 export interface RegisteredTimeline {
+    /** The list filters the timeline was read with (4.3b: whether a changed row may belong). */
+    filters: WorkItemListFilters;
+    /** The cached read now, or `undefined` before the first answer. */
+    current: () => TimelineData | undefined;
     /** Apply a change to the cached timeline; `fn` answers `null` when it cannot place the change. */
     update: (fn: (current: TimelineData) => TimelineData | null) => void;
     revalidate: () => void;
@@ -77,6 +85,8 @@ export function registerWorkItemTimeline(timeline: RegisteredTimeline): () => vo
  */
 export interface RegisteredCalendar {
     filters: WorkItemListFilters;
+    /** The cached read now, or `undefined` before the first answer. */
+    current: () => CalendarResponse | undefined;
     /** Apply a change to the cached calendar; `fn` answers `null` when it cannot place the change. */
     update: (fn: (current: CalendarResponse) => CalendarResponse | null) => void;
     revalidate: () => void;
@@ -116,6 +126,30 @@ function revalidateWorkloads(): void {
     for (const workload of workloads) workload.revalidate();
 }
 
+/**
+ * A mounted refs read (4.1c, `useWorkItemRefs`: a page's chips and embeds):
+ * a write of an item it names re-reads it, so a chip shows the current key,
+ * title, state and dates in this tab (other tabs on focus, until 4.3).
+ */
+export interface RegisteredRefs {
+    holds: (id: string) => boolean;
+    revalidate: () => void;
+}
+
+const refReads = new Set<RegisteredRefs>();
+
+/** Register a mounted refs read; returns the unregister function. */
+export function registerWorkItemRefs(refs: RegisteredRefs): () => void {
+    refReads.add(refs);
+    return () => {
+        refReads.delete(refs);
+    };
+}
+
+function revalidateRefsOf(id: string): void {
+    for (const refs of refReads) if (refs.holds(id)) refs.revalidate();
+}
+
 /** Register a mounted list; returns the unregister function. */
 export function registerWorkItemList(list: RegisteredList): () => void {
     lists.add(list);
@@ -124,29 +158,61 @@ export function registerWorkItemList(list: RegisteredList): () => void {
     };
 }
 
+/**
+ * The mounted reads, for the live views' placement (4.3b,
+ * `live-work-items.ts`), which writes through each registration's own
+ * `update` and `revalidate`.
+ */
+export function liveSurfaces(): {
+    lists: ReadonlySet<RegisteredList>;
+    timelines: ReadonlySet<RegisteredTimeline>;
+    calendars: ReadonlySet<RegisteredCalendar>;
+    refs: ReadonlySet<RegisteredRefs>;
+} {
+    return { lists, timelines, calendars, refs: refReads };
+}
+
 /** The lists mounted now (tests read it). */
 export function registeredWorkItemListCount(): number {
     return lists.size;
 }
 
-function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[]; at: { page: number; index: number } | null } {
+function withoutRow(pages: WorkItemPage[], id: string): { pages: WorkItemPage[]; at: { page: number; index: number } | null; previous: WorkItemRow | null } {
     let at: { page: number; index: number } | null = null;
+    let previous: WorkItemRow | null = null;
     const next = pages.map((page, p) => {
         const index = page.items.findIndex((r) => r.id === id);
         if (index === -1) return page;
         at = { page: p, index };
+        previous = page.items[index] ?? null;
         return { ...page, items: page.items.filter((r) => r.id !== id) };
     });
-    return { pages: next, at };
+    return { pages: next, at, previous };
+}
+
+/**
+ * The row to place, keeping what only the list's reads carry: a write's
+ * answer has no paperclip count (owner decision 517 reads it with the list
+ * and the live rows), so the loaded row's count stays until a read brings one.
+ */
+export function mergeListOnlyParts(row: WorkItemRow, previous: WorkItemRow | null): WorkItemRow {
+    if (row.attachmentCount !== undefined || previous?.attachmentCount === undefined) return row;
+    return { ...row, attachmentCount: previous.attachmentCount };
 }
 
 /**
  * Place `row` in a list's pages (pure). A row that sorts after everything
  * loaded while more pages exist is left for the next page to bring.
  */
-export function placeRow(pages: WorkItemPage[], filters: WorkItemListFilters, row: WorkItemRow): WorkItemPage[] {
-    const { pages: removed, at } = withoutRow(pages, row.id);
-    const belongs = rowBelongs(filters, row);
+export function placeRow(
+    pages: WorkItemPage[],
+    filters: WorkItemListFilters,
+    incoming: WorkItemRow,
+    /** What the caller already knows (4.3b: the list route said so); else the client's own rule. */
+    belongs: 'yes' | 'no' | 'unknown' = rowBelongs(filters, incoming),
+): WorkItemPage[] {
+    const { pages: removed, at, previous } = withoutRow(pages, incoming.id);
+    const row = mergeListOnlyParts(incoming, previous);
     if (belongs === 'no') return removed;
     // A sort the client cannot evaluate (2.4: due, priority, key, a field…)
     // keeps the row where it was; the next revalidation settles it.
@@ -212,6 +278,7 @@ export function useWorkItemCache(): WorkItemCache {
                 for (const timeline of timelines) timeline.update((current) => placeRowInTimeline(current, row));
                 for (const calendar of calendars) calendar.update((current) => placeRowInCalendar(current, row, rowBelongs(calendar.filters, row)));
                 revalidateWorkloads();
+                revalidateRefsOf(row.id);
                 // Only a detail that is loaded: SWR drops an in-flight fetch's
                 // answer when its key is mutated after the fetch began, so a
                 // write landing while a sheet was still loading left it
@@ -227,6 +294,7 @@ export function useWorkItemCache(): WorkItemCache {
                 for (const timeline of timelines) timeline.update((current) => removeRowFromTimeline(current, id));
                 for (const calendar of calendars) calendar.update((current) => removeRowFromCalendar(current, id) ?? current);
                 revalidateWorkloads();
+                revalidateRefsOf(id);
             },
             revalidateLists(match) {
                 for (const list of lists) if (!match || match(list.filters)) list.revalidate();

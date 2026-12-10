@@ -29,7 +29,8 @@ import {
 import { logEvent } from '../events/audit';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import { ReviewRepository } from '../repositories/ReviewRepository';
-import { accessNotices, publishChangeNotices } from '@/lib/collab/notices';
+import { accessNotices } from '@/lib/collab/notices';
+import { recordNotice } from '@/lib/live/collector';
 import { runInTenantContext, type PrismaTx } from '@/lib/db-context';
 import { notFound, badRequest, forbidden, ConflictError } from '@/lib/errors/types';
 import type { Role } from '@prisma/client';
@@ -235,10 +236,10 @@ export async function updateTenantMemberRole(
             include: { user: { select: { id: true, name: true, email: true } } },
         });
         await logRoleChange(db, ctx, membership, input.role, updated.id);
+        // After the commit: open page connections and change-notice streams re-check this person at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices([updated.userId]));
         return updated;
     });
-    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
     return out;
 }
 
@@ -296,10 +297,10 @@ export async function updateTenantMemberRoleAndCustomRole(
             updated,
             customRoleId: input.customRoleId,
         });
+        // After the commit: open page connections and change-notice streams re-check this person at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices([updated.userId]));
         return updated;
     });
-    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
     return out;
 }
 
@@ -517,10 +518,10 @@ export async function deactivateTenantMember(
             },
         });
 
+        // After the commit: open page connections and change-notice streams re-check this person at once (4.1b, decision 360; 4.3a).
+        recordNotice(db, ctx.tenantId, ...accessNotices([deactivated.userId]));
         return deactivated;
     });
-    // After the commit: open page connections re-check this person at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, accessNotices([out.userId]));
     return out;
 }
 
@@ -772,13 +773,13 @@ export async function removeTenantMember(
             },
         });
 
+        // Their open page connections and change-notice streams close at once after the commit (4.1b, decision 360; 4.3a; H4).
+        recordNotice(db, ctx.tenantId, ...accessNotices([membership.userId]));
         return { id: membership.id, userId: membership.userId, reviewNotices: [...first.notices, ...second.notices], calendarConnections };
     });
     // After the commit: the review steps the removal decided, or left with nobody.
     await emitReviewNotices(ctx, removed.reviewNotices);
     await enqueueTeardowns(ctx.tenantId, removed.calendarConnections);
-    // Their open page connections close at once (4.1b, decision 360; H4).
-    await publishChangeNotices(ctx.tenantId, accessNotices([removed.userId]));
     return { id: removed.id, userId: removed.userId };
 }
 

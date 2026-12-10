@@ -26,8 +26,10 @@ import { createHmac } from 'node:crypto';
 
 import { NextRequest } from 'next/server';
 import type { PrismaClient, Role } from '@prisma/client';
+import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
+import { archiveChecklist, createChecklist } from '@/app-layer/usecases/checklist';
 import { createCustomRole, assignCustomRole } from '@/app-layer/usecases/custom-roles';
 import { createCustomField, addCustomFieldOption } from '@/app-layer/usecases/custom-field';
 import { createCycle } from '@/app-layer/usecases/cycle';
@@ -41,6 +43,8 @@ import { createLabel } from '@/app-layer/usecases/label';
 import { startMfaEnrollment, verifyMfaEnrollment } from '@/app-layer/usecases/mfa-enrollment';
 import { createMilestone } from '@/app-layer/usecases/milestone';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
+import { addPageComment } from '@/app-layer/usecases/page-comment';
+import { storePageContent } from '@/app-layer/usecases/page-collaboration';
 import { createProject, deleteProject, setProjectArchived } from '@/app-layer/usecases/project';
 import { saveProjectAsTemplate } from '@/app-layer/usecases/project-template';
 import { archiveRecipientList, createRecipientList } from '@/app-layer/usecases/recipient-list';
@@ -68,6 +72,9 @@ import { getPermissionsForRole } from '@/lib/permissions';
 import { SetRecurrenceSchema } from '@/lib/schemas/recurrence';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
+import { createDownloadToken } from '@/lib/files/download-token';
+
+import { availableAttachment, heldAttachment, stagedUploadOf } from '../../helpers/file-fixture';
 import { prismaTestClient, resetDatabase } from '../../helpers/db';
 import { makeRequestContext } from '../../helpers/make-context';
 
@@ -174,6 +181,9 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
         const projectTemplate = await saveProjectAsTemplate(owner, { fromProjectId: project.id, name: 'Matrix project template' });
         const workspaceList = await createRecipientList(owner, null, { name: 'Matrix leads', userIds: [w.users.ANN] });
         const projectList = await createRecipientList(owner, project.id, { name: 'Matrix desk', userIds: [w.users.ANN, w.users.RAE] });
+        // Sub-phase 4.5a: one workspace checklist and one project checklist.
+        const workspaceChecklist = await createChecklist(owner, null, matrixChecklist('Matrix opening'));
+        const projectChecklist = await createChecklist(owner, project.id, matrixChecklist('Matrix handover'));
         await setProjectIntake(owner, project.id, { enabled: true, emailEnabled: true });
         await setProjectIntake(owner, other.id, { enabled: true });
         const form = await createIntakeForm(owner, { projectId: project.id, name: 'Matrix form', definition: { fields: [] }, published: true });
@@ -184,6 +194,8 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
         // Sub-phase 4.1a: a workspace page and a project page (the title search finds the first).
         const page = await createPage(owner, { projectId: null, title: 'The matrix zebra page' });
         const projectPage = await createPage(owner, { projectId: project.id, title: 'A project page' });
+        // Sub-phase 4.1e: one saved version of the workspace page, through the store path (its one writer).
+        const pageVersionId = await savedVersionOf(w.tenantId, page.id, owner.userId);
 
         Object.assign(w, {
             subject: {
@@ -211,10 +223,13 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
                 initiativeId: initiative.id,
                 pageId: page.id,
                 projectPageId: projectPage.id,
+                versionId: pageVersionId,
                 templateId: itemTemplate.id,
                 projectTemplateId: projectTemplate.id,
                 workspaceListId: workspaceList.id,
                 projectListId: projectList.id,
+                workspaceChecklistId: workspaceChecklist.checklist.id,
+                projectChecklistId: projectChecklist.checklist.id,
                 formId: form.id,
                 requestId: request.id,
                 annId: w.users.ANN,
@@ -233,6 +248,35 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
 }
 
 /** A fixture context for a person: their own id, a role that may do the setup (OWNER unless named). */
+
+/** A checklist's whole content for the matrix (4.5a): one section of one check. */
+function matrixChecklist(name: string) {
+    return { name, sections: [{ title: 'Before', checks: [{ title: 'Doors shut' }] }] };
+}
+
+/** A saved version of a page, written as the collaboration server's store writes one (4.1e). */
+async function savedVersionOf(tenantId: string, pageId: string, actorUserId: string): Promise<string> {
+    // Loaded here: the page schema (Tiptap) only the pages suite needs.
+    const { replaceDocContent } = await import('@/lib/pages/projection');
+    const doc = new Y.Doc();
+    replaceDocContent(doc, pageDoc('the matrix version'));
+    const out = await storePageContent({
+        tenantId,
+        pageId,
+        state: Y.encodeStateAsUpdate(doc),
+        auditFor: [actorUserId],
+        contributors: [actorUserId],
+        versionRequests: [{ origin: 'SAVED', actorUserId, name: 'Matrix version' }],
+    });
+    const version = out.versions.find((v) => v.origin === 'SAVED');
+    if (!version) throw new Error('the matrix version was not stored');
+    return version.id;
+}
+
+/** A page comment's body: one paragraph of plain text (4.1d). */
+function pageDoc(text: string) {
+    return { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] };
+}
 function ctxAs(w: World, who: MatrixRole | (typeof HELPERS)[number], role?: Role): RequestContext {
     const r: Role = role ?? ((MATRIX_ROLES as readonly string[]).includes(who) ? (who === 'MEMBER_NO_EDIT' ? 'MEMBER' : who === 'VIEWER_PLUS_COMMENT' ? 'VIEWER' : (who as Role)) : 'MEMBER');
     return makeRequestContext(r, { tenantId: w.tenantId, tenantSlug: w.slug, userId: w.users[who], requestId: `fixture-${nextSeq()}` });
@@ -348,6 +392,15 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             await setTimeOffDays(ctxAs(w, 'ANN'), { days: [{ day: timeOffDay, minutes: 240, type: 'SICK' }] });
             return { timeOffDay, timeOffUserId: w.users.ANN };
         }
+        case 'freshWorkspaceChecklist':
+        case 'archivedWorkspaceChecklist':
+        case 'freshProjectChecklist':
+        case 'archivedProjectChecklist': {
+            const projectId = name.includes('Project') ? s.projectId! : null;
+            const saved = await createChecklist(owner, projectId, matrixChecklist(`C ${nextSeq()}`));
+            if (name.startsWith('archived')) await archiveChecklist(owner, projectId, saved.checklist.id);
+            return { checklistId: saved.checklist.id, version: String(saved.checklist.currentVersionNumber) };
+        }
         case 'annOverWeek': {
             // An hours team's project where Ann holds 30h next week twice over (over her 40h) and Rae 1h.
             const k = nextSeq();
@@ -364,6 +417,30 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         case 'futureCapacity': {
             const row = await setMemberCapacity(owner, w.users.ANN, { effectiveFrom: monday(Number(nextSeq())), weeklyMinutes: 1200, calendarTeamId: null });
             return { userId: w.users.ANN, capacityId: row.id };
+        }
+        case 'itemAttachment': {
+            const workItemId = await freshItem(w);
+            const file = await availableAttachment(ctxAs(w, 'ANN'), { workItemId });
+            return { workItemId, attachmentId: file.attachmentId };
+        }
+        case 'ownCommentAttachment':
+        case 'othersCommentAttachment': {
+            const author = name === 'ownCommentAttachment' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const comment = await addComment(author, s.sharedItemId!, { body: `with a file ${nextSeq()}` });
+            const file = await availableAttachment(author, { workItemId: s.sharedItemId!, commentId: comment.id });
+            return { workItemId: s.sharedItemId!, commentId: comment.id, attachmentId: file.attachmentId };
+        }
+        case 'availablePdf':
+        case 'availablePdfToken': {
+            const file = await availableAttachment(ctxAs(w, 'ANN'), { workItemId: s.sharedItemId! });
+            const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
+            return { attachmentId: file.attachmentId, token };
+        }
+        case 'ownUpload':
+        case 'othersUpload': {
+            const uploader = name === 'ownUpload' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const upload = await stagedUploadOf(uploader, { workItemId: s.sharedItemId!, bytes: Buffer.from('hello'), fileName: 'draft.txt', completed: false });
+            return { uploadId: upload.id };
         }
         case 'ownComment': {
             // Written while the caller could comment (a MEMBER context with their id).
@@ -436,6 +513,48 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const p = await createPage(owner, { projectId: null, title: `P ${nextSeq()}` });
             if (name === 'deletedPage') await deletePage(owner, p.id);
             return { pageId: p.id, version: String(p.version) };
+        }
+        case 'canvasPage':
+            return { pageId: (await createPage(owner, { projectId: null, title: `Canvas ${nextSeq()}`, kind: 'CANVAS' })).id };
+        // 4.4c: files of a fresh workspace page and of its comments, and held files.
+        case 'heldItemFile': {
+            const workItemId = await freshItem(w);
+            return { workItemId, attachmentId: (await heldAttachment(ctxAs(w, 'ANN'), { workItemId })).attachmentId };
+        }
+        case 'heldPageFile':
+        case 'pageAttachment':
+        case 'pagePdf':
+        case 'pagePdfToken': {
+            const p = await createPage(owner, { projectId: null, title: `F ${nextSeq()}` });
+            const file = name === 'heldPageFile' ? await heldAttachment(ctxAs(w, 'ANN'), { pageId: p.id }) : await availableAttachment(ctxAs(w, 'ANN'), { pageId: p.id });
+            const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
+            return { pageId: p.id, attachmentId: file.attachmentId, token };
+        }
+        case 'ownPageUpload':
+        case 'othersPageUpload': {
+            const p = await createPage(owner, { projectId: null, title: `U ${nextSeq()}` });
+            const uploader = name === 'ownPageUpload' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const upload = await stagedUploadOf(uploader, { pageId: p.id, bytes: Buffer.from('hello'), fileName: 'draft.txt', completed: false });
+            return { pageId: p.id, uploadId: upload.id };
+        }
+        case 'ownPageCommentAttachment':
+        case 'othersPageCommentAttachment': {
+            const p = await createPage(owner, { projectId: null, title: `CF ${nextSeq()}` });
+            const author = name === 'ownPageCommentAttachment' ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const comment = await addPageComment(author, p.id, { body: pageDoc(`with a file ${nextSeq()}`) });
+            const file = await availableAttachment(author, { pageId: p.id, commentId: comment.id });
+            return { pageId: p.id, commentId: comment.id, attachmentId: file.attachmentId };
+        }
+        case 'ownPageComment': {
+            // Written while the caller could comment (a MEMBER context with their id), on a fresh workspace page.
+            const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });
+            const comment = await addPageComment(ctxAs(w, caller, 'MEMBER'), p.id, { body: pageDoc(`mine ${nextSeq()}`) });
+            return { pageId: p.id, commentId: comment.id };
+        }
+        case 'othersPageComment': {
+            const p = await createPage(owner, { projectId: null, title: `C ${nextSeq()}` });
+            const comment = await addPageComment(ctxAs(w, 'ANN'), p.id, { body: pageDoc(`Ann's ${nextSeq()}`) });
+            return { pageId: p.id, commentId: comment.id };
         }
         case 'freshInitiative':
         case 'finishedInitiative':
@@ -657,6 +776,7 @@ export async function callAs(row: MatrixRow, role: MatrixRole, w: World, prisma:
         'sec-fetch-site': 'same-origin',
     };
     if (row.ifMatch) headers['if-match'] = `"${row.ifMatch(subject)}"`;
+    if (row.headers) Object.assign(headers, row.headers(subject));
     const abort = new AbortController();
     const req = new NextRequest(url, { method: row.method, headers, signal: abort.signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
@@ -668,7 +788,7 @@ export async function callAs(row: MatrixRow, role: MatrixRole, w: World, prisma:
 
     let text = '';
     if (res.headers.get('content-type')?.includes('text/event-stream')) {
-        // The notification stream: a 200 that stays open; close it.
+        // The change-notice stream: a 200 that stays open; close it.
         abort.abort();
         await res.body?.cancel().catch(() => undefined);
     } else {

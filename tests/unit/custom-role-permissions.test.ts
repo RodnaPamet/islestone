@@ -56,7 +56,7 @@ describe('getPermissionsForRole', () => {
             // edits, and agree with itself. A widening of the permission model
             // has to be written here too, which is what makes it deliberate.
             expect(Object.keys(perms).sort()).toEqual([
-                'admin', 'agents', 'analytics', 'automations', 'billing', 'canvas', 'cycles',
+                'admin', 'agents', 'analytics', 'automations', 'billing', 'checklists', 'cycles',
                 'goals', 'intake', 'integrations', 'pages', 'projects', 'time', 'views', 'work_items', 'workload', 'workspace',
             ]);
         }

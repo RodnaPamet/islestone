@@ -94,6 +94,9 @@ const PRIVILEGED_ROOTS: ReadonlyArray<{
     // Sub-phase 3.5a: capacity and time off, every route under a workload key (decision 298).
     { relPath: 'src/app/api/t/[tenantSlug]/workload', why: 'The Workload page and its members table (decisions 297 and 298).' },
     { relPath: 'src/app/api/t/[tenantSlug]/workload-settings', why: "The workspace's default capacity (decision 284)." },
+    // Sub-phase 4.4a: Settings → Files (decision 453).
+    { relPath: 'src/app/api/t/[tenantSlug]/file-settings', why: "The workspace's file limits and switch (decision 453)." },
+    { relPath: 'src/app/api/t/[tenantSlug]/file-usage', why: "The workspace's file usage (decision 453)." },
     { relPath: 'src/app/api/t/[tenantSlug]/members', why: "A member's capacity (decisions 284 and 285)." },
     { relPath: 'src/app/api/t/[tenantSlug]/time-off', why: 'Time off, the person or workload.manage (decisions 286 to 288).' },
     // Sub-phase 3.6a: the analytics reads, every route under analytics.view (decision 329).

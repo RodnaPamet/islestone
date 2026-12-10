@@ -67,6 +67,12 @@ interface Vocabulary {
     modelOnly: BannedWord[];
     /** Banned for one concept and correct for another; left to review. */
     contextDependent: string[];
+    /**
+     * Every model and enum name the table's code column spells in backticks
+     * (`PageVersionOrigin`). A ban "as a model" in one row does not reach an
+     * identifier another row names verbatim: the ADR itself chose that name.
+     */
+    namedIdentifiers: ReadonlySet<string>;
 }
 
 /** Lower-case words of an identifier or phrase. */
@@ -109,9 +115,14 @@ function parseVocabulary(adr: string): Vocabulary {
 
     // Every word the table uses as a NAME: terms, model names, UI labels.
     const named = new Set<string>();
+    const namedIdentifiers = new Set<string>();
     for (const [term = '', , model = '', ui = ''] of rows) {
         for (const w of wordsOf(term)) named.add(w);
-        for (const id of model.match(/`[^`]+`/g) ?? []) for (const w of wordsOf(id)) named.add(w);
+        for (const id of model.match(/`[^`]+`/g) ?? []) {
+            for (const w of wordsOf(id)) named.add(w);
+            const bare = id.slice(1, -1);
+            if (/^[A-Z][A-Za-z0-9]*$/.test(bare)) namedIdentifiers.add(bare);
+        }
         for (const w of wordsOf(ui.replace(/\([^)]*\)/g, ''))) named.add(w);
     }
 
@@ -161,6 +172,7 @@ function parseVocabulary(adr: string): Vocabulary {
         strict: [...strict.values()],
         modelOnly: [...modelOnly.values()],
         contextDependent: [...contextDependent].sort(),
+        namedIdentifiers,
     };
 }
 
@@ -202,7 +214,7 @@ function vocabularyViolations(schema: string, vocab: Vocabulary): string[] {
     const out: string[] = [];
     for (const id of schemaIdentifiers(schema)) {
         for (const b of vocab.strict) if (contains(id.name, b)) out.push(`${id.kind} ${id.where}: "${b.text}"`);
-        if (id.kind === 'model' || id.kind === 'enum') {
+        if ((id.kind === 'model' || id.kind === 'enum') && !vocab.namedIdentifiers.has(id.name)) {
             for (const b of vocab.modelOnly) if (contains(id.name, b)) out.push(`${id.kind} ${id.where}: "${b.text}" (as a model)`);
         }
     }
@@ -238,6 +250,11 @@ describe('the schema speaks ADR 0006', () => {
         // Banned for one concept, a name or a qualified use for another.
         expect(VOCABULARY.contextDependent).toEqual(expect.arrayContaining(['Owner', 'Status', 'Tenant', 'Agent', 'Account']));
         expect(strict.filter((w) => VOCABULARY.contextDependent.includes(w))).toEqual([]);
+        // The ADR's own code names: "Origin (as a model or enum)" is banned in
+        // the Intake channel row, and the Page version row names
+        // `PageVersionOrigin` (decision 348), so that one identifier passes.
+        expect([...VOCABULARY.namedIdentifiers]).toEqual(expect.arrayContaining(['PageVersion', 'PageVersionOrigin', 'IntakeChannel']));
+        expect(VOCABULARY.modelOnly.map((b) => b.text)).toContain('Origin');
     });
 
     it('every ADR_ACKNOWLEDGED_USES entry is a word the ADR bans, and quotes the ADR verbatim', () => {
@@ -254,11 +271,17 @@ describe('the schema speaks ADR 0006', () => {
         const ids = schemaIdentifiers(schema);
         expect(ids.filter((i) => i.kind === 'model').map((i) => i.name).sort()).toEqual([
             'Account',
+            'Attachment',
+            'AttachmentSearchVector',
             'AuditLog',
             'AuditOutbox',
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'Checklist',
+            'ChecklistCheck',
+            'ChecklistSection',
+            'ChecklistVersion',
             'Comment',
             'CustomField',
             'CustomFieldOption',
@@ -267,6 +290,7 @@ describe('the schema speaks ADR 0006', () => {
             'CycleSchedule',
             'Dashboard',
             'DashboardWidget',
+            'FileUpload',
             'Goal',
             'Initiative',
             'IntakeBlockedSender',
@@ -288,6 +312,10 @@ describe('the schema speaks ADR 0006', () => {
             'Organization',
             'Page',
             'PageContent',
+            'PageItemMention',
+            'PageSearchVector',
+            'PageVersion',
+            'PageWatcher',
             'PasswordResetToken',
             'Project',
             'ProjectIntake',
@@ -298,10 +326,14 @@ describe('the schema speaks ADR 0006', () => {
             'RecipientListMember',
             'SavedView',
             'SearchVector',
+            'StoredFile',
+            'StoredFileRemoval',
             'Team',
             'Tenant',
             'TenantCalendarSettings',
             'TenantCustomRole',
+            'TenantFileSettings',
+            'TenantFileUsage',
             'TenantInvite',
             'TenantMembership',
             'TenantNotificationSettings',
@@ -337,7 +369,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(44);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(51);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });
@@ -362,6 +394,12 @@ describe('the rules, against a planted schema', () => {
             '  STARTED',
             '  CANCELED',
             '}',
+            'enum IntakeRequestOrigin {',
+            '  EMAIL',
+            '}',
+            'enum PageVersionOrigin {',
+            '  SAVED',
+            '}',
         ].join('\n'),
     );
 
@@ -375,6 +413,8 @@ describe('the rules, against a planted schema', () => {
             'field Task.sprintId: "Sprint"',
             'model Dependency: "Dependency" (as a model)',
             'value WorkflowStateCategory.CANCELED: "CANCELED"',
+            // A ban "as a model" reaches every enum but the one the ADR names.
+            'enum IntakeRequestOrigin: "Origin" (as a model)',
         ]);
     });
 

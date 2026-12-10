@@ -12,15 +12,21 @@
  * (`tests/guards/undo-toast-coverage.test.ts`): the row leaves the view at
  * once and the write is sent when the window closes.
  *
+ * Live (4.3b, decision 429): a `notification` notice (the server sends a
+ * person only their own) re-reads the mounted pages, debounced 500 ms, and
+ * so does the provider's catch-up. A row waiting in an undo window stays
+ * hidden across a re-read.
+ *
  * Written fresh for Islestone.
  */
 import type { NotificationType } from '@prisma/client';
 import { useTranslations } from 'next-intl';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWRInfinite from 'swr/infinite';
 
+import { useChangeNotices, useLiveResync } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
-import { ApiClientError, apiGet, apiSend } from '@/lib/data/api-client';
+import { ApiClientError, apiGet, apiSend, markLiveRefetch } from '@/lib/data/api-client';
 import type { InboxPageData, InboxView, NotificationRowData } from '@/lib/notifications/inbox';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
@@ -62,14 +68,36 @@ export function useInbox(view: InboxView, type: NotificationType | null) {
     // out of this view (Done, or back in the Inbox from the Done tab).
     const [readOverride, setReadOverride] = useState<ReadonlyMap<string, boolean>>(new Map());
     const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+    // Rows in an undo window: hidden whatever a re-read brings.
+    const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     // A fresh read replaces what was shown ahead of it (state adjusted while
     // rendering, React's pattern for state derived from a changed input).
     const [readFor, setReadFor] = useState(data);
     if (readFor !== data) {
         setReadFor(data);
         setReadOverride(new Map());
-        setHidden(new Set());
+        setHidden(pending);
     }
+
+    const liveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(
+        () => () => {
+            if (liveTimer.current) clearTimeout(liveTimer.current);
+        },
+        [],
+    );
+    const liveReread = useCallback(() => {
+        markLiveRefetch(apiUrl('/notifications?'));
+        void mutate();
+    }, [apiUrl, mutate]);
+    useChangeNotices(['notification'], () => {
+        if (liveTimer.current) return;
+        liveTimer.current = setTimeout(() => {
+            liveTimer.current = null;
+            liveReread();
+        }, 500);
+    });
+    useLiveResync(liveReread);
 
     const rows = useMemo<NotificationRowData[]>(() => {
         const all = (data ?? []).flatMap((p) => p.items);
@@ -100,18 +128,24 @@ export function useInbox(view: InboxView, type: NotificationType | null) {
     const setDone = useCallback(
         (row: NotificationRowData, done: boolean) => {
             setHidden((s) => new Set(s).add(row.id));
-            const putBack = () =>
-                setHidden((s) => {
-                    const next = new Set(s);
-                    next.delete(row.id);
-                    return next;
-                });
+            setPending((s) => new Set(s).add(row.id));
+            const without = (s: ReadonlySet<string>) => {
+                const next = new Set(s);
+                next.delete(row.id);
+                return next;
+            };
+            const settled = () => setPending(without);
+            const putBack = () => {
+                settled();
+                setHidden(without);
+            };
             triggerUndo({
                 message: done ? t('doneToast') : t('restoredToast'),
                 undoMessage: t('undo'),
                 action: () => apiSend('PATCH', apiUrl(INBOX_PATHS.one(row.id)), { done }),
                 undoAction: () => putBack(),
                 onCommit: () => {
+                    settled();
                     void refresh();
                 },
                 onError: (err) => {

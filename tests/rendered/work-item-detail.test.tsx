@@ -7,15 +7,18 @@
  * delete goes through the undo toast; the comment text is kept when the
  * server refuses it; a member who may not edit gets no editing controls; and
  * neither variant has axe violations. Since 2.7d: the description is shown
- * with its chips and key links and edited on request; a `<@userId>` token is
- * a chip only for a person its source's `Mention` rows name (the authority
- * rule), and the comment box's `@` picker puts a person's token in the text.
+ * with its chips and key links and edited on request; a mention is a chip
+ * only for a person its source's `Mention` rows name (the authority rule).
+ * Since 4.1g the description and comments are item-text documents, rendered
+ * by `RichText` and written in the editor's item-text mode, which mounts
+ * only when a person starts writing (the editor itself is mocked here as a
+ * text box; its own tests are the pages' comment tests).
  *
  * Written fresh for Islestone, after inflect-compliance's
  * `task-detail-mutation-failures.test.tsx` (comments kept on refusal,
  * per-key gates) at 5528464fc54a8681956f3b9ce23ca9c075f0420e.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { Role } from '@prisma/client';
 import { axe } from 'jest-axe';
 
@@ -27,15 +30,26 @@ jest.mock('next/navigation', () => ({
     useParams: () => ({ tenantSlug: 'acme' }),
 }));
 
+jest.mock('@/components/pages/editor/ItemTextEditor', () => ({
+    __esModule: true,
+    default: ({ label, onChange, initial }: { label: string; onChange: (doc: unknown) => void; initial: { content: Array<{ content?: Array<{ text?: string }> }> } | null }) => (
+        <textarea
+            aria-label={label}
+            defaultValue={initial ? initial.content.map((b) => (b.content ?? []).map((n) => n.text ?? '').join('')).join('\n\n') : ''}
+            onChange={(e) => onChange({ type: 'doc', content: [{ type: 'paragraph', content: e.target.value ? [{ type: 'text', text: e.target.value }] : [] }] })}
+        />
+    ),
+}));
+
 import { __resetPendingUndoToastsForTest } from '@/components/ui/hooks/use-toast-with-undo';
 import { WorkItemDetail } from '@/components/work-items/WorkItemDetail';
 
-import { CONFIG, detail, installFetch, MEMBERS, page, renderWorkspace, row } from '../helpers/work-items-harness';
+import { CONFIG, detail, installFetch, MEMBERS, page, renderWorkspace, row, textDoc } from '../helpers/work-items-harness';
 
 const COMMENTS = {
     items: [
-        { id: 'c-ada', workItemId: 'wi-1', authorUserId: 'u-ada', body: 'Ada wrote this.', editedAt: null, createdAt: '2026-11-02T10:00:00.000Z' },
-        { id: 'c-bob', workItemId: 'wi-1', authorUserId: 'u-bob', body: 'Bob wrote this.', editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
+        { id: 'c-ada', workItemId: 'wi-1', authorUserId: 'u-ada', body: textDoc('Ada wrote this.'), editedAt: null, createdAt: '2026-11-02T10:00:00.000Z' },
+        { id: 'c-bob', workItemId: 'wi-1', authorUserId: 'u-bob', body: textDoc('Bob wrote this.'), editedAt: null, createdAt: '2026-11-01T10:00:00.000Z' },
     ],
     pageInfo: { hasNextPage: false },
 };
@@ -75,9 +89,9 @@ describe('the detail as a page and as a sheet', () => {
         const { container } = renderDetail(variant);
         expect(await screen.findByRole('heading', { name: 'Item 1' })).toBeInTheDocument();
         expect(screen.getByText('ISL-1')).toBeInTheDocument();
-        expect(screen.getByText('The description.')).toBeInTheDocument();
+        expect(await screen.findByText('The description.')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Edit description' }));
-        expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('The description.');
+        expect(await screen.findByRole('textbox', { name: 'Description' })).toHaveValue('The description.');
         expect(await axe(container)).toHaveNoViolations();
     });
 
@@ -89,6 +103,56 @@ describe('the detail as a page and as a sheet', () => {
         expect(screen.queryByRole('button', { name: 'Edit description' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Delete work item' })).toBeNull();
         expect(screen.getByLabelText('State')).toBeDisabled();
+    });
+});
+
+describe('the description draft beside a change made elsewhere (4.3b over 4.1g)', () => {
+    // The title's save answers with the item as the server holds it: version 2
+    // and a description someone else wrote meanwhile, as a live re-read would.
+    const theirs = () => ({ body: detail(row(1, { title: 'Renamed', version: 2 }), { description: textDoc('Changed elsewhere.') }) });
+
+    async function openEditorThenRename() {
+        fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }));
+        const box = await screen.findByRole('textbox', { name: 'Description' });
+        expect(box).toHaveValue('The description.');
+        return box;
+    }
+    function rename() {
+        const titleBox = screen.getByRole('textbox', { name: 'Title' });
+        fireEvent.change(titleBox, { target: { value: 'Renamed' } });
+        fireEvent.keyDown(titleBox, { key: 'Enter' });
+    }
+
+    it('an open, untouched editor is reopened on the server\'s description', async () => {
+        routes({ 'PATCH /work-items/wi-1': theirs() });
+        renderDetail('page');
+        await openEditorThenRename();
+        rename();
+        await waitFor(() => expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Changed elsewhere.'));
+        // Nothing to save: the draft is the server's description.
+        expect(screen.getByRole('button', { name: 'Save description' })).toBeDisabled();
+    });
+
+    it('a changed draft is kept and saved on the version it started from', async () => {
+        const calls = routes({
+            'PATCH /work-items/wi-1': (rec) => (rec.body && typeof rec.body === 'object' && 'title' in rec.body ? theirs() : { status: 409, body: { error: { code: 'VERSION_CONFLICT', message: 'Changed' } } }),
+        });
+        renderDetail('page');
+        const box = await openEditorThenRename();
+        fireEvent.change(box, { target: { value: 'Mine.' } });
+        rename();
+        await waitFor(() => expect(calls.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1));
+        // The server moved on to version 2; the draft is not replaced by its text.
+        // Let the answer land in the cache (the server's version 2 and its description).
+        await act(async () => {
+            await new Promise((r) => setTimeout(r, 50));
+        });
+        expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Mine.');
+        fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
+        await waitFor(() => expect(calls.calls.filter((c) => c.method === 'PATCH')).toHaveLength(2));
+        const save = calls.calls.filter((c) => c.method === 'PATCH')[1]!;
+        expect(save.ifMatch).toBe('"1"');
+        expect(JSON.stringify(save.body)).toContain('Mine.');
     });
 });
 
@@ -167,7 +231,8 @@ describe('comments (decision 53: the author edits; the author or an admin delete
         routes({ 'POST /work-items/wi-1/comments': { status: 403, body: { error: { code: 'FORBIDDEN', message: 'You cannot comment here.' } } } });
         renderDetail('sheet', 'OWNER', 'u-ada');
         await openComments('sheet');
-        const box = screen.getByRole('textbox', { name: 'New comment' });
+        fireEvent.click(screen.getByRole('button', { name: 'New comment' }));
+        const box = await screen.findByRole('textbox', { name: 'New comment' });
         fireEvent.change(box, { target: { value: 'Keep me' } });
         fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
         expect(await screen.findByText('You cannot comment here.')).toBeInTheDocument();
@@ -200,67 +265,70 @@ describe('delete', () => {
     });
 });
 
-describe('mentions and key links (2.7d)', () => {
-    const DESCRIPTION = 'Over to <@u-bob> and <@u-eve>, see ISL-7 and UTF-8.';
+describe('mentions and key links (2.7d, 4.1g)', () => {
+    const DESCRIPTION = textDoc(['Over to ', { mention: 'u-bob' }, ' and ', { mention: 'u-eve' }, ', see ISL-7 and UTF-8.'], ['Code: ISL-8']);
 
-    it('a token is a chip only for a recorded person; any other stays text; a known key links', async () => {
+    it('a mention is a chip only for a recorded person; any other is a name; a known key links', async () => {
         routes({ 'GET /work-items/wi-1': { body: detail(row(1), { description: DESCRIPTION, descriptionMentions: ['u-bob'] }) } });
         const { container } = renderDetail('page', 'VIEWER', 'u-viewer');
         expect(await screen.findByRole('heading', { name: 'Item 1' })).toBeInTheDocument();
         const section = screen.getByRole('heading', { name: 'Description' }).closest('section')!;
-        expect(await within(section).findByText('@Bob Builder')).toBeInTheDocument();
-        expect(within(section).getByText(/<@u-eve>/)).toBeInTheDocument();
+        const bob = await within(section).findByText('@Bob Builder');
+        expect(bob).toHaveAttribute('data-recorded', 'true');
         expect(within(section).getByRole('link', { name: 'ISL-7' })).toHaveAttribute('href', '/t/acme/work-items/ISL-7');
+        expect(within(section).getByRole('link', { name: 'ISL-8' })).toHaveAttribute('href', '/t/acme/work-items/ISL-8');
         expect(within(section).queryByRole('link', { name: 'UTF-8' })).toBeNull();
+        // Two paragraphs: rich text, never one block of plain text.
+        expect(section.querySelectorAll('[data-testid="rich-text"] p')).toHaveLength(2);
         expect(await axe(container)).toHaveNoViolations();
     });
 
-    it('a token with no row names nobody, even when it names a real member', async () => {
-        routes({ 'GET /work-items/wi-1': { body: detail(row(1), { description: 'From the form: <@u-bob>', descriptionMentions: [] }) } });
+    it('a mention with no row names nobody, even when it names a real member', async () => {
+        routes({ 'GET /work-items/wi-1': { body: detail(row(1), { description: textDoc(['From the form: ', { mention: 'u-bob' }]), descriptionMentions: [] }) } });
         renderDetail('page', 'VIEWER', 'u-viewer');
-        expect(await screen.findByText('From the form: <@u-bob>')).toBeInTheDocument();
-        expect(screen.queryByText('@Bob Builder')).toBeNull();
+        const name = await screen.findByText('@Bob Builder');
+        expect(name).toHaveAttribute('data-recorded', 'false');
     });
 
     it("a comment's chips come from its own rows", async () => {
         routes({
             'GET /work-items/wi-1/comments': {
                 body: {
-                    items: [{ id: 'c-1', workItemId: 'wi-1', authorUserId: 'u-ada', body: 'Thanks <@u-bob>, ask <@u-ada>', editedAt: null, createdAt: '2026-11-02T10:00:00.000Z', mentions: ['u-bob'] }],
+                    items: [
+                        {
+                            id: 'c-1',
+                            workItemId: 'wi-1',
+                            authorUserId: 'u-ada',
+                            body: textDoc(['Thanks ', { mention: 'u-bob' }, ', ask ', { mention: 'u-ada' }]),
+                            editedAt: null,
+                            createdAt: '2026-11-02T10:00:00.000Z',
+                            mentions: ['u-bob'],
+                        },
+                    ],
                     pageInfo: { hasNextPage: false },
                 },
             },
         });
         renderDetail('page');
         const list = await openComments('page');
-        expect(await within(list).findByText('@Bob Builder')).toBeInTheDocument();
-        expect(within(list).getByText(/ask <@u-ada>/)).toBeInTheDocument();
+        expect(await within(list).findByText('@Bob Builder')).toHaveAttribute('data-recorded', 'true');
+        expect(within(list).getByText('@Ada Lovelace')).toHaveAttribute('data-recorded', 'false');
     });
 
-    it('the comment box offers members after @ and puts the chosen token in the text', async () => {
-        routes();
+    it('the comment box opens the editor on request and sends its document', async () => {
+        const { calls } = routes({ 'POST /work-items/wi-1/comments': { status: 201, body: { id: 'c-new', workItemId: 'wi-1', authorUserId: 'u-ada', body: textDoc('Hello'), editedAt: null, createdAt: '2026-11-03T10:00:00.000Z', mentions: [] } } });
         renderDetail('page');
         await openComments('page');
-        const box = screen.getByRole('textbox', { name: 'New comment' });
-        fireEvent.change(box, { target: { value: 'Hi @bo', selectionStart: 6, selectionEnd: 6 } });
-        const picker = await screen.findByRole('listbox', { name: 'Mention a member' });
-        expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Bob Builder']);
-        expect(box).toHaveAttribute('aria-activedescendant', within(picker).getByRole('option').id);
-        fireEvent.keyDown(box, { key: 'Enter' });
-        expect(box).toHaveValue('Hi <@u-bob> ');
-        expect(screen.queryByRole('listbox', { name: 'Mention a member' })).toBeNull();
-    });
-
-    it('Escape closes the picker and leaves the text as typed', async () => {
-        routes();
-        renderDetail('page');
-        await openComments('page');
-        const box = screen.getByRole('textbox', { name: 'New comment' });
-        fireEvent.change(box, { target: { value: '@', selectionStart: 1, selectionEnd: 1 } });
-        expect(within(await screen.findByRole('listbox', { name: 'Mention a member' })).getAllByRole('option')).toHaveLength(2);
-        fireEvent.keyDown(box, { key: 'Escape' });
-        await waitFor(() => expect(screen.queryByRole('listbox', { name: 'Mention a member' })).toBeNull());
-        expect(box).toHaveValue('@');
+        // No editor until a person starts writing (decision 481).
+        expect(screen.queryByRole('textbox', { name: 'New comment' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'New comment' }));
+        fireEvent.change(await screen.findByRole('textbox', { name: 'New comment' }), { target: { value: 'Hello' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Comment' }));
+        // The comment's POST, not the presence token's (4.3c: "Here now" beside the title).
+        const isComment = (c: { method: string; path: string }) => c.method === 'POST' && c.path === '/work-items/wi-1/comments';
+        await waitFor(() => expect(calls.some(isComment)).toBe(true));
+        const sent = calls.find(isComment)!;
+        expect(sent.body).toEqual({ body: textDoc('Hello') });
     });
 });
 

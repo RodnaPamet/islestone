@@ -13,7 +13,9 @@ import type { CustomFieldType, WorkflowStateCategory, WorkItemPriority } from '@
 
 import type { ReviewOutcomeValue, ReviewRoundStatusValue, ReviewStepModeValue, ReviewSummary } from '@/app-layer/domain/review-steps';
 
+import type { AttachmentData } from '@/lib/files/attachments';
 import type { ViewGoal, ViewInitiative } from '@/lib/goals/types';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 
 import type { CustomFieldValueData } from './custom-fields';
 import type { FieldSetEntry } from './field-sets';
@@ -58,6 +60,8 @@ export interface WorkItemRow {
     occurrenceOn?: string | null;
     /** A repeat is set on this item (2.5d). */
     repeats?: boolean;
+    /** The item's own live, listed attachments (4.4b): the row's paperclip, carried only by the list's reads (owner decision 517; a write's answer has none). */
+    attachmentCount?: number;
     /** Where the item's review stands (2.8b, `reviewSummaryOf`): the list column and the card's mark. */
     review?: ReviewSummary | null;
     sortKey: string;
@@ -85,14 +89,15 @@ export interface WorkItemPage {
 
 /** The detail read (`GET /work-items/:id`). */
 export interface WorkItemDetailData extends WorkItemRow {
-    description: string | null;
+    /** The description as an item-text document (4.1g, decision 340), or `null` for none. */
+    description: ItemTextDocument | null;
     /**
-     * The people the description mentions (2.7d): the only `<@userId>` tokens
-     * the renderer shows as chips (`Mention` rows are the authority).
+     * The people the description mentions (2.7d): the only mention nodes the
+     * renderer shows as chips (`Mention` rows are the authority).
      */
     descriptionMentions?: string[];
-    /** The marked answer, pinned on the detail (2.4b-c), with the people it mentions (2.7d). */
-    answer?: { id: string; authorUserId: string; body: string; editedAt: string | null; createdAt: string; mentions?: string[] } | null;
+    /** The marked answer, pinned on the detail (2.4b-c), with the people it mentions (2.7d); its body an item-text document (4.1g). */
+    answer?: { id: string; authorUserId: string; body: ItemTextDocument | null; editedAt: string | null; createdAt: string; mentions?: string[] } | null;
     project: { id?: string; keyPrefix: string; name?: string; archivedAt?: string | null };
     state: { id: string; name: string; category: WorkflowStateCategory; archivedAt?: string | null };
     type: { id: string; name: string } | null;
@@ -266,11 +271,14 @@ export interface CommentRow {
     id: string;
     workItemId: string;
     authorUserId: string;
-    body: string;
+    /** The comment's item-text document (4.1g, decision 340). */
+    body: ItemTextDocument | null;
     editedAt: string | null;
     createdAt: string;
     /** The people this comment mentions (2.7d): the renderer's authority for its chips. */
     mentions?: string[];
+    /** The files attached to this comment (4.4b), each with its state and whether the caller may remove it. */
+    attachments?: AttachmentData[];
 }
 
 export interface ActivityEntryRow {
@@ -280,7 +288,8 @@ export interface ActivityEntryRow {
     actorUserId: string | null;
     action?: string;
     detailsJson?: unknown;
-    comment?: { id: string; body: string; editedAt: string | null };
+    /** The comment's item-text document (4.1g); the Activity shows its mentions as names, never chips. */
+    comment?: { id: string; body: ItemTextDocument | null; editedAt: string | null };
 }
 
 export interface RelationEnd {
@@ -301,8 +310,12 @@ export interface RelationRow {
 export interface LinkRow {
     id: string;
     type: string;
+    /** A URL, or (type `PAGE`, 4.1c) the page's id. */
     location: string;
+    /** A URL's stored title, or a page's current title (`null` when the reader may not read it). */
     title: string | null;
+    /** A page link only: whether the reader may read the page (decision 353). */
+    access?: 'read' | 'none';
     createdByUserId: string;
     createdAt: string;
 }
@@ -407,7 +420,8 @@ export interface WorkItemTemplateData {
     projectId: string;
     name: string;
     title: string;
-    description: string | null;
+    /** The description as an item-text document (4.1g, decision 371). */
+    description: ItemTextDocument | null;
     typeId: string | null;
     priority: WorkItemPriority;
     labelIds: string[];
@@ -428,7 +442,7 @@ export interface ProjectTemplateSummary {
     archived: boolean;
     createdAt: string;
     /** What the content holds, counted when it is read for an admin's list. */
-    counts?: { customFields: number; milestones: number; itemTemplates: number; items: number };
+    counts?: { customFields: number; milestones: number; itemTemplates: number; items: number; checklists: number };
 }
 
 export type RecurrenceFrequencyName = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';

@@ -141,7 +141,7 @@ function strayCallers(root: string, specs: readonly SearchDefinerSpec[]): string
 }
 
 describe('the search functions (decision 245)', () => {
-    it('are the six pinned functions, each defined, owned, granted and isolating as pinned', () => {
+    it('are the pinned functions, each defined, owned, granted and isolating as pinned', () => {
         expect(definitionProblems(REPO_ROOT, SEARCH_DEFINER_FUNCTIONS)).toEqual([]);
     });
 

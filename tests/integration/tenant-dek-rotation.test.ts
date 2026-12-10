@@ -245,7 +245,14 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
         expect(sweep.perField.map((f) => `${f.model}.${f.field}`).sort()).toEqual([
             // Roadmap 3.3b (decision 238): a member's calendar token blob.
             'CalendarConnection.tokenEncrypted',
+            // Sub-phase 4.5a: a checklist version's description and a check's guidance.
+            'ChecklistCheck.guidance',
+            'ChecklistVersion.description',
             'Comment.body',
+            // Sub-phase 4.1d: a page comment's item-text document.
+            'Comment.bodyJson',
+            // Sub-phase 4.4a: a file's name while it uploads.
+            'FileUpload.fileName',
             // Sub-phase 3.2a: goals' and initiatives' descriptions.
             'Goal.description',
             'Initiative.description',
@@ -260,7 +267,13 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'PageContent.contentJson',
             'PageContent.plainText',
             'PageContent.state',
+            // Sub-phase 4.1e: a page version's content (decision 348).
+            'PageVersion.contentJson',
+            'PageVersion.state',
             'ProjectTemplate.contentJson',
+            // Sub-phase 4.4a: a stored file's name and why it was allowed (the write-once trigger freezes neither).
+            'StoredFile.allowReason',
+            'StoredFile.fileName',
             'TenantSecuritySettings.auditStreamSecretEncrypted',
             // Sub-phase 3.4b: a time entry's description.
             'TimeEntry.description',
@@ -269,9 +282,12 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             // Sub-phase 3.4c: why a week was returned (the freeze trigger watches TimeEntry, not this row).
             'Timesheet.returnExplanation',
             'WorkItem.description',
+            // Sub-phase 4.1g: a description's item-text document (decision 369).
+            'WorkItem.descriptionJson',
             // Sub-phase 2.8a: a reviewer's response text (its trigger admits the re-wrap).
             'WorkItemReviewer.responseText',
             'WorkItemTemplate.description',
+            'WorkItemTemplate.descriptionJson',
         ]);
 
         const phases = progressEvents.map((p) => p.phase);

@@ -22,7 +22,8 @@ import { axe } from 'jest-axe';
 jest.mock('next/navigation', () => ({
     useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn(), refresh: jest.fn(), back: jest.fn() }),
     usePathname: () => '/t/acme/workload',
-    useSearchParams: () => new URLSearchParams(),
+    // As on a full page load: the router's parameters are the address's.
+    useSearchParams: () => new URLSearchParams(window.location.search),
     useParams: () => ({ tenantSlug: 'acme' }),
 }));
 

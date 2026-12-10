@@ -59,6 +59,9 @@ export default defineConfig([
         // The worker, scheduler and healthcheck bundles (scripts/build-worker.mjs):
         // a bundled copy of src/ that would otherwise be linted again.
         'dist/**',
+        // pdf.js's worker, copied from pdfjs-dist by `npm run build`
+        // (scripts/pdfjs-assets.mjs, 4.4b; gitignored): a minified third-party file.
+        'public/pdfjs/**',
         // Test inputs, some deliberately broken (they import packages that
         // do not exist). Tests read them as data.
         'tests/fixtures/**',
@@ -89,6 +92,12 @@ export default defineConfig([
             // 1.6). Any exception is granted per file, in this config, with a
             // reason.
             'no-console': 'error',
+            // No code from strings (owner decision 515): production's
+            // script-src refuses 'unsafe-eval', and ZAP's rule 10110 is
+            // excused only because nothing of Islestone's own evaluates text.
+            'no-eval': 'error',
+            'no-implied-eval': 'error',
+            'no-new-func': 'error',
             '@typescript-eslint/no-explicit-any': 'error',
             // One spelling for the env modules, so Jest's module mapping and
             // a reader's grep both find every import of them.

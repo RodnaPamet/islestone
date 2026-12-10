@@ -56,7 +56,8 @@ files under /app/node_modules, two components whose licences ask for a notice
 when they are distributed (ADR 0007):
 
 - libvips 8.18.7, in @img/sharp-libvips-linuxmusl-x64 1.3.4, loaded by sharp
-  (through next, for next/image) as a separate shared library,
+  (through next, for next/image, in the app image; and since sub-phase 4.4b
+  directly, by the worker's file-thumbnail job) as a separate shared library,
   lib/libvips-cpp.so.8.18.7. By the libvips authors
   (https://github.com/libvips/libvips); the package states no copyright line
   of its own. Licensed under the GNU Lesser General
@@ -67,7 +68,7 @@ when they are distributed (ADR 0007):
   https://github.com/libvips/libvips/releases/tag/v8.18.7 and the build recipe
   at https://github.com/lovell/sharp-libvips. Its README lists the libraries
   bundled with it and their licences (MPL-1.1 for cairo, MIT, BSD, zlib, IJG,
-  libpng, FreeType and the AOM patent licence). The app image only.
+  libpng, FreeType and the AOM patent licence). Both images.
 
 - elkjs 0.11.1, in node_modules/elkjs, reached through the Prisma CLI's
   Prisma Studio, which the worker image keeps because the one-shot migrate
@@ -105,6 +106,54 @@ Islestone's Postgres image (ghcr.io/rodnapamet/islestone-postgres, sub-phase
   standard library and golang.org/x/sys (BSD-3-Clause, Copyright 2009 The Go
   Authors) and github.com/moby/sys/user (Apache-2.0). Their licence texts are
   in the image at /usr/share/doc/islestone-postgres/gosu/.
+
+The canvas: tldraw 3.15.6 (sub-phase 4.2a)
+------------------------------------------
+
+The app image and the browser bundle carry the tldraw SDK 3.15.6 (the npm
+packages tldraw, @tldraw/editor, @tldraw/assets and the @tldraw packages they
+depend on), used unmodified, with its watermark visible and unaltered.
+  The tldraw software is copyrighted by tldraw, Inc. (its license's words).
+  tldraw, @tldraw/editor and @tldraw/assets are licensed under the tldraw
+  license (https://github.com/tldraw/tldraw/blob/v3.15.6/LICENSE.md), which
+  allows production use with its watermark visible; the
+  license asks that a copy of it accompany any distribution that includes the
+  SDK. Its text at tag v3.15.6, with tldraw's trademark policy, is in this
+  repository at public/licences/tldraw/LICENSE.md and TRADEMARKS.md, in the
+  app image at /app/public/licences/tldraw/, and served by the app at
+  /licences/tldraw/LICENSE.md. @tldraw/utils and @tldraw/validate are
+  licensed under the MIT License (their own LICENSE.md files). "tldraw" is a
+  trademark of tldraw, Inc.; Islestone uses the name only to say what it
+  embeds (ADR 0001, decision D3; ADR 0016).
+
+With tldraw, the production dependency tree carries argparse 3.0.4
+(node_modules/argparse; reached through tldraw's @tiptap/pm >
+prosemirror-markdown > markdown-it 15.0.3, and loaded only by markdown-it's
+command-line entry, which Islestone never runs), a JavaScript port of
+Python's argparse module.
+  Licensed under the Python Software Foundation License Version 2
+  (PSF-2.0), https://docs.python.org/3/license.html; its LICENSE file, with
+  the PSF's copyright notice, is kept beside it in any image that carries the
+  production tree. Used unmodified (ADR 0007, decision E13).
+
+Uploads and previews (sub-phase 4.4b)
+-------------------------------------
+
+The browser bundle (a chunk loaded only when a person opens a PDF's preview)
+and the app image carry PDF.js 6.5.438 (the npm package pdfjs-dist), used
+unmodified, by Mozilla and the PDF.js contributors.
+  Licensed under the Apache License, Version 2.0,
+  https://www.apache.org/licenses/LICENSE-2.0. Its worker,
+  build/pdf.worker.min.mjs, is copied unchanged at build time to
+  public/pdfjs/6.5.438/pdf.worker.min.js (scripts/pdfjs-assets.mjs) with the
+  package's LICENSE beside it, and served by the app from there. No font,
+  character map or WebAssembly file of the package is served.
+
+The browser bundle (a chunk loaded only when a person chooses a file to
+upload) carries combine-errors 3.0.4, reached through @uppy/tus >
+tus-js-client, used unmodified.
+  MIT License, Copyright (c) 2016 Matthew Mueller. Its package.json declares
+  no licence; its License.md carries the MIT text (ADR 0007, decision E14).
 
 Planned
 -------

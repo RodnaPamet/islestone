@@ -33,7 +33,7 @@ jest.mock('@/app-layer/context', () => ({
     getTenantCtx: (params: unknown, req: unknown) => getTenantCtxMock(params, req),
 }));
 
-import { fromEpochDay, isoWeekday, toEpochDay, todayIn } from '@/app-layer/domain/schedule/calendar';
+import { defaultCalendar, fromEpochDay, isoWeekday, nextWorkingDay, toEpochDay, todayIn } from '@/app-layer/domain/schedule/calendar';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
 import { createWorkItem, deleteWorkItem, listWorkItems, setWorkItemState } from '@/app-layer/usecases/work-item';
@@ -238,9 +238,11 @@ describeFn('the timeline read (3.1b)', () => {
             // The same as a server caller computing it over the usecase's own answer.
             expect(browser).toEqual(computeTimelineSchedule(await getWorkItemTimeline(ctxs.MEMBER, { projectId })));
             // The vector the route answered before decision 418, recorded from it on this fixture (dates as days from
-            // the base Monday; "today" is the read's asOf, the undated item's every date).
+            // the base Monday; "today" is the read's asOf). The undated item's every date is the first working day on or
+            // after asOf on its team's calendar (Monday to Friday: none is saved for it), so a run on a weekend reads Monday.
             const base = baseMonday();
             const asOf = toEpochDay(res.body.asOf);
+            const undatedDay = nextWorkingDay(defaultCalendar(), asOf);
             const D = (offset: number) => base + offset;
             const item = (title: string, v: { durationDays: number; unscheduled?: boolean; es: number; ef: number; ls: number; lf: number; total: number; free: number; late: number; critical: boolean; conflicts?: string[] }) => ({
                 id: ids[title]!,
@@ -271,7 +273,7 @@ describeFn('the timeline read (3.1b)', () => {
                     item('B', { durationDays: 3, es: D(2), ef: D(4), ls: D(1), lf: D(3), total: -1, free: 0, late: 1, critical: true }),
                     item('C', { durationDays: 5, es: D(7), ef: D(11), ls: D(4), lf: D(10), total: -1, free: 0, late: 1, critical: true, conflicts: ['MISSES_PROJECT_DUE_DATE'] }),
                     item('Free', { durationDays: 1, es: D(0), ef: D(0), ls: D(10), lf: D(10), total: 8, free: 8, late: 0, critical: false }),
-                    item('Undated', { durationDays: 0, unscheduled: true, es: asOf, ef: asOf, ls: asOf, lf: asOf, total: 0, free: 0, late: 0, critical: false }),
+                    item('Undated', { durationDays: 0, unscheduled: true, es: undatedDay, ef: undatedDay, ls: undatedDay, lf: undatedDay, total: 0, free: 0, late: 0, critical: false }),
                     item('X', { durationDays: 1, es: D(-7), ef: D(-7), ls: D(-4), lf: D(-4), total: 3, free: 3, late: 0, critical: false }),
                 ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
             };

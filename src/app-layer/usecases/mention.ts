@@ -1,6 +1,7 @@
 /**
  * Recording mentions (sub-phase 2.7d; docs/porting/maps/2.7.md, part 5; owner
- * decisions 127 to 130).
+ * decisions 127 to 130; from 4.1g the item-text documents' mention nodes,
+ * decisions 340 and 374).
  *
  * `recordMentionsInTx` runs inside the write that stores a person's text: a
  * comment added or edited (`work-item-collab.ts`), a description edited
@@ -10,13 +11,17 @@
  * create core without asking for mentions, so their text records nobody and
  * its tokens render as text.
  *
- * In the write's transaction, on the sanitised text:
- *   1. parse the tokens (`parseMentionIds`, the pure grammar);
+ * In the write's transaction, on the sanitised document:
+ *   1. take the people its mention nodes name (`mentionIdsOf`, the pure
+ *      grammar; since 4.1g a description or comment is an item-text
+ *      document, and a person's own plain string has had its `<@userId>`
+ *      tokens made nodes by the converter, decision 374, so both shapes
+ *      record through this one path);
  *   2. keep the people not recorded for this source before who are ACTIVE
  *      members, hold `work_items.view` and can see the item's project (their
  *      role's visibility; a GUEST sees none until 8.4); drop the others
- *      silently: their token stays text;
- *   3. record them, and remove the rows whose token left the text;
+ *      silently: their node renders as plain text, never a chip;
+ *   3. record them, and remove the rows whose node left the document;
  *   4. add each newly mentioned person (never the author) as a watcher
  *      (decision 128), audited as `WORK_ITEM_WATCHER_ADDED` with
  *      `reason: 'mentioned'`;
@@ -32,7 +37,7 @@
  * Written fresh for Islestone.
  */
 import { logEvent } from '../events/audit';
-import { parseMentionIds, planMentionChange } from '../domain/mention';
+import { planMentionChange } from '../domain/mention';
 import { resolveProjectVisibility } from '../policies/project-visibility';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { MentionRepository } from '../repositories/MentionRepository';
@@ -88,13 +93,14 @@ export interface RecordedMentions {
 }
 
 /**
- * Record the mentions of one source's new text, in the caller's transaction.
- * A caller that is not a person records nothing and keeps what was recorded.
+ * Record the mentions of one source's new document, in the caller's
+ * transaction: `named` is the people its mention nodes name
+ * (`ItemText.mentionIds`, i.e. `mentionIdsOf`), empty for a cleared text. A
+ * caller that is not a person records nothing and keeps what was recorded.
  */
-export async function recordMentionsInTx(db: PrismaTx, ctx: RequestContext, source: MentionSource, text: string | null): Promise<RecordedMentions> {
+export async function recordMentionsInTx(db: PrismaTx, ctx: RequestContext, source: MentionSource, named: readonly string[]): Promise<RecordedMentions> {
     const ref = { workItemId: source.workItemId, commentId: source.commentId };
     if (!writesAsPerson(ctx)) return { notify: [], recorded: [...(await MentionRepository.listForSource(db, ctx, ref))] };
-    const named = parseMentionIds(text);
     const recorded = await MentionRepository.listForSource(db, ctx, ref);
     if (named.length === 0 && recorded.size === 0) return { notify: [], recorded: [] };
     const candidates = named.filter((id) => !recorded.has(id));

@@ -20,7 +20,7 @@ import { gitFiles } from '../helpers/git-files';
 
 const ROOT = path.resolve(__dirname, '../..');
 const T = 'src/app/api/t/[tenantSlug]';
-const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards'].map((r) => `${T}/${r}/`);
+const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'checklists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
 
 type Spec = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', string>>;
 const W = `${T}/work-items`;
@@ -31,6 +31,10 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${W}/timeline/route.ts`]: { GET: 'work_items.view' },
     [`${W}/calendar/route.ts`]: { GET: 'work_items.view' },
     [`${W}/by-key/[key]/route.ts`]: { GET: 'work_items.view' },
+    // 4.1c (decision 353): a page's work-item chips.
+    [`${W}/refs/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.3a: the rows read (decision 430).
+    [`${W}/rows/route.ts`]: { GET: 'work_items.view' },
     [`${W}/bulk/assign/route.ts`]: { POST: 'work_items.assign' },
     [`${W}/bulk/state/route.ts`]: { POST: 'work_items.edit' },
     [`${W}/bulk/due/route.ts`]: { POST: 'work_items.edit' },
@@ -77,6 +81,17 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/projects/[projectId]/recipient-lists/[listId]/members/route.ts`]: { PUT: 'projects.edit', PATCH: 'projects.edit' },
     [`${T}/projects/[projectId]/recipient-lists/[listId]/archive/route.ts`]: { POST: 'projects.edit' },
     [`${T}/projects/[projectId]/recipient-lists/[listId]/restore/route.ts`]: { POST: 'projects.edit' },
+    // Sub-phase 4.5a (owner decision 467): checklists, split by scope.
+    [`${T}/checklists/route.ts`]: { GET: 'checklists.view', POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/route.ts`]: { GET: 'checklists.view', PUT: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/archive/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/restore/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/versions/route.ts`]: { GET: 'checklists.view' },
+    [`${T}/checklists/[checklistId]/versions/[number]/route.ts`]: { GET: 'checklists.view' },
+    [`${T}/projects/[projectId]/checklists/route.ts`]: { GET: 'checklists.view', POST: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/route.ts`]: { PUT: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/archive/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/restore/route.ts`]: { POST: 'checklists.manage' },
     [`${W}/[workItemId]/watchers/recipient-list/route.ts`]: { POST: 'work_items.edit' },
     [`${W}/[workItemId]/milestone/route.ts`]: { PUT: 'work_items.edit' },
     // Sub-phase 3.2a (owner decisions 211, 213 and 220).
@@ -84,6 +99,10 @@ const SPEC: Readonly<Record<string, Spec>> = {
     // Sub-phase 3.4a (owner decision 257: an estimate is an item field).
     [`${W}/[workItemId]/estimate/route.ts`]: { PUT: 'work_items.edit' },
     [`${W}/[workItemId]/ancestry/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.3c: an item's presence token (decision 434).
+    [`${W}/[workItemId]/presence-token/route.ts`]: { POST: 'work_items.view' },
+    // 4.1c (decision 353): "Mentioned in pages".
+    [`${W}/[workItemId]/pages/route.ts`]: { GET: 'work_items.view' },
     [`${T}/projects/[projectId]/initiative/route.ts`]: { PUT: 'projects.edit' },
     [`${T}/goals/route.ts`]: { GET: 'goals.view', POST: 'goals.manage' },
     [`${T}/goals/[goalId]/route.ts`]: { GET: 'goals.view', PATCH: 'goals.manage', DELETE: 'goals.manage' },
@@ -110,6 +129,19 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/workload/members/route.ts`]: { GET: 'workload.manage' },
     [`${T}/workload/cell/route.ts`]: { GET: 'workload.view' },
     [`${T}/workload-settings/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
+    [`${T}/file-settings/route.ts`]: { GET: 'admin.view', PUT: 'admin.manage' },
+    // Sub-phase 4.4b: uploads, file reads and attachments (the usecases ask the parent's own key).
+    [`${T}/uploads/route.ts`]: { POST: 'work_items.view' },
+    [`${T}/uploads/[uploadId]/route.ts`]: { PATCH: 'work_items.view', DELETE: 'work_items.view' },
+    [`${T}/files/[attachmentId]/route.ts`]: { GET: 'work_items.view' },
+    [`${T}/files/[attachmentId]/content/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.4c (decision 462): "Allow this file" is an Owner's; a re-check is asked by anyone who sees the file.
+    [`${T}/files/[attachmentId]/allow/route.ts`]: { POST: 'admin.tenant_lifecycle' },
+    [`${T}/files/[attachmentId]/recheck/route.ts`]: { POST: 'work_items.view' },
+    [`${W}/[workItemId]/attachments/route.ts`]: { GET: 'work_items.view' },
+    [`${W}/[workItemId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.edit' },
+    [`${W}/[workItemId]/comments/[commentId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.comment' },
+    [`${T}/file-usage/route.ts`]: { GET: 'admin.view' },
     [`${T}/members/[userId]/capacity/route.ts`]: { GET: 'workload.view', PUT: 'workload.manage' },
     [`${T}/members/[userId]/capacity/[capacityId]/route.ts`]: { DELETE: 'workload.manage' },
     [`${T}/time-off/route.ts`]: { GET: 'workload.view' },
@@ -181,6 +213,10 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/views/route.ts`]: { GET: 'views.view', POST: 'views.create' },
     // Sub-phase 2.7b: workspace search, under the projects key (work items skipped without work_items.view).
     [`${T}/search/route.ts`]: { GET: 'projects.view' },
+    // Sub-phase 4.1f: the palette's Pages group, under the pages key.
+    [`${T}/search/pages/route.ts`]: { GET: 'pages.view' },
+    [`${T}/search/files/route.ts`]: { GET: 'projects.view' },
+    [`${T}/search/page-files/route.ts`]: { GET: 'pages.view' },
     [`${T}/views/[viewId]/route.ts`]: { GET: 'views.view', PATCH: 'views.edit', DELETE: 'views.edit' },
     [`${T}/projects/route.ts`]: { GET: 'projects.view', POST: 'projects.create' },
     [`${T}/projects/[projectId]/route.ts`]: { GET: 'projects.view', PATCH: 'projects.edit', DELETE: 'projects.archive' },

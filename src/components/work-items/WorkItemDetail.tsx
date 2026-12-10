@@ -21,7 +21,7 @@
  */
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
@@ -44,9 +44,10 @@ import { memberLabel, useMembers, useWorkConfig } from './data/use-work-config';
 import { useWorkItem, useWorkItemCollab } from './data/use-work-item-collab';
 import { toRow, useWorkItemMutations } from './data/use-work-item-mutations';
 import { ActivityPanel, CommentsPanel, LinksPanel, RelationsPanel, WatchersPanel } from './detail/collab-panels';
+import { LazyMentionedInPagesPanel } from './detail/lazy-page-panels';
 import { SubItemsPanel } from './detail/SubItemsPanel';
-import { MentionText } from './mentions/MentionText';
-import { MentionTextarea } from './mentions/MentionTextarea';
+import { ItemRichText, ItemTextBox } from './mentions/ItemText';
+import { itemTextHasContent, itemTextPlainText, type ItemTextDocument } from '@/lib/pages/item-text';
 import { CustomFieldInput } from './fields/CustomFieldInput';
 import { EstimateInput } from './fields/EstimateInput';
 import { countedEstimate } from '@/lib/work-items/estimate';
@@ -54,11 +55,22 @@ import { RepeatControl } from './detail/RepeatControl';
 import { PinnedAnswer, useMarkAnswer } from './detail/AnswerControls';
 import { ReviewSteps, useReviewWaitingOn } from './detail/ReviewSteps';
 import { TimePanel } from './detail/TimePanel';
+import { AttachmentsPanel } from './attachments/AttachmentsPanel';
+import { draftBasis, followDraft, type DraftBase } from './detail/draft-basis';
 import { AssigneePicker, CyclePicker, GoalPicker, LabelsPicker, MilestonePicker, PriorityPicker, StatePicker, TypePicker, WaitingOnPicker } from './pickers';
 import { AncestryBreadcrumb } from './detail/AncestryBreadcrumb';
+import { LazyItemHereNow } from '@/components/presence/lazy-here-now';
 
 export type DetailTab = 'overview' | 'sub-items' | 'links' | 'comments' | 'activity';
 const TABS: readonly DetailTab[] = ['overview', 'sub-items', 'links', 'comments', 'activity'];
+
+/** Two descriptions are the same when they hold the same content; one holding nothing is none (4.1g). */
+function itemTextKey(doc: ItemTextDocument | null): string | null {
+    return doc && itemTextHasContent(doc) ? JSON.stringify(doc) : null;
+}
+function sameItemText(a: ItemTextDocument | null, b: ItemTextDocument | null): boolean {
+    return itemTextKey(a) === itemTextKey(b);
+}
 
 export interface WorkItemDetailProps {
     workItemId: string;
@@ -126,7 +138,8 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
         () =>
             item
                 ? {
-                      description: item.description,
+                      // Present when its document holds text or a mention (4.1g; the server's projection rule).
+                      description: item.description && itemTextHasContent(item.description) ? itemTextPlainText(item.description) : null,
                       assigneeId: item.assigneeId,
                       waitingOnUserId: item.waitingOnUserId ?? null,
                       priority: item.priority,
@@ -154,18 +167,47 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
     const order = useListOrder(tenantSlug);
 
     const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    // The description is shown with its chips and key links (2.7d) and edited on request.
+    // The description (4.1g, decision 340): shown rendered (`ItemRichText`),
+    // edited on request in the editor's item-text mode, whose code loads only
+    // then (`ItemTextBox`, never with the detail's first paint).
+    const [description, setDescription] = useState<ItemTextDocument | null>(null);
     const [editingDescription, setEditingDescription] = useState(false);
+    // What "Here now" says this person is doing here (4.3c, decision 435): editing the description wins.
+    const [writingComment, setWritingComment] = useState(false);
+    const doing = editingDescription ? 'editingDescription' : writingComment ? 'writingComment' : 'viewing';
+    // What each draft was started from. The editable copy follows the
+    // server's text (another edit, a rollback, a change notice, 4.3b) only
+    // while it is not being changed; a draft is kept, and saving it is sent
+    // on the version it started from, so a change made meanwhile by someone
+    // else is a conflict, never overwritten (`draftBasis`).
+    const titleBase = useRef<DraftBase | null>(null);
+    const descriptionBase = useRef<DraftBase<ItemTextDocument | null> | null>(null);
+    // Bumped when an untouched description draft takes the server's document,
+    // so an open editor (which reads its document once) is reopened on it.
+    const [descriptionEpoch, setDescriptionEpoch] = useState(0);
+    const drafts = useRef({ title, description });
     useEffect(() => {
-        // Follow the server's text when it changes (another edit, a rollback).
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the editable copy tracks the cached item
-        setTitle(item?.title ?? '');
-    }, [item?.title]);
+        drafts.current = { title, description };
+    });
+    const serverTitle = item?.title;
+    const serverDescription = item ? (item.description ?? null) : undefined;
+    const serverVersion = item?.version;
     useEffect(() => {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- the editable copy tracks the cached item
-        setDescription(item?.description ?? '');
-    }, [item?.description]);
+        if (serverTitle === undefined || serverVersion === undefined) return;
+        const next = followDraft(titleBase.current, drafts.current.title, { text: serverTitle, version: serverVersion });
+        titleBase.current = next.base;
+        if (next.text !== null) setTitle(next.text);
+    }, [serverTitle, serverVersion]);
+    useEffect(() => {
+        if (serverDescription === undefined || serverVersion === undefined) return;
+        const next = followDraft(descriptionBase.current, drafts.current.description, { text: serverDescription, version: serverVersion }, sameItemText);
+        descriptionBase.current = next.base;
+        if (next.adopted) {
+            setDescription(next.base.text);
+            // The editor holds its first document; an untouched one is reopened on the server's.
+            setDescriptionEpoch((n) => n + 1);
+        }
+    }, [serverDescription, serverVersion]);
 
     const row = useMemo<WorkItemRow | null>(() => (item ? toRow(item) : null), [item]);
     const markAnswer = useMarkAnswer(row);
@@ -193,15 +235,18 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
             setTitle(item.title);
             return;
         }
-        void mutations.updateFields(row, { title: next });
+        void mutations.updateFields(draftBasis(row, 'title', titleBase.current), { title: next });
     };
+    const descriptionChanged = !sameItemText(item?.description ?? null, description);
     const saveDescription = async () => {
         if (!row || !item) return;
-        if ((item.description ?? '') === description) {
+        if (!descriptionChanged) {
             setEditingDescription(false);
             return;
         }
-        const saved = await mutations.updateFields(row, { description: description || null });
+        const saved = await mutations.updateFields(draftBasis(row, 'description', descriptionBase.current), {
+            description: description && itemTextHasContent(description) ? description : null,
+        });
         if (saved) setEditingDescription(false);
     };
     const changeLabels = (next: string[]) => {
@@ -393,11 +438,12 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                                 </h2>
                                 {perms.edit && editingDescription ? (
                                     <>
-                                        <MentionTextarea
-                                            aria-label={t('fields.description')}
-                                            value={description}
-                                            onValueChange={setDescription}
-                                            rows={6}
+                                        <ItemTextBox
+                                            key={descriptionEpoch}
+                                            initial={description}
+                                            onChange={setDescription}
+                                            onSubmit={() => void saveDescription()}
+                                            label={t('fields.description')}
                                             autoFocus
                                         />
                                         <div className="flex gap-tight">
@@ -405,7 +451,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                                                 variant="secondary"
                                                 size="sm"
                                                 text={t('detail.saveDescription')}
-                                                disabled={(item.description ?? '') === description}
+                                                disabled={!descriptionChanged}
                                                 onClick={() => void saveDescription()}
                                             />
                                             <Button
@@ -413,7 +459,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                                                 size="sm"
                                                 text={t('detail.cancel')}
                                                 onClick={() => {
-                                                    setDescription(item.description ?? '');
+                                                    setDescription(item.description ?? null);
                                                     setEditingDescription(false);
                                                 }}
                                             />
@@ -422,12 +468,22 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                                 ) : (
                                     <>
                                         {item.description ? (
-                                            <MentionText text={item.description} mentions={item.descriptionMentions} />
+                                            <ItemRichText document={item.description} mentions={item.descriptionMentions} />
                                         ) : (
                                             <p className="text-sm text-content-muted">{t('detail.noDescription')}</p>
                                         )}
                                         {perms.edit && (
-                                            <Button variant="ghost" size="sm" text={t('detail.editDescription')} onClick={() => setEditingDescription(true)} />
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                text={t('detail.editDescription')}
+                                                onClick={() => {
+                                                    // The draft starts from the description shown, on the item's version.
+                                                    setDescription(item.description ?? null);
+                                                    descriptionBase.current = { text: item.description ?? null, version: item.version };
+                                                    setEditingDescription(true);
+                                                }}
+                                            />
                                         )}
                                     </>
                                 )}
@@ -437,6 +493,8 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                         <ReviewSteps workItemId={item.id} projectId={item.projectId} viewerId={viewerId} />
                         {/* Time (3.4b): beside an hours team's estimate; the panel follows its own read's viewer. */}
                         <TimePanel itemId={item.id} itemKey={item.key} estimateMinutes={estimateUnit === 'HOURS' ? (item.estimateMinutes ?? null) : null} />
+                        {/* Attachments (4.4b): the item's own files; the panel follows its own read's viewer. */}
+                        <AttachmentsPanel workItemId={item.id} />
                         <WatchersPanel workItemId={item.id} projectId={item.projectId} />
                     </div>
                 );
@@ -447,11 +505,16 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                     <div className="space-y-section">
                         <RelationsPanel workItemId={item.id} canEdit={perms.edit} />
                         <LinksPanel workItemId={item.id} canEdit={perms.edit} />
+                        <LazyMentionedInPagesPanel workItemId={item.id} />
                     </div>
                 );
             case 'comments':
                 return (
-                    <CommentsPanel workItemId={item.id} answer={{ commentId: item.answerCommentId ?? null, shown: answerShown, onMark: markAnswer.mark }} />
+                    <CommentsPanel
+                        workItemId={item.id}
+                        answer={{ commentId: item.answerCommentId ?? null, shown: answerShown, onMark: markAnswer.mark }}
+                        onWriting={setWritingComment}
+                    />
                 );
             case 'activity':
                 return <ActivityPanel workItemId={item.id} />;
@@ -498,6 +561,7 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                     </button>
                 </span>
             )}
+            <LazyItemHereNow key={item.id} workItemId={item.id} doing={doing} />
         </div>
         </div>
     );

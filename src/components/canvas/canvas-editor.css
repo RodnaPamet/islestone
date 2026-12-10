@@ -1,0 +1,31 @@
+/*
+ * The canvas editor's own rules (sub-phase 4.2a; decision 382;
+ * docs/canvas.md, "Assets and fonts"). Unlayered and scoped under
+ * `.isl-canvas`, like tldraw's own stylesheet (which is unlayered).
+ *
+ * Fonts: no font file is shipped or fetched. tldraw's four font slots
+ * (`--tl-font-draw`, `-sans`, `-serif`, `-mono`, set on `.tl-container`)
+ * take Islestone's stacks; the shapes' handwriting style becomes the
+ * system's sans, a visible change from tldraw's look.
+ *
+ * Nothing here names, covers, clips or restyles tldraw's watermark, sets a
+ * z-index above its layer, or hides overflow at the canvas's bottom-right
+ * corner (ADR 0001 D3, decision 385). Keep it that way.
+ */
+.isl-canvas .tl-container {
+  --tl-font-draw: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+  --tl-font-sans: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+  --tl-font-serif: var(--font-serif, ui-serif, Georgia, serif);
+  --tl-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+}
+
+/*
+ * A compare's outlines (4.2d, decision 395): added, moved and changed shapes,
+ * in the theme's own success, info and warning colours (the legend beside
+ * the canvas names them with the same tokens).
+ */
+.isl-canvas {
+  --canvas-diff-added: var(--content-success);
+  --canvas-diff-moved: var(--content-info);
+  --canvas-diff-modified: var(--content-warning);
+}

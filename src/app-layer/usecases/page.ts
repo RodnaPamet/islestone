@@ -39,15 +39,19 @@ import { keyBetween } from '../domain/fractional-index';
 import { MAX_PAGE_DEPTH, pageGroupRoots, pageMoveRefusal, subpageFits } from '../domain/page-tree';
 import { PageRepository, PAGE_SUBTREE_CAP, type PageRow, type PageTreeSpot } from '../repositories/PageRepository';
 import { ProjectRepository } from '../repositories/ProjectRepository';
+import { MembershipRepository } from '../repositories/MembershipRepository';
+import { PageWatcherRepository } from '../repositories/PageWatcherRepository';
 import { visibleProjects, type ProjectVisibility } from '../policies/project-visibility';
 import { assertCanCreatePages, assertCanDeletePages, assertCanEditPages, assertCanReadPages, pageAffordances } from '../policies/page.policies';
 import { inPageTreeQueue, lockPageTree } from './page-tree-lock';
 import { preconditionRequired } from './work-item-shared';
 import type { RequestContext } from '../types';
-import { pageNotices, publishChangeNotices } from '@/lib/collab/notices';
+import { pageNotices } from '@/lib/collab/notices';
+import { recordNotice } from '@/lib/live/collector';
 import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { ConflictError, ValidationError, notFound } from '@/lib/errors/types';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import { SEARCH_ROW_CAP, normaliseSearchQuery } from '@/lib/search/query';
 import { MIN_QUERY_LENGTH } from '@/lib/search/types';
 import {
@@ -60,6 +64,7 @@ import {
     type PageCrumb,
     type PageData,
     type PageDetail,
+    type PageKind,
     type PageNode,
     type PageScope,
 } from '@/lib/pages/types';
@@ -71,6 +76,7 @@ export function toPageDto(row: PageRow): PageData {
         id: row.id,
         projectId: row.projectId,
         parentId: row.parentId,
+        kind: row.kind,
         title: row.title,
         version: row.version,
         createdByUserId: row.createdByUserId,
@@ -316,6 +322,8 @@ export interface CreatePageInput {
     projectId: string | null;
     parentId?: string | null;
     title?: string;
+    /** A text page (the default) or a canvas (4.2a, decision 376). */
+    kind?: PageKind;
     afterId?: string | null;
     beforeId?: string | null;
 }
@@ -323,7 +331,9 @@ export interface CreatePageInput {
 /**
  * Create a page in a tree, under an optional parent (it must fit: decision
  * 341), at a place among its siblings (last by default), with its empty
- * content row, audited `PAGE_CREATED`.
+ * content row, audited `PAGE_CREATED`; the creator watches it (4.1c,
+ * decision 364). A canvas is created the same way, with `kind: 'CANVAS'`
+ * (decision 376): it opens empty, and its kind never changes.
  */
 export async function createPage(ctx: RequestContext, input: CreatePageInput): Promise<PageData> {
     assertCanCreatePages(ctx);
@@ -341,14 +351,18 @@ export async function createPage(ctx: RequestContext, input: CreatePageInput): P
                 if (!subpageFits(chain.length)) tooDeep(chain.length + 1);
             }
             const sortKey = await placementKey(db, ctx, { projectId, parentId }, input);
-            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey });
+            const kind = input.kind ?? 'TEXT';
+            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey, kind });
+            // The creator watches (decision 364), read FOR KEY SHARE like every row that names a member.
+            const creator = isTenantSystemUserId(ctx.userId) ? new Set<string>() : await MembershipRepository.lockActiveUserIds(db, ctx, [ctx.userId]);
+            if (creator.size > 0) await PageWatcherRepository.addMany(db, ctx, page.id, [...creator]);
             await logEvent(db, ctx, {
                 action: 'PAGE_CREATED',
                 entityType: 'Page',
                 entityId: page.id,
-                details: `Created page ${title}`,
+                details: kind === 'CANVAS' ? `Created canvas ${title}` : `Created page ${title}`,
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'created', summary: 'PAGE_CREATED' },
-                metadata: { projectId, parentId },
+                metadata: { projectId, parentId, kind, creatorWatching: creator.size > 0 },
             });
             return toPageDto(page);
         }),
@@ -441,7 +455,9 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
             const locked = await PageRepository.lockForWrite(db, ctx, subtree.map((s) => s.id));
             const sortKey = await placementKey(db, ctx, { projectId, parentId }, input, page.id);
             const changesTree = projectId !== page.projectId;
-            if (changesTree) await PageRepository.setTree(db, ctx, locked, projectId);
+            if (changesTree) await PageRepository.setTree(db, ctx, locked, projectId, page.projectId);
+            // Open connections to the moved pages re-check their access after the commit (4.1b, decision 360).
+            recordNotice(db, ctx.tenantId, ...pageNotices('move', locked));
             const count = await PageRepository.place(db, ctx, locked, page.id, { parentId, sortKey });
             if (count === 0) pageNotFound();
             await logEvent(db, ctx, {
@@ -458,11 +474,9 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
                     ...(changesTree ? { pagesMoved: locked.length } : {}),
                 },
             });
-            return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!), moved: locked };
+            return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!) };
         }),
     );
-    // After the commit: open connections to the moved pages re-check their access (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, pageNotices('move', out.moved));
     return out.page;
 }
 
@@ -494,12 +508,12 @@ export async function deletePage(ctx: RequestContext, id: string): Promise<{ del
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'deleted', summary: 'PAGE_DELETED' },
                 metadata: { deletionId, projectId: page.projectId, pages },
             });
-            return { deleted: true as const, deletionId, pages, lockedIds: locked };
+            return { deleted: true as const, deletionId, pages };
         }),
     );
-    // After the commit: every open connection to these pages closes at once (4.1b, decision 360).
-    await publishChangeNotices(ctx.tenantId, pageNotices('delete', out.lockedIds));
-    return { deleted: out.deleted, deletionId: out.deletionId, pages: out.pages };
+    // After the commit, the collector publishes the `page` delete notices
+    // `softDeleteMany` recorded: every open connection closes (decision 360).
+    return out;
 }
 
 /**
@@ -557,11 +571,3 @@ export async function restorePage(ctx: RequestContext, id: string): Promise<Page
     );
 }
 
-/**
- * The live pages of a project's tree, at most `take`: the `scope` notices a
- * project's archive, delete and restore publish after their commits (4.1b,
- * decision 360). No key: the caller has just changed the project.
- */
-export async function pageIdsOfProject(ctx: RequestContext, projectId: string, take: number): Promise<string[]> {
-    return runInTenantReadContext(ctx, (db) => PageRepository.idsInProject(db, ctx, projectId, take));
-}

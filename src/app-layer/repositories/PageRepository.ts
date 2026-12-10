@@ -12,14 +12,28 @@
  *
  * Written fresh for Islestone.
  */
-import { Prisma } from '@prisma/client';
+import { Prisma, type PageKind } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import { SEARCH_ROW_CAP, containsPattern, prefixPattern } from '@/lib/search/query';
 import { projectRowVisibilityWhere, projectVisibilityArgs, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
+import { pageNotices } from '@/lib/collab/notices';
+import { pageTreeNotice, recordNotice, rowNotices, type RowResolver } from '@/lib/live/collector';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
+
+/** The trees some pages are in, as `pageTree` notices (sub-phase 4.3a): one statement before the commit. */
+const resolvePageTrees: RowResolver = async (db, tenantId, ids) => {
+    const rows = await db.$queryRaw<Array<{ projectId: string | null }>>`
+        SELECT DISTINCT "projectId" FROM "Page" WHERE "tenantId" = ${tenantId} AND "id" = ANY(${ids}::text[])`;
+    return rows.map((r) => pageTreeNotice(r.projectId));
+};
+
+/** The `pageTree` notices of the trees some pages are in (resolved before the commit). */
+function pageTreeNotices(ids: readonly string[]) {
+    return rowNotices(resolvePageTrees, ids);
+}
 
 /** The most pages one delete group or one move may carry (a page and everything below it). */
 export const PAGE_SUBTREE_CAP = 2_000;
@@ -33,6 +47,7 @@ export const pageSelect = {
     projectId: true,
     parentId: true,
     sortKey: true,
+    kind: true,
     title: true,
     version: true,
     createdByUserId: true,
@@ -207,10 +222,11 @@ export class PageRepository {
     static async create(
         db: PrismaTx,
         ctx: Pick<RequestContext, 'tenantId' | 'userId'>,
-        data: { projectId: string | null; parentId: string | null; title: string; sortKey: string },
+        data: { projectId: string | null; parentId: string | null; title: string; sortKey: string; kind: PageKind },
     ): Promise<PageRow> {
         const page = await db.page.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data }, select: pageSelect });
         await db.pageContent.create({ data: { pageId: page.id, tenantId: ctx.tenantId } });
+        recordNotice(db, ctx.tenantId, pageTreeNotice(data.projectId));
         return page;
     }
 
@@ -223,6 +239,7 @@ export class PageRepository {
             where: { id, tenantId: ctx.tenantId, deletedAt: null, version: expectedVersion },
             data: { title, version: { increment: 1 } },
         });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageTreeNotices([id]));
         return r.count;
     }
 
@@ -230,20 +247,23 @@ export class PageRepository {
     static async place(db: PrismaTx, ctx: Ctx, locked: readonly string[], id: string, data: { parentId: string | null; sortKey: string }): Promise<number> {
         if (!locked.includes(id)) throw new Error('PageRepository.place writes only a row its caller locked.');
         const r = await db.page.updateMany({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, data: { ...data, version: { increment: 1 } } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageTreeNotices([id]));
         return r.count;
     }
 
-    /** Move locked pages (a subtree, deleted rows included) to another tree. */
-    static async setTree(db: PrismaTx, ctx: Ctx, locked: readonly string[], projectId: string | null): Promise<number> {
+    /** Move locked pages (a subtree, deleted rows included) from one tree to another. */
+    static async setTree(db: PrismaTx, ctx: Ctx, locked: readonly string[], projectId: string | null, fromProjectId: string | null): Promise<number> {
         if (locked.length === 0) return 0;
         const r = await db.page.updateMany({ where: { tenantId: ctx.tenantId, id: { in: [...locked] } }, data: { projectId } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, pageTreeNotice(fromProjectId), pageTreeNotice(projectId));
         return r.count;
     }
 
     /** A sort key alone, for the rebalance and a restored root's re-placement: no version change. */
     static async setSortKey(db: PrismaTx, ctx: Ctx, locked: readonly string[], id: string, sortKey: string): Promise<void> {
         if (!locked.includes(id)) throw new Error('PageRepository.setSortKey writes only a row its caller locked.');
-        await db.page.updateMany({ where: { id, tenantId: ctx.tenantId }, data: { sortKey } });
+        const r = await db.page.updateMany({ where: { id, tenantId: ctx.tenantId }, data: { sortKey } });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageTreeNotices([id]));
     }
 
     /** New sort keys for locked rows, in one statement (the rebalance): no version change. */
@@ -256,6 +276,7 @@ export class PageRepository {
             UPDATE "Page" AS g SET "sortKey" = v."sortKey"
               FROM unnest(${[...ids]}::text[], ${[...keys]}::text[]) AS v("id", "sortKey")
              WHERE g."tenantId" = ${ctx.tenantId} AND g."id" = v."id"`;
+        recordNotice(db, ctx.tenantId, ...pageTreeNotices(ids));
     }
 
     /** Soft-delete the live pages among `locked` under one group. */
@@ -265,6 +286,8 @@ export class PageRepository {
             where: { tenantId: ctx.tenantId, id: { in: [...locked] }, deletedAt: null },
             data: { deletedAt: at, deletedByUserId: ctx.userId, deletionId, version: { increment: 1 } },
         });
+        // Every open connection to these pages closes at once (4.1b, decision 360), and their tree re-reads.
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageNotices('delete', locked), ...pageTreeNotices(locked));
         return r.count;
     }
 
@@ -285,6 +308,7 @@ export class PageRepository {
             where: { tenantId: ctx.tenantId, id: { in: [...locked] }, deletionId },
             data: { deletedAt: null, deletedByUserId: null, deletionId: null, version: { increment: 1 } },
         });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageTreeNotices(locked));
         return r.count;
     }
 
@@ -398,6 +422,30 @@ export class PageRepository {
             where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, OR: [{ projectId: null }, { project: projectRowVisibilityWhere(v) }] },
             take: SEARCH_ROW_CAP,
             select: { id: true, title: true, projectId: true },
+        });
+    }
+
+    /**
+     * The chips' fields of the live pages among `ids` the caller may read (4.1c,
+     * page links): a workspace page, or a page of a live, visible project
+     * (archived included: readable), by id. Absent ids read "No access".
+     */
+    static async refsByIds(db: PrismaTx, ctx: Ctx, v: ProjectVisibility, ids: readonly string[]): Promise<Array<{ id: string; title: string; projectId: string | null }>> {
+        if (ids.length === 0) return [];
+        return db.page.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, OR: [{ projectId: null }, { project: projectRowVisibilityWhere(v, { includeArchived: true }) }] },
+            take: ids.length,
+            select: { id: true, title: true, projectId: true },
+        });
+    }
+
+    /** The live pages among `ids` with their project (the daily digest re-checks a page row's visibility, 4.1c). */
+    static async liveForDigest(db: PrismaTx, tenantId: string, ids: readonly string[]): Promise<Array<{ id: string; projectId: string | null }>> {
+        if (ids.length === 0) return [];
+        return db.page.findMany({
+            where: { tenantId, id: { in: [...ids] }, deletedAt: null, OR: [{ projectId: null }, { project: { deletedAt: null } }] },
+            take: ids.length,
+            select: { id: true, projectId: true },
         });
     }
 }

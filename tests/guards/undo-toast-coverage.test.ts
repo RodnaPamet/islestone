@@ -51,12 +51,16 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/settings/use-type-review-steps.ts': 'removing a default review step of a type (Settings → a type → Review steps, 2.8c)',
     'src/components/analytics/data/use-dashboards.ts': "a dashboard's delete and a widget's removal (the Analytics page's dashboards, 3.6d)",
     'src/components/pages/use-pages.ts': 'page delete with the pages below it (a tree\'s rows, a page\'s own header, 4.1a)',
+    'src/components/pages/versions/use-page-versions.ts': "restoring a page to one of its versions, which replaces the page's content for everyone editing it (a page's Versions, 4.1e)",
+    'src/components/pages/comments/use-page-comments.ts': 'deleting a page comment, or a conversation with its replies (a page\'s comments panel, 4.1d)',
     'src/components/goals/use-goals.ts': 'goal and initiative delete, and taking a project off an initiative (the Goals and Initiatives pages and their pages, 3.2b)',
     'src/components/calendar-sync/use-calendar-sync.ts': "disconnecting a member's own calendar and withdrawing Microsoft 365's consent, both removing synced events (the member's Calendar sync section and Settings → Calendar sync, 3.3b)",
     'src/components/time/data/use-time.ts': "deleting one's own time entry and discarding a running timer (My time and an item's Time panel, 3.4b, decision 277)",
     'src/components/workload/data/use-time-off.ts': "removing dates of time off, one's own or (workload.manage) anyone's (the Workload page and Settings → Workload, 3.5a, decision 289)",
     'src/components/workload/data/use-workload.ts': 'removing a future capacity change (Settings → Workload, 3.5a, decision 284)',
     'src/components/time/data/use-time-totals.ts': 'removing a billable rate whose date has not come (Settings → Time tracking and a project\'s rates, 3.4d, decision 273)',
+    'src/components/work-items/data/use-attachments.ts': "removing a file attached to an item or to one of its comments (the detail's Attachments section and the comments panel, 4.4b, decision 460)",
+    'src/components/pages/use-page-attachments.ts': "removing a file attached to a page or to one of its comments (a page's Attachments section and its comments panel, 4.4c, decision 460)",
     'src/components/work-items/data/use-timeline-writes.ts': 'a change of dates with the items it pushes later, held before it is sent, and removing a dependency (the timeline, 3.1c, decision 194)',
 };
 

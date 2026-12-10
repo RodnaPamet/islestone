@@ -600,6 +600,15 @@ executorRegistry.register('page-purge', async (payload) => {
     return makeResult('page-purge', startedAt, startMs, r.pages, r.pages, 0, { tenants: r.tenants, pages: r.pages, groups: r.groups });
 });
 
+executorRegistry.register('page-version-compaction', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processPageVersionCompaction } = await import('./page-version-compaction');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processPageVersionCompaction(forwarded);
+    return makeResult('page-version-compaction', startedAt, startMs, r.versions, r.versions, 0, { tenants: r.tenants, pages: r.pages, versions: r.versions });
+});
+
 executorRegistry.register('page-sortkey-rebalance', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();
@@ -764,6 +773,22 @@ executorRegistry.register('search-index-rebuild', async (payload) => {
     });
 });
 
+executorRegistry.register('rich-text-conversion', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processRichTextConversion } = await import('./rich-text-conversion');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        requestedByUserId: payload.requestedByUserId,
+    };
+    const r = await processRichTextConversion(forwarded);
+    return makeResult('rich-text-conversion', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, {
+        descriptions: r.descriptions,
+        comments: r.comments,
+        templates: r.templates,
+    });
+});
+
 executorRegistry.register('intake-purge', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();
@@ -771,4 +796,80 @@ executorRegistry.register('intake-purge', async (payload) => {
     const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
     const r = await processIntakePurge(forwarded);
     return makeResult('intake-purge', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, { purged: r.count });
+});
+
+// ── Files (sub-phase 4.4a) ──────────────────────────────────────────
+
+executorRegistry.register('file-check', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileCheck } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, uploadId: payload.uploadId };
+    const outcome = await processFileCheck(forwarded);
+    return makeResult('file-check', startedAt, startMs, 1, outcome === 'RETRY' ? 0 : 1, outcome === 'RETRY' ? 1 : 0, { outcome });
+});
+
+executorRegistry.register('file-check-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileCheckSweep } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileCheckSweep(forwarded);
+    return makeResult('file-check-sweep', startedAt, startMs, r.queued, r.queued, 0, { queued: r.queued });
+});
+
+executorRegistry.register('file-removal', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileRemoval } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileRemoval(forwarded);
+    return makeResult('file-removal', startedAt, startMs, r.removed + r.kept, r.removed, r.kept, { workspaces: r.workspaces, removed: r.removed, kept: r.kept });
+});
+
+executorRegistry.register('file-thumbnail', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileThumbnail } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, storedFileId: payload.storedFileId };
+    const outcome = await processFileThumbnail(forwarded);
+    return makeResult('file-thumbnail', startedAt, startMs, 1, outcome === 'MADE' ? 1 : 0, 0, { outcome });
+});
+
+executorRegistry.register('file-recheck', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileRecheck } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        storedFileId: payload.storedFileId,
+        attachmentId: payload.attachmentId,
+        requestedByUserId: payload.requestedByUserId,
+    };
+    const outcome = await processFileRecheck(forwarded);
+    return makeResult('file-recheck', startedAt, startMs, 1, outcome === 'CLEAN' || outcome === 'QUARANTINED' ? 1 : 0, 0, { outcome });
+});
+
+executorRegistry.register('file-upload-expiry', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileUploadExpiry } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processFileUploadExpiry(forwarded);
+    return makeResult('file-upload-expiry', startedAt, startMs, r.uploads, r.uploads, 0, { tenants: r.tenants, uploads: r.uploads, bytes: r.bytes });
+});
+
+executorRegistry.register('attachment-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAttachmentPurge } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAttachmentPurge(forwarded);
+    return makeResult('attachment-purge', startedAt, startMs, r.files, r.files, 0, {
+        tenants: r.tenants,
+        heldAttachments: r.heldAttachments,
+        deletedAttachments: r.deletedAttachments,
+        files: r.files,
+        bytes: r.bytes,
+    });
 });

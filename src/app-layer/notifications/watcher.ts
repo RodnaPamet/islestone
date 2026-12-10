@@ -7,7 +7,8 @@
  * is the notification fatigue that makes people stop watching (GitHub and
  * Linear route watched-item activity to the in-app feed, not the inbox).
  * Email stays reserved for direct assignment — a stronger, lower-frequency
- * signal. The bell is SSE-pushed so a watcher sees the update immediately.
+ * signal. The bell hears a content-free change notice, so a watcher sees the
+ * update without waiting for a poll.
  *
  * Mirrors `assignment.ts`:
  *   - `db.notification.createMany({ skipDuplicates: true })` so a repeated
@@ -31,8 +32,7 @@
  */
 
 import type { PrismaClient } from '@prisma/client';
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
-import { insertedNotificationIds } from './inserted-ids';
+import { notificationNotices, recordNotice } from '@/lib/live/collector';
 import { isInAppTypeEnabled } from './settings';
 
 /**
@@ -44,7 +44,7 @@ import { isInAppTypeEnabled } from './settings';
  * (sub-phase 2.4b-c, owner decision 117). `reviewed` is a reviewer's response
  * to a review step (sub-phase 2.8a), never its text.
  */
-export type WatcherActivityKind = 'commented' | 'state_changed' | 'assigned' | 'updated' | 'answered' | 'reviewed';
+export type WatcherActivityKind = 'commented' | 'state_changed' | 'assigned' | 'updated' | 'answered' | 'reviewed' | 'attached';
 
 export interface WatcherActivity {
     tenantId: string;
@@ -92,7 +92,7 @@ export async function createWatcherNotifications(
 ): Promise<{ created: number }> {
     if (watcherUserIds.length === 0) return { created: 0 };
     // Above the write, not filtered after it: a muted row would still reach
-    // the bell list, the badge and the SSE stream.
+    // the bell list, the badge and the change-notice stream.
     const enabled = await isInAppTypeEnabled(db, a.tenantId, WATCHER_NOTIFICATION_TYPE, watcherUserIds);
     const recipients = [...new Set(watcherUserIds)].filter((id) => enabled.has(id));
     if (recipients.length === 0) return { created: 0 };
@@ -114,27 +114,9 @@ export async function createWatcherNotifications(
 
     const result = await db.notification.createMany({ data: rows, skipDuplicates: true });
 
-    // Push to the SSE bus so subscribed bell clients see it without waiting
-    // for the next poll. The client keys on `id`, so a re-push of an
-    // already-seen row is a no-op in the UI. The id is the ROW's (inflect #5305),
-    // read back by the unique dedupe key: the dedupe key itself, which the
-    // event used to carry, named no notification to mark read.
-    if (result.count > 0) {
-        const inserted = await insertedNotificationIds(db, a.tenantId, rows.map((r) => r.dedupeKey));
-        for (const row of rows) {
-            const written = inserted.get(row.dedupeKey);
-            if (!written) continue;
-            publishNotificationEvent(a.tenantId, row.userId, {
-                id: written.id,
-                type: row.type,
-                title: row.title,
-                body: row.body,
-                read: false,
-                linkUrl: row.linkUrl,
-                createdAt: written.createdAt.toISOString(),
-            });
-        }
-    }
+    // The bell's change notice (4.3a, decision 426): content-free; each
+    // person's open tabs refetch their bell after the commit.
+    if (result.count > 0) recordNotice(db, a.tenantId, ...notificationNotices(rows.map((r) => r.userId)));
 
     return { created: result.count };
 }

@@ -10,6 +10,7 @@ import type { Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
+import { itemPartNotices, recordNotice } from '@/lib/live/collector';
 
 export const LABEL_LIST_TAKE = 500;
 /** Labels on one item. */
@@ -101,7 +102,9 @@ export class LabelRepository {
     }
 
     static async detachFrom(db: PrismaTx, ctx: RequestContext, labelId: string, workItemIds: readonly string[]) {
-        return db.workItemLabel.deleteMany({ where: { tenantId: ctx.tenantId, labelId, workItemId: { in: [...workItemIds] } } });
+        const result = await db.workItemLabel.deleteMany({ where: { tenantId: ctx.tenantId, labelId, workItemId: { in: [...workItemIds] } } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('labels', workItemIds));
+        return result;
     }
 
     static async delete(db: PrismaTx, ctx: RequestContext, id: string) {
@@ -121,21 +124,27 @@ export class LabelRepository {
 
     static async attach(db: PrismaTx, ctx: RequestContext, workItemId: string, labelIds: readonly string[]) {
         if (labelIds.length === 0) return { count: 0 };
-        return db.workItemLabel.createMany({
+        const result = await db.workItemLabel.createMany({
             data: labelIds.map((labelId) => ({ tenantId: ctx.tenantId, workItemId, labelId })),
             skipDuplicates: true,
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('labels', [workItemId]));
+        return result;
     }
 
     static async detach(db: PrismaTx, ctx: RequestContext, workItemId: string, labelIds: readonly string[]) {
         if (labelIds.length === 0) return { count: 0 };
-        return db.workItemLabel.deleteMany({ where: { tenantId: ctx.tenantId, workItemId, labelId: { in: [...labelIds] } } });
+        const result = await db.workItemLabel.deleteMany({ where: { tenantId: ctx.tenantId, workItemId, labelId: { in: [...labelIds] } } });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('labels', [workItemId]));
+        return result;
     }
 
     /** Detach every label of a team from items (a move to another team). */
     static async detachTeamLabels(db: PrismaTx, ctx: RequestContext, workItemIds: readonly string[], teamId: string) {
-        return db.workItemLabel.deleteMany({
+        const result = await db.workItemLabel.deleteMany({
             where: { tenantId: ctx.tenantId, workItemId: { in: [...workItemIds] }, label: { teamId } },
         });
+        if (result.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('labels', workItemIds));
+        return result;
     }
 }

@@ -49,6 +49,10 @@ model Notification {
   /// ("workItemId")` in SQL: a purged item leaves the row and its link. NULL
   /// for intake bells and rows written before the column existed.
   workItemId String?
+  /// The page it is about (4.1c, decision 364), for the Inbox's link and the
+  /// digest's re-check. `(pageId, tenantId)` → `Page(id, tenantId)`, `ON
+  /// DELETE SET NULL ("pageId")` in SQL: a purged page leaves the row.
+  pageId     String?
   linkUrl    String?
   /// Optional idempotency key for job-generated notifications. Mirrors
   /// `NotificationOutbox.dedupeKey` — a unique key shaped
@@ -62,6 +66,7 @@ model Notification {
   tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   workItem   WorkItem?        @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  page       Page?            @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
 
   /// `listMine` orders by `createdAt desc` within one user's rows.
   @@index([tenantId, userId, createdAt])
@@ -69,6 +74,8 @@ model Notification {
   @@index([tenantId, userId, archivedAt, createdAt])
   /// The FK, and the digest's join to the item.
   @@index([tenantId, workItemId])
+  /// The page key (4.1c).
+  @@index([tenantId, pageId])
   /// The purge's two passes (owner decision 135).
   @@index([tenantId, archivedAt])
   @@index([tenantId, read, readAt])
@@ -203,6 +210,8 @@ model RecipientList {
   typeReviewSteps WorkItemTypeReviewStepReviewer[]
   /// The time tracking settings that name this list for submitted weeks (3.4c, decision 269).
   timeSettings    TenantTimeSettings[]
+  /// The checklists that name this list as their walkthroughs' default (4.5a, rule 14).
+  checklists      Checklist[]
 
   @@unique([id, tenantId])
   @@index([tenantId, projectId, archivedAt])

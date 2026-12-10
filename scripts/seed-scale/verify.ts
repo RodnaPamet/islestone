@@ -6,7 +6,8 @@
  *   1. Row counts per workspace against the shape, and the bookkeeping that
  *      must agree with them: every project's sequence equals its highest
  *      number and its item count, one search vector per description and per
- *      live comment, a transition per item.
+ *      live comment, a transition per item, and (4.1f) one page search
+ *      vector per page body and live page comment, each in the envelope.
  *   2. `verifyAuditChain` for both workspaces: valid, and not empty.
  *   3. 100 random descriptions per workspace read through the application's
  *      decrypting client in the workspace's context: plaintext, never an
@@ -20,6 +21,7 @@
 import type { PrismaClient } from '@prisma/client';
 
 import { visibleProjects } from '../../src/app-layer/policies/project-visibility';
+import { PAGE_COMMENTS_MAX } from '../../src/app-layer/repositories/PageCommentRepository';
 import { SearchVectorRepository } from '../../src/app-layer/repositories/SearchVectorRepository';
 import type { RequestContext } from '../../src/app-layer/types';
 import { resolveMemberContext } from '../../src/app-layer/context-system';
@@ -27,6 +29,8 @@ import { verifyAuditChain } from '../../src/lib/audit';
 import { runInTenantContext } from '../../src/lib/db-context';
 import { prisma } from '../../src/lib/prisma';
 
+import { PAGE_RATIOS } from './pages';
+import { canvasCount, REFERENCE_RATIOS } from './references';
 import { shapeItemCount, type Shape } from './shapes';
 
 export interface WorkspaceReport {
@@ -59,6 +63,12 @@ export interface WorkspaceReport {
     /** Sub-phase 4.1a: pages in every tree, and the live ones. */
     pages: number;
     livePages: number;
+    /** Issue #137: canvases, page item references and page mentions. */
+    canvases: number;
+    pageItemMentions: number;
+    pageMentions: number;
+    /** Decision 525: the live comments on the first project's busiest live page. */
+    busyPageComments: number;
 }
 
 export interface SeedReport {
@@ -100,8 +110,9 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const items = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1`);
     const liveItems = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
     const describedItems = await q(`SELECT count(*) AS n FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL`);
-    const comments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1`);
-    const liveComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
+    // An item's comments (a page's are counted with the pages, 4.1f).
+    const comments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL`);
+    const liveComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL AND "deletedAt" IS NULL`);
     const searchVectors = await q(`SELECT count(*) AS n FROM "SearchVector" WHERE "tenantId" = $1`);
     const transitions = await q(`SELECT count(DISTINCT "workItemId") AS n FROM "WorkItemTransition" WHERE "tenantId" = $1`);
     const labels = await q(`SELECT count(*) AS n FROM "WorkItemLabel" WHERE "tenantId" = $1`);
@@ -109,8 +120,13 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const customFieldValues = await q(`SELECT count(*) AS n FROM "CustomFieldValue" WHERE "tenantId" = $1`);
     const watchers = await q(`SELECT count(*) AS n FROM "WorkItemWatcher" WHERE "tenantId" = $1`);
     const badEnvelopes = await q(
-        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND "description" NOT LIKE 'v2:%')
-              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "body" NOT LIKE 'v2:%') AS n`,
+        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND ("description" NOT LIKE 'v2:%' OR "descriptionJson" NOT LIKE 'v2:%'))
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND ("body" NOT LIKE 'v2:%' OR "bodyJson" NOT LIKE 'v2:%')) AS n`,
+    );
+    // Sub-phase 4.1g: every text is stored as a document beside its projection, so the conversion has nothing to do.
+    const unconverted = await q(
+        `SELECT (SELECT count(*) FROM "WorkItem" WHERE "tenantId" = $1 AND "description" IS NOT NULL AND "descriptionJson" IS NULL)
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "bodyJson" IS NULL) AS n`,
     );
     const sequenceMismatches = await q(
         `SELECT count(*) AS n
@@ -181,6 +197,31 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const pages = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1`);
     const livePages = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1 AND "deletedAt" IS NULL`);
     const pageContents = await q(`SELECT count(*) AS n FROM "PageContent" WHERE "tenantId" = $1`);
+    // Sub-phase 4.1f: one search vector per stored body and per live page comment, every text in the envelope.
+    const storedBodies = await q(`SELECT count(*) AS n FROM "PageContent" WHERE "tenantId" = $1 AND "plainText" IS NOT NULL`);
+    const livePageComments = await q(`SELECT count(*) AS n FROM "Comment" WHERE "tenantId" = $1 AND "pageId" IS NOT NULL AND "deletedAt" IS NULL`);
+    const pageSearchVectors = await q(`SELECT count(*) AS n FROM "PageSearchVector" WHERE "tenantId" = $1`);
+    const pageBadEnvelopes = await q(
+        `SELECT (SELECT count(*) FROM "PageContent" WHERE "tenantId" = $1 AND "plainText" IS NOT NULL AND "plainText" NOT LIKE 'v2:%')
+              + (SELECT count(*) FROM "Comment" WHERE "tenantId" = $1 AND "pageId" IS NOT NULL AND ("body" NOT LIKE 'v2:%' OR "bodyJson" NOT LIKE 'v2:%')) AS n`,
+    );
+    // Issue #137 (decisions 447 and 512): text pages' references and mentions, and the canvases with their item shapes.
+    const canvases = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1 AND "kind" = 'CANVAS'`);
+    const storedCanvases = await q(
+        `SELECT count(*) AS n FROM "PageContent" c JOIN "Page" p ON p."id" = c."pageId"
+          WHERE c."tenantId" = $1 AND p."kind" = 'CANVAS' AND c."state" LIKE 'v2:%' AND c."contentJson" LIKE 'v2:%' AND c."plainText" LIKE 'v2:%' AND c."schemaRevision" = 3`,
+    );
+    const canvasItemRefs = await q(
+        `SELECT count(*) AS n FROM "PageItemMention" m JOIN "Page" p ON p."id" = m."pageId" WHERE m."tenantId" = $1 AND p."kind" = 'CANVAS'`,
+    );
+    const pageItemMentions = await q(`SELECT count(*) AS n FROM "PageItemMention" WHERE "tenantId" = $1`);
+    const pageMentions = await q(`SELECT count(*) AS n FROM "Mention" WHERE "tenantId" = $1 AND "pageId" IS NOT NULL`);
+    const hottest = await q(`SELECT coalesce(max(n), 0) AS n FROM (SELECT count(*) AS n FROM "PageItemMention" WHERE "tenantId" = $1 GROUP BY "workItemId") x`);
+    // Decision 525: one live page carries more live comments than the comments read returns.
+    const busyPageComments = await q(
+        `SELECT coalesce(max(n), 0) AS n FROM (SELECT count(*) AS n FROM "Comment" c JOIN "Page" p ON p."id" = c."pageId" AND p."deletedAt" IS NULL
+          WHERE c."tenantId" = $1 AND c."deletedAt" IS NULL GROUP BY c."pageId") x`,
+    );
     const pageStrays = await q(
         `SELECT count(*) AS n FROM "Page" c JOIN "Page" p ON p."id" = c."parentId"
           WHERE c."tenantId" = $1 AND (p."projectId" IS DISTINCT FROM c."projectId" OR (c."deletedAt" IS NULL AND p."deletedAt" IS NOT NULL))`,
@@ -197,6 +238,7 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     check(yearCompletions > items * 0.3, `${slug}: ${yearCompletions} completions in the last year for ${items} items`);
     check(reopens > 0, `${slug}: no reopened item in the record`);
     check(badEnvelopes === 0, `${slug}: ${badEnvelopes} descriptions or comments not in the workspace key's envelope`);
+    check(unconverted === 0, `${slug}: ${unconverted} descriptions or comments stored without their document`);
     check(sequenceMismatches === 0, `${slug}: ${sequenceMismatches} key sequences disagree with their items`);
     check(timeEntries > liveItems * 2 && timeEntries < liveItems * 4 + 600, `${slug}: ${timeEntries} time entries for ${liveItems} live items (about three each, and the heavy member's weeks)`);
     check(timeBadEnvelopes === 0, `${slug}: ${timeBadEnvelopes} time entry descriptions not in the workspace key's envelope`);
@@ -211,6 +253,19 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     check(capacityRows > 0 && timeOffDates > 0, `${slug}: ${capacityRows} capacity rows and ${timeOffDates} dates of time off`);
     check(livePages > items * 0.1 && livePages < pages, `${slug}: ${livePages} of ${pages} pages live (about one per ten items, a few deleted)`);
     check(pageContents === pages && pageStrays === 0, `${slug}: ${pageContents} content rows for ${pages} pages, ${pageStrays} pages outside their parent's tree or live under a deleted page`);
+    check(storedBodies === pages && livePageComments > 0, `${slug}: ${storedBodies} page bodies for ${pages} pages, ${livePageComments} live page comments`);
+    check(pageSearchVectors === storedBodies + livePageComments, `${slug}: ${pageSearchVectors} page search vectors for ${storedBodies} bodies and ${livePageComments} live page comments`);
+    check(pageBadEnvelopes === 0, `${slug}: ${pageBadEnvelopes} page bodies or page comments not in the workspace key's envelope`);
+    check(canvases === canvasCount(items) && storedCanvases === canvases, `${slug}: ${canvases} canvases (${canvasCount(items)} expected), ${storedCanvases} stored with their state and projections`);
+    check(
+        canvasItemRefs === canvases * REFERENCE_RATIOS.canvasItemShapes && hottest >= canvases,
+        `${slug}: ${canvasItemRefs} canvas item references for ${canvases} canvases of ${REFERENCE_RATIOS.canvasItemShapes} item shapes, the most named item on ${hottest}`,
+    );
+    check(pageItemMentions > canvasItemRefs + livePages * 0.3 && pageMentions > livePages * 0.05, `${slug}: ${pageItemMentions} page item references and ${pageMentions} page mentions for ${livePages} live pages`);
+    check(
+        busyPageComments >= PAGE_RATIOS.busyPageComments && busyPageComments > PAGE_COMMENTS_MAX,
+        `${slug}: the busiest page holds ${busyPageComments} live comments (at least ${PAGE_RATIOS.busyPageComments} expected, past the read's ${PAGE_COMMENTS_MAX})`,
+    );
     check(timeOffShapes === 1 && timeOffPlain === 0, `${slug}: time off's types are not one padded ciphertext length (${timeOffShapes} lengths, ${timeOffPlain} not in the envelope)`);
 
     const chain = await verifyAuditChain(tenantId);
@@ -264,6 +319,10 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         decryptedChecked,
         pages,
         livePages,
+        canvases,
+        pageItemMentions,
+        pageMentions,
+        busyPageComments,
     };
 }
 

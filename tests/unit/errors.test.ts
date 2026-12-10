@@ -3,6 +3,7 @@
  * (Prisma extensions, NextRequest mocks, JSON-loaded fixtures,
  * spy harnesses). Per-line typing has poor cost/benefit ratio in
  * test files, so the disable is file-level here. */
+import { InvalidSortKeyError } from '@/app-layer/domain/fractional-index';
 import { toApiErrorResponse, badRequest, internal } from '@/lib/errors/types';
 import { ZodError } from 'zod';
 
@@ -49,6 +50,14 @@ describe('Error Types & Utilities', () => {
             expect(payload.error.code).toBe('INTERNAL');
             expect(payload.error.message).toBe('An unexpected internal server error occurred');
             expect(payload.error.details).toBeUndefined(); // Ensure no leak
+        });
+
+        it('maps a fractional sort key the order cannot take to 409 SORT_ORDER_FULL, never a 500 (decision 514)', () => {
+            const error = new InvalidSortKeyError('The sort key gap is exhausted; rebalance the list first.');
+            const { payload, status } = toApiErrorResponse(error, 'req');
+            expect(status).toBe(409);
+            expect(payload.error.code).toBe('SORT_ORDER_FULL');
+            expect(payload.error.message).not.toContain('rebalance the list first');
         });
 
         it('maps Prisma P2002 errors to 409 CONFLICT', () => {

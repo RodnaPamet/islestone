@@ -2,16 +2,15 @@
  * The due-date reminder helper (`work-item-due.ts`): the 7/1/0-day windows,
  * the reminder zone, date-only due dates (risk 6 of the 2.1–2.2 map: a
  * `@db.Date` reads back as UTC midnight, and must not slip a day west of
- * UTC), the dedupe key, the mute, and the batch form's ONE write and ONE
- * read-back per page.
+ * UTC), the dedupe key, the mute, and the batch form's ONE write per page and
+ * its change notices (4.3a).
  *
  * Copied in shape from inflect-compliance's `tests/unit/task-due-notification.test.ts`
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e, with the date-only and paged
  * cases the map adds.
  */
-jest.mock('@/lib/notifications/notification-bus', () => ({ publishNotificationEvent: jest.fn() }));
 
-import { publishNotificationEvent } from '@/lib/notifications/notification-bus';
+import { openNoticeCollector } from '@/lib/live/collector';
 import {
     buildWorkItemDueDedupeKey,
     classifyDueWindow,
@@ -77,21 +76,21 @@ describe('windows', () => {
 });
 
 describe('writes', () => {
-    beforeEach(() => (publishNotificationEvent as jest.Mock).mockClear());
-
-    it('a page is ONE createMany and ONE read-back, then a push per inserted row', async () => {
+    it('a page is ONE createMany and no read-back, then one notice per person written to', async () => {
         const { db, createMany, findMany } = fakeDb();
+        const collector = openNoticeCollector(db, 't1');
         const r = await createWorkItemDueNotifications(db, 't1', [target('1', '2030-03-10'), target('2', '2030-03-11'), target('3', '2030-03-13')], NOW, 'UTC');
         expect(r).toEqual({ created: 2, candidates: 2, muted: false });
         expect(createMany).toHaveBeenCalledTimes(1);
-        expect(findMany).toHaveBeenCalledTimes(1);
-        expect(publishNotificationEvent).toHaveBeenCalledTimes(2);
+        expect(findMany).not.toHaveBeenCalled();
+        expect(collector.intents).toEqual([{ kind: 'notification', userId: 'u1' }]);
         const rows = createMany.mock.calls[0]![0].data as Array<{ linkUrl: string; body: string; type: string }>;
         expect(rows[0]).toMatchObject({ type: 'WORK_ITEM_DUE', linkUrl: '/t/acme/work-items/1', body: 'ISL-1 "Item 1" is due today.' });
     });
 
     it('reminds the person an item waits on too, worded "waiting on you", unassigned items included (decision 137)', async () => {
         const { db, createMany } = fakeDb();
+        const collector = openNoticeCollector(db, 't1');
         const both = { ...target('1', '2030-03-11'), waitingOnUserId: 'u2' };
         const unassigned = { ...target('2', '2030-03-10'), assigneeUserId: null, waitingOnUserId: 'u3' };
         const r = await createWorkItemDueNotifications(db, 't1', [both, unassigned], NOW, 'UTC');
@@ -106,7 +105,7 @@ describe('writes', () => {
             dedupeKey: 't1:WORK_ITEM_DUE:day:1:u2:2030-03-10',
         });
         expect(rows[2]).toMatchObject({ title: 'Waiting on you: due today', body: 'ISL-2 "Item 2" is waiting on you and is due today.' });
-        expect(publishNotificationEvent).toHaveBeenCalledTimes(3);
+        expect(collector.intents.map((i) => (i as { userId: string }).userId)).toEqual(['u1', 'u2', 'u3']);
     });
 
     it('one reminder, not two, when the assignee is the person waited on', async () => {

@@ -40,6 +40,7 @@ import { WorkItemAssignedEmail, workItemLabel } from './email/work-item-assigned
 import { WorkItemWaitingOnEmail, waitingOnLede } from './email/work-item-waiting-on';
 import { TimesheetReturnedEmail, timesheetReturnedHeading, timesheetReturnedLede } from './email/timesheet-returned';
 import { WorkItemMentionedEmail, mentionedLede } from './email/work-item-mentioned';
+import { PageMentionedEmail, pageMentionedLede } from './email/page-mentioned';
 import { REVIEW_EMAIL_HEADING, WorkItemReviewEmail, reviewEmailLede, type WorkItemReviewEmailKind } from './email/work-item-review';
 
 export type { DigestDueGroup } from './email/notification-digest';
@@ -194,6 +195,36 @@ export async function buildWorkItemMentionedEmail(payload: WorkItemMentionedPayl
             `— ${PRODUCT_NAME}`,
         ].join('\n'),
         bodyHtml: await render(createElement(WorkItemMentionedEmail, { ...payload, link })),
+    };
+}
+
+// ─── Page mentions (4.1c) ───
+
+export interface PageMentionedPayload {
+    recipientName: string;
+    mentionedByName?: string;
+    pageTitle: string;
+    /** The page's path in the app (`/t/<slug>/pages/<id>`, `tenantPagePath`). */
+    linkPath: string;
+}
+
+/** Who mentioned them, on which page, and a link; never the text (decisions 130 and 364). */
+export async function buildPageMentionedEmail(payload: PageMentionedPayload): Promise<EmailTemplateResult> {
+    const link = appLink(payload.linkPath);
+    return {
+        subject: `Mentioned on "${payload.pageTitle}"`,
+        bodyText: [
+            `Hi ${payload.recipientName},`,
+            '',
+            pageMentionedLede(payload.mentionedByName),
+            '',
+            `  ${payload.pageTitle}`,
+            '',
+            `Open the page: ${link}`,
+            '',
+            `— ${PRODUCT_NAME}`,
+        ].join('\n'),
+        bodyHtml: await render(createElement(PageMentionedEmail, { ...payload, link })),
     };
 }
 

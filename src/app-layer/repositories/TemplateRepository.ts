@@ -15,6 +15,9 @@ type Ctx = Pick<RequestContext, 'tenantId'>;
 
 /** A project's item templates on one read: far beyond a real project's. */
 export const ITEM_TEMPLATES_PER_PROJECT_TAKE = 200;
+/** The content version every save writes: 2 since 4.1g, descriptions as item-text documents (decision 371). */
+export const PROJECT_TEMPLATE_CONTENT_VERSION = 2;
+
 /** The workspace's project templates on one read. */
 export const PROJECT_TEMPLATES_TAKE = 200;
 
@@ -24,6 +27,7 @@ export const workItemTemplateSelect = {
     name: true,
     title: true,
     description: true,
+    descriptionJson: true,
     typeId: true,
     priority: true,
     assigneeId: true,
@@ -42,7 +46,10 @@ export type WorkItemTemplateRow = Prisma.WorkItemTemplateGetPayload<{ select: ty
 export interface WorkItemTemplateData {
     name: string;
     title: string;
+    /** The description's plain-text projection (4.1g, decision 369), written with its document. */
     description: string | null;
+    /** The description's item-text document (4.1g), encrypted; written with its projection. */
+    descriptionJson: string | null;
     typeId: string | null;
     priority: WorkItemPriority;
     assigneeId: string | null;
@@ -182,7 +189,7 @@ export class ProjectTemplateRepository {
     }
 
     static async create(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId' | 'userId'>, data: { name: string; contentJson: string; sortKey: string }) {
-        return db.projectTemplate.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, contentVersion: 1, ...data }, select: projectTemplateListSelect });
+        return db.projectTemplate.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, contentVersion: PROJECT_TEMPLATE_CONTENT_VERSION, ...data }, select: projectTemplateListSelect });
     }
 
     static async update(db: PrismaTx, ctx: Ctx, id: string, data: { name?: string; archivedAt?: Date | null }): Promise<number> {

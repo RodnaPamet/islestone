@@ -96,7 +96,7 @@ describe('planAcceptedFields', () => {
     });
 
     it('the description is the text, then the lines', () => {
-        expect(acceptedDescription('Body', ['A: 1', 'B: 2'])).toBe('Body\n\nA: 1\nB: 2');
+        expect(acceptedDescription('Body', ['A: 1', 'B: 2'])).toBe('Body\n\nA: 1\n\nB: 2');
         expect(acceptedDescription(null, ['A: 1'])).toBe('A: 1');
         expect(acceptedDescription('  ', [])).toBeNull();
     });

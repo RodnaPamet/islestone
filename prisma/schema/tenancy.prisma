@@ -83,6 +83,10 @@ model Tenant {
   notificationPrefs               NotificationPreference[]
   mentions                        Mention[]
   searchVectors                   SearchVector[]
+  // Sub-phase 4.1f: page bodies' and page comments' search vectors (decision 347).
+  pageSearchVectors               PageSearchVector[]
+  // Sub-phase 4.4b: listed attachments' names' search vectors (decision 452).
+  attachmentSearchVectors         AttachmentSearchVector[]
   recipientLists                  RecipientList[]
   recipientListMembers            RecipientListMember[]
   // Sub-phase 2.8a: review steps (ADR 0009).
@@ -120,6 +124,22 @@ model Tenant {
   // Sub-phase 4.1a: pages (ADR 0015).
   pages                           Page[]
   pageContents                    PageContent[]
+  // Sub-phase 4.1c: page watchers and the pages naming work items (ADR 0015 §6, §11).
+  pageWatchers                    PageWatcher[]
+  pageItemMentions                PageItemMention[]
+  // Sub-phase 4.1e: page versions (ADR 0015 §4).
+  pageVersions                    PageVersion[]
+  // Sub-phase 4.4a: files (ADR 0017).
+  storedFiles                     StoredFile[]
+  attachments                     Attachment[]
+  fileUploads                     FileUpload[]
+  fileUsage                       TenantFileUsage?
+  fileSettings                    TenantFileSettings?
+  // Sub-phase 4.5a: checklists and their versions (ADR 0018).
+  checklists                      Checklist[]
+  checklistVersions               ChecklistVersion[]
+  checklistSections               ChecklistSection[]
+  checklistChecks                 ChecklistCheck[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]
@@ -203,6 +223,8 @@ model TenantMembership {
   /// Capacity and time off (3.5a); both cascade with the membership.
   capacities        MemberCapacity[]                 @relation("MemberCapacityMembership")
   timeOff           TimeOff[]                        @relation("TimeOffMembership")
+  /// Pages this member watches (4.1c, decision 364); cascade with the membership.
+  watchingPages     PageWatcher[]                    @relation("PageWatcherMember")
 
   @@unique([tenantId, userId])
   /// The composite an FK from a tenant-scoped child references. `id` alone is
@@ -275,9 +297,9 @@ model User {
   calendarConnections CalendarConnection[]
 
   // Sub-phase 3.4b: the person's own time entries (ADR 0012).
-  timeEntries TimeEntry[] @relation("TimeEntryPerson")
+  timeEntries   TimeEntry[]    @relation("TimeEntryPerson")
   // Sub-phase 3.4c: the person's own weeks (ADR 0012 §5).
-  timesheets  Timesheet[] @relation("TimesheetPerson")
+  timesheets    Timesheet[]    @relation("TimesheetPerson")
   // Sub-phase 3.4d: the person's member-level billable rates (ADR 0012 §6).
   billableRates BillableRate[] @relation("BillableRateMember")
 }

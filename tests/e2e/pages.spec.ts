@@ -1,21 +1,37 @@
 /**
- * Pages end to end (sub-phase 4.1a), on an isolated workspace: from a
- * project's page open its Pages, create a page and land on it, add a subpage
- * from its header, rename it, see the breadcrumb lead back through the tree,
- * expand the parent in the tree, move the subpage to the workspace's tree,
- * then delete the parent through the undo toast and restore it from the
- * Deleted list.
+ * Pages end to end (sub-phase 4.1a), each case on an isolated workspace.
+ *
+ *   1. From a project's page open its Pages, create a page and land on it,
+ *      add a subpage from its header, rename it, see the breadcrumb lead back
+ *      through the tree, expand the parent in the tree and move the subpage
+ *      to the workspace's tree.
+ *   2. Delete a page with a subpage through the undo toast and restore it
+ *      from the Deleted list.
+ *
+ * Two cases, not one (issue #170): as one test it was some 45 actions over
+ * six page loads plus the undo toast's five seconds, 15 s alone and past the
+ * 30 s budget when four workers share the server. The second case makes its
+ * pages through the API, so neither depends on the other.
  */
+import type { Page } from '@playwright/test';
+
 import { expect, test } from './fixtures';
 
+/** A team and the project "Handbook" (HBK); the project's id. */
+async function seedHandbook(page: Page, slug: string): Promise<string> {
+    const base = `/api/t/${slug}`;
+    const team = await page.request.post(`${base}/teams`, { data: { name: 'Docs team' } });
+    expect(team.status()).toBe(201);
+    const teamId = ((await team.json()) as { id: string }).id;
+    const project = await page.request.post(`${base}/projects`, { data: { teamId, name: 'Handbook', keyPrefix: 'HBK' } });
+    expect(project.status()).toBe(201);
+    return ((await project.json()) as { id: string }).id;
+}
+
 test.describe('pages', () => {
-    test("create, nest, rename, move, delete and restore pages in a project's tree", async ({ authedPage: page, isolatedTenant }) => {
+    test("create, nest, rename and move pages in a project's tree", async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
-        const base = `/api/t/${slug}`;
-        const team = await page.request.post(`${base}/teams`, { data: { name: 'Docs team' } });
-        expect(team.status()).toBe(201);
-        const teamId = ((await team.json()) as { id: string }).id;
-        expect((await page.request.post(`${base}/projects`, { data: { teamId, name: 'Handbook', keyPrefix: 'HBK' } })).status()).toBe(201);
+        await seedHandbook(page, slug);
 
         // From the project's page to its Pages, and a first page.
         await page.goto(`/t/${slug}/projects/HBK`);
@@ -71,8 +87,17 @@ test.describe('pages', () => {
         expect((await moved).status()).toBe(200);
         await page.goto(`/t/${slug}/pages`);
         await expect(page.getByRole('main').getByRole('link', { name: 'The first week', exact: true })).toBeVisible();
+    });
 
-        // Delete the parent through the undo toast; restore it from the Deleted list.
+    test('delete a page and its subpage through the undo toast, then restore it', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const projectId = await seedHandbook(page, slug);
+        const parent = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId, title: 'Onboarding' } });
+        expect(parent.status()).toBe(201);
+        const parentId = ((await parent.json()) as { id: string }).id;
+        expect((await page.request.post(`/api/t/${slug}/pages`, { data: { projectId, parentId, title: 'First week' } })).status()).toBe(201);
+
+        // The delete is sent when the toast's five seconds pass without an Undo.
         await page.goto(`/t/${slug}/projects/HBK/pages`);
         const deleted = page.waitForResponse((r) => /\/pages\/[^/]+$/.test(r.url()) && r.request().method() === 'DELETE', { timeout: 15_000 });
         await page.getByRole('button', { name: 'Delete Onboarding', exact: true }).click();

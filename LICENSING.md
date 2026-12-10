@@ -55,6 +55,7 @@ production dependency's licence is not on its allowlist. Exemptions are recorded
 ([ADR 0007](./docs/adr/0007-third-party-licence-exceptions.md) for those in the tree
 today).
 
-The canvas (roadmap 4.2) will use tldraw at major version 3, under tldraw's own licence,
+The canvas (roadmap 4.2, `docs/canvas.md`) uses tldraw 3.15.6 under tldraw's own licence,
 which allows commercial production use only with its watermark visible (ADR 0001,
-decision D3). Do not hide or alter the watermark. tldraw is not installed yet.
+decision D3). Do not hide or alter the watermark, and do not move to tldraw 4.x. The
+licence's text is served at `/licences/tldraw/LICENSE.md` and named in `NOTICE`.

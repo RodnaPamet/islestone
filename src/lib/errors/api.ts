@@ -15,7 +15,8 @@ import { NextResponse } from 'next/server';
 
 import { runWithRequestContext } from '@/lib/observability/context';
 import { extractErrorMeta, logger } from '@/lib/observability/logger';
-import { recordRequestError, recordRequestMetrics } from '@/lib/observability/metrics';
+import { recordLiveRefetch, recordRequestError, recordRequestMetrics } from '@/lib/observability/metrics';
+import { LIVE_REFETCH_HEADER } from '@/lib/live/refetch';
 import { getTracer } from '@/lib/observability/tracing';
 import type { RateLimitConfig } from '@/lib/security/rate-limit';
 import type { RateLimitScope } from '@/lib/security/rate-limit-middleware';
@@ -164,6 +165,8 @@ export function withApiErrorHandling<Context = unknown>(
         const route = req.nextUrl.pathname;
         const method = req.method;
         const startTime = performance.now();
+        // A read a change notice caused (4.3b): counted beside every request.
+        if (method === 'GET' && req.headers.get(LIVE_REFETCH_HEADER) === '1') recordLiveRefetch(route);
 
         // Run the entire request inside an observability context so that
         // any downstream code can access requestId/route via getRequestContext().

@@ -16,6 +16,14 @@ export const PAGE_MAX_DEPTH = 10;
 /** Children one tree read returns at once; the next page through `after`. */
 export const PAGE_CHILDREN_PAGE = 200;
 
+/**
+ * What a page's body is (sub-phase 4.2a; ADR 0016 §1; decision 376): a text
+ * page or a canvas. Chosen at create and never changed (the trigger
+ * `page_kind_immutable`).
+ */
+export const PAGE_KINDS = ['TEXT', 'CANVAS'] as const;
+export type PageKind = (typeof PAGE_KINDS)[number];
+
 /** Which tree a page is in: a project's, or the workspace's (decision 341). */
 export type PageScope = { kind: 'workspace' } | { kind: 'project'; projectId: string; keyPrefix: string; name: string; archived: boolean };
 
@@ -25,6 +33,8 @@ export interface PageData {
     /** NULL: a workspace page. */
     projectId: string | null;
     parentId: string | null;
+    /** A text page or a canvas; never changes. */
+    kind: PageKind;
     title: string;
     /** The row's title and placement; a rename names it (`If-Match`). */
     version: number;
@@ -60,6 +70,8 @@ export interface PageAffordances {
     create: boolean;
     /** Rename, move and reorder. */
     edit: boolean;
+    /** Comment, reply, resolve and reopen (4.1d); a reader who may comment need not edit. */
+    comment: boolean;
     /** Delete, restore and read the Deleted list. */
     delete: boolean;
 }
@@ -97,4 +109,21 @@ export type PageTreeKey = { kind: 'workspace' } | { kind: 'project'; projectId: 
 export interface PageTreeOption {
     key: PageTreeKey;
     label: string;
+}
+
+/** At most this many ids in one page refs read (`GET /pages/refs?ids=`, 4.1c). */
+export const PAGE_REFS_MAX = 100;
+
+/** A page link's chip (4.1c): the page's current title, or "No access" (missing, deleted or unreadable alike). */
+export type PageRefData = { id: string; access: 'read'; title: string; projectId: string | null } | { id: string; access: 'none' };
+
+/** The people a page's body has recorded as mentioned (4.1c, decision 354): the person chips' authority. */
+export interface PageMentionsData {
+    mentions: string[];
+}
+
+/** Whether the caller watches a page (4.1c, decision 364). */
+export interface PageWatchData {
+    watching: boolean;
+    watchers: number;
 }

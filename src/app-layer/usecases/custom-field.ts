@@ -481,7 +481,7 @@ export async function clearPersonValuesInTx(db: PrismaTx, ctx: RequestContext, u
         // The batch's items locked (member removal locks them all first, so
         // this is a no-op there; decision 173), then the values go.
         const locked = await WorkItemRepository.lockForWrite(db, ctx, batch.map((b) => b.workItemId));
-        await CustomFieldRepository.deleteValues(db, ctx, batch.map((b) => b.id));
+        await CustomFieldRepository.deleteValues(db, ctx, batch.map((b) => b.id), batch.map((b) => b.workItemId));
         await WorkItemRepository.bumpVersion(db, ctx, { kind: 'ALL' }, locked);
         cleared += batch.length;
     }

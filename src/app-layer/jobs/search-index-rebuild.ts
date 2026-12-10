@@ -3,9 +3,9 @@
  * docs/search.md).
  *
  * Nightly (02:40 in `NOTIFICATIONS_TZ`): every live workspace with a work item
- * is rebuilt as its system user (`rebuildSearchIndex`): the sources whose
- * vector is missing or older than `SEARCH_VECTOR_REVISION`. It acts for
- * nobody, and writes only the derivative rows.
+ * or (4.1f) a page is rebuilt as its system user (`rebuildSearchIndex`): the
+ * sources whose vector is missing or older than `SEARCH_VECTOR_REVISION`. It
+ * acts for nobody, and writes only the derivative rows.
  *
  * On demand (`requestSearchIndexRebuild`, an admin's POST): one workspace,
  * every source (`force`), AS the admin who asked, re-resolved when it runs:
@@ -35,19 +35,20 @@ export interface SearchIndexRebuildJobResult {
     failedTenants: number;
     descriptions: number;
     comments: number;
+    pageBodies: number;
+    pageComments: number;
+    /** Listed attachments' names (4.4b). */
+    attachmentNames: number;
     removed: number;
 }
 
-/** The live workspaces that hold a work item (one, when named). */
+/** The live workspaces that hold a work item or (4.1f) a page (one, when named). */
 async function tenantsToRebuild(tenantId: string | undefined) {
     return runWithoutRls({ reason: 'cross-tenant-sweep' }, async (db) => {
-        const rows = await db.workItem.findMany({
-            where: { ...(tenantId ? { tenantId } : {}), tenant: { deletedAt: null } },
-            distinct: ['tenantId'],
-            take: TENANT_SWEEP_TAKE,
-            select: { tenantId: true },
-        });
-        const ids = rows.map((r) => r.tenantId);
+        const where = { ...(tenantId ? { tenantId } : {}), tenant: { deletedAt: null } };
+        const withItems = await db.workItem.findMany({ where, distinct: ['tenantId'], take: TENANT_SWEEP_TAKE, select: { tenantId: true } });
+        const withPages = await db.page.findMany({ where, distinct: ['tenantId'], take: TENANT_SWEEP_TAKE, select: { tenantId: true } });
+        const ids = [...new Set([...withItems, ...withPages].map((r) => r.tenantId))];
         if (ids.length === 0) return [];
         return db.tenant.findMany({
             where: { id: { in: ids }, deletedAt: null },
@@ -60,7 +61,7 @@ async function tenantsToRebuild(tenantId: string | undefined) {
 
 export async function processSearchIndexRebuild(options: SearchIndexRebuildOptions = {}): Promise<SearchIndexRebuildJobResult> {
     return runJob('search-index-rebuild', async () => {
-        const result: SearchIndexRebuildJobResult = { tenants: 0, failedTenants: 0, descriptions: 0, comments: 0, removed: 0 };
+        const result: SearchIndexRebuildJobResult = { tenants: 0, failedTenants: 0, descriptions: 0, comments: 0, pageBodies: 0, pageComments: 0, attachmentNames: 0, removed: 0 };
 
         if (options.requestedByUserId) {
             // An admin's request: one workspace, as them, or nothing.
@@ -71,7 +72,7 @@ export async function processSearchIndexRebuild(options: SearchIndexRebuildOptio
                 throw new NonRetryableJobError('search-index-rebuild: the requesting admin is no longer an active member holding admin.manage', 'terminal');
             }
             const r = await rebuildSearchIndex(ctx, { force: options.force === true });
-            return { ...result, tenants: 1, descriptions: r.descriptions, comments: r.comments, removed: r.removed };
+            return { ...result, tenants: 1, descriptions: r.descriptions, comments: r.comments, pageBodies: r.pageBodies, pageComments: r.pageComments, attachmentNames: r.attachmentNames, removed: r.removed };
         }
 
         for (const tenant of await tenantsToRebuild(options.tenantId)) {
@@ -82,6 +83,9 @@ export async function processSearchIndexRebuild(options: SearchIndexRebuildOptio
                 result.tenants += 1;
                 result.descriptions += r.descriptions;
                 result.comments += r.comments;
+                result.pageBodies += r.pageBodies;
+                result.pageComments += r.pageComments;
+                result.attachmentNames += r.attachmentNames;
                 result.removed += r.removed;
             } catch (err) {
                 result.failedTenants += 1;

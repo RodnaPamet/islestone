@@ -28,19 +28,28 @@
  * measured nothing blocks everywhere. Written fresh for Islestone; plain
  * Node, `undici` (already a dependency) and `perf_hooks`, no new tool
  * (decision 169).
+ *
+ * `canvas-open` (4.2b; docs/porting/maps/4.2.md, "Performance") also reaches
+ * the collaboration server, at `--collab-url` (`PERF_COLLAB_URL`, else the
+ * app's port plus one, where `serve.sh` starts it), through Hocuspocus's own
+ * provider over `ws` (both already dependencies) on one socket for the run,
+ * as a browser tab holds one (decision 434).
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { Agent, request } from 'undici';
+import WS from 'ws';
+import * as Y from 'yjs';
 
 import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
- * The seed's password for its two accounts that sign in (the owner and the
- * heavy member): `SEED_PASSWORD` in scripts/seed-scale/workspace.ts, held
+ * The seed's password for every account it makes (the owner and each
+ * member): `SEED_PASSWORD` in scripts/seed-scale/workspace.ts, held
  * equal by tests/unit/perf/harness.test.ts. A throwaway value on a
  * throwaway database.
  */
@@ -48,6 +57,7 @@ export const SEED_PASSWORD = 'seed-scale-perf-2026'; // pragma: allowlist secret
 const OPEN_CATEGORIES = 'BACKLOG,UNSTARTED,STARTED';
 const TIMELINE_ITEM_LIMIT = 5000;
 const SEARCH_QUERY = 'задачата проекта'; // the plan checks' and the statement counts' query (tests/perf)
+const FILE_SEARCH_QUERY = 'отчет'; // a word of the seed's file names, the file-name plan check's and statement count's query (4.4b)
 
 function usage(message) {
     process.stderr.write(`perf: ${message}\n`);
@@ -70,6 +80,7 @@ const { values: args } = parseArgs({
         'concurrency-clients': { type: 'string', default: '10' },
         'skip-api': { type: 'boolean', default: false },
         'browser-runs': { type: 'string' },
+        'collab-url': { type: 'string', default: process.env.PERF_COLLAB_URL },
     },
     strict: true,
 });
@@ -137,6 +148,160 @@ const timelineSlug = `perf-${shape}-sibling`;
 const TIMELINE_PROJECT_PREFIX = 'AA';
 const api = (p, at = slug) => `/api/t/${at}${p}`;
 
+// ── The canvas (4.2b's `canvas-open`) ──────────────────────────────────
+/** The collaboration server's public port: `--collab-url`, else the app's port plus one (`serve.sh`). */
+const collabUrl = (() => {
+    if (args['collab-url']) return args['collab-url'];
+    const u = new URL(base);
+    return `ws://${u.hostname}:${Number(u.port || 80) + 1}`;
+})();
+const CANVAS_TITLE = 'Perf harness canvas';
+/** The map's canvas: 200 shapes (docs/porting/maps/4.2.md, "Performance"). */
+const CANVAS_SHAPES = 200;
+/** The canvas document's records map (`CANVAS_RECORDS_MAP` in src/lib/canvas/schema.ts). */
+const CANVAS_RECORDS = 'records';
+const INDEX_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+/** Shape `i` (1-based): a labelled rectangle on a 20-column grid, valid under tldraw 3.15.6 and the canvas schema. */
+function harnessShape(i) {
+    const text = `Card ${i}`;
+    return {
+        id: `shape:perf${String(i).padStart(3, '0')}`,
+        typeName: 'shape',
+        type: 'geo',
+        x: (i % 20) * 140,
+        y: Math.floor(i / 20) * 120,
+        rotation: 0,
+        index: `b${INDEX_DIGITS[Math.floor(i / 62)]}${INDEX_DIGITS[i % 62]}`,
+        parentId: 'page:page',
+        isLocked: false,
+        opacity: 1,
+        meta: {},
+        props: {
+            geo: 'rectangle', dash: 'draw', url: '', w: 120, h: 90, growY: 0, scale: 1, labelColor: 'black', color: 'black', fill: 'none', size: 'm',
+            font: 'draw', align: 'middle', verticalAlign: 'middle', richText: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+        },
+    };
+}
+let canvasSocket = null;
+/** The run's one socket to the collaboration server, sending the app's origin as a browser does. */
+function collabSocket() {
+    if (!canvasSocket) {
+        const origin = new URL(base).origin;
+        const Socket = class extends WS {
+            constructor(url, protocols) {
+                super(url, protocols, { headers: { origin } });
+            }
+        };
+        canvasSocket = new HocuspocusProviderWebsocket({ url: collabUrl, WebSocketPolyfill: Socket });
+    }
+    return canvasSocket;
+}
+/** Attach a document on the run's socket until its first sync: the provider, or null (refused, or 10 s). */
+function attachDocument(documentName, token, doc) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const done = (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            if (!value) provider.destroy();
+            resolve(value);
+        };
+        const provider = new HocuspocusProvider({
+            websocketProvider: collabSocket(),
+            name: documentName,
+            document: doc,
+            token,
+            onSynced: () => done(provider),
+            onAuthenticationFailed: () => done(null),
+        });
+        const timer = setTimeout(() => done(null), 10_000);
+        provider.attach();
+    });
+}
+const shapeCount = (doc) => [...doc.getMap(CANVAS_RECORDS).values()].filter((r) => r && r.typeName === 'shape').length;
+
+/** The heavy member's own canvas of 200 shapes in the workspace's tree, made once and kept. */
+async function harnessCanvas() {
+    const found = await getJson(`/pages/search?q=${encodeURIComponent(CANVAS_TITLE)}&scope=workspace`);
+    let id = found.pages.find((p) => p.title === CANVAS_TITLE)?.id;
+    if (!id) {
+        const made = await call('POST', api('/pages'), { body: { projectId: null, title: CANVAS_TITLE, kind: 'CANVAS' } });
+        if (made.status !== 201) usage(`could not make the harness's canvas: ${made.status}`);
+        id = bodyOf(made).id;
+    }
+    const minted = await call('POST', api(`/pages/${id}/collaboration-token`));
+    if (minted.status !== 200 || bodyOf(minted).access !== 'write') usage(`could not open the harness's canvas for writing: ${minted.status}`);
+    const doc = new Y.Doc();
+    const provider = await attachDocument(bodyOf(minted).documentName, bodyOf(minted).token, doc);
+    if (!provider) usage(`the collaboration server at ${collabUrl} did not sync the harness's canvas (is it running? serve.sh starts it)`);
+    if (shapeCount(doc) < CANVAS_SHAPES) {
+        const records = doc.getMap(CANVAS_RECORDS);
+        doc.transact(() => {
+            if (!records.has('document:document')) records.set('document:document', { id: 'document:document', typeName: 'document', gridSize: 10, name: '', meta: {} });
+            if (!records.has('page:page')) records.set('page:page', { id: 'page:page', typeName: 'page', name: 'Page 1', index: 'a1', meta: {} });
+            for (let i = 1; i <= CANVAS_SHAPES; i++) {
+                const shape = harnessShape(i);
+                if (!records.has(shape.id)) records.set(shape.id, shape);
+            }
+        });
+        const until = Date.now() + 15_000;
+        while (provider.unsyncedChanges > 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+        if (provider.unsyncedChanges > 0) usage("the collaboration server did not take the harness's canvas");
+    }
+    // Leaving unloads the document, and the server stores it as it unloads.
+    provider.destroy();
+    return { id };
+}
+
+/**
+ * The heavy member's own empty canvas for "Create work items" (4.2c's
+ * `canvas-create-items-10`), made once and kept. The route changes no canvas
+ * content (the person's editor converts the shapes), so no collaboration
+ * server is needed and no shape exists: each run names ten shape ids of its
+ * own.
+ */
+const ITEMS_CANVAS_TITLE = 'Perf harness items canvas';
+/**
+ * Its items go to a project of their own, made once per run, so the 550 a run
+ * adds (50 samples and 5 warm-ups of ten) never sit in a project the reads or
+ * the plan checks read, and a run never meets the 1,275 appends a project's
+ * last sort key takes before the nightly rebalance must run. They are made as
+ * the workspace's owner, never the heavy member, so My Work's "created by me"
+ * and its plan keep the seed's counts, and deleted when the pass ends
+ * (`removeItems`), so the plan checks run after the harness read the seed's
+ * newest live items, not these.
+ */
+const ITEMS_CANVAS_PROJECT_PREFIX = `PH${Date.now().toString(36).toUpperCase().slice(-8)}`;
+async function harnessItemsCanvas(teamId) {
+    const owner = await signInAs(`owner@${slug}.seed.invalid`);
+    const found = await getJson(`/pages/search?q=${encodeURIComponent(ITEMS_CANVAS_TITLE)}&scope=workspace`);
+    let id = found.pages.find((p) => p.title === ITEMS_CANVAS_TITLE)?.id;
+    if (!id) {
+        const made = await call('POST', api('/pages'), { body: { projectId: null, title: ITEMS_CANVAS_TITLE, kind: 'CANVAS' } });
+        if (made.status !== 201) usage(`could not make the harness's items canvas: ${made.status}`);
+        id = bodyOf(made).id;
+    }
+    const made = await call('POST', api('/projects'), { body: { teamId, name: `Perf harness canvas items ${ITEMS_CANVAS_PROJECT_PREFIX}`, keyPrefix: ITEMS_CANVAS_PROJECT_PREFIX } });
+    if (made.status !== 201) usage(`could not make the harness's canvas items project: ${made.status}`);
+    const madeIds = [];
+    return {
+        id,
+        projectId: bodyOf(made).id,
+        cookie: owner.cookie,
+        /** The items a sample made, kept for `removeItems`. */
+        made: madeIds,
+        /** Delete what the scenario made, as the owner, a hundred at a time (`BULK_MAX`). */
+        removeItems: async () => {
+            for (let i = 0; i < madeIds.length; i += 100) {
+                const r = await call('POST', api('/work-items/bulk/delete'), { body: { workItemIds: madeIds.slice(i, i + 100) }, headers: { cookie: owner.cookie } });
+                if (!isOk(r.status)) process.stderr.write(`perf: could not delete the canvas scenario's items: ${r.status}\n`);
+            }
+            madeIds.length = 0;
+        },
+    };
+}
+
 async function getJson(p, at = slug) {
     const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
@@ -152,13 +317,13 @@ function setCookies(headers, jar) {
     }
 }
 
-/** The credentials flow NextAuth serves, as the sign-in page posts it. */
-async function signIn() {
+/** The credentials flow NextAuth serves, as the sign-in page posts it: a session's cookies and the session. */
+async function signInAs(address) {
     const jar = new Map();
     const csrf = await request(`${base}/api/auth/csrf`, { dispatcher: agent });
     setCookies(csrf.headers, jar);
     const { csrfToken } = await csrf.body.json();
-    const form = new URLSearchParams({ csrfToken, email, password, json: 'true', callbackUrl: `${base}/` });
+    const form = new URLSearchParams({ csrfToken, email: address, password, json: 'true', callbackUrl: `${base}/` });
     const res = await request(`${base}/api/auth/callback/credentials`, {
         method: 'POST',
         dispatcher: agent,
@@ -167,13 +332,133 @@ async function signIn() {
     });
     setCookies(res.headers, jar);
     await res.body.dump();
-    cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
-    const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie } })).body.json();
-    if (session?.user?.email !== email) usage(`could not sign in as ${email} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
-    if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${email} is not a member of ${slug}`);
+    const jarCookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const session = await (await request(`${base}/api/auth/session`, { dispatcher: agent, headers: { cookie: jarCookie } })).body.json();
+    if (session?.user?.email !== address) usage(`could not sign in as ${address} at ${base} (is the seeded database behind it, and the server's DATA_ENCRYPTION_KEY the seed's?)`);
+    if (!session.user.memberships?.some((m) => m.slug === slug)) usage(`${address} is not a member of ${slug}`);
+    return { cookie: jarCookie, session, jar };
+}
+
+/** The heavy member's session, every scenario's caller. */
+async function signIn() {
+    const { cookie: c, session, jar } = await signInAs(email);
+    cookie = c;
     if (!session.user.memberships?.some((m) => m.slug === timelineSlug)) usage(`${email} is not a member of ${timelineSlug} (seed the shape again: since H3 the sibling holds the timeline project)`);
     return { userId: session.user.id, jar };
 }
+
+// ── Change-notice streams (4.3a; docs/live-updates.md) ─────────────────
+/** Streams hold a connection each: their own pool, so the scenarios' requests never wait behind one. */
+const streamAgent = new Agent({ keepAliveTimeout: 1_000, connections: 1_024 });
+
+/** One server-sent event block (`event:`, `data:`; comments and `retry:` skipped), or null. */
+function parseSseBlock(block) {
+    let event = null;
+    const data = [];
+    for (const line of block.split('\n')) {
+        if (line.startsWith(':') || line === '') continue;
+        const colon = line.indexOf(':');
+        const field = colon === -1 ? line : line.slice(0, colon);
+        const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+        if (field === 'event') event = value;
+        else if (field === 'data') data.push(value);
+    }
+    if (event === null && data.length === 0) return null;
+    return { event: event ?? 'message', data: data.join('\n') };
+}
+
+/**
+ * Open `GET /change-notices` with a session's cookie. Answers its status and,
+ * when 200, `waitFor(predicate, timeoutMs)` (the next event the predicate
+ * accepts, or null at the timeout or the stream's end) and `close()`.
+ */
+async function openNoticeStream(sessionCookie) {
+    const res = await request(`${base}${api('/change-notices')}`, { method: 'GET', dispatcher: streamAgent, headers: { cookie: sessionCookie, accept: 'text/event-stream' } });
+    if (res.statusCode !== 200) {
+        // The refusal's reason (a cap's name, never an id) goes into the scenario's problem.
+        const reason = (await res.body.text().catch(() => '')).match(/"cap":"([a-z]+)"/)?.[1];
+        return { status: res.statusCode, reason: reason ? `cap ${reason}` : null };
+    }
+    const waiters = new Set();
+    let ended = false;
+    // `ready` is the stream's first event: kept, so a caller that opens many
+    // streams before it waits never misses one that already arrived.
+    let markReady;
+    const ready = new Promise((resolve) => (markReady = resolve));
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const done = (async () => {
+        try {
+            for await (const chunk of res.body) {
+                buffer += decoder.decode(chunk, { stream: true });
+                let cut;
+                while ((cut = buffer.indexOf('\n\n')) >= 0) {
+                    const ev = parseSseBlock(buffer.slice(0, cut));
+                    buffer = buffer.slice(cut + 2);
+                    if (!ev) continue;
+                    if (ev.event === 'ready') markReady(true);
+                    for (const w of [...waiters]) {
+                        if (w.accepts(ev)) {
+                            waiters.delete(w);
+                            w.resolve(ev);
+                        }
+                    }
+                }
+            }
+        } catch {
+            // Closed by us, or by the server: the waiters are answered below.
+        } finally {
+            ended = true;
+            markReady(false);
+            for (const w of waiters) w.resolve(null);
+            waiters.clear();
+        }
+    })();
+    return {
+        status: 200,
+        /** True once the stream's `ready` arrived (within `timeoutMs`), false when it ended or timed out first. */
+        ready: (timeoutMs = 10_000) => Promise.race([ready, new Promise((resolve) => setTimeout(() => resolve(false), timeoutMs).unref())]),
+        waitFor(accepts, timeoutMs = 10_000) {
+            if (ended) return Promise.resolve(null);
+            return new Promise((resolve) => {
+                const w = { accepts, resolve: (ev) => (clearTimeout(timer), resolve(ev)) };
+                const timer = setTimeout(() => {
+                    waiters.delete(w);
+                    resolve(null);
+                }, timeoutMs);
+                waiters.add(w);
+            });
+        },
+        async close() {
+            res.body.destroy();
+            await done;
+        },
+    };
+}
+
+/** A notice for the item at a version after `after`. */
+const noticeFor = (id, after) => (ev) => {
+    if (ev.event !== 'notice') return false;
+    try {
+        const n = JSON.parse(ev.data);
+        return n.kind === 'workItem' && n.id === id && typeof n.version === 'number' && n.version > after;
+    } catch {
+        return false;
+    }
+};
+
+/** How many accounts `notice-fanout` signs in, ten streams each (the per-person cap, decision 437): 300 streams. */
+const FANOUT_ACCOUNTS = 30;
+const FANOUT_STREAMS_PER_ACCOUNT = 10;
+
+/**
+ * The fan-out's accounts: the owner and the first members but the heavy member, whose own sessions
+ * (the scenarios' caller, `notice-delivery`'s watching stream) already count against the per-person cap.
+ */
+const fanoutAddresses = () =>
+    [`owner@${slug}.seed.invalid`, ...Array.from({ length: FANOUT_ACCOUNTS }, (_, i) => `member${String(i + 1).padStart(3, '0')}@${slug}.seed.invalid`)]
+        .filter((a) => a !== email)
+        .slice(0, FANOUT_ACCOUNTS);
 
 /** Each board column's first card in the project (the board reads one list per state, in manual order). */
 async function firstCards(project, states) {
@@ -209,6 +494,10 @@ async function discover(userId) {
     const firstPage = (await getJson(`/work-items?projectId=${project.id}&order=manual&limit=50`)).items;
     const details = await Promise.all(firstPage.map((r) => getJson(`/work-items/${r.id}`)));
     const item = [...details].sort((a, b) => b.counts.subItems - a.counts.subItems || b.counts.comments - a.counts.comments || (a.id < b.id ? -1 : 1))[0];
+    // Attachments (4.4b): of the same first page, the item with the most attachments (one item in ten carries some).
+    const attachmentCounts = await Promise.all(firstPage.map(async (r) => ({ id: r.id, n: (await getJson(`/work-items/${r.id}/attachments`)).attachments.length })));
+    const attachmentItem = attachmentCounts.sort((a, b) => b.n - a.n || (a.id < b.id ? -1 : 1))[0];
+    if (!attachmentItem || !(attachmentItem.n > 0)) usage(`${project.keyPrefix}'s first page holds no item with attachments (a seed from before 4.4b?)`);
     // The writes: open items of the project, never the detail's item.
     const projectStates = await statesOf(project.teamId);
     const backlog = projectStates.find((s) => s.category === 'BACKLOG');
@@ -237,8 +526,35 @@ async function discover(userId) {
         if (made.status !== 201) usage(`could not make the harness's dashboard: ${made.status}`);
         dashboard = bodyOf(made);
     }
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, dashboard };
+    // The canvas (4.2b's `canvas-open`), only when the run measures it: it needs the collaboration server.
+    const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
+    // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
+    const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
+    // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
+    const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas, previews };
 }
+
+/**
+ * The seed's files that hold real bytes (`scripts/seed-scale/attachments.ts`, "Seed sample N.png" and ".pdf"):
+ * the palette's file-name search finds their items, each item's attachments name the previewable ones.
+ */
+async function sampledPreviews() {
+    const found = await getJson(`/search/files?q=${encodeURIComponent('Seed sample')}&limit=20`);
+    const itemIds = [...new Set((found.hits ?? []).map((h) => h.id))].slice(0, 20);
+    const lists = await Promise.all(itemIds.map((id) => getJson(`/work-items/${id}/attachments`)));
+    const out = [];
+    for (const list of lists) {
+        for (const a of list.attachments ?? []) {
+            if (!/^Seed sample \d+\.(png|pdf)$/.test(a.fileName) || a.state !== 'available') continue;
+            if (a.preview === 'pdf' || (a.preview === 'image' && a.thumbnail)) out.push({ id: a.id, kind: a.preview, bytes: a.byteCount });
+        }
+    }
+    return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** A tus `Upload-Metadata` value: `key base64(value)` pairs. */
+const tusMetadata = (pairs) => Object.entries(pairs).map(([k, v]) => `${k} ${Buffer.from(String(v), 'utf8').toString('base64')}`).join(',');
 
 // ── Scenarios ──────────────────────────────────────────────────────────
 const isOk = (status) => status >= 200 && status < 300;
@@ -290,10 +606,31 @@ function scenarioRunners(w) {
     const versions = new Map(w.open.map((r) => [r.id, r.version]));
     const [editItem, moveItem, reorderItem, anchor] = w.open;
     const bulkIds = w.open.slice(4, 104).map((r) => r.id);
+    // The item `upload-start` starts its uploads on: an open one no other write touches.
+    const uploadItem = w.open[104] ?? w.open[w.open.length - 1];
     const myWork = ['reviewerId=me', `assigneeId=${w.userId}`, 'waitingOnId=me', `createdById=${w.userId}`, 'watching=me', `assigneeId=${w.userId}&due=soon`].map(
         (f) => listQ(`${f}&stateCategory=${OPEN_CATEGORIES}&order=manual&limit=25`),
     );
     const columns = () => w.bigStates.map((s) => listQ(`projectId=${w.big.id}&stateId=${s.id}&order=manual&limit=50`));
+    // 4.3a: the rows read's 20 ids, and the live scenarios' open streams (made on first use, kept).
+    const placeIds = w.open.slice(0, 20).map((r) => r.id);
+    const live = { delivery: null, fanout: null };
+    /** Edit the `edit` scenario's item, then wait until every stream has its notice: the time to the last. */
+    const editAndAwait = async (run, streams, tag) => {
+        const before = versions.get(editItem.id);
+        const started = performance.now();
+        const arrivals = streams.map((st) => st.waitFor(noticeFor(editItem.id, before), 10_000).then((ev) => (ev ? performance.now() : null)));
+        const r = await call('PATCH', api(`/work-items/${editItem.id}`), {
+            body: { title: `${editItem.title.slice(0, 150)} (perf ${tag} ${run})` },
+            headers: { 'if-match': `"${before}"` },
+        });
+        if (!isOk(r.status)) return { ok: false, status: r.status, ms: NaN };
+        versions.set(editItem.id, bodyOf(r).version);
+        const times = await Promise.all(arrivals);
+        const missed = times.filter((t) => t === null).length;
+        if (missed) return { ok: false, status: r.status, ms: NaN, problem: `${missed} of ${streams.length} streams received no notice within 10 s` };
+        return { ok: true, status: r.status, ms: Math.max(...times) - started };
+    };
     let timelineExtra = null;
     let roadmapExtra = null;
     let dashboardVersion = w.dashboard.version;
@@ -312,6 +649,13 @@ function scenarioRunners(w) {
         'board-load': documentThen(`/t/${slug}/projects/${w.big.keyPrefix}`, columns),
         search: single('GET', api(`/search?q=${encodeURIComponent(SEARCH_QUERY)}&limit=20`), (b) => (Array.isArray(b?.results ?? b?.hits ?? b) || typeof b === 'object' ? null : 'search answered no body')),
         detail: single('GET', api(`/work-items/${w.item.id}`), (b) => (b?.id === w.item.id ? null : 'the detail answered another item')),
+        // Attachments (4.4b): the detail's Attachments section on an item that has some, and the palette's file-name search.
+        'attachments-list': single('GET', api(`/work-items/${w.attachmentItem.id}/attachments`), (b) =>
+            Array.isArray(b?.attachments) && b.attachments.length > 0 ? null : 'the attachments read answered none',
+        ),
+        'search-files': single('GET', api(`/search/files?q=${encodeURIComponent(FILE_SEARCH_QUERY)}&limit=20`), (b) =>
+            Array.isArray(b?.hits) && b.hits.length > 0 ? null : 'the file-name search answered no hits',
+        ),
         'detail-sheet': parallel(() => [
             api(`/work-items/${w.item.id}`),
             api(`/work-items/${w.item.id}/comments`),
@@ -380,6 +724,127 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
+        // An upload started (4.4c, decision 519): the tus creation, which checks the scanner answers, reserves the
+        // bytes and writes the upload's row. No byte is sent; the upload is cancelled outside the measurement, so
+        // the item's 200 and the workspace's reservation never fill.
+        'upload-start': async (run) => {
+            const r = await call('POST', api('/uploads'), {
+                headers: {
+                    'tus-resumable': '1.0.0',
+                    'upload-length': '4096',
+                    'upload-metadata': tusMetadata({ filename: `perf-harness-${process.pid}-${run}.txt`, parent: 'WORK_ITEM', workItemId: uploadItem.id }),
+                },
+            });
+            const location = typeof r.headers.location === 'string' ? r.headers.location : null;
+            const problem = r.status === 201 && !location ? 'the creation answered no Location' : r.status === 503 ? 'the scanner does not answer (clamd beside the harness?)' : null;
+            if (location) {
+                const path = location.startsWith('http') ? new URL(location).pathname : location.startsWith('/') ? location : `${api('/uploads')}/${location}`;
+                const gone = await call('DELETE', path, { headers: { 'tus-resumable': '1.0.0' } });
+                if (!isOk(gone.status)) return { ok: false, status: gone.status, ms: NaN, problem: 'the started upload could not be cancelled' };
+            }
+            return { ok: r.status === 201 && !problem, status: r.status, ms: r.ms, problem };
+        },
+        // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
+        'canvas-create-items-10': single(
+            'POST',
+            (run) => ({
+                path: api(`/pages/${w.itemsCanvas.id}/canvas/work-items`),
+                body: { projectId: w.itemsCanvas.projectId, typeId: w.typeId, items: Array.from({ length: 10 }, (_, i) => ({ shapeId: `shape:perf_${process.pid}_${run}_${i}`, title: `Perf harness canvas item ${run}.${i + 1}` })) },
+                headers: { cookie: w.itemsCanvas.cookie },
+            }),
+            (b) => (Array.isArray(b?.items) && b.items.length === 10 ? null : 'the create answered fewer than ten items'),
+            { after: (b) => w.itemsCanvas.made.push(...b.items.map((x) => x.workItemId)) },
+        ),
+        // A preview's first byte (4.4c, decision 519): the read route asked for one of the seed's files with bytes
+        // (an image's stored preview copy, or a PDF), until the answer's headers arrive; the body is then drained.
+        'file-preview': async (run) => {
+            if (w.previews.length === 0) return { ok: false, status: 'error', ms: NaN, problem: 'the seed holds no file with bytes (seed with STORAGE_PROVIDER=local, or run seed:scale --file-bytes)' };
+            const file = w.previews[Math.abs(run) % w.previews.length];
+            const started = performance.now();
+            const res = await request(`${base}${api(`/files/${file.id}?as=preview`)}`, { method: 'GET', dispatcher: agent, headers: { cookie } });
+            const ms = performance.now() - started;
+            const raw = Buffer.from(await res.body.arrayBuffer());
+            const type = String(res.headers['content-type'] ?? '');
+            const wanted = file.kind === 'pdf' ? 'application/pdf' : 'image/';
+            const problem = res.statusCode !== 200 ? null : raw.length === 0 ? 'the preview answered no bytes' : type.startsWith(wanted) ? null : `the preview answered ${type || 'no type'}`;
+            return { ok: res.statusCode === 200 && !problem, status: res.statusCode, ms, problem };
+        },
+        // A canvas opened (4.2b): its page read, the collaboration token, then the first sync of its 200 shapes, wall clock.
+        'canvas-open': async () => {
+            const started = performance.now();
+            const page = await call('GET', api(`/pages/${w.canvas.id}`));
+            if (!isOk(page.status)) return { ok: false, status: page.status, ms: NaN };
+            if (bodyOf(page)?.page?.kind !== 'CANVAS') return { ok: false, status: page.status, ms: NaN, problem: 'the page read is not a canvas' };
+            const minted = await call('POST', api(`/pages/${w.canvas.id}/collaboration-token`));
+            if (!isOk(minted.status)) return { ok: false, status: minted.status, ms: NaN };
+            const doc = new Y.Doc();
+            const provider = await attachDocument(bodyOf(minted).documentName, bodyOf(minted).token, doc);
+            const ms = performance.now() - started;
+            if (!provider) return { ok: false, status: 'error', ms: NaN, problem: 'the canvas did not sync within 10 s' };
+            const shapes = shapeCount(doc);
+            provider.destroy();
+            doc.destroy();
+            return { ok: shapes >= CANVAS_SHAPES, status: 200, ms, problem: shapes >= CANVAS_SHAPES ? null : `the canvas synced ${shapes} shapes, not ${CANVAS_SHAPES}` };
+        },
+        // Live updates (4.3a, decision 440). Connect until the stream's first event (`ready`), then close.
+        'stream-connect': async () => {
+            const started = performance.now();
+            const stream = await openNoticeStream(cookie);
+            if (stream.status !== 200) return { ok: false, status: stream.status, ms: NaN };
+            const ready = await stream.ready(10_000);
+            const ms = performance.now() - started;
+            await stream.close();
+            return { ok: !!ready, status: 200, ms, problem: ready ? null : 'the stream sent no ready event' };
+        },
+        // A notice for 20 changed ids, until the rows read has answered (the client's one read per batch).
+        'notice-place': single('GET', api(`/work-items/rows?ids=${placeIds.join(',')}`), (b) =>
+            Array.isArray(b?.rows) && b.rows.length === placeIds.length && b.rows.every((r) => r.access === 'read') ? null : 'the rows read did not answer every id',
+        ),
+        // A write by the heavy member, until a second signed-in session's open stream receives its notice.
+        'notice-delivery': async (run) => {
+            if (!live.delivery) {
+                const second = await signInAs(email);
+                const stream = await openNoticeStream(second.cookie);
+                if (stream.status !== 200) return { ok: false, status: stream.status, ms: NaN, problem: 'the watching stream did not open' };
+                if (!(await stream.ready())) return { ok: false, status: 'error', ms: NaN, problem: 'the watching stream sent no ready event' };
+                live.delivery = stream;
+            }
+            return editAndAwait(run, [live.delivery], 'delivery');
+        },
+        // 300 open streams in one workspace (30 accounts, ten each), one write, until the last stream receives it.
+        'notice-fanout': async (run) => {
+            if (!live.fanout) {
+                const sessions = await Promise.all(fanoutAddresses().map((a) => signInAs(a)));
+                const streams = [];
+                for (const sess of sessions) {
+                    for (let i = 0; i < FANOUT_STREAMS_PER_ACCOUNT; i++) {
+                        const stream = await openNoticeStream(sess.cookie);
+                        if (stream.status !== 200) {
+                            // Close what opened, or the next attempt starts over the caps.
+                            await Promise.all(streams.map((st) => st.close()));
+                            return { ok: false, status: stream.status, ms: NaN, problem: `stream ${streams.length + 1} of ${FANOUT_ACCOUNTS * FANOUT_STREAMS_PER_ACCOUNT} did not open${stream.reason ? ` (${stream.reason})` : ''}` };
+                        }
+                        streams.push(stream);
+                    }
+                }
+                const ready = await Promise.all(streams.map((st) => st.ready()));
+                if (ready.some((r) => !r)) {
+                    await Promise.all(streams.map((st) => st.close()));
+                    return { ok: false, status: 'error', ms: NaN, problem: 'a fan-out stream sent no ready event' };
+                }
+                live.fanout = streams;
+            }
+            return editAndAwait(run, live.fanout, 'fanout');
+        },
+        _closeStreams: async () => {
+            await Promise.all([live.delivery, ...(live.fanout ?? [])].filter(Boolean).map((st) => st.close()));
+            live.delivery = null;
+            live.fanout = null;
+            if (canvasSocket) {
+                canvasSocket.destroy();
+                canvasSocket = null;
+            }
+        },
         _timelineExtra: () => timelineExtra,
         _roadmapExtra: () => roadmapExtra,
     };
@@ -446,6 +911,10 @@ async function runApi(world, writes) {
         }
         out[id] = { label: scenario.label, reportedBecause: scenario.reportedBecause, knownFinding: knownFindingAt(scenario, shape) ?? undefined, attempts };
     }
+    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
+    await runners._closeStreams();
+    // The canvas scenario's items (4.2c) go with the pass that made them.
+    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
     return out;
 }
 
@@ -627,4 +1096,5 @@ fs.writeFileSync(path.join(args.out, 'perf-summary.md'), markdown);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 process.stdout.write(markdown);
 await agent.close();
+await streamAgent.close();
 process.exit(verdict.failed ? 1 : 0);

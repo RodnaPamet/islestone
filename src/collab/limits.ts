@@ -1,7 +1,16 @@
 /**
  * The collaboration server's caps and rate limits (sub-phase 4.1b;
  * docs/collaboration.md, "Caps and rate limits"; ADR 0015 §9; owner decision
- * 362, whose values these are; H4 sets the final ones).
+ * 362, whose values these are, as amended by decision 438 for 4.3c's
+ * presence rooms; H4 sets the final ones).
+ *
+ * Since 4.3c one socket per tab carries every page and every item's presence
+ * room (decision 434). Each document a socket joins is its own connection
+ * (Hocuspocus authenticates each), so the message, byte and awareness rates
+ * below are per document on a socket, never shared by the socket's documents,
+ * and the connection caps count the documents across a person's sockets,
+ * pages and presence rooms together, each kind counted on its own for the
+ * metric (`collab.connections.open`, by kind).
  *
  * Counted in the server's memory: there is one instance (decision 359), so
  * the counts are exact, as the app's in-memory rate limits are with one app
@@ -15,17 +24,24 @@ export const COLLAB_LIMITS = {
     stateBytes: 4 * 1024 * 1024,
     /** One WebSocket message; also `maxPayload`, before authentication. */
     messageBytes: 1024 * 1024,
-    /** Messages per connection: 60 a second, bursts to 120. */
+    /** Messages per document on a socket: 60 a second, bursts to 120 (decision 438: per document). */
     messagesPerSecond: 60,
     messageBurst: 120,
     /** Bytes of messages per connection: 4 MB a minute. */
     updateBytesPerMinute: 4 * 1024 * 1024,
-    /** One person's awareness state, and 20 updates a second per connection. */
+    /**
+     * One person's awareness state, and 20 updates a second per document on a
+     * socket; an update past the rate is dropped, never the connection closed
+     * (decision 362's "the update refused"; issue #148).
+     */
     awarenessBytes: 2 * 1024,
     awarenessPerSecond: 20,
-    /** Open page connections per person per workspace, and per workspace. */
-    connectionsPerPerson: 10,
-    connectionsPerWorkspace: 300,
+    /**
+     * Open documents (pages and presence rooms together) per person per
+     * workspace, and per workspace (decision 438: 30 and 600, from 10 and 300).
+     */
+    connectionsPerPerson: 30,
+    connectionsPerWorkspace: 600,
     /** WebSocket upgrades per IP address per minute. */
     upgradesPerIpPerMinute: 30,
 } as const;
@@ -55,7 +71,7 @@ export class TokenBucket {
     }
 }
 
-/** One connection's message limits: a count bucket and a bytes bucket. */
+/** One connection's (one document on a socket) message limits: a count bucket, a bytes bucket and awareness. */
 export class ConnectionRate {
     private readonly messages: TokenBucket;
     private readonly bytes: TokenBucket;
@@ -107,9 +123,13 @@ export class WindowCounter {
     }
 }
 
-/** The open page connections, by workspace and by person (the connection caps). */
+/** What a connection is to: a page (and, from 4.2b, a canvas) or an item's presence room. */
+export type ConnectionKind = 'page' | 'item';
+
+/** The open connections, by workspace and by person (the connection caps), and by kind (the metric). */
 export class ConnectionRegistry {
-    private readonly byKey = new Map<string, { tenantId: string; userId: string }>();
+    private readonly byKey = new Map<string, { tenantId: string; userId: string; kind: ConnectionKind }>();
+    private readonly perKind: Record<ConnectionKind, number> = { page: 0, item: 0 };
     private readonly perTenant = new Map<string, number>();
     private readonly perPerson = new Map<string, number>();
 
@@ -120,9 +140,10 @@ export class ConnectionRegistry {
         return null;
     }
 
-    add(key: string, tenantId: string, userId: string): void {
+    add(key: string, tenantId: string, userId: string, kind: ConnectionKind = 'page'): void {
         if (this.byKey.has(key)) return;
-        this.byKey.set(key, { tenantId, userId });
+        this.byKey.set(key, { tenantId, userId, kind });
+        this.perKind[kind] += 1;
         this.perTenant.set(tenantId, (this.perTenant.get(tenantId) ?? 0) + 1);
         const person = `${tenantId}|${userId}`;
         this.perPerson.set(person, (this.perPerson.get(person) ?? 0) + 1);
@@ -132,6 +153,7 @@ export class ConnectionRegistry {
         const entry = this.byKey.get(key);
         if (!entry) return;
         this.byKey.delete(key);
+        this.perKind[entry.kind] -= 1;
         const decrement = (map: Map<string, number>, k: string) => {
             const next = (map.get(k) ?? 1) - 1;
             if (next <= 0) map.delete(k);
@@ -143,6 +165,11 @@ export class ConnectionRegistry {
 
     get size(): number {
         return this.byKey.size;
+    }
+
+    /** Open connections of one kind (the `collab.connections.open` gauge). */
+    count(kind: ConnectionKind): number {
+        return this.perKind[kind];
     }
 }
 

@@ -22,6 +22,7 @@ import { createWatcherNotifications, type WatcherActivityKind } from '../notific
 import { createWorkItemDueNotification } from '../notifications/work-item-due';
 import { enqueueEmail } from '../notifications/enqueue';
 import { emailDeliveryFor, memberDeliveries } from '../notifications/settings';
+import { FileRepository } from '../repositories/FileRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import {
     WorkItemRepository,
@@ -92,8 +93,14 @@ export function customFieldsOf(values: WorkItemListRow['customFieldValues'] | un
 
 /** The list and response shape of a work item. */
 export function toWorkItemDto(row: WorkItemListRow) {
-    const { project, labels, startDate, dueDate, customFieldValues, priorityRank: _rank, recurrenceRule, occurrenceOn, reviewRounds, ...rest } = row;
+    const { project, labels, startDate, dueDate, customFieldValues, priorityRank: _rank, recurrenceRule, occurrenceOn, reviewRounds, ...all } = row;
     void _rank;
+    // A row read with its description (a create's or an update's) never carries
+    // the stored text or document out here: the detail read answers the
+    // description as a document (4.1g, `getWorkItem`), and a list row has none.
+    const { description: _text, descriptionJson: _json, ...rest } = all as typeof all & { description?: unknown; descriptionJson?: unknown };
+    void _text;
+    void _json;
     return {
         ...rest,
         key: formatKey(project.keyPrefix, row.number),
@@ -118,9 +125,39 @@ export function toWorkItemDto(row: WorkItemListRow) {
 
 export type WorkItemDto = ReturnType<typeof toWorkItemDto>;
 
+/** A list row with the item's own live, listed files counted (the paperclip; owner decision 517). */
+export type WorkItemListDto = WorkItemDto & { attachmentCount: number };
+
+/**
+ * The paperclip (owner decision 517): one grouped count of a page's items'
+ * own attachments, read after the page by `workItemId IN`, never a join or
+ * a `_count` in the page's own read (Prisma's aggregated every attachment of
+ * the workspace and took the list off its indexes). Only the list's reads
+ * carry it: the list, a board column, My Work and the two live reads.
+ */
+export async function withAttachmentCounts<T extends { id: string }>(
+    db: PrismaTx,
+    ctx: RequestContext,
+    rows: readonly T[],
+): Promise<Array<T & { attachmentCount: number }>> {
+    const counts = await FileRepository.countListedByItems(db, ctx, rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, attachmentCount: counts.get(r.id) ?? 0 }));
+}
+
 /** The reminder zone, falling back to UTC when unset. */
 export function notificationsTz(): string {
     return (env.NOTIFICATIONS_TZ as string | undefined) || 'UTC';
+}
+
+/**
+ * The read gate (sub-phase 4.3c, an item's presence room): the live item,
+ * visible to the caller, archived projects' items included as the detail
+ * reads them; a missing, deleted or invisible item is a 404. One statement.
+ */
+export async function loadReadableItem(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string): Promise<WorkItemGateRow> {
+    const item = await WorkItemRepository.findVisible(db, ctx, v, id);
+    if (!item) throw notFound('Work item not found');
+    return item;
 }
 
 /**

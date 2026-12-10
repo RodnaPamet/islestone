@@ -39,6 +39,11 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     TenantNotificationSettings: 'tests/integration/notification-tables-isolation.test.ts',
     NotificationPreference: 'tests/integration/notification-preferences.test.ts',
     RecipientList: 'tests/integration/recipient-lists.test.ts',
+    // Sub-phase 4.5a: checklists and their three version tables.
+    Checklist: 'tests/integration/checklists.test.ts',
+    ChecklistVersion: 'tests/integration/checklists.test.ts',
+    ChecklistSection: 'tests/integration/checklists.test.ts',
+    ChecklistCheck: 'tests/integration/checklists.test.ts',
     RecipientListMember: 'tests/integration/recipient-lists.test.ts',
     Mention: 'tests/integration/mentions.test.ts',
     SearchVector: 'tests/integration/search-vectors.test.ts',
@@ -76,6 +81,20 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     // Sub-phase 4.1a.
     Page: 'tests/integration/pages.test.ts',
     PageContent: 'tests/integration/pages.test.ts',
+    PageWatcher: 'tests/integration/page-mentions.test.ts',
+    PageItemMention: 'tests/integration/page-mentions.test.ts',
+    // Sub-phase 4.4a.
+    StoredFile: 'tests/integration/files-isolation.test.ts',
+    AttachmentSearchVector: 'tests/integration/files-isolation.test.ts',
+    Attachment: 'tests/integration/files-isolation.test.ts',
+    FileUpload: 'tests/integration/files-isolation.test.ts',
+    TenantFileUsage: 'tests/integration/files-isolation.test.ts',
+    TenantFileSettings: 'tests/integration/files-isolation.test.ts',
+    StoredFileRemoval: 'tests/integration/files-isolation.test.ts',
+    // Sub-phase 4.1e.
+    PageVersion: 'tests/integration/page-versions.test.ts',
+    // Sub-phase 4.1f.
+    PageSearchVector: 'tests/integration/page-search.test.ts',
     // Sub-phases 2.1–2.2.
     Team: 'tests/integration/work-tables-isolation.test.ts',
     WorkflowState: 'tests/integration/work-tables-isolation.test.ts',

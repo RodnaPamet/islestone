@@ -6,7 +6,8 @@
  *   assignee, "due in N days", custom-field values (as on a create) and
  *   sub-items (titles).
  * - A project template's content is a versioned document
- *   (`ProjectTemplateContentSchema`, version 1), stored as one encrypted
+ *   (`ProjectTemplateContentSchema`, version 1, or 2 since 4.1g with
+ *   item-text documents for descriptions), stored as one encrypted
  *   string: custom fields with options, milestones with `dueInDays`, item
  *   templates and starter items with sub-items, and (roadmap 3.1) the
  *   project's due date as `projectDueInDays`. Types and labels are named,
@@ -18,6 +19,16 @@ import { z } from 'zod';
 import { CustomFieldValuesInputSchema } from '@/lib/schemas/custom-field';
 import { EstimateMinutesSchema, EstimatePointsSchema, WORK_ITEM_PRIORITIES } from '@/lib/schemas/work-item';
 import { CUSTOM_FIELD_TYPES } from '@/lib/work-items/custom-fields';
+import { ItemTextDocumentInputSchema, itemTextInputSchema } from '@/lib/schemas/item-text';
+import {
+    CHECKLIST_CHECKS_MAX,
+    CHECKLIST_CHECK_TITLE_MAX,
+    CHECKLIST_DESCRIPTION_MAX,
+    CHECKLIST_GUIDANCE_MAX,
+    CHECKLIST_NAME_MAX,
+    CHECKLIST_SECTIONS_MAX,
+    CHECKLIST_SECTION_TITLE_MAX,
+} from '@/lib/checklists/types';
 
 const Id = z.string().min(1).max(64);
 
@@ -33,12 +44,17 @@ export const TEMPLATE_LIMITS = {
     milestones: 50,
     itemTemplates: 50,
     items: 200,
+    /** A project's checklists a template carries (4.5a, rule 13). */
+    checklists: 20,
     contentBytes: 256 * 1024,
 } as const;
 
 const Name = z.string().min(1).max(TEMPLATE_LIMITS.nameLength);
 const Title = z.string().min(1).max(TEMPLATE_LIMITS.titleLength);
-const Description = z.string().max(TEMPLATE_LIMITS.descriptionLength);
+/** An item template's description (4.1g, decision 371): a document, or a plain string accepted for good. */
+const Description = itemTextInputSchema(TEMPLATE_LIMITS.descriptionLength);
+/** A project template's text in its content: version 1 holds plain text, version 2 a document (decision 371). */
+const ContentText = z.union([z.string().max(TEMPLATE_LIMITS.descriptionLength), ItemTextDocumentInputSchema]);
 const DueInDays = z.number().int().min(0).max(TEMPLATE_LIMITS.dueInDaysMax);
 const SubItem = z.object({ title: Title }).strict();
 const SubItems = z.array(SubItem).max(TEMPLATE_LIMITS.subItems);
@@ -89,7 +105,7 @@ export const UpdateWorkItemTemplateSchema = z
 
 const ContentItemBase = {
     title: Title,
-    description: Description.nullable(),
+    description: ContentText.nullable(),
     typeName: Name.nullable(),
     priority: z.enum(WORK_ITEM_PRIORITIES),
     labelNames: z.array(Name).max(50),
@@ -104,9 +120,55 @@ const ContentItemBase = {
     estimateMinutes: EstimateMinutesSchema.nullable().optional(),
 };
 
+/**
+ * A project's checklist in a template (4.5a, rule 13): its current version's
+ * content by value, its failure-item types and its default recipient list by
+ * name (a workspace list only), no keys, no suggested signer (people are not
+ * carried). Applied as the new project's checklist, version 1.
+ */
+const ContentChecklist = z
+    .object({
+        name: z.string().min(1).max(CHECKLIST_NAME_MAX),
+        description: z.string().max(CHECKLIST_DESCRIPTION_MAX).nullable(),
+        recipientListName: z.string().min(1).max(200).nullable(),
+        sections: z
+            .array(
+                z
+                    .object({
+                        title: z.string().min(1).max(CHECKLIST_SECTION_TITLE_MAX),
+                        signOffRequired: z.boolean(),
+                        checks: z
+                            .array(
+                                z
+                                    .object({
+                                        title: z.string().min(1).max(CHECKLIST_CHECK_TITLE_MAX),
+                                        guidance: z.string().max(CHECKLIST_GUIDANCE_MAX).nullable(),
+                                        evidenceRequired: z.boolean(),
+                                        failNeedsWorkItem: z.boolean(),
+                                        notApplicableAllowed: z.boolean(),
+                                        workItemTypeName: Name.nullable(),
+                                    })
+                                    .strict(),
+                            )
+                            .max(CHECKLIST_CHECKS_MAX),
+                    })
+                    .strict(),
+            )
+            .max(CHECKLIST_SECTIONS_MAX),
+    })
+    .strict();
+
+export type ProjectTemplateChecklist = z.infer<typeof ContentChecklist>;
+
 export const ProjectTemplateContentSchema = z
     .object({
-        version: z.literal(1),
+        /**
+         * 1: descriptions are plain text, read through the converter (4.1g,
+         * decision 371); 2: descriptions are item-text documents, checked
+         * node by node by `sanitizeRichTextDocument` when the template is
+         * saved and again when it is used. Every save writes 2.
+         */
+        version: z.union([z.literal(1), z.literal(2)]),
         customFields: z
             .array(
                 z
@@ -137,9 +199,23 @@ export const ProjectTemplateContentSchema = z
          * is a project without one.
          */
         projectDueInDays: DueInDays.nullable().optional(),
+        /**
+         * The project's checklists (4.5a, rule 13): optional inside versions 1
+         * and 2, so content saved before has none.
+         */
+        checklists: z.array(ContentChecklist).max(TEMPLATE_LIMITS.checklists).optional(),
     })
     .strict()
     .superRefine((c, ctx) => {
+        const wantString = c.version === 1;
+        const checkText = (value: unknown, path: (string | number)[]) => {
+            if (value === null || value === undefined) return;
+            if ((typeof value === 'string') !== wantString) {
+                ctx.addIssue({ code: 'custom', path, message: wantString ? 'Version 1 holds plain text.' : 'Version 2 holds item-text documents.' });
+            }
+        };
+        c.itemTemplates.forEach((t, i) => checkText(t.description, ['itemTemplates', i, 'description']));
+        c.items.forEach((t, i) => checkText(t.description, ['items', i, 'description']));
         for (const [i, item] of c.items.entries()) {
             if (item.milestoneIndex !== null && item.milestoneIndex >= c.milestones.length) {
                 ctx.addIssue({ code: 'custom', path: ['items', i, 'milestoneIndex'], message: 'Names a milestone the template does not hold.' });

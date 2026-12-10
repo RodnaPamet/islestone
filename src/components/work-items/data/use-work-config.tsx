@@ -6,9 +6,17 @@
  * sets, so filter options and lane headers never depend on which rows a
  * cursor page happened to load.
  *
+ * On a live view (4.3b, decision 429: `live`), a project's, a cycle's or a
+ * milestone's change refreshes the server page that read it, debounced a
+ * second, so its options and lanes follow; pages that are not live views
+ * (workload, analytics, intake) read it once, as before.
+ *
  * Written fresh for Islestone (sub-phase 2.3).
  */
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+
+import { useChangeNotices } from '@/components/live/live-updates';
 
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import type { Member, ViewCycle, ViewMilestone, ViewState, WorkItemViewConfig, WorkflowStateCategory } from '@/lib/work-items/types';
@@ -85,9 +93,38 @@ export function indexConfig(config: WorkItemViewConfig): WorkConfigIndex {
 
 const ConfigContext = createContext<WorkConfigIndex | null>(null);
 
-export function WorkConfigProvider({ config, children }: { config: WorkItemViewConfig; children: ReactNode }) {
+/** The notices that change what the view configuration holds. */
+export const CONFIG_NOTICE_KINDS = ['project', 'cycle', 'milestone'] as const;
+/** A burst of configuration notices is one refresh. */
+export const CONFIG_REFRESH_MS = 1_000;
+
+function LiveConfigRefresh() {
+    const router = useRouter();
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(
+        () => () => {
+            if (timer.current) clearTimeout(timer.current);
+        },
+        [],
+    );
+    useChangeNotices(CONFIG_NOTICE_KINDS, () => {
+        if (timer.current) return;
+        timer.current = setTimeout(() => {
+            timer.current = null;
+            router.refresh();
+        }, CONFIG_REFRESH_MS);
+    });
+    return null;
+}
+
+export function WorkConfigProvider({ config, live = false, children }: { config: WorkItemViewConfig; live?: boolean; children: ReactNode }) {
     const value = useMemo(() => indexConfig(config), [config]);
-    return <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>;
+    return (
+        <ConfigContext.Provider value={value}>
+            {live && <LiveConfigRefresh />}
+            {children}
+        </ConfigContext.Provider>
+    );
 }
 
 export function useWorkConfig(): WorkConfigIndex {
@@ -95,9 +132,9 @@ export function useWorkConfig(): WorkConfigIndex {
     return useMemo(() => ctx ?? indexConfig(EMPTY), [ctx]);
 }
 
-/** The active members a picker offers (`GET /users/assignable`). */
-export function useMembers() {
-    const { data, error, isLoading } = useTenantSWR<Member[]>('/users/assignable');
+/** The active members a picker offers (`GET /users/assignable`); `enabled` false reads nothing. */
+export function useMembers(enabled = true) {
+    const { data, error, isLoading } = useTenantSWR<Member[]>(enabled ? '/users/assignable' : null);
     const members = useMemo(() => data ?? [], [data]);
     const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
     return { members, byId, error, isLoading };

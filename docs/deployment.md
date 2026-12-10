@@ -26,12 +26,15 @@ The stack (`deploy/docker-compose.prod.yml`, the canonical file):
 | `app` | `islestone-app` | `ghcr.io/rodnapamet/islestone` | 1024 MB | The Next.js standalone server, port 3000 |
 | `worker` | `islestone-worker` | `ghcr.io/rodnapamet/islestone-worker` | 768 MB | The BullMQ worker and the scheduler |
 | `collab` | `islestone-collab` | `ghcr.io/rodnapamet/islestone-worker` | 384 MB | The collaboration server (`dist/collab.mjs`): page editing over WebSockets (sub-phase 4.1b; "The collaboration server" below) |
+| `clamav` | `islestone-clamav` | `clamav/clamav:1.4.7`, pinned by index digest | 1536 MB | clamd, the file check's scanner (sub-phase 4.4a; "ClamAV" below) |
 | `watchtower` | `islestone-watchtower` | `containrrr/watchtower:1.7.1` | 128 MB | Rolls `app`, `worker`, `collab` and `migrate` onto new images |
 
-The long-running services sum to 4.5 GB of the roughly 11 GB the VM has free
-(4 GB until sub-phase 4.1b added the collaboration server, owner decision 357);
-`tests/unit/deploy/compose-prod.test.ts` holds that ceiling, every limit, and
-Node's heap ceiling below each Node container's limit.
+The long-running services sum to 6,016 MB, within a ceiling of 6 GB of the
+roughly 11 GB the VM has free (4 GB until sub-phase 4.1b added the
+collaboration server, owner decision 357; 4.5 GB until sub-phase 4.4a added
+ClamAV, decision 450); `tests/unit/deploy/compose-prod.test.ts` holds that
+ceiling, every limit, and Node's heap ceiling below each Node container's
+limit.
 
 **Networks.** Every service is on `islestone_internal`, a plain bridge that
 publishes no port. Only `app` and `collab` also join `agrent_internal`, the
@@ -574,6 +577,149 @@ Google's revoke endpoint: tokens are destroyed locally.
 `login.microsoftonline.com`. No CSP change. No deployment egress allowlist
 exists today; if one is added, these hosts join it.
 
+## Files
+
+Sub-phase 4.4a ([`docs/files.md`](files.md); owner decisions 449, 450 and
+453). The app and the worker keep uploaded files in one store and check every
+file for malware before anyone can download it. Nothing in this section is
+needed to run the rest of the product: with `STORAGE_PROVIDER` empty there is
+no store, and Settings → Files says nothing can be attached.
+
+**The pieces on the VM.**
+
+- The `islestone-uploads` volume, mounted at `/var/lib/islestone/uploads` in
+  the app and the worker (`FILE_UPLOAD_STAGING_PATH`). An upload waits there
+  for its file check. One app container shares it with the worker (decision
+  50); a second app container would move staging off the volume first.
+- `islestone-clamav` (below), reached by the app and the worker at
+  `islestone-clamav:3310` (`CLAMAV_HOST`, fixed in the compose file).
+- The store: the file bucket (below), named in `.env.prod`.
+
+**Production refuses to start** (the schema in `src/env.ts`, then
+`src/lib/security/startup-file-storage-check.ts` from both
+`src/instrumentation-node.ts` and `scripts/worker.ts`):
+
+- `STORAGE_PROVIDER=s3` with any of `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`,
+  `S3_ACCESS_KEY_ID` or `S3_SECRET_ACCESS_KEY` missing;
+- `STORAGE_PROVIDER=local` unless `FILE_STORAGE_LOCAL_IN_PRODUCTION=1` says
+  so on purpose;
+- a store without `CLAMAV_HOST`: a file is never marked clean without a check;
+- `FILE_CHECK_FAKE_SCANNER=1`, the test scanner.
+
+### The file bucket
+
+Decision 449: Google Cloud Storage, through its S3-compatible XML API, in the
+VM's region, written with the HMAC key of a service account of its own.
+Google already hosts the VM and the backups; the bucket adds no
+sub-processor (`docs/sub-processors.md`, Google Cloud).
+
+Why a dedicated account and not the VM's: every container on the VM can ask
+the metadata server for the VM account's token, Agrent's and Playerz's
+included. An HMAC key lives only in Islestone's `.env.prod` and is rotated
+alone.
+
+**One-time setup**, run by an operator from a workstation signed in to
+`gcloud`, with the owner's approval. Nothing in this repository creates these.
+
+```bash
+PROJECT=hazel-design-419410
+BUCKET=gs://islestone-files-hazel-design-419410
+SA=islestone-files@${PROJECT}.iam.gserviceaccount.com
+
+# 1. The bucket: beside the VM, uniform bucket-level access, public access
+#    prevented. Soft delete keeps its default seven days: the recovery
+#    window for a file removed by mistake.
+gcloud storage buckets create "$BUCKET" --project "$PROJECT" --location europe-west1 \
+  --default-storage-class STANDARD --uniform-bucket-level-access --public-access-prevention
+
+# 2. A service account of its own, with object access on this bucket only.
+#    No project role.
+gcloud iam service-accounts create islestone-files --project "$PROJECT" \
+  --display-name "Islestone files"
+gcloud storage buckets add-iam-policy-binding "$BUCKET" \
+  --member "serviceAccount:${SA}" --role roles/storage.objectAdmin
+
+# 3. Its HMAC key. The command prints the access ID and the secret once.
+gcloud storage hmac create "$SA" --project "$PROJECT"
+
+# 4. Check: no CORS rule (the browser never calls the bucket from script, only
+#    top-level downloads, decision 460), public access prevented.
+gcloud storage buckets describe "$BUCKET" \
+  --format='yaml(cors_config,iam_configuration,public_access_prevention,soft_delete_policy)'
+```
+
+Then, in `/opt/islestone/.env.prod`:
+
+```
+STORAGE_PROVIDER=s3
+S3_ENDPOINT=https://storage.googleapis.com
+S3_REGION=europe-west1
+S3_BUCKET=islestone-files-hazel-design-419410
+S3_ACCESS_KEY_ID=<the access ID>
+S3_SECRET_ACCESS_KEY=<the secret>
+```
+
+and `deploy/apply.sh`, then `CONFIRM=1 deploy/apply.sh`. `S3_FORCE_PATH_STYLE`
+stays empty for Google. **Rotating the key:** create a second key (step 3),
+put it in `.env.prod`, apply, then deactivate and delete the old one
+(`gcloud storage hmac update <old access ID> --deactivate`, then
+`gcloud storage hmac delete <old access ID>`).
+
+**What was not verified before it shipped** (4.4a). The S3 provider's
+tests read the client it builds and the links it signs (SigV4, five minutes,
+`X-Amz-Expires=300`); nothing was sent to `storage.googleapis.com`. The SDK
+(3.1173.0) adds CRC32 checksums to every upload by default, which Google's
+XML API has refused; the provider sets `requestChecksumCalculation` and
+`responseChecksumValidation` to `WHEN_REQUIRED`, read in the installed SDK.
+A presigned GET, a multipart upload with an HMAC key and those checksum
+settings are to be checked against the bucket once it exists: attach a file
+(4.4b), download it through its link, and remove it.
+
+**Backups.** `deploy/backup.sh` dumps Postgres; the bucket is not in the
+dump. The bucket's soft delete (seven days) is the recovery for files, and
+object versioning may be turned on by the operator. A restore of the database
+brings back rows whose objects the bucket still holds.
+
+### ClamAV
+
+Decision 450: `islestone-clamav`, the upstream `clamav/clamav` image at the
+1.4 long-term-support line, pinned by its index digest, on
+`islestone_internal` only. ClamAV is GPL-2.0; Islestone neither links nor
+ships it, and talks to clamd over TCP (INSTREAM).
+
+- **Memory.** Concurrent signature reload is off
+  (`CLAMD_CONF_ConcurrentDatabaseReload=no`), so clamd holds one database at a
+  time: about 1.5 GB (`mem_limit: 1536m`; 946 MiB measured at rest on 4.4a's build machine). inflect-compliance runs it with
+  the reload on at 3 GB and measured a 2,123 MiB peak, which is two databases
+  at once. With the reload off a check waits for the minute or so of each
+  reload, a few times a day. That is the reason the stack's ceiling rose from
+  4.5 GB to 6 GB and not 7.5 GB.
+- **Limits.** `StreamMaxLength` and `MaxFileSize` are the per-file ceiling
+  (100 MB, `FILE_MAX_BYTES`), `MaxScanSize` four times it, with
+  `AlertExceedsMax` and `AlertEncrypted` on: a ZIP past the limits, or a
+  password-protected one, is reported as `Heuristics.Limits` /
+  `Heuristics.Encrypted` and the file ends "Could not be checked". Raising
+  `FILE_MAX_BYTES` raises these in the compose file in the same change.
+- **Signatures.** freshclam inside the container downloads them from
+  `database.clamav.net` (a download; no data leaves) into the
+  `islestone-clamav-db` volume, so a restart does not fetch them again. The
+  image also carries a database from its build, so the first start serves
+  checks before its first update.
+- **Health.** The image's `clamdcheck.sh` (clamd's `PING`), 180 seconds'
+  start period.
+- **Updates.** Never rolled by Watchtower: the signatures update themselves,
+  and the image moves by a change of its digest in the compose file, applied
+  with `apply.sh`.
+- **When it is down.** The app serves everything but new files; the worker's
+  check retries an upload after 1, 5, 30, 120 and 360 minutes, then stores it
+  "Could not be checked" (held, never served). `/api/readyz` does not fail on
+  it.
+
+CI's `Integration` job runs the same image with freshclam off
+(`CLAMAV_NO_FRESHCLAMD=true`, the image's own database): every run reaching
+`database.clamav.net` would be throttled, and the EICAR test string is in the
+main database the image ships.
+
 ## Backups and the restore drill
 
 `deploy/backup.sh` runs `pg_dump --format=custom` inside `islestone-postgres`
@@ -750,6 +896,16 @@ redirect is now the middleware's, with an empty body, because as a page it
 streamed the layout's shell with the person's name and email (10044). Run
 locally against the built app on 2026-11-26 (ZAP 2.16.1, the action's
 arguments): no alert but the excused ones.
+
+Rule 10110 (Dangerous JS Functions) is excused by owner decision 515 (issue
+#47). Its one match is `mexp.eval()` in the chart chunk:
+math-expression-evaluator 1.4.0, reached through @visx/text 4.0.0 and
+reduce-css-calc 1.3.0 to work out CSS `calc()`. That library parses arithmetic
+itself and never calls JavaScript `eval` or `Function`. Two checks keep the
+excuse true of Islestone's own code. The production `script-src` refuses
+`'unsafe-eval'` (`tests/unit/csp.test.ts`). ESLint refuses `eval`, implied
+eval and `new Function` in `src/` (`no-eval`, `no-implied-eval`,
+`no-new-func`).
 
 `tests/guards/security-scan-deferral.test.ts` keeps them blocking: a workflow
 that holds a non-blocking scan (Trivy `exit-code` other than `"1"`, ZAP

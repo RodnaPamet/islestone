@@ -193,7 +193,7 @@ describeFn('the collaboration server', () => {
             typeParagraph(b, 'from mia');
             await waitFor(() => paragraphs(a).length === 2 && paragraphs(b).length === 2, 'convergence');
             expect(paragraphs(a)).toEqual(paragraphs(b));
-            await waitFor(async () => (await content(page.id)).schemaRevision === 1 && (await content(page.id)).stateBytes > 0, 'the store');
+            await waitFor(async () => (await content(page.id)).schemaRevision === 3 && (await content(page.id)).stateBytes > 0, 'the store');
 
             // Encrypted at rest: the raw row holds ciphertext, not the words.
             const [raw] = await prisma.$queryRaw<Array<{ state: string; contentJson: string; plainText: string }>>`
@@ -317,6 +317,22 @@ describeFn('the collaboration server', () => {
             await waitFor(() => a.provider.isSynced && a.scope() === 'read-write', 'synced');
             await setProjectArchived(people.olive!.ctx, projectId, true);
             try {
+                await collab.handleNotice(tenantId, { kind: 'page', op: 'scope', pageId: page.id });
+                await waitFor(() => a.stateless.some((s) => s.includes('"read"')), 'the downgrade');
+            } finally {
+                await setProjectArchived(people.olive!.ctx, projectId, false);
+            }
+        });
+
+        it("a page's comments notice re-checks nobody (decision 487); a scope notice still does", async () => {
+            const page = await createPage(people.olive!.ctx, { projectId, title: 'Comments while open' });
+            const a = connect('max', page.id);
+            await waitFor(() => a.provider.isSynced && a.scope() === 'read-write', 'synced');
+            await setProjectArchived(people.olive!.ctx, projectId, true);
+            try {
+                await collab.handleNotice(tenantId, { kind: 'page', op: 'comments', pageId: page.id });
+                await new Promise((r) => setTimeout(r, 300));
+                expect(a.stateless.some((s) => s.includes('"read"'))).toBe(false);
                 await collab.handleNotice(tenantId, { kind: 'page', op: 'scope', pageId: page.id });
                 await waitFor(() => a.stateless.some((s) => s.includes('"read"')), 'the downgrade');
             } finally {

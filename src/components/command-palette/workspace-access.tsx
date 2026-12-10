@@ -23,10 +23,16 @@
  * timer is on, and an item's Time panel registers Start while it is open and
  * offers one. Each is keyed by workspace and used only for the workspace in
  * the URL, as the access is; the panel and the chrome asked the server first.
+ *
+ * Sub-phase 4.1f adds `mayReadPages` (`mayReadPagesOf`, the Pages entry's
+ * rule): the palette searches pages (`/search/pages`) only when it is true,
+ * so a member without `pages.view` never sends a request the route refuses.
+ * Sub-phase 4.4b adds `mayReadWorkItems` (`work_items.view`): the palette
+ * searches attachments' names (`/search/files`) only when it is true.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { timeLandingOf, useMayOpenSettings, useMayOpenTime } from '@/components/layout/nav-config';
+import { mayReadPagesOf, timeLandingOf, useMayOpenSettings, useMayOpenTime } from '@/components/layout/nav-config';
 import { usePermissions, useTenantContext } from '@/lib/tenant-context-provider';
 
 export interface PaletteWorkspaceAccess {
@@ -36,6 +42,10 @@ export interface PaletteWorkspaceAccess {
     mayOpenTime?: boolean;
     /** Where the Time entry opens (the sidebar's `timeLandingOf`): My time, or Time totals for a `time.view` holder alone. */
     timeLanding?: string;
+    /** Pages' rule (`mayReadPagesOf`, 4.1f): the palette searches pages only when true. */
+    mayReadPages?: boolean;
+    /** `work_items.view` (4.4b): the palette searches attachments' names only when true. */
+    mayReadWorkItems?: boolean;
 }
 
 /** The timer's actions the shell registers (3.4b). */
@@ -80,12 +90,15 @@ export function RegisterPaletteWorkspaceAccess() {
     const { tenantSlug } = useTenantContext();
     const mayOpenSettings = useMayOpenSettings();
     const mayOpenTime = useMayOpenTime();
-    const timeLanding = timeLandingOf(usePermissions());
+    const perms = usePermissions();
+    const timeLanding = timeLandingOf(perms);
+    const mayReadPages = mayReadPagesOf(perms);
+    const mayReadWorkItems = perms.work_items?.view === true;
     useEffect(() => {
         if (!setAccess) return;
-        setAccess({ tenantSlug, mayOpenSettings, mayOpenTime, timeLanding });
+        setAccess({ tenantSlug, mayOpenSettings, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems });
         return () => setAccess(null);
-    }, [setAccess, tenantSlug, mayOpenSettings, mayOpenTime, timeLanding]);
+    }, [setAccess, tenantSlug, mayOpenSettings, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems]);
     return null;
 }
 

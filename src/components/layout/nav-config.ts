@@ -16,7 +16,7 @@
 import type { Role } from '@prisma/client';
 import { useTranslations } from 'next-intl';
 
-import { Bell, CalendarRefresh, ChartArea2, Gauge6, Timer2, EnvelopeArrowRight, Folder, GridLayoutRows, InputField, MarketingTarget, Page2, UserCheck, Views } from '@inflect/ui/components/ui/icons/nucleo';
+import { Bell, CalendarRefresh, SquareCheck, ChartArea2, Gauge6, Timer2, EnvelopeArrowRight, Folder, GridLayoutRows, InputField, MarketingTarget, Page2, UserCheck, Views } from '@inflect/ui/components/ui/icons/nucleo';
 import { membershipOpensAdminConsole } from '@/lib/auth/edge-admin-roles';
 import type { PermissionSet } from '@/lib/permissions';
 import { usePendingIntakeCount } from '@/components/intake/data/intake-data';
@@ -50,6 +50,8 @@ export const NAV_PATHS = {
     analytics: '/analytics',
     // Sub-phase 4.1a (decision 341): Workspace pages, the workspace's page tree.
     pages: '/pages',
+    // Sub-phase 4.5a (decision 479): the Checklists page; its Walkthroughs tab with 4.5b.
+    checklists: '/checklists',
     settings: '/settings',
 } as const;
 
@@ -185,9 +187,11 @@ export function useNavSections(): NavSectionDef[] {
                     href: tenantHref(NAV_PATHS.pages),
                     label: t('pages'),
                     icon: Page2,
-                    visible: PAGES_IN_SIDEBAR && perms.pages?.view === true,
+                    visible: PAGES_IN_SIDEBAR && mayReadPagesOf(perms),
                     activePrefix: tenantHref(PAGES_AREA),
                 },
+                // Sub-phase 4.5a (decisions 467 and 479: `checklists.view`): the Checklists page.
+                { key: 'checklists', href: tenantHref(NAV_PATHS.checklists), label: t('checklists'), icon: SquareCheck, visible: perms.checklists?.view === true, activePrefix: tenantHref(NAV_PATHS.checklists) },
                 // Every member who sees projects may send a request through an open form.
                 { key: 'forms', href: tenantHref(NAV_PATHS.forms), label: t('forms'), icon: InputField, visible: perms.projects?.view === true },
                 { key: 'views', href: tenantHref(NAV_PATHS.views), label: t('views'), icon: Views, visible: perms.views?.view === true },
@@ -226,6 +230,14 @@ export function mayOpenTimeOf(perms: PermissionSet): boolean {
 /** Where the Time entry opens: My time for whoever records or approves time, else Time totals (a `time.view` holder alone, 3.4d). */
 export function timeLandingOf(perms: PermissionSet): string {
     return perms.time?.track === true || perms.time?.approve === true ? NAV_PATHS.time : NAV_PATHS.timeTotals;
+}
+
+/**
+ * Pages' rule (4.1a, decision 339): a holder of `pages.view`, the key every
+ * page route takes. The Pages entry and (4.1f) the palette's Pages group ask it.
+ */
+export function mayReadPagesOf(perms: PermissionSet): boolean {
+    return perms.pages?.view === true;
 }
 
 /** Whether the current member may open the Time entry (`mayOpenTimeOf`). */

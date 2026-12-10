@@ -1,12 +1,12 @@
 /**
  * The mention bell (sub-phase 2.7d; owner decisions 128 and 130): one row per
  * person, who mentioned them on which item and a link, never the text; the
- * person's preference asked before the write, in one batch; the SSE event
- * carries the row's real id. And the email builder says the same, never more.
+ * person's preference asked before the write, in one batch; a content-free
+ * `notification` change notice per person written to (4.3a). And the email builder says the same, never more.
  */
 import { buildMentionDedupeKey, createMentionNotifications, mentionBody, type MentionNotificationTarget } from '@/app-layer/notifications/mention';
 import { buildWorkItemMentionedEmail } from '@/app-layer/notifications/templates';
-import { __resetNotificationBusForTests, subscribeToNotifications, type NotificationEvent } from '@/lib/notifications/notification-bus';
+import { openNoticeCollector } from '@/lib/live/collector';
 
 function target(overrides: Partial<MentionNotificationTarget> = {}): MentionNotificationTarget {
     return {
@@ -48,8 +48,6 @@ describe('mentionBody', () => {
 });
 
 describe('createMentionNotifications', () => {
-    beforeEach(() => __resetNotificationBusForTests());
-
     it('writes one WORK_ITEM_MENTIONED row per person, with the item and its link', async () => {
         const db = fakeDb();
         db.notification.createMany.mockResolvedValue({ count: 2 });
@@ -75,13 +73,12 @@ describe('createMentionNotifications', () => {
         expect(muted.notification.createMany).not.toHaveBeenCalled();
     });
 
-    it('publishes the inserted row with its real id', async () => {
+    it('records a content-free `notification` notice for the person, and reads no row back', async () => {
         const db = fakeDb();
-        const received: NotificationEvent[] = [];
-        subscribeToNotifications({ tenantId: 'tenant-1', userId: 'u1', send: (e) => received.push(e) });
+        const collector = openNoticeCollector(db, 'tenant-1');
         await createMentionNotifications(db as never, ['u1'], target());
-        expect(received).toHaveLength(1);
-        expect(received[0]).toMatchObject({ id: 'row-1', type: 'WORK_ITEM_MENTIONED', read: false });
+        expect(collector.intents).toEqual([{ kind: 'notification', userId: 'u1' }]);
+        expect(db.notification.findMany).not.toHaveBeenCalled();
     });
 });
 

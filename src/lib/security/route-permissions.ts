@@ -218,6 +218,17 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
             'audited and run by the worker as the caller (OWNER + ADMIN).',
     },
 
+    // ── Rich-text conversion (sub-phase 4.1g) ───────────────────────
+    {
+        path: new RegExp(`^${T}\\/admin\\/rich-text-conversion$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note:
+            'Converts this workspace\'s stored descriptions and comments to rich ' +
+            'text now (decisions 370 and 373), audited and run by the worker as ' +
+            'the caller (OWNER + ADMIN).',
+    },
+
     // ── Work items and their configuration (sub-phases 2.1–2.2) ─────
     // Every route under work-items, teams, projects, work-item-types and
     // labels; a specific path sits above its one-segment catch-all.
@@ -268,12 +279,42 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Key lookup (current prefix, retired prefix, alias).',
     },
     {
+        path: new RegExp(`^${T}\\/work-items\\/refs$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "A page's work-item chips (4.1c, decision 353): at most 100 ids in one statement, an invisible, deleted or missing item alike 'No access'.",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/rows$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "The rows read (4.3a, decision 430): the list rows of at most 100 changed items in one statement, an invisible, deleted or missing item alike 'none'.",
+    },
+    {
         path: new RegExp(`^${T}\\/search$`),
         methods: ['GET'],
         permission: 'projects.view',
         note:
             'Workspace search (2.7b): work-item titles and keys, project names. ' +
             'Project visibility narrows both reads; work items are skipped without work_items.view.',
+    },
+    {
+        path: new RegExp(`^${T}\\/search\\/files$`),
+        methods: ['GET'],
+        permission: 'projects.view',
+        note: "The palette's file hits (4.4b, decision 452): work items by an attachment's name, for a caller who reads work items.",
+    },
+    {
+        path: new RegExp(`^${T}\\/search\\/pages$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The palette's Pages group (4.1f, decision 347): titles, bodies and page comments in the trees the caller reads.",
+    },
+    {
+        path: new RegExp(`^${T}\\/search\\/page-files$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The palette's page hits by a file's name (4.4c, decision 452): pages by a listed attachment's name, their own or a page comment's.",
     },
     {
         path: new RegExp(`^${T}\\/users\\/assignable$`),
@@ -364,6 +405,114 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         methods: ['PATCH', 'DELETE'],
         permission: 'work_items.comment',
         note: 'Edit (author only) or delete (author, or an admin moderating) a comment; the usecase decides and audits the refusal.',
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/comments\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'work_items.comment',
+        note: "Remove one of a comment's files: its author only, never the marked answer's (4.4b, decisions 53 and 113).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/attachments$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "A visible item's own attachments and whether the caller may attach (4.4b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'work_items.edit',
+        note: "Remove one of an item's own attachments: soft, purged later (4.4b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/uploads$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: "Start an upload (tus creation, 4.4b): the usecase asks the parent's own write key, work_items.edit or work_items.comment.",
+    },
+    {
+        path: new RegExp(`^${T}\\/uploads\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'work_items.view',
+        note: "An upload's chunks and stop (tus, 4.4b): the caller's own upload only, anyone else's a 404.",
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "Download, preview or thumbnail of an available attachment whose parent the caller reads (4.4b, decisions 455 to 459).",
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+\\/content$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "The local store's download behind a five-minute token bound to the person and the attachment (4.4b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+\\/allow$`),
+        methods: ['POST'],
+        permission: 'admin.tenant_lifecycle',
+        note: '"Allow this file" (4.4c, decisions 462 and 520): an Owner lifts a hold with a reason; audited before the write.',
+    },
+    {
+        path: new RegExp(`^${T}\\/files\\/[^\\/]+\\/recheck$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: "Ask for a re-check of a held file whose parent the caller reads (4.4c, decision 462): a person's act.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/uploads$`),
+        methods: ['POST'],
+        permission: 'pages.view',
+        note: "Start an upload on a page (tus creation, 4.4c): the usecase asks pages.edit, or pages.comment for a comment's draft.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/uploads\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'pages.view',
+        note: "A page upload's chunks and stop (tus, 4.4c): the caller's own upload of that page only, anything else a 404.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/attachments$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A readable page's listed attachments and embedded images, and whether the caller may attach (4.4c).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'pages.edit',
+        note: "Remove one of a page's own listed attachments: soft, purged later; never an embedded image (4.4c).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'pages.comment',
+        note: "Remove one of a page comment's files: its author only (4.4c, decision 53).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/files\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "Download, preview or thumbnail of an available file of a readable page: listed, embedded or a comment's (4.4c).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/files\\/[^\\/]+\\/content$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The local store's download of a page's file behind a five-minute token (4.4c).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/files\\/[^\\/]+\\/allow$`),
+        methods: ['POST'],
+        permission: 'admin.tenant_lifecycle',
+        note: "\"Allow this file\" for a page's held file (4.4c, decisions 462 and 520): an Owner, with a reason.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/files\\/[^\\/]+\\/recheck$`),
+        methods: ['POST'],
+        permission: 'pages.view',
+        note: "Ask for a re-check of a held file of a readable page (4.4c, decision 462): a person's act.",
     },
     {
         path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/watchers$`),
@@ -750,6 +899,64 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Rename, change the people of, archive or restore a project's recipient list.",
     },
 
+    // ── Checklists (sub-phase 4.5a; owner decision 467) ──────────────
+    // Split by scope, so each route carries its key literally; a workspace
+    // checklist's writes also ask `admin.manage` in the usecase.
+    {
+        path: new RegExp(`^${T}\\/checklists$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: "The workspace's checklists and every visible project's, or one scope's.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: 'Create a workspace checklist and its version 1 (the usecase also asks admin.manage).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+(\\/versions(\\/[^\\/]+)?)?$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: 'One checklist (either scope) with its current version, its versions, or one version.',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.manage',
+        note: 'Save a workspace checklist as a new version, If-Match its current number (decision 468).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+\\/(archive|restore)$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: 'Archive or restore a workspace checklist (never deleted, rule 10).',
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: "A visible project's own checklists.",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: "Create a project's checklist and its version 1.",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.manage',
+        note: "Save a project's checklist as a new version, If-Match its current number (decision 468).",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists\\/[^\\/]+\\/(archive|restore)$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: "Archive or restore a project's checklist (never deleted, rule 10).",
+    },
+
     // ── Milestones (sub-phase 2.5b; owner decision 72: the project keys) ──
     {
         path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/milestones$`),
@@ -815,6 +1022,48 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "A tree's children, or pages by title (decision 342: a page is readable exactly when its tree is).",
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/refs$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "Page links' chips (4.1c): at most 100 ids, a page the caller may not read 'No access'.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/watch$`),
+        methods: ['GET', 'PUT', 'DELETE'],
+        permission: 'pages.view',
+        note: 'Watch a page or stop watching it: anyone who may read it (4.1c, decision 364).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A page's comments with their recorded mentions: anyone who may read it (4.1d, decision 355).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments$`),
+        methods: ['POST'],
+        permission: 'pages.comment',
+        note: 'Comment on a page or reply to a comment; a reader who may comment need not edit (4.1d, decisions 355 and 356).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'pages.comment',
+        note: "Change a page comment (its author) or delete it (its author or an admin, decision 53); the usecase refuses anyone else with an audited 403.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/comments\\/[^\\/]+\\/resolution$`),
+        methods: ['PUT'],
+        permission: 'pages.comment',
+        note: 'Resolve or reopen a page conversation: anyone who may comment on the page (4.1d, decision 355).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/mentions$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The people a page's body has recorded as mentioned: the person chips' authority (4.1c, decision 354).",
+    },
+    {
         path: new RegExp(`^${T}\\/pages$`),
         methods: ['POST'],
         permission: 'pages.create',
@@ -845,6 +1094,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Move a page with its subtree, within its tree or to another (decision 341).',
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/canvas\\/work-items$`),
+        methods: ['POST'],
+        permission: 'work_items.create',
+        note: "Create work items from a canvas's shapes (4.2c, decision 393); the usecase also asks pages.edit and projects.view.",
+    },
+    {
         path: new RegExp(`^${T}\\/pages\\/[^\\/]+$`),
         methods: ['DELETE'],
         permission: 'pages.delete',
@@ -861,6 +1116,42 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         methods: ['POST'],
         permission: 'pages.view',
         note: "Mint a page's 60-second collaboration token: write access only with pages.edit in a writable tree (4.1b, ADR 0005 §6.2).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/presence-token$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: "Mint an item's 60-second presence token, always read, for its presence room on the collaboration server (4.3c, decision 434).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A page's versions, newest first, without their content (4.1e, decision 348).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions$`),
+        methods: ['POST'],
+        permission: 'pages.edit',
+        note: 'Save a version with an optional name, through the collaboration server (4.1e, decision 349).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "A version's content (or the current content) as Markdown and sanitised HTML, for the view and the compare (4.1e, decision 350).",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/versions\\/[^\\/]+\\/restore$`),
+        methods: ['POST'],
+        permission: 'pages.edit',
+        note: 'Restore a version as a forward change through the collaboration server, a before-restore version first (4.1e, decisions 348 and 361).',
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/export$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: 'The page as a Markdown file, audited PAGE_EXPORTED (4.1e, decision 365).',
     },
     {
         path: new RegExp(`^${T}\\/roadmap$`),
@@ -996,6 +1287,24 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Change the default weekly capacity, a person only.',
     },
     {
+        path: new RegExp(`^${T}\\/file-settings$`),
+        methods: ['GET'],
+        permission: 'admin.view',
+        note: "Settings → Files: the workspace's file limits and switch (4.4a, decision 453).",
+    },
+    {
+        path: new RegExp(`^${T}\\/file-settings$`),
+        methods: ['PUT'],
+        permission: 'admin.manage',
+        note: "Change the workspace's file limits and switch, each under the deployment's ceiling (decision 453).",
+    },
+    {
+        path: new RegExp(`^${T}\\/file-usage$`),
+        methods: ['GET'],
+        permission: 'admin.view',
+        note: "The workspace's stored and reserved file bytes (4.4a, decision 453).",
+    },
+    {
         path: new RegExp(`^${T}\\/members\\/[^\\/]+\\/capacity$`),
         methods: ['GET'],
         permission: 'workload.view',
@@ -1129,6 +1438,12 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         methods: ['GET'],
         permission: 'work_items.view',
         note: "An item's parents, project, initiative and goals in one statement (decision 220).",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/pages$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: '"Mentioned in pages" (4.1c, decision 353): the pages the caller may read that name the item, at most 50; none without pages.view.',
     },
 
     // ── Waiting on (sub-phase 2.4b; owner decision 104) ─────────────

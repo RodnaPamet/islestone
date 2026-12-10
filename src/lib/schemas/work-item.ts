@@ -20,17 +20,20 @@ import { fieldIdOfFilterKey } from '@/lib/work-items/custom-fields';
 import { ESTIMATE_LIMITS, ESTIMATE_UNITS } from '@/lib/work-items/estimate';
 import { isListOrder } from '@/lib/work-items/list-sorts';
 import { badRequest } from '@/lib/errors/types';
+import { itemTextInputSchema } from '@/lib/schemas/item-text';
 
 export const WORK_ITEM_PRIORITIES = ['NONE', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'] as const;
 export const WORK_ITEM_RELATION_TYPES = ['BLOCKS', 'RELATES', 'DUPLICATES'] as const;
-export const WORK_ITEM_LINK_TYPE_VALUES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE', 'CANVAS'] as const;
+/** A canvas is a page (sub-phase 4.2, decision 376): linked as `PAGE`, never a type of its own. */
+export const WORK_ITEM_LINK_TYPE_VALUES = ['URL', 'PULL_REQUEST', 'COMMIT', 'PAGE'] as const;
 
 /** Most ids in one bulk action. */
 export const BULK_MAX = 100;
 
 const Id = z.string().min(1).max(64);
 const Title = z.string().trim().min(1).max(500);
-const Description = z.string().max(100_000);
+/** An item-text document, or a plain string accepted for good (4.1g, decision 372). */
+const Description = itemTextInputSchema(100_000);
 
 /** A calendar date, `YYYY-MM-DD` (due and start dates are date-only, ADR 0002 §12). */
 export const DateOnly = z
@@ -123,7 +126,17 @@ export const MarkWorkItemAnswerSchema = z.object({ commentId: Id, stateId: Id.nu
 /** Put an item in a cycle of its team, or take it out (`null`; 2.5a). */
 export const SetWorkItemCycleSchema = z.object({ cycleId: Id.nullable() }).strict();
 
-export const AddCommentSchema = z.object({ body: z.string().trim().min(1).max(20_000) }).strict();
+/**
+ * A comment's body: an item-text document, or a plain string accepted for good
+ * (4.1g, decision 372); and the drafts uploaded while it was written (4.4b; at
+ * most 20, `COMMENT_UPLOADS_MAX`).
+ */
+export const AddCommentSchema = z
+    .object({ body: itemTextInputSchema(20_000), uploadIds: z.array(z.string().min(1).max(64)).max(20).optional() })
+    .strict();
+
+/** A comment's edit: its body alone (its files are added when it is written and removed one by one, 4.4b). */
+export const EditCommentSchema = z.object({ body: itemTextInputSchema(20_000) }).strict();
 
 export const AddWorkItemLinkSchema = z
     .object({
@@ -221,6 +234,8 @@ export const WorkItemQuerySchema = z.object({
     reviewerId: z.string().max(2000).optional(),
     due: z.enum(DUE_FILTERS).optional(),
     q: z.string().max(200).optional(),
+    /** Item ids (comma-joined, at most 100; 4.3a, decision 430): which of these the list holds. Checked by the usecase. */
+    ids: z.string().max(7000).optional(),
     includeArchived: z.enum(['true', 'false', '1', '0']).optional(),
     /** A named sort or `cf:<fieldId>` (2.4; checked by the usecase). */
     order: z

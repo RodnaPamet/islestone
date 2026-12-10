@@ -1,0 +1,243 @@
+// Sub-phase 4.4a: files, storage and the check (docs/porting/maps/4.4.md, "The
+// model (4.4a)"; ADR 0017; owner decisions 448 to 465; docs/files.md).
+//
+//   `StoredFile` — one row per stored object: its encrypted name, its DETECTED
+//   type, byte count, hash and malware check. Lives exactly as long as some
+//   `Attachment` names it (no `deletedAt`), never deduplicated by hash.
+//   `Attachment` — one row per placement of a file on a work item, a comment,
+//   a page or an intake request; soft-deleted with its parent's group.
+//   `FileUpload` — an upload in flight, with its reserved bytes.
+//   `TenantFileUsage` — the workspace's stored and reserved bytes, a counter row
+//   locked `FOR UPDATE` by every reservation and removal.
+//   `TenantFileSettings` — the workspace's limits under the deployment's
+//   ceilings, and its switch (decision 453); no row means the ceilings.
+//   `StoredFileRemoval` — the removal queue, written ONLY by the AFTER DELETE
+//   trigger on `StoredFile`, drained by the `file-removal` job.
+//
+// What Prisma cannot declare lives in migration `20270109120100_files`: the
+// CHECKs (the parent columns per kind, the key derived from the row's id, the
+// check's outcome columns, the allowance all-or-none, the ciphertext shape of
+// the names), the write-once trigger `stored_file_write_once` and the removal
+// trigger `stored_file_removal_record`.
+
+/// One stored object (ADR 0006 "File").
+model StoredFile {
+  id               String          @id @default(cuid())
+  tenantId         String
+  /// `tenants/<tenantId>/files/<yyyy>/<mm>/<id>` (CLEAN or allowed) or the
+  /// same under `held/` (QUARANTINED, UNCHECKED); `yyyy/mm` from `createdAt`
+  /// in UTC. NULL while PENDING. Derived from the row (CHECK), never a name;
+  /// write-once but the allowance's one move from `held/` to `files/`.
+  storageKey       String?
+  /// The provider that wrote the object (decision 449).
+  provider         StorageProvider
+  /// ENCRYPTED (manifest), sanitised; at most 255 characters after NFC.
+  fileName         String
+  /// The DETECTED type (`file-type`), never the browser's. NULL while PENDING.
+  contentType      String?
+  /// Bytes; CHECKed > 0; never changes.
+  byteCount        BigInt
+  /// Hex SHA-256 of the bytes, computed by the worker. NULL while PENDING.
+  sha256           String?
+  check            FileCheck       @default(PENDING)
+  /// For example `ClamAV 1.4.3/27850`. NULL while PENDING.
+  checkEngine      String?
+  checkedAt        DateTime?
+  /// Check attempts that gave no answer; the retries' count.
+  checkAttempts    Int             @default(0)
+  /// When a PENDING file's next attempt is due; NULL otherwise.
+  nextCheckAt      DateTime?
+  /// An Owner's allowance of a held file (decisions 462 and 463; 4.4b): all
+  /// three or none (CHECK), only on QUARANTINED or UNCHECKED.
+  allowedAt        DateTime?
+  /// An actor stamp, no FK.
+  allowedByUserId  String?
+  /// ENCRYPTED (manifest), sanitised.
+  allowReason      String?
+  /// Derived objects of a CLEAN previewable image (decisions 458 and 459;
+  /// 4.4b), under `tenants/<tenantId>/derived/`.
+  thumbnailKey     String?
+  previewKey       String?
+  imageWidth       Int?
+  imageHeight      Int?
+  /// Kept after the member leaves; no FK ("Former member").
+  uploadedByUserId String
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attachments Attachment[]
+  uploads     FileUpload[]
+
+  @@unique([id, tenantId])
+  @@unique([tenantId, storageKey])
+  /// The retry sweep's pages: PENDING files whose next attempt is due.
+  @@index([check, nextCheckAt])
+  /// The purge's orphans and a member's files.
+  @@index([tenantId, uploadedByUserId])
+}
+
+/// One placement of a file (ADR 0006 "Attachment"; ADR 0002: a sub-resource of
+/// its parent, never a field or a link).
+model Attachment {
+  id              String              @id @default(cuid())
+  tenantId        String
+  /// `(storedFileId, tenantId)` → `StoredFile`, NO ACTION: a plain delete of
+  /// a named stored file is refused, and the purge deletes attachments first,
+  /// then the stored files no attachment names; a workspace's cascade passes
+  /// (the check runs at the statement's end, as `WorkItem.milestoneId`'s).
+  storedFileId    String
+  parent          AttachmentParent
+  /// WORK_ITEM, and a COMMENT on an item (the comment's item).
+  workItemId      String?
+  /// COMMENT: under `(commentId, workItemId, tenantId)` or `(commentId,
+  /// pageId, tenantId)` → `Comment`, so the comment is its parent's own.
+  commentId       String?
+  /// PAGE, and a COMMENT on a page (the comment's page).
+  pageId          String?
+  intakeRequestId String?
+  placement       AttachmentPlacement @default(LISTED)
+  /// An actor stamp, no FK.
+  createdByUserId String
+  createdAt       DateTime            @default(now())
+  deletedAt       DateTime?
+  /// The delete group (the parent's, when the parent goes).
+  deletionId      String?
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  storedFile    StoredFile     @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  workItem      WorkItem?      @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  itemComment   Comment?       @relation("AttachmentItemComment", fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  pageComment   Comment?       @relation("AttachmentPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  intakeRequest IntakeRequest? @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  /// The stemmed words of its name (4.4b, decision 452): LISTED attachments of
+  /// items and comments only.
+  searchVector  AttachmentSearchVector?
+
+  @@index([tenantId, workItemId, createdAt])
+  @@index([tenantId, commentId])
+  @@index([tenantId, pageId, placement])
+  @@index([tenantId, intakeRequestId])
+  @@index([tenantId, storedFileId])
+  /// The purge's pages: attachments soft-deleted before the window.
+  @@index([tenantId, deletedAt])
+  /// The search-index rebuild's keyset walk over a workspace's attachments (4.4b).
+  @@index([tenantId, id])
+}
+
+/// An upload in flight (ADR 0006 "Upload").
+model FileUpload {
+  /// The tus upload's id (4.4b).
+  id               String              @id @default(cuid())
+  tenantId         String
+  uploadedByUserId String
+  /// The intended parent, checked again when the upload is claimed; plain
+  /// columns: a parent gone by then ends the upload `PARENT_GONE`.
+  parent           AttachmentParent
+  workItemId       String?
+  commentId        String?
+  pageId           String?
+  intakeRequestId  String?
+  placement        AttachmentPlacement @default(LISTED)
+  /// ENCRYPTED (manifest), sanitised.
+  fileName         String
+  /// From `Upload-Length` (deferred length refused); reserved on the usage row.
+  byteCount        BigInt
+  /// When the last byte arrived (tus `onUploadFinish`); NULL while uploading.
+  completedAt      DateTime?
+  /// 24 hours after the upload started.
+  expiresAt        DateTime
+  /// Once claimed by the check; `(storedFileId, tenantId)` → `StoredFile`.
+  storedFileId     String?
+  failure          FileUploadFailure?
+  createdAt        DateTime            @default(now())
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  storedFile StoredFile? @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([tenantId, storedFileId])
+  @@index([tenantId, uploadedByUserId])
+  /// The sweep's finished, unclaimed uploads.
+  @@index([completedAt])
+}
+
+/// A workspace's stored and reserved bytes (ADR 0006 "Usage").
+model TenantFileUsage {
+  tenantId          String   @id
+  /// Bytes of every stored file, each counted once; CHECKed >= 0.
+  byteCount         BigInt   @default(0)
+  /// Bytes reserved by uploads in flight; CHECKed >= 0.
+  reservedByteCount BigInt   @default(0)
+  updatedAt         DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// A workspace's file limits and switch (decision 453; ADR 0006 "File limits").
+model TenantFileSettings {
+  tenantId               String   @id
+  /// NULL: the deployment's ceiling (`FILE_MAX_BYTES`). The effective limit is
+  /// the smaller of this and the ceiling read at the time.
+  maxFileBytes           BigInt?
+  /// NULL: the deployment's ceiling (`FILE_WORKSPACE_MAX_BYTES`).
+  maxWorkspaceBytes      BigInt?
+  /// Off stops new uploads; everything stored stays readable.
+  attachmentsOn          Boolean  @default(true)
+  /// Whether inbound intake email keeps its attachments (decision 455; 4.4d).
+  intakeEmailAttachments Boolean  @default(true)
+  /// Optimistic concurrency (`If-Match`).
+  version                Int      @default(1)
+  updatedAt              DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// The objects of a deleted stored file, waiting to be deleted from the store.
+/// Written only by the trigger `stored_file_removal_record`; no FK, so a row
+/// outlives the workspace it names.
+model StoredFileRemoval {
+  id         BigInt          @id @default(autoincrement())
+  tenantId   String
+  storageKey String
+  provider   StorageProvider
+  enqueuedAt DateTime        @default(now())
+
+  /// The drain's pages, per workspace and oldest first.
+  @@index([tenantId, enqueuedAt])
+}
+
+/// The stemmed words of a listed attachment's name (sub-phase 4.4b; decision
+/// 452, an ADR 0008 amendment): one row per listed attachment of a work item
+/// or a comment on one (pages from 4.4c). A sibling of `SearchVector` and
+/// `PageSearchVector`, so their pinned search functions do not change. The
+/// parent's ids are copied from the attachment for the read's visibility
+/// join. `lexemes` is plaintext by decision 452 (the name stays encrypted);
+/// written only through `SearchVectorRepository`'s seam and read only by the
+/// SECURITY DEFINER `search_attachment_names` and, for pages (4.4c),
+/// `search_page_attachment_names`. What Prisma cannot say (the
+/// two partial indexes, the CHECKs, the grants) is in migration
+/// `20270111120200_attachment_search`.
+model AttachmentSearchVector {
+  id           String                  @id @default(cuid())
+  tenantId     String
+  /// Unique: one vector per attachment; cascades with it.
+  attachmentId String                  @unique
+  workItemId   String?
+  commentId    String?
+  pageId       String?
+  lexemes      Unsupported("tsvector")
+  configName   String
+  revision     Int
+  /// When the name was written (decision 250's "recent"); kept by the rebuild.
+  updatedAt    DateTime                @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, workItemId])
+  /// A page's attachments' names (4.4c).
+  @@index([tenantId, pageId])
+  /// The rebuild's page: rows built at an older revision.
+  @@index([tenantId, revision])
+}

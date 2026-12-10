@@ -37,12 +37,64 @@ import { Prisma } from '@prisma/client';
 import { projectVisibilityArgs, type ProjectVisibility } from '../policies/project-visibility';
 import type { RequestContext } from '../types';
 import type { PrismaTx } from '@/lib/db-context';
-import { SEARCH_VECTOR_REVISION, searchableText } from '@/lib/search/configuration';
+import { SEARCH_VECTOR_REVISION, fileNameSearchText, searchableText } from '@/lib/search/configuration';
 
-/** One indexed source: a comment, or the item's description (`commentId` null). */
-export interface SearchVectorSource {
+/** One indexed text: a comment, or the item's description (`commentId` null). */
+export interface SearchVectorTextSource {
     workItemId: string;
     commentId: string | null;
+}
+
+/**
+ * A listed attachment's name (sub-phase 4.4b, decision 452): its own row in
+ * `AttachmentSearchVector`, the parent's ids copied for the read's
+ * visibility join. The text is the decrypted name, vectorised through
+ * `fileNameSearchText`.
+ */
+export interface AttachmentNameSource {
+    kind: 'attachmentName';
+    attachmentId: string;
+    /** The item (its own attachment, or its comment's); `null` for a page's (4.4c). */
+    workItemId: string | null;
+    /** The page (its own attachment, or its comment's); `null` for an item's. Exactly one of the two is set. */
+    pageId: string | null;
+    commentId: string | null;
+}
+
+/** One page matched through an attachment's name: its best attachment (4.4c). */
+export interface PageAttachmentNameMatch {
+    attachmentId: string;
+    pageId: string;
+    /** The page comment the attachment belongs to; `null`: the page's own. */
+    commentId: string | null;
+    rank: number;
+}
+
+export interface PageAttachmentNameMatches {
+    matches: PageAttachmentNameMatch[];
+    bounded: boolean;
+}
+
+/** One indexed source. */
+export type SearchVectorSource = SearchVectorTextSource | AttachmentNameSource;
+
+/** One item matched through an attachment's name: its best attachment (4.4b). */
+export interface AttachmentNameMatch {
+    attachmentId: string;
+    workItemId: string;
+    /** The comment the attachment belongs to; `null`: the item's own. */
+    commentId: string | null;
+    rank: number;
+}
+
+export interface AttachmentNameMatches {
+    matches: AttachmentNameMatch[];
+    /** More live, visible name vectors matched than {@link CONTENT_CANDIDATE_BOUND}. */
+    bounded: boolean;
+}
+
+function isAttachmentName(source: SearchVectorSource): source is AttachmentNameSource {
+    return 'kind' in source && source.kind === 'attachmentName';
 }
 
 /** One matched item: its best-ranked source. */
@@ -120,6 +172,23 @@ export class SearchVectorRepository {
         plaintext: string | null | undefined,
         opts: { keepTime?: boolean } = {},
     ): Promise<void> {
+        if (isAttachmentName(source)) {
+            const name = fileNameSearchText(plaintext);
+            if ((source.workItemId === null) === (source.pageId === null)) throw new Error('an attachment name is an item\'s or a page\'s');
+            if (!name) {
+                await SearchVectorRepository.removeForSource(db, ctx, source);
+                return;
+            }
+            const time = opts.keepTime ? Prisma.sql`"AttachmentSearchVector"."updatedAt"` : Prisma.sql`EXCLUDED."updatedAt"`;
+            await db.$executeRaw(Prisma.sql`
+                INSERT INTO "AttachmentSearchVector" ("id", "tenantId", "attachmentId", "workItemId", "commentId", "pageId", "lexemes", "configName", "revision", "updatedAt")
+                VALUES (${randomUUID()}, ${ctx.tenantId}, ${source.attachmentId}, ${source.workItemId}, ${source.commentId}, ${source.pageId},
+                        to_tsvector('islestone_bg_en', ${name}), 'islestone_bg_en', ${SEARCH_VECTOR_REVISION}, now())
+                ON CONFLICT ("attachmentId")
+                DO UPDATE SET "lexemes" = EXCLUDED."lexemes", "configName" = EXCLUDED."configName",
+                              "revision" = EXCLUDED."revision", "updatedAt" = ${time}`);
+            return;
+        }
         const text = searchableText(plaintext);
         if (!text) {
             await SearchVectorRepository.removeForSource(db, ctx, source);
@@ -163,7 +232,7 @@ export class SearchVectorRepository {
     static async insertBulkForSeed(
         db: PrismaTx,
         ctx: RequestContext,
-        sources: ReadonlyArray<SearchVectorSource & { plaintext: string | null }>,
+        sources: ReadonlyArray<SearchVectorTextSource & { plaintext: string | null }>,
     ): Promise<number> {
         if (sources.length > SEED_BULK_MAX) throw new Error(`insertBulkForSeed takes at most ${SEED_BULK_MAX} sources`);
         const ids: string[] = [];
@@ -186,8 +255,50 @@ export class SearchVectorRepository {
               FROM unnest(${ids}::text[], ${items}::text[], ${comments}::text[], ${texts}::text[]) AS t("id", "workItemId", "commentId", "text")`);
     }
 
-    /** Remove one source's vector (a cleared description, a deleted comment). */
+    /**
+     * The scale seed's bulk path for attachment names (4.4b; H2a): as
+     * {@link insertBulkForSeed}, through `fileNameSearchText` and the same
+     * configuration; inserts only. Its one caller is `scripts/seed-scale/`.
+     */
+    static async insertAttachmentNamesBulkForSeed(
+        db: PrismaTx,
+        ctx: Pick<RequestContext, 'tenantId'>,
+        sources: ReadonlyArray<Omit<AttachmentNameSource, 'kind'> & { plaintext: string }>,
+    ): Promise<number> {
+        if (sources.length > SEED_BULK_MAX) throw new Error(`insertAttachmentNamesBulkForSeed takes at most ${SEED_BULK_MAX} sources`);
+        const ids: string[] = [];
+        const attachments: string[] = [];
+        const items: Array<string | null> = [];
+        const pages: Array<string | null> = [];
+        const comments: Array<string | null> = [];
+        const texts: string[] = [];
+        for (const s of sources) {
+            const text = fileNameSearchText(s.plaintext);
+            if (!text) continue;
+            ids.push(randomUUID());
+            attachments.push(s.attachmentId);
+            items.push(s.workItemId);
+            pages.push(s.pageId);
+            comments.push(s.commentId);
+            texts.push(text);
+        }
+        if (ids.length === 0) return 0;
+        return db.$executeRaw(Prisma.sql`
+            INSERT INTO "AttachmentSearchVector" ("id", "tenantId", "attachmentId", "workItemId", "commentId", "pageId", "lexemes", "configName", "revision", "updatedAt")
+            SELECT t."id", ${ctx.tenantId}, t."attachmentId", t."workItemId", t."commentId", t."pageId",
+                   to_tsvector('islestone_bg_en', t."text"), 'islestone_bg_en', ${SEARCH_VECTOR_REVISION}, now()
+              FROM unnest(${ids}::text[], ${attachments}::text[], ${items}::text[], ${comments}::text[], ${pages}::text[], ${texts}::text[])
+                   AS t("id", "attachmentId", "workItemId", "commentId", "pageId", "text")`);
+    }
+
+    /** Remove one source's vector (a cleared description, a deleted comment, a removed attachment). */
     static async removeForSource(db: PrismaTx, ctx: RequestContext, source: SearchVectorSource): Promise<void> {
+        if (isAttachmentName(source)) {
+            await db.$executeRaw(Prisma.sql`
+                DELETE FROM "AttachmentSearchVector"
+                 WHERE "tenantId" = ${ctx.tenantId} AND "attachmentId" = ${source.attachmentId}`);
+            return;
+        }
         await db.$executeRaw(Prisma.sql`
             DELETE FROM "SearchVector"
              WHERE "tenantId" = ${ctx.tenantId}
@@ -213,7 +324,98 @@ export class SearchVectorRepository {
         return matchesOf(rows);
     }
 
+    /**
+     * Items found through a listed attachment's name, or the name of an
+     * attachment on one of their comments (4.4b, decision 452), through the
+     * SECURITY DEFINER `search_attachment_names`: the attachment live and
+     * listed, the item and the comment live, the project live, unarchived and
+     * visible, decision 250's bound; each item once, with its best attachment.
+     * Ids and ranks only; the rows shown are read by id under row-level
+     * security.
+     */
+    static async matchAttachmentNames(db: PrismaTx, _ctx: RequestContext, v: ProjectVisibility, query: string, cap: number): Promise<AttachmentNameMatches> {
+        const limit = Math.min(Math.max(1, Math.floor(cap)), SEARCH_MATCH_CAP);
+        const rows = await db.$queryRaw<Array<{ attachmentId: string; workItemId: string; commentId: string | null; rank: number; bounded: boolean }>>(Prisma.sql`
+            SELECT m."attachmentId", m."workItemId", m."commentId", m."rank", m."bounded"
+              FROM search_attachment_names(${query}::text, ${projectVisibilityArgs(v)}, ${limit}::integer) m`);
+        return {
+            matches: rows.map((r) => ({ attachmentId: r.attachmentId, workItemId: r.workItemId, commentId: r.commentId, rank: Number(r.rank) })),
+            bounded: rows.some((r) => r.bounded === true),
+        };
+    }
+
+    /**
+     * Pages found through a listed attachment's name, or the name of an
+     * attachment on one of their comments (4.4c), through the SECURITY DEFINER
+     * `search_page_attachment_names`: the attachment live and listed, the page
+     * and the comment live, the page's tree the workspace's or a live,
+     * unarchived, visible project's, decision 250's bound; each page once,
+     * with its best attachment. Ids and ranks only.
+     */
+    static async matchPageAttachmentNames(db: PrismaTx, _ctx: RequestContext, v: ProjectVisibility, query: string, cap: number): Promise<PageAttachmentNameMatches> {
+        const limit = Math.min(Math.max(1, Math.floor(cap)), SEARCH_MATCH_CAP);
+        const rows = await db.$queryRaw<Array<{ attachmentId: string; pageId: string; commentId: string | null; rank: number; bounded: boolean }>>(Prisma.sql`
+            SELECT m."attachmentId", m."pageId", m."commentId", m."rank", m."bounded"
+              FROM search_page_attachment_names(${query}::text, ${projectVisibilityArgs(v)}, ${limit}::integer) m`);
+        return {
+            matches: rows.map((r) => ({ attachmentId: r.attachmentId, pageId: r.pageId, commentId: r.commentId, rank: Number(r.rank) })),
+            bounded: rows.some((r) => r.bounded === true),
+        };
+    }
+
     // ── The rebuild (search-index-rebuild) ──────────────────────────────
+
+    /**
+     * One page of the rebuild's walk over listed attachments of items, pages
+     * (4.4c) and their comments (4.4b, issue #79's rule): the next {@link REBUILD_PAGE_SIZE}
+     * live attachments after `afterId` in id order, and of those the ones
+     * whose name vector is missing, older than the current revision or built
+     * with another configuration (all of them when `force`). Whatever the state
+     * of their parents: a restore needs no rebuild. Intake attachments and
+     * embedded images are outside it, as they are outside the index.
+     */
+    static async staleAttachmentPage(db: PrismaTx, ctx: RequestContext, afterId: string | null, opts: { force: boolean }): Promise<RebuildPage> {
+        const after = afterId === null ? Prisma.empty : Prisma.sql`AND a."id" > ${afterId}`;
+        const rows = await db.$queryRaw<Array<{ id: string; stale: boolean }>>(Prisma.sql`
+            SELECT page."id",
+                   (${opts.force} OR s."revision" IS NULL OR s."revision" < ${SEARCH_VECTOR_REVISION} OR s."configName" <> 'islestone_bg_en') AS "stale"
+              FROM (
+                SELECT a."id"
+                  FROM "Attachment" a
+                 WHERE a."tenantId" = ${ctx.tenantId}
+                   AND a."deletedAt" IS NULL
+                   AND a."placement" = 'LISTED'
+                   AND (a."workItemId" IS NOT NULL OR a."pageId" IS NOT NULL)
+                   ${after}
+                 ORDER BY a."id" ASC
+                 LIMIT ${REBUILD_PAGE_SIZE}
+              ) page
+              LEFT JOIN LATERAL (
+                SELECT v."revision", v."configName"
+                  FROM "AttachmentSearchVector" v
+                 WHERE v."tenantId" = ${ctx.tenantId}
+                   AND v."attachmentId" = page."id"
+              ) s ON true
+             ORDER BY page."id" ASC`);
+        return rebuildPageOf(rows);
+    }
+
+    /** The decrypted names of one rebuild page of attachments, with their parents. At most one page. */
+    static async attachmentNameTexts(
+        db: PrismaTx,
+        ctx: RequestContext,
+        ids: readonly string[],
+    ): Promise<Array<{ id: string; workItemId: string | null; pageId: string | null; commentId: string | null; fileName: string }>> {
+        if (ids.length === 0) return [];
+        const rows = await db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, placement: 'LISTED', OR: [{ workItemId: { not: null } }, { pageId: { not: null } }] },
+            take: REBUILD_PAGE_SIZE,
+            select: { id: true, workItemId: true, pageId: true, commentId: true, storedFile: { select: { fileName: true } } },
+        });
+        return rows.flatMap((r) =>
+            (r.workItemId === null) === (r.pageId === null) ? [] : [{ id: r.id, workItemId: r.workItemId, pageId: r.pageId, commentId: r.commentId, fileName: r.storedFile.fileName }],
+        );
+    }
 
     /**
      * One page of the rebuild's walk over work items with a description (issue
@@ -264,6 +466,7 @@ export class SearchVectorRepository {
                   FROM "Comment" c
                  WHERE c."tenantId" = ${ctx.tenantId}
                    AND c."deletedAt" IS NULL
+                   AND c."workItemId" IS NOT NULL
                    ${after}
                  ORDER BY c."id" ASC
                  LIMIT ${REBUILD_PAGE_SIZE}
@@ -296,11 +499,14 @@ export class SearchVectorRepository {
     /** The decrypted bodies of one rebuild page of live comments, by id. */
     static async commentTexts(db: PrismaTx, ctx: RequestContext, ids: readonly string[]): Promise<Array<{ id: string; workItemId: string; body: string }>> {
         if (ids.length === 0) return [];
-        return db.comment.findMany({
-            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null },
+        // Item comments only: a page comment (4.1d) has no item, and its
+        // words are searched from 4.1f through a page's own vectors.
+        const rows = await db.comment.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, workItemId: { not: null } },
             take: REBUILD_PAGE_SIZE,
             select: { id: true, workItemId: true, body: true },
         });
+        return rows.flatMap((r) => (r.workItemId === null ? [] : [{ id: r.id, workItemId: r.workItemId, body: r.body }]));
     }
 
     /**

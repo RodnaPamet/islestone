@@ -79,15 +79,22 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // number, never the description, so `description` is safe to encrypt;
     // `title` stays plaintext (searched, shown in notifications, quoted in
     // commit messages). Both are sanitised before they are stored.
-    WorkItem: ['description'],
-    Comment: ['body'],
+    // Sub-phase 4.1g (decisions 340 and 369): the description's item-text
+    // document beside its plain-text projection, both encrypted.
+    WorkItem: ['description', 'descriptionJson'],
+    // Sub-phase 4.1d (decision 356): a page comment's rich-text document, and
+    // from 4.1g an item comment's; `body` holds its plain-text projection,
+    // encrypted the same.
+    Comment: ['body', 'bodyJson'],
     // Templates (sub-phase 2.5c, owner decision 73). An item template's
     // description is the same kind of text as an item's, so it is encrypted
     // the same way; a project template's whole content (fields, milestones,
     // item templates with their descriptions, starter items) is one JSON
     // document, encrypted as one value. Names and titles stay plaintext.
     // Both are sanitised before they are stored.
-    WorkItemTemplate: ['description'],
+    // From 4.1g (decision 371) the item template's description is an
+    // item-text document too (`descriptionJson`), beside its projection.
+    WorkItemTemplate: ['description', 'descriptionJson'],
     ProjectTemplate: ['contentJson'],
     // Intake requests (sub-phase 2.6a, owner decision 96): the request's text,
     // the form's answers (JSON text, each answer sanitised) and both notes.
@@ -113,6 +120,14 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // them. Written only by the collaboration server's store path (4.1b); a
     // page's create writes the row empty. Titles stay plaintext.
     PageContent: ['state', 'contentJson', 'plainText'],
+    // Page versions (sub-phase 4.1e; owner decision 348): the page's
+    // ProseMirror JSON at one moment, written by the store path alone, under
+    // the workspace's DEK so both key rotations re-wrap it (the write-once
+    // trigger admits only that re-wrap). A saved version's name stays
+    // plaintext: a label, sanitised, never audited. Since 4.2d a canvas
+    // version also keeps the canvas's Yjs state (decision 395), re-wrapped
+    // the same way.
+    PageVersion: ['contentJson', 'state'],
     // Calendar sync (roadmap 3.3b, owner decision 238; ADR 0011 §7): a member's
     // OAuth token pair and its expiry, as one JSON blob, under the workspace's
     // DEK so both key rotations re-encrypt it. A secret, never rendered,
@@ -134,6 +149,23 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // audited, logged, indexed, searched or notified, and CHECKed to a
     // ciphertext shape. Dates and minutes stay plaintext (capacity sums them).
     TimeOff: ['type'],
+    // Files (sub-phase 4.4a; ADR 0017; docs/porting/maps/4.4.md, "Encryption"
+    // and "PII"): a file's name can name a person ("passport-ivan-petrov.pdf"),
+    // so it is encrypted, sanitised, CHECKed to a ciphertext shape, and never
+    // in a log line, an audit entry, a notice, an email or a storage key. An
+    // Owner's reason for allowing a held file (decisions 462 and 463, 4.4b)
+    // likewise. The bytes are not encrypted by the app (decision 451).
+    StoredFile: ['fileName', 'allowReason'],
+    FileUpload: ['fileName'],
+    // Checklists (sub-phase 4.5a; ADR 0018; docs/porting/maps/4.5.md,
+    // "Encryption"): a version's description and a check's guidance are
+    // free text an author writes about how to verify something, and can name
+    // people or places; sanitised, never audited, logged or search-indexed
+    // (decision 477). Names and titles stay plaintext, like work-item titles.
+    // The version tables are write-once (`checklist_version_frozen`), which
+    // admits exactly the key rotations' re-wrap of these two columns.
+    ChecklistVersion: ['description'],
+    ChecklistCheck: ['guidance'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

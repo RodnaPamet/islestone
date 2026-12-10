@@ -117,6 +117,20 @@ describe('Dockerfile', () => {
         }
     });
 
+    it("ships the canvas's self-hosted tldraw assets and tldraw's licence in the app image (4.2a)", () => {
+        // `npm run build` runs `prebuild` first, which copies the assets into
+        // public/canvas-assets/<version>/ (decision 382); the app stage copies
+        // public/, which also carries the tracked licence files the tldraw
+        // licence asks to travel with the SDK (NOTICE names the path).
+        const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+        expect(pkg.scripts.prebuild).toBe('node scripts/canvas-assets.mjs && node scripts/pdfjs-assets.mjs');
+        expect(ops(stage('builder'), 'RUN').join(' && ')).toMatch(/npm run build\b/);
+        expect(ops(stage('app'), 'COPY').join('\n')).toContain('/app/public ./public');
+        for (const file of ['public/licences/tldraw/LICENSE.md', 'public/licences/tldraw/TRADEMARKS.md']) {
+            expect(fs.existsSync(path.join(REPO, file))).toBe(true);
+        }
+    });
+
     it.each(['app', 'worker'])('%s runs as the non-root `node` user', (name) => {
         const body = stage(name).body;
         const user = body.findIndex((i) => i.op === 'USER');

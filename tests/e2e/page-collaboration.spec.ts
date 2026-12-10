@@ -5,7 +5,8 @@
  * reaches the other, a reload shows what was stored, the slash menu inserts
  * a block, the other person's caret is named; then the owner deletes the
  * page and the member's open editor says it can no longer open it (the
- * `page` notice through Redis).
+ * `page` notice through Redis). A second test turns selected text into a
+ * work item from the toolbar (decision 446) and sees its chip.
  *
  * The member registers a workspace of their own and accepts an invitation,
  * in a context of their own (the pattern of reviews.spec.ts). Written fresh
@@ -86,5 +87,30 @@ test.describe('editing a page together', () => {
         } finally {
             await member.context.close();
         }
+    });
+
+    test('the toolbar turns selected text into a work item and leaves its chip (decision 446)', async ({ authedPage: owner, isolatedTenant }) => {
+        test.setTimeout(120_000);
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const team = await owner.request.post(`${base}/teams`, { data: { name: 'PGC team' } });
+        expect(team.status()).toBe(201);
+        const project = await owner.request.post(`${base}/projects`, { data: { teamId: (await team.json()).id, name: 'PGC project', keyPrefix: 'PGC' } });
+        expect(project.status()).toBe(201);
+        const created = await owner.request.post(`${base}/pages`, { data: { projectId: null, title: 'Launch notes' } });
+        expect(created.status()).toBe(201);
+        const pageId = ((await created.json()) as { id: string }).id;
+
+        await owner.goto(`/t/${slug}/pages/${pageId}`);
+        await expect(owner.getByTestId('page-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+        await editorOf(owner).click();
+        await owner.keyboard.type('Write the release notes');
+        await owner.keyboard.press('Shift+Home');
+        await owner.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Create work item from selection' }).click();
+        const dialog = owner.getByRole('dialog', { name: 'New work item' });
+        await expect(dialog.getByLabel('Title')).toHaveValue('Write the release notes');
+        await dialog.getByRole('button', { name: 'Create work item' }).click();
+        await expect(dialog).toBeHidden();
+        await expect(editorOf(owner).getByRole('link', { name: 'PGC-1 Write the release notes' })).toBeVisible({ timeout: 15_000 });
     });
 });

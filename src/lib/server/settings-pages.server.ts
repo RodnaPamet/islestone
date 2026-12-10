@@ -10,6 +10,7 @@
  *
  * Written fresh for Islestone.
  */
+import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
 import type { WorkloadAffordances } from '@/lib/workload/types';
@@ -42,6 +43,8 @@ export async function settingsPageAccess(
     workload: WorkloadAffordances;
     /** Rates and a project's billable default (3.4d, `time.rates`, decision 274). */
     manageRates: boolean;
+    /** Settings → Files' limits and switch (4.4a, `admin.manage`, decision 453). */
+    files: FileSettingsAffordances;
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -74,5 +77,7 @@ export async function settingsPageAccess(
         workload: workloadAffordances(ctx),
         // Settings → Time tracking's rates and a project's (3.4d): the usecases' own predicate.
         manageRates: mayManageRates(ctx),
+        // Settings → Files (4.4a): the usecase's own predicate.
+        files: fileSettingsAffordances(ctx),
     };
 }

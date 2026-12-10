@@ -147,6 +147,11 @@ const LIST_QUERY_INDEXES: readonly CompositeIndex[] = [
 
 /** Tenant models whose list queries are fully served by Layers A + B, with the reason. */
 const LIST_MODELS_TENANT_INDEX_SUFFICIENT: Record<string, string> = {
+    // Sub-phase 4.4a: files. Every read names the workspace and walks a tenant-leading index.
+    FileUpload: "An upload's reads (4.4b) are by id: the drafts a comment names (at most 20, a comment's drafts by the partial FileUpload_comment_drafts index) and the expiry's locked page of 500; a workspace holds only its uploads of the last 24 hours, so nothing lists them.",
+    StoredFile: 'The purge reads held files by @@unique([tenantId, storageKey])-led scans of its workspace bounded at FILE_SWEEP_PAGE (500); the sweep\'s PENDING retries by @@index([check, nextCheckAt]), bounded at 500.',
+    Attachment: "A file's placements by @@index([tenantId, storedFileId]); the purge's soft-deleted ones by @@index([tenantId, deletedAt]); each bounded at FILE_SWEEP_PAGE (500). The parents' lists are 4.4b's (PLAN_CHECKED_QUERIES).",
+    StoredFileRemoval: 'The drain reads its workspace oldest first by @@index([tenantId, enqueuedAt]), at most FILE_REMOVAL_PAGE (200).',
     // Sub-phase 3.4c. One row per workspace (its primary key is tenantId); the
     // Monday reminder's cross-workspace sweep reads the rows with approval on, bounded.
     TenantTimeSettings: 'One row per workspace (@id tenantId); the reminder sweep reads those with approval on, bounded and ordered by tenantId.',
@@ -171,9 +176,21 @@ const LIST_MODELS_TENANT_INDEX_SUFFICIENT: Record<string, string> = {
     // Sub-phase 2.7e. A scope's lists (at most RECIPIENT_LISTS_TAKE), and the
     // people of a page of lists (at most RECIPIENT_LIST_MEMBERS_MAX each).
     RecipientList: "A scope's recipient lists: @@index([tenantId, projectId, archivedAt]).",
+    // Sub-phase 4.5a. A scope's checklists (at most CHECKLISTS_TAKE), a
+    // checklist's versions (at most CHECKLIST_VERSIONS_TAKE), and one
+    // version's sections and checks (at most 30 and 300, by the CHECKed
+    // positions).
+    Checklist: "A scope's checklists by name: @@index([tenantId, projectId, name]).",
+    ChecklistVersion: "A checklist's versions, newest first: @@index([tenantId, checklistId, number]).",
+    ChecklistSection: "One version's sections in order: @@index([tenantId, versionId, position]); at most 30.",
+    ChecklistCheck: "One version's checks in order: @@index([tenantId, versionId, position]); at most 300.",
     RecipientListMember: "A page of lists' people: @@index([tenantId, listId]); a member's lists: @@index([tenantId, userId]).",
     // Sub-phase 2.7d. One source's people (at most MAX_MENTIONS_PER_TEXT
     // recorded per text), or a page of an item's comments' people.
+    PageItemMention: "A page's named items (the store's replace): the key @@id([tenantId, pageId, workItemId]); an item's pages: @@index([tenantId, workItemId]).",
+    PageContent: "Search's reads of the body projection (4.1f): the rebuild's walk in pageId order on @unique(pageId), a page of ids by @unique(pageId), snippets by page id; every read names its page ids.",
+    PageVersion: "A page's versions, at most PAGE_VERSIONS_TAKE: @@unique([tenantId, pageId, number]); the compaction's automatic versions: @@index([tenantId, origin, createdAt]).",
+    PageWatcher: "One page's watchers (the mention fan-out, the count): the key @@id([tenantId, pageId, userId]); a member's: @@index([tenantId, userId]).",
     Mention: "One comment's or description's mentions, or a page of comments': @@index([tenantId, commentId]) and @@index([tenantId, workItemId]).",
     // Sub-phase 2.7c. A member's rows (at most one per notification type),
     // read under the primary key's [tenantId, userId, type] prefix.
@@ -238,7 +255,8 @@ function fkAdequatelyIndexed(model: SchemaModel, fk: string): boolean {
     if (leadingIndexedFields(model).has(fk)) return true;
     if (isTenantModel(model)) {
         const inTenantComposite = (groups: string[][]) => groups.some((g) => g[0] === 'tenantId' && g[1] === fk);
-        if (inTenantComposite(model.blockIndexes) || inTenantComposite(model.blockUniques)) return true;
+        // A primary key is a btree too: `@@id([tenantId, fk, …])` serves the FK as `[tenantId, fk]` does (4.1c's join tables).
+        if (inTenantComposite(model.blockIndexes) || inTenantComposite(model.blockUniques) || inTenantComposite(model.blockId ? [model.blockId] : [])) return true;
     }
     return false;
 }
@@ -281,7 +299,7 @@ describe('schema-index-coverage — parser sanity', () => {
     it('parses the tenancy models, their indexes and their relation FK groups', () => {
         const membership = MODELS.find((m) => m.name === 'TenantMembership');
         expect(MODELS.map((m) => m.name).sort()).toEqual([
-            'Account', 'AuditLog', 'AuditOutbox', 'BillableRate', 'CalendarConnection', 'CalendarSyncedEvent', 'Comment', 'CustomField', 'CustomFieldOption', 'CustomFieldValue', 'Cycle', 'CycleSchedule', 'Dashboard', 'DashboardWidget', 'Goal', 'Initiative', 'IntakeBlockedSender', 'IntakeFollowUp', 'IntakeForm', 'IntakeInboundEmail', 'IntakeNotifyMember', 'IntakeRequest', 'Label', 'MemberCapacity', 'Mention', 'Milestone', 'Notification', 'NotificationOutbox', 'NotificationPreference', 'OrgAuditLog', 'OrgInvite', 'OrgMembership', 'Organization', 'Page', 'PageContent', 'PasswordResetToken', 'Project', 'ProjectIntake', 'ProjectKeyPrefix', 'ProjectKeySequence', 'ProjectTemplate', 'RecipientList', 'RecipientListMember', 'SavedView', 'SearchVector', 'Team', 'Tenant', 'TenantCalendarSettings', 'TenantCustomRole', 'TenantInvite', 'TenantMembership', 'TenantNotificationSettings', 'TenantSecuritySettings', 'TenantTimeSettings', 'TenantWorkloadSettings', 'TimeEntry', 'TimeOff', 'Timesheet', 'User', 'UserMfaEnrollment', 'UserSession', 'VerificationToken', 'WorkItem', 'WorkItemKeyAlias', 'WorkItemLabel', 'WorkItemLink', 'WorkItemRecurrence', 'WorkItemRelation', 'WorkItemReviewRound', 'WorkItemReviewStep', 'WorkItemReviewStepList', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplateLabel', 'WorkItemTransition', 'WorkItemType', 'WorkItemTypeField', 'WorkItemTypeReviewStep', 'WorkItemTypeReviewStepReviewer', 'WorkItemWatcher', 'WorkflowState', 'WorkingCalendar', 'WorkingCalendarHoliday',
+            'Account', 'Attachment', 'AttachmentSearchVector', 'AuditLog', 'AuditOutbox', 'BillableRate', 'CalendarConnection', 'CalendarSyncedEvent', 'Checklist', 'ChecklistCheck', 'ChecklistSection', 'ChecklistVersion', 'Comment', 'CustomField', 'CustomFieldOption', 'CustomFieldValue', 'Cycle', 'CycleSchedule', 'Dashboard', 'DashboardWidget', 'FileUpload', 'Goal', 'Initiative', 'IntakeBlockedSender', 'IntakeFollowUp', 'IntakeForm', 'IntakeInboundEmail', 'IntakeNotifyMember', 'IntakeRequest', 'Label', 'MemberCapacity', 'Mention', 'Milestone', 'Notification', 'NotificationOutbox', 'NotificationPreference', 'OrgAuditLog', 'OrgInvite', 'OrgMembership', 'Organization', 'Page', 'PageContent', 'PageItemMention', 'PageSearchVector', 'PageVersion', 'PageWatcher', 'PasswordResetToken', 'Project', 'ProjectIntake', 'ProjectKeyPrefix', 'ProjectKeySequence', 'ProjectTemplate', 'RecipientList', 'RecipientListMember', 'SavedView', 'SearchVector', 'StoredFile', 'StoredFileRemoval', 'Team', 'Tenant', 'TenantCalendarSettings', 'TenantCustomRole', 'TenantFileSettings', 'TenantFileUsage', 'TenantInvite', 'TenantMembership', 'TenantNotificationSettings', 'TenantSecuritySettings', 'TenantTimeSettings', 'TenantWorkloadSettings', 'TimeEntry', 'TimeOff', 'Timesheet', 'User', 'UserMfaEnrollment', 'UserSession', 'VerificationToken', 'WorkItem', 'WorkItemKeyAlias', 'WorkItemLabel', 'WorkItemLink', 'WorkItemRecurrence', 'WorkItemRelation', 'WorkItemReviewRound', 'WorkItemReviewStep', 'WorkItemReviewStepList', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplateLabel', 'WorkItemTransition', 'WorkItemType', 'WorkItemTypeField', 'WorkItemTypeReviewStep', 'WorkItemTypeReviewStepReviewer', 'WorkItemWatcher', 'WorkflowState', 'WorkingCalendar', 'WorkingCalendarHoliday',
         ]);
         expect(membership?.fieldIdName).toBe('id');
         expect(membership?.blockIndexes).toContainEqual(['tenantId', 'status']);

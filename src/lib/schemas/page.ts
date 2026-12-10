@@ -7,7 +7,9 @@
  */
 import { z } from 'zod';
 
-import { PAGE_TITLE_MAX } from '@/lib/pages/types';
+import { COMMENT_ANCHOR_MAX, COMMENT_ANCHOR_PATTERN } from '@/lib/pages/comments';
+import { PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
+import { PAGE_VERSION_NAME_MAX } from '@/lib/pages/versions';
 
 const id = z.string().min(1).max(64);
 
@@ -39,6 +41,8 @@ export const CreatePageSchema = z
         projectId: id.nullable(),
         parentId: id.nullish(),
         title: z.string().max(PAGE_TITLE_MAX * 2).optional(),
+        /** A text page (the default) or a canvas (sub-phase 4.2a, decision 376); never changed after. */
+        kind: z.enum(PAGE_KINDS).optional(),
         ...placement,
     })
     .strict();
@@ -62,3 +66,34 @@ export const PageSearchQuerySchema = z
     .object({ q: z.string().max(200), scope: z.enum(['workspace']).optional(), projectId: id.optional() })
     .strict()
     .refine((q) => !(q.scope === 'workspace' && q.projectId !== undefined), { message: 'Name the workspace or one project, not both.' });
+
+// ─── Comments (sub-phase 4.1d; decisions 355 and 356) ───────────────────
+
+const anchorHalf = z.string().max(COMMENT_ANCHOR_MAX).regex(COMMENT_ANCHOR_PATTERN);
+
+/**
+ * A comment's body (decisions 356 and 372): an item-text document, checked
+ * node by node by `sanitizeRichTextDocument` in the usecase (400
+ * `RICH_TEXT_INVALID` naming the path), or, from 4.1g, a plain string of at
+ * most 20,000 characters, converted by its lines.
+ */
+const CommentBody = z.unknown().refine((v) => typeof v !== 'string' || v.length <= 20_000, { message: 'At most 20,000 characters.' });
+
+/** A new comment or reply; a reply names its root and carries no anchor. */
+export const CreatePageCommentSchema = z
+    .object({
+        body: CommentBody,
+        parentCommentId: id.nullish(),
+        anchor: z.object({ from: anchorHalf, to: anchorHalf }).strict().nullish(),
+        /** The caller's finished uploads attached while writing it (4.4c). */
+        uploadIds: z.array(id).max(20).optional(),
+    })
+    .strict()
+    .refine((b) => !(b.parentCommentId && b.anchor), { message: 'A reply takes no anchor.' });
+
+export const EditPageCommentSchema = z.object({ body: CommentBody }).strict();
+
+export const ResolvePageCommentSchema = z.object({ resolved: z.boolean() }).strict();
+
+/** Save a version (4.1e): an optional name, at most 120 characters after sanitising. */
+export const SavePageVersionSchema = z.object({ name: z.string().max(PAGE_VERSION_NAME_MAX * 2).nullable().optional() }).strict();

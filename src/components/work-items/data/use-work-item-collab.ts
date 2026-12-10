@@ -22,8 +22,10 @@ import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { WorkItemAncestry } from '@/lib/goals/types';
 import type { RecipientListWatchersResult } from '@/lib/recipient-lists/types';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import type { CommentRow, LinkRow, RelationRow, WatcherRow, WorkItemDetailData } from '@/lib/work-items/types';
 
+import { useLiveWorkItems } from './use-live-work-items';
 import { workItemDetailPath, useWorkItemCache } from './work-item-cache';
 
 export interface CommentsPage {
@@ -51,6 +53,8 @@ export const itemPaths = (id: string) => {
 
 /** The detail read: the full page and the sheet both call it. */
 export function useWorkItem(id: string | null) {
+    // Live (4.3b): a newer version, or a part of it, is read again.
+    useLiveWorkItems(id !== null);
     return useTenantSWR<WorkItemDetailData>(id ? itemPaths(id).item : null);
 }
 
@@ -135,7 +139,11 @@ export function useWorkItemCollab(id: string) {
 
         return {
             // ── Comments (decision 53: the author edits; the author or an admin deletes) ──
-            addComment(body: string, authorUserId: string) {
+            /**
+             * A comment's item-text document (4.1g); the server validates it and records its mentions.
+             * `uploadIds` are the files the person uploaded while writing it (4.4b), bound in its transaction.
+             */
+            addComment(body: ItemTextDocument, authorUserId: string, uploadIds: readonly string[] = []) {
                 const temp: CommentRow = {
                     id: `pending-${Date.now()}`,
                     workItemId: id,
@@ -147,10 +155,10 @@ export function useWorkItemCollab(id: string) {
                 return optimistic<CommentsPage>(
                     paths.comments,
                     (c) => ({ items: [temp, ...(c?.items ?? [])], pageInfo: c?.pageInfo ?? { hasNextPage: false } }),
-                    () => apiSend('POST', apiUrl(paths.comments), { body }),
+                    () => apiSend('POST', apiUrl(paths.comments), uploadIds.length > 0 ? { body, uploadIds } : { body }),
                 );
             },
-            editComment(commentId: string, body: string) {
+            editComment(commentId: string, body: ItemTextDocument) {
                 return optimistic<CommentsPage>(
                     paths.comments,
                     (c) =>
@@ -266,6 +274,14 @@ export function useWorkItemCollab(id: string) {
                     paths.links,
                     (l) => l,
                     () => apiSend('POST', apiUrl(paths.links), { type: 'URL', location, title }),
+                );
+            },
+            /** "Link a page" (4.1c): the page's id is the location; the server answers its title. */
+            addPageLink(pageId: string) {
+                return optimistic<LinkRow[]>(
+                    paths.links,
+                    (l) => l,
+                    () => apiSend('POST', apiUrl(paths.links), { type: 'PAGE', location: pageId }),
                 );
             },
             removeLink(linkId: string) {

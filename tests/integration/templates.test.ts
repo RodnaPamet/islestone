@@ -35,6 +35,7 @@ import { verifyAuditChain } from '@/lib/audit';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { textOf } from '../helpers/item-text';
 import { makeRequestContext } from '../helpers/make-context';
 
 import { DB_AVAILABLE } from './db-helper';
@@ -113,7 +114,8 @@ describeFn('templates', () => {
                 subItems: [{ title: 'Tag the build' }, { title: 'Write the notes' }],
             });
             expect(t).toMatchObject({ name: 'Release', title: 'Release v1', priority: 'HIGH', labelIds: [labelId], dueInDays: 5, archived: false });
-            expect(t.description).not.toMatch(/script/);
+            expect(textOf(t.description)).toMatch(/^Ship it/);
+            expect(textOf(t.description)).not.toMatch(/script/);
             const [raw] = await prisma.$queryRaw<Array<{ description: string }>>`SELECT description FROM "WorkItemTemplate" WHERE id = ${t.id}`;
             expect(raw!.description.startsWith('v2:')).toBe(true);
             expect(raw!.description).not.toContain('Ship it');
@@ -135,7 +137,7 @@ describeFn('templates', () => {
             const item = await createWorkItem(member, { projectId, templateId: t!.id, priority: 'LOW' });
             expect(item).toMatchObject({ title: 'Release v1', typeId, priority: 'LOW', labelIds: [labelId], assigneeId: member.userId, dueDate: dayKey(addDays(today, 5)) });
             expect(item.customFields).toEqual({ [field.id]: field.options[0]!.id });
-            expect((await getWorkItem(member, item.id)).description).toMatch(/^Ship it/);
+            expect(textOf((await getWorkItem(member, item.id)).description)).toMatch(/^Ship it/);
             const subs = await listSubItems(member, item.id);
             expect(subs.items.map((s) => s.title)).toEqual(['Tag the build', 'Write the notes']);
             const created = await prisma.auditLog.findMany({ where: { tenantId, action: 'WORK_ITEM_CREATED', entityId: { in: [item.id, ...subs.items.map((s) => s.id)] } } });
