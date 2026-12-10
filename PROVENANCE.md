@@ -1189,7 +1189,7 @@ Field encryption with per-workspace data keys, the PII extension and `User.email
 | `scripts/print-env-ok.ts` | `scripts/print-env-ok.ts` | COPY+EDIT | Rewritten: prints `OK` and the resolved `RATE_LIMIT_MODE`, for the env tests. |
 | `scripts/verify-audit-chain.ts` | `scripts/verify-audit-chain.ts` | COPY+EDIT | Run with `tsx` (shebang and usage lines); imports. |
 | `src/app-layer/automation/webhook-safety.ts` | `src/app-layer/automation/webhook-safety.ts` | COPY+EDIT | Kept at the source path; `import type`; the egress allowlist and billing-mode imports point at Islestone's copies. |
-| `src/app-layer/events/audit-stream.ts` | `src/app-layer/events/audit-stream.ts` | COPY+EDIT | User-Agent `Islestone-Audit-Stream/1`; header and payload comments re-pointed (`X-Islestone-*`, Islestone entities). |
+| `src/app-layer/events/audit-stream.ts` | `src/app-layer/events/audit-stream.ts` | COPY+EDIT | User-Agent `Islestone-Audit-Stream/1`; header and payload comments re-pointed (`X-Islestone-*`, Islestone entities); a flush with nothing to send returns before one is started, so a spent flush is never left in `flushInFlight` (issue #166); the test-only `__awaitAuditFlushesInFlight` (decision 558). |
 | `src/app-layer/events/webhook-headers.ts` | `src/app-layer/events/webhook-headers.ts` | COPY+EDIT | Header names `X-Islestone-*`. |
 | `src/app-layer/integrations/webhook-crypto.ts` | `src/app-layer/integrations/webhook-crypto.ts` | COPY+EDIT | HMAC sign and verify only; the provider-payload extraction helpers cut (5.x). |
 | `src/app-layer/schemas/json-columns.schemas.ts` | `src/app-layer/schemas/json-columns.schemas.ts` | COPY+EDIT | The audit `detailsJson` and diff schemas only; compliance JSON columns cut. |

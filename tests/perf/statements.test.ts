@@ -22,7 +22,7 @@ import * as fs from 'node:fs';
 import { NextRequest } from 'next/server';
 import type { PrismaClient } from '@prisma/client';
 
-import { flushAllAuditStreams } from '@/app-layer/events/audit-stream';
+import { __awaitAuditFlushesInFlight, flushAllAuditStreams, streamAuditEvent } from '@/app-layer/events/audit-stream';
 import type { RequestContext } from '@/app-layer/types';
 import { createProject } from '@/app-layer/usecases/project';
 
@@ -32,7 +32,7 @@ jest.mock('@/app-layer/context', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
-import { clearTenantPreviousDekCache } from '@/lib/security/tenant-key-manager';
+import { clearTenantPreviousDekCache, getTenantDek, getTenantPreviousDek } from '@/lib/security/tenant-key-manager';
 
 import { directClient, loadPerfWorld, perfShape, type PerfWorld } from './perf-world';
 
@@ -64,14 +64,6 @@ interface Scenario {
     budget: number;
     /** What the answer must hold, so the scenario measures the path it names (read once more, never counted). */
     answers?: (body: string) => boolean;
-    /**
-     * Start every request from the same caches, inside the count: the workspace's "no previous data key" answer
-     * forgotten before it (`getTenantPreviousDek`, cached for 30 s, read once again), and the audit stream's
-     * buffer flushed after it (one read of the stream settings). A write of many audited rows fills the stream's
-     * 100-event buffer, and its five runs outlast that cache, so either would otherwise land in some runs and not
-     * others; settled each time, every run reads the same statements.
-     */
-    settleEachRun?: boolean;
 }
 
 /**
@@ -280,20 +272,24 @@ function canvasItems(n: number): Scenario {
         }),
         budget: CANVAS_ITEMS_BUDGET[n]!,
         answers: (b) => (JSON.parse(b) as { items: unknown[] }).items.length === n,
-        settleEachRun: true,
     };
 }
 /**
  * 4.2c's create from shapes (docs/porting/maps/4.2.md, "Operations": a
- * constant plus the per-item create's own count), as measured on a fresh 10k
- * seed (2026-12-05, each run settled, as the owner): 36, 296 and 2,906,
- * about 7 for the request and 29 for each item (the create path's own, with
- * its three hash-chained audit entries), the stream's flush once per 100
- * entries. One row counts 35 when the whole suite runs, after the approver's
- * scenarios have run as the same caller in the process, and 36 alone; the
- * budget is the larger.
+ * constant plus the per-item create's own count): about 5 for the request and
+ * 29 for each item (the create path's own, with its three hash-chained audit
+ * entries), and the audit stream's flush (one read of the stream settings) at
+ * each 100th entry the request buffers. Measured on a fresh 10k seed
+ * (2026-12-10, each run settled as decision 558 says, whole suite and alone
+ * alike): 34, 295 and 2,908. Before, the settle counted the "no previous data
+ * key" read in each run (36 and 296, 35 in the whole suite), and the 100-shape
+ * request's three flushes were never sent: the stream kept a spent flush in
+ * `flushInFlight` after the first flush that found its buffer empty, so every
+ * later flush of the workspace sent nothing (2,906; issue #166, fixed in
+ * `audit-stream.ts`). The 100-shape budget is raised by those two of the three
+ * reads with the fix; the other two budgets go down.
  */
-const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 36, 10: 296, 100: 2_906 };
+const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 34, 10: 295, 100: 2_908 };
 
 const SCENARIOS: Scenario[] = [
     // The list's reads (the list, a board column, My Work and the two live reads below) each read the paperclip's
@@ -447,26 +443,29 @@ const SCENARIOS: Scenario[] = [
     // values, the read itself (counts: the categories now and the window's counts; durations: the completions,
     // the age and the points' labels; flow: the teams' units, the items followed and the sweep). Counts 5,
     // throughput 4 (a label filter 5), durations 7, flow with the burn-up 7. The cycle burn-up, 7 before 3.6a,
-    // reads its team's calendar for its zone (decision 316): 8. ──
-    { name: 'analytics: counts, the workspace, twelve weeks', file: `${ROUTES}/analytics/counts/route.ts`, method: 'GET', path: () => `/analytics/counts?${analyticsWindow()}`, budget: 7 },
-    { name: 'analytics: throughput, the workspace, twelve weeks', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: () => `/analytics/throughput?${analyticsWindow()}&bin=week`, budget: 7 },
-    { name: 'analytics: cycle time with age, a project', file: `${ROUTES}/analytics/durations/route.ts`, method: 'GET', path: (w) => `/analytics/durations?projectId=${w.bigProjectId}&${analyticsWindow()}&measure=cycle`, budget: 7 },
-    { name: 'analytics: flow and the burn-up, a project', file: `${ROUTES}/analytics/flow/route.ts`, method: 'GET', path: (w) => `/analytics/flow?projectId=${w.bigProjectId}&${analyticsWindow()}&burnUp=1`, budget: 7 },
-    { name: 'analytics: throughput, a label filter (current values)', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: (w) => `/analytics/throughput?labelId=${w.labelId}&${analyticsWindow()}`, budget: 7 },
-    { name: 'cycles: the burn-up of the current cycle', file: `${ROUTES}/cycles/[cycleId]/burn-up/route.ts`, method: 'GET', path: (w) => `/cycles/${w.currentCycleId}/burn-up`, params: (w) => ({ cycleId: w.currentCycleId }), budget: 8 },
+    // reads its team's calendar for its zone (decision 316): 8. Settled (decision 558), each counts one fewer, and
+    // the budgets are those whole counts (decision 561): counts 4, throughput 3 (a label filter 4), durations 6,
+    // flow with the burn-up 6, the cycle burn-up 7. ──
+    { name: 'analytics: counts, the workspace, twelve weeks', file: `${ROUTES}/analytics/counts/route.ts`, method: 'GET', path: () => `/analytics/counts?${analyticsWindow()}`, budget: 4 },
+    { name: 'analytics: throughput, the workspace, twelve weeks', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: () => `/analytics/throughput?${analyticsWindow()}&bin=week`, budget: 3 },
+    { name: 'analytics: cycle time with age, a project', file: `${ROUTES}/analytics/durations/route.ts`, method: 'GET', path: (w) => `/analytics/durations?projectId=${w.bigProjectId}&${analyticsWindow()}&measure=cycle`, budget: 6 },
+    { name: 'analytics: flow and the burn-up, a project', file: `${ROUTES}/analytics/flow/route.ts`, method: 'GET', path: (w) => `/analytics/flow?projectId=${w.bigProjectId}&${analyticsWindow()}&burnUp=1`, budget: 6 },
+    { name: 'analytics: throughput, a label filter (current values)', file: `${ROUTES}/analytics/throughput/route.ts`, method: 'GET', path: (w) => `/analytics/throughput?labelId=${w.labelId}&${analyticsWindow()}`, budget: 4 },
+    { name: 'cycles: the burn-up of the current cycle', file: `${ROUTES}/cycles/[cycleId]/burn-up/route.ts`, method: 'GET', path: (w) => `/cycles/${w.currentCycleId}/burn-up`, params: (w) => ({ cycleId: w.currentCycleId }), budget: 7 },
     // ── end of the 3.6a analytics block ──
     // ── Time waiting (3.6b; the map's budget: at most 7 statements a read): the tenant binding, the scope's team when it is
     // one project, the calendars, the review spans (the review rows' own seam), the record's one statement (the items,
     // their segments, the waiting-now items' keys and titles), and the parties' memberships and names (two statements:
     // the membership, then the encrypted name). Measured on the 10k seed: the workspace as the owner (every party's
-    // row) 6, a project as the heavy member (its own row) 7. ──
+    // row) 6, a project as the heavy member (its own row) 7. The workspace read's budget is its settled 6 (decision
+    // 561); at 100k this scenario reads project AA (decision 552), a project's read, and keeps 7. ──
     {
         name: AT_100K ? 'analytics: time waiting, project AA as the owner, twelve weeks (the workspace at 10k; decision 552)' : 'analytics: time waiting, the workspace, twelve weeks',
         file: `${ROUTES}/analytics/waiting/route.ts`,
         method: 'GET',
         as: 'approver',
         path: (w) => (AT_100K ? `/analytics/waiting?projectId=${w.projectId}&${analyticsWindow()}` : `/analytics/waiting?${analyticsWindow()}`),
-        budget: 7,
+        budget: AT_100K ? 7 : 6,
     },
     { name: 'analytics: time waiting, a project', file: `${ROUTES}/analytics/waiting/route.ts`, method: 'GET', path: (w) => `/analytics/waiting?projectId=${w.bigProjectId}&${analyticsWindow()}`, budget: 7 },
     // ── end of the 3.6b time-waiting block ──
@@ -478,12 +477,13 @@ const SCENARIOS: Scenario[] = [
     { name: 'forecast: the current cycle, from its team', file: `${ROUTES}/analytics/forecast/route.ts`, method: 'GET', path: (w) => `/analytics/forecast?teamId=${w.teamId}&cycleId=${w.currentCycleId}`, budget: 9 },
     // ── end of the 3.6c forecasting block ──
     // Dashboards (3.6d; the map's budget: a dashboard's list at most 4): the tenant binding, the heavy member's own and
-    // every shared dashboard, and the memberships of the shared ones' creators (3 measured on a fresh 10k seed); one
+    // every shared dashboard, and the memberships of the shared ones' creators (3 measured on a fresh 10k seed, the
+    // list's budget since decision 561); one
     // dashboard read with its widgets and its creator's membership (4); and a layout write (the dashboard and its
     // widgets read, its version claimed, the widgets deleted and inserted as returned, the audit entry and its chain:
     // 15 measured, answered as written with no read back). The setup writes the heavy member's dashboards on the direct connection; each run's If-Match is the
     // version the run before left (the warm-up is run -1).
-    { name: 'dashboards: the list', file: `${ROUTES}/dashboards/route.ts`, method: 'GET', setup: perfDashboards, path: () => '/dashboards', budget: 4, answers: (b) => b.includes(`"id":"${PERF_DASHBOARD_ID}"`) },
+    { name: 'dashboards: the list', file: `${ROUTES}/dashboards/route.ts`, method: 'GET', setup: perfDashboards, path: () => '/dashboards', budget: 3, answers: (b) => b.includes(`"id":"${PERF_DASHBOARD_ID}"`) },
     {
         name: 'dashboards: one dashboard and its widgets',
         file: `${ROUTES}/dashboards/[dashboardId]/route.ts`,
@@ -597,29 +597,55 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
     let world: PerfWorld;
     const measured: Array<{ name: string; perRequest: number; budget: number }> = [];
 
-    /** Run `fn` RUNS times and return the statements per run, with every response a success. */
-    async function statementsPer(fn: (run: number) => Promise<Response>, opts: { settleEachRun?: boolean } = {}): Promise<number> {
-        // Warm once (the Prisma client's first connection, cached reads), then count.
-        expect((await fn(-1)).status).toBeLessThan(300);
-        // An audited request leaves its entry in the audit stream's buffer, flushed five seconds later with a read
-        // of the workspace's stream settings: flushed here, outside every count, so that read never lands in a
-        // later scenario's window (3.4d's export is the first audited read among the reads).
+    /**
+     * Settle before a counted sample, outside its window (owner decision 558, issue #166): the audit stream's
+     * buffers flushed (an audited request leaves its entry there, flushed five seconds later with a read of the
+     * workspace's stream settings) and the workspace's data keys read afresh (its key, and the "no previous data
+     * key" answer, cached for 30 s, `getTenantPreviousDek`). At 100k a long request (the time export, a week's
+     * submit, a forecast) outlasted both, so the stream's read or the key's landed in some samples and not others
+     * and the count was fractional. Settled before every sample, neither is ever due inside one; a request's own
+     * statements are still counted whole, a stream flush the request set off itself (a full buffer of 100 entries)
+     * included.
+     */
+    async function settle(): Promise<void> {
         await flushAllAuditStreams();
-        await direct.$queryRawUnsafe('SELECT pg_stat_statements_reset()');
-        for (let run = 0; run < RUNS; run++) {
-            if (opts.settleEachRun) clearTenantPreviousDekCache(world.tenantId);
-            const res = await fn(run);
-            expect(res.status).toBeLessThan(300);
-            if (opts.settleEachRun) await flushAllAuditStreams();
-        }
+        clearTenantPreviousDekCache(world.tenantId);
+        await getTenantPreviousDek(world.tenantId);
+        await getTenantDek(world.tenantId);
+    }
+
+    /** The statements the database ran since the last reset (the counting query itself left out). */
+    async function statementsSinceReset(): Promise<number> {
         const rows = await direct.$queryRawUnsafe<Array<{ calls: bigint | null }>>(
             `SELECT sum(s."calls") AS "calls"
                FROM pg_stat_statements s
               WHERE s."dbid" = (SELECT oid FROM pg_database WHERE datname = current_database())
                 AND s."query" NOT ILIKE '%pg_stat_statements%'`,
         );
+        return Number(rows[0]!.calls ?? 0);
+    }
+
+    /**
+     * Run `fn` RUNS times and return the statements per run, with every response a success. Each run is its own
+     * window: settled, the counters reset, the request, the count read at once (decision 558).
+     */
+    async function statementsPer(fn: (run: number) => Promise<Response>): Promise<number> {
+        // Warm once (the Prisma client's first connection, cached reads), then count.
+        expect((await fn(-1)).status).toBeLessThan(300);
+        let total = 0;
+        for (let run = 0; run < RUNS; run++) {
+            await settle();
+            await direct.$queryRawUnsafe('SELECT pg_stat_statements_reset()');
+            const res = await fn(run);
+            expect(res.status).toBeLessThan(300);
+            // A flush the request set off itself (its 100th entry) is the request's: waited for and counted whole,
+            // whenever its read reaches the database. Entries left below the threshold wait for the next settle.
+            await __awaitAuditFlushesInFlight();
+            total += await statementsSinceReset();
+        }
+        // Nothing this scenario left buffered lands in the next scenario's first window.
         await flushAllAuditStreams();
-        return Number(rows[0]!.calls ?? 0) / RUNS;
+        return total / RUNS;
     }
 
     beforeAll(async () => {
@@ -664,7 +690,6 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             try {
                 perRequest = await statementsPer((run) =>
                     handler(request(world, s.method, s.path(world, run), s.body?.(world, run), s.headers?.(world, run)), { params: Promise.resolve({ tenantSlug: world.slug, ...(s.params?.(world, run) ?? {}) }) }),
-                    { settleEachRun: s.settleEachRun },
                 );
                 measured.push({ name: s.name, perRequest, budget: s.budget });
                 if (s.answers) {
@@ -691,5 +716,65 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
         const small = await countFor(10);
         const large = await countFor(100);
         expect({ small, large }).toEqual({ small, large: small });
+    });
+
+    /**
+     * Decision 558 settles outside the count, never by taking statements out of it: a request's own extra statement
+     * is still counted on every run, one on some runs only still makes the count fractional, and only what the
+     * settle owns (the audit stream's buffered flush) is moved out of the window.
+     */
+    describe('the settled count (decision 558) still counts every statement a request runs', () => {
+        const weekPath = (w: PerfWorld) => `/time-entries?week=${w.timeWeek}`;
+        const run = async (w: PerfWorld) => (await handlerFor(`${ROUTES}/time-entries/route.ts`, 'GET'))(request(w, 'GET', weekPath(w)), { params: Promise.resolve({ tenantSlug: w.slug }) });
+        const extra = () => prisma.$queryRawUnsafe('SELECT 1 AS "decision558"');
+
+        it('one extra statement in every request is one more per request', async () => {
+            const base = await statementsPer(() => run(world));
+            const more = await statementsPer(async () => {
+                const res = await run(world);
+                await extra();
+                return res;
+            });
+            expect({ base, more }).toEqual({ base, more: base + 1 });
+        });
+
+        it('an extra statement in one request of five leaves a fractional count, which the scenarios refuse', async () => {
+            const base = await statementsPer(() => run(world));
+            const some = await statementsPer(async (n) => {
+                const res = await run(world);
+                if (n === 0) await extra();
+                return res;
+            });
+            expect(some).toBeCloseTo(base + 1 / RUNS, 10);
+            expect(Number.isInteger(some)).toBe(false);
+        });
+
+        it("an audit entry a long request's predecessor left buffered is flushed by the settle, outside the window", async () => {
+            const base = await statementsPer(() => run(world));
+            // Each request takes more than the stream's five seconds and leaves an entry buffered, as an audited
+            // request does. Unsettled, the entry's flush (a read of the stream settings) fell inside the next
+            // request's window, as at 100k; settled, it runs before the window opens.
+            const buffered = await statementsPer(async (n) => {
+                await new Promise((resolve) => setTimeout(resolve, 5_300));
+                const res = await run(world);
+                streamAuditEvent({
+                    id: `perf-558-${n}-${Date.now()}`,
+                    entryHash: 'x',
+                    previousHash: null,
+                    tenantId: world.tenantId,
+                    userId: world.heavyUserId,
+                    actorType: 'USER',
+                    entity: 'Perf',
+                    entityId: 'decision-558',
+                    action: 'PERF_SETTLE_PROOF',
+                    detailsJson: {},
+                    metadataJson: {},
+                    requestId: null,
+                    occurredAt: new Date().toISOString(),
+                });
+                return res;
+            });
+            expect({ base, buffered }).toEqual({ base, buffered: base });
+        }, 120_000);
     });
 });

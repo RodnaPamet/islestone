@@ -37,6 +37,7 @@ import {
     __setStreamPost,
     __setTenantStreamConfigResolver,
     __resetAuditStreamForTests,
+    __awaitAuditFlushesInFlight,
     __setRetryBaseDelayMs,
     __resetRetryBaseDelayMs,
     type StreamedAuditEvent,
@@ -508,5 +509,27 @@ describe('audit-stream — the timer survives a slow flush (#5247)', () => {
         await Promise.all([drain, second]);
         const sent = capturedPosts.flatMap((p) => (JSON.parse(p.body) as AuditStreamPayload).events.map((e) => e.id));
         expect(sent).toEqual(['first', 'late']);
+    });
+});
+
+describe('audit-stream — a flush that finds the buffer empty (issue #166)', () => {
+    it('does not leave a settled flush behind: the next events are still sent', async () => {
+        // The batch's first event arrives, is flushed, and a second flush then finds the buffer empty: it returned
+        // before its first await, so its `finally` ran before the promise was stored and the spent promise stayed in
+        // `flushInFlight`. Every later flush of the tenant returned it and sent nothing; events piled up to the cap.
+        streamAuditEvent(makeEvent({ id: 'first' }));
+        await flushAllAuditStreams();
+        await flushAllAuditStreams();
+        expect(capturedPosts).toHaveLength(1);
+
+        streamAuditEvent(makeEvent({ id: 'second' }));
+        await flushAllAuditStreams();
+        expect(capturedPosts).toHaveLength(2);
+        expect((JSON.parse(capturedPosts[1]!.body) as AuditStreamPayload).events.map((e) => e.id)).toEqual(['second']);
+    });
+
+    it('waits for no flush once none is in flight (the statements harness, decision 558)', async () => {
+        await flushAllAuditStreams();
+        await expect(__awaitAuditFlushesInFlight()).resolves.toBeUndefined();
     });
 });

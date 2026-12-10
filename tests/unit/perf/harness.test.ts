@@ -15,6 +15,7 @@ import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderM
 import type { TimelineData } from '@/lib/work-items/timeline';
 import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '@/lib/work-items/timeline-wire';
 import { functionBodyOf } from '../../helpers/source-blocks';
+import { TIME_TOTALS_LIMITS } from '@/lib/time/totals';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const budgets = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/perf/budgets.json'), 'utf8')) as Budgets;
@@ -89,6 +90,9 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     'checklist-records-list': { '10k': { p50: 80, p95: 200 }, '100k': { p50: 100, p95: 250 } },
     'checklist-record-open': { '10k': { p50: 150, p95: 350 }, '100k': { p50: 150, p95: 350 } },
     'check-result-save': { '10k': { p95: 400 }, '100k': { p95: 400 } },
+    // Decision 559 (issue #166): the time export, measured first; its 10 s is provisional, the time above which an
+    // issue is opened, until the nightly 100k run has measured it and its budget is set from that.
+    'time-export': { '10k': { p95: 10_000 }, '100k': { p95: 10_000 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
@@ -176,6 +180,15 @@ describe('budgets.json', () => {
             const s = budgets.scenarios[id]!;
             expect({ id, enforced: s.enforced, reportedBecause: s.reportedBecause, knownFinding: s.knownFinding }).toEqual({ id, enforced: undefined, reportedBecause: undefined, knownFinding: undefined });
         }
+    });
+
+    it('reports the time export and does not enforce it until the nightly has measured it (decision 559), within the export\'s own limits', () => {
+        const s = budgets.scenarios['time-export']!;
+        expect(s.enforced).toBe(false);
+        expect(s.reportedBecause).toMatch(/decision 559/);
+        expect(s.write).toBeUndefined();
+        expect(Number(/const TIME_EXPORT_RANGE_DAYS = ([\d_]+);/.exec(runSource)?.[1]?.replace(/_/g, ''))).toBe(TIME_TOTALS_LIMITS.rangeDays);
+        expect(Number(/const TIME_EXPORT_ROWS_MAX = ([\d_]+);/.exec(runSource)?.[1]?.replace(/_/g, ''))).toBe(TIME_TOTALS_LIMITS.exportRowsMax);
     });
 
     it('run.mjs runs every scenario budgets.json names, and no other', () => {
