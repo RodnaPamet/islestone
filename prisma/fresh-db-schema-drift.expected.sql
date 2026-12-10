@@ -11,7 +11,7 @@
 --  direction — a statement the diff produces that is not listed here, and
 --  a statement listed here that the diff no longer produces.
 --
---  The residue holds TWO statements, below, each with its reason. Otherwise
+--  The residue holds THREE statements, below, each with its reason. Otherwise
 --  the migrations reproduce the schema exactly. Adding a line here is the one edit that can hide a real defect, so a
 --  line is added only for a divergence that is intentional, with a
 --  comment group above it saying why. Widening this file is not a way to
@@ -47,3 +47,16 @@ ALTER TABLE "User" ALTER COLUMN "emailHash" DROP NOT NULL;
 -- once per project. tests/integration/rich-text-items.test.ts holds the
 -- definition in the catalogue.
 DROP INDEX "WorkItem_tenantId_id_covering";
+
+-- ── GROUP 3 — TimeEntry_tenantId_workDate_covering: an INCLUDE Prisma cannot declare ──
+--
+-- Deliberate (issue #166, owner decision 547; migration
+-- 20270115120000_time_entry_covering_index). The index is ("tenantId",
+-- "workDate") INCLUDE ("projectId", "userId", "workItemId", "minutes",
+-- "billable"): an index-only path for Time totals' window, whose quarter read
+-- 158,694 buffers of heap at 100k. Prisma has no INCLUDE, reads the index as
+-- its two key columns, finds no such index in the schema and would drop it.
+-- Declaring `@@index([tenantId, workDate])` is no fix: the diff would then
+-- recreate it without its INCLUDE columns. tests/integration/billable-rates.test.ts
+-- holds the definition in the catalogue.
+DROP INDEX "TimeEntry_tenantId_workDate_covering";

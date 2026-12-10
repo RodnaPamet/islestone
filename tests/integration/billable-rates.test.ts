@@ -5,7 +5,7 @@
  *
  *   - the catalogue: the rate's CHECKs and its one row per level, scope and
  *     date (NULLS NOT DISTINCT), the currency's CHECK, the frozen rates'
- *     CHECKs;
+ *     CHECKs, and Time totals' covering index (issue #166, decision 547);
  *   - the currency: required before the first rate, an ISO code, a rates
  *     holder's (beside `admin.manage`), never changed while rates exist;
  *   - rates: the three levels, a date's row replaced, a future one removed, a
@@ -122,6 +122,12 @@ describeFn('billable rates, totals and the export (3.4d)', () => {
             // A level names its own scope only.
             await expect(prisma.billableRate.create({ data: { tenantId, level: 'PROJECT', hourlyRateMinor: 1, effectiveFrom: new Date('1990-01-02'), createdByUserId: owner.userId } })).rejects.toThrow(/BillableRate_scope_of_level/);
             await prisma.billableRate.deleteMany({ where: { tenantId } });
+        });
+
+        it("holds Time totals' covering index (decision 547) with its INCLUDE columns, not as key columns", async () => {
+            const [row] = await prisma.$queryRaw<Array<{ def: string }>>`
+                SELECT indexdef::text AS def FROM pg_indexes WHERE indexname = 'TimeEntry_tenantId_workDate_covering'`;
+            expect(row?.def).toMatch(/\("tenantId", "workDate"\) INCLUDE \("projectId", "userId", "workItemId", minutes, billable\)$/);
         });
     });
 
