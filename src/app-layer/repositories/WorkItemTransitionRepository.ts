@@ -286,6 +286,16 @@ export class WorkItemTransitionRepository {
      * `flowFromDeltas` turns the rows into the series. The scope's predicate
      * is COALESCEd: a NULL recorded cycle or milestone against an id filter
      * is out of scope, never "unknown".
+     *
+     * The items' rows are read on `WorkItemTransition_tenantId_workItemId_at_idx`
+     * with the ids as `ANY(ARRAY(SELECT … FROM unnest(…)))` (issue #166), as
+     * `waitSpans` reads them: the planner cannot see the length of a
+     * sub-select's array, so it probes the index for the ids, whatever their
+     * number. With the array bound directly (`= ANY($n)`) it saw the largest
+     * project's 20,000 items at 100k and read the record of every workspace
+     * with a sequential scan (at 10k, a bitmap over the whole workspace's
+     * cycle index); now the cost grows with the items followed, never with
+     * the table.
      */
     static async flowDeltas(
         db: PrismaTx,
@@ -312,7 +322,7 @@ export class WorkItemTransitionRepository {
                        END AS "bucket",
                        ${weight} AS "w"
                   FROM "WorkItemTransition" t
-                 WHERE t."tenantId" = ${t} AND t."workItemId" = ANY(${[...itemIds]}::text[])
+                 WHERE t."tenantId" = ${t} AND t."workItemId" = ANY(ARRAY(SELECT u."id" FROM unnest(${[...itemIds]}::text[]) AS u("id")))
                    AND t."at" <= ${ts(window.asOf)} AND t."at" < ${ts(window.end)}
                 WINDOW w AS (PARTITION BY t."workItemId" ORDER BY t."at", t."id" ROWS UNBOUNDED PRECEDING)
             ), b AS (

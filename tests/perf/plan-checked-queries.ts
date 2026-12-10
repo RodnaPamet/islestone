@@ -203,7 +203,11 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // capacity rows and the members' time-off dates in one statement. 100k: NOT MEASURED (no disk for the 100k seed
     // here): the hours teams hold about half of 100,000 items, so about ten times the workspace reads and two to three
     // times the heavy member's; each budget about twice that. Replace with about twice the nightly's first 100k
-    // measurement.
+    // measurement. Measured by the nightly 100k run (issue #166): the heavy member's two weeks 26,961 buffers on its
+    // first night (job 145651856953, 2026-12-05, a fresh seed), then 26,899 (job 146053320537, 2026-12-06, fresh)
+    // and 26,908 on the restored dump every night since (jobs 146617813835 to 148418281854, 2026-12-07 to 12-09),
+    // so its 100k budget is about twice the first, 54,000. Every member's twelve weeks has not been reported yet
+    // (it passed within its estimate).
     // 3.5c: an over-capacity cell's ways to rebalance read every member's counted work through this same read.
     {
         name: 'workload: open assigned items of every member over 12 weeks',
@@ -217,7 +221,7 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         methods: ['WorkItemRepository.listForWorkload', 'WorkItemRepository.workloadUnplacedCounts'],
         indexes: ['WorkItem_tenantId_assigneeId_stateCategory_dueDate_idx'],
         maxBuffers: 7600,
-        maxBuffers100k: 25000,
+        maxBuffers100k: 54000,
     },
     { name: 'time: totals for a set of items', methods: ['TimeEntryRepository.totalsForItems'], indexes: ['TimeEntry_tenantId_workItemId_workDate_idx'], maxBuffers: 5100, maxBuffers100k: 51000 },
     // `TimeOff` is not a guarded table, so the check names no method (the registry's methods are the guarded readers);
@@ -261,15 +265,27 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     { name: 'analytics: completions in a window, workspace', methods: ['WorkItemTransitionRepository.completionsPerDay', 'WorkItemTransitionRepository.windowCounts'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_creations', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 100000, maxBuffers100k: 1000000 },
     { name: 'analytics: completions in a window, one project', methods: ['WorkItemTransitionRepository.completionsPerDay'], indexes: ['WorkItemTransition_completions'], maxBuffers: 3000, maxBuffers100k: 60000 },
     { name: 'analytics: the first start of completed items', methods: ['WorkItemTransitionRepository.completionDurations'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 5500, maxBuffers100k: 110000 },
-    { name: 'analytics: flow over a project', methods: ['WorkItemTransitionRepository.flowItemIds', 'WorkItemTransitionRepository.flowDeltas'], indexes: ['WorkItemTransition_tenantId_projectId_at_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 10500, maxBuffers100k: 210000 },
+    // Issue #166: the flow's rows were read with the items' ids bound as one array (`= ANY($n)`). At 100k the planner saw
+    // the largest project's 20,000 ids and read the record with a sequential scan (every nightly from 2026-12-05); at
+    // 10k it took a bitmap over the whole workspace's `WorkItemTransition_tenantId_cycleId_workItemId_idx` (5,648
+    // buffers, a cost that grows with the workspace). The ids are now a sub-select's array, as `waitSpans` reads
+    // them, so every item's rows are probed on `WorkItemTransition_tenantId_workItemId_at_idx` alone: 7,830
+    // buffers on a fresh 10k seed (2026-12-10; the items 4,954 of them, unchanged), and the cycle index is no
+    // longer accepted here. Its 100k figure is unmeasured: the check failed on its plan before it reached them.
+    { name: 'analytics: flow over a project', methods: ['WorkItemTransitionRepository.flowItemIds', 'WorkItemTransitionRepository.flowDeltas'], indexes: ['WorkItemTransition_tenantId_projectId_at_idx', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 10500, maxBuffers100k: 210000 },
     { name: 'analytics: the age of started items', methods: ['WorkItemTransitionRepository.startedItemsByFirstStart'], indexes: ['WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 2000, maxBuffers100k: 40000 },
     // Decision 499 (4.1g): the item-text document doubled a work item's row, and the label filter's 1,280
     // primary-key lookups read 3,840 buffers (the check 4,098 to 4,115 against 2,500). The filter now merges the
     // label index against the covering WorkItem_tenantId_id_covering in id order, index only: 476 buffers on a
     // fresh 10k seed, 420 on its restored dump; the 10k budget about twice that. The 100k budget stays the
     // estimate until the nightly's first 100k measurement, then is set once at about twice it, as decision 496
-    // set the page checks'.
-    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx', 'WorkItem_tenantId_id_covering'], maxBuffers: 950, maxBuffers100k: 25000 },
+    // set the page checks'. Measured by the nightly 100k run (issue #166): 64,510 buffers on its first night
+    // (job 145651856953, 2026-12-05, a fresh seed), 28,037 on the next fresh seed (job 146053320537, 2026-12-06)
+    // and 30,840 on the restored dump every night since (jobs 146617813835 to 148418281854, 2026-12-07 to 12-09).
+    // The budget is 62,000, about twice the restored dump's steady figure, the seed the nightly runs on while the
+    // seed's inputs are unchanged; whether the first night's 64,510 should set it instead (about 129,000) is
+    // the owner's question in docs/performance.md, "The 100k budgets (H2b)".
+    { name: 'analytics: counts now and a filter on current values', methods: ['WorkItemRepository.countsByCategory', 'WorkItemRepository.idsMatchingCurrentValues'], indexes: ['WorkItemLabel_tenantId_labelId_workItemId_idx', 'WorkItem_tenantId_id_covering'], maxBuffers: 950, maxBuffers100k: 62000 },
     { name: "cycles: the burn-up's items and rows", methods: ['WorkItemTransitionRepository.itemIdsEverInCycle', 'WorkItemTransitionRepository.transitionsOf'], indexes: ['WorkItemTransition_tenantId_cycleId_workItemId_idx', 'WorkItemTransition_tenantId_workItemId_at_idx|WorkItemTransition_tenantId_cycleId_workItemId_idx'], maxBuffers: 4500, maxBuffers100k: 45000 },
     // ── end of the 3.6a analytics block ──
     // ── Time waiting (3.6b, decision 331): the largest project's twelve weeks: the workspace's review spans in the window
@@ -311,13 +327,17 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // budget is about twice its measurement. 100k: NOT MEASURED (no disk for the seed here); each keeps the ratio
     // to its 10k budget that 4.1a's estimate assumed (the tree reads about three to four times, the breadcrumb
     // flat, a subtree and the Deleted list ten times, the title search as estimated); replace them with about
-    // twice the nightly's first 100k measurement (docs/performance.md, "Plan checks").
+    // twice the nightly's first 100k measurement (docs/performance.md, "Plan checks"). Measured by the nightly 100k
+    // run (issue #166): a project's top level 145 buffers on the first night it was reported (job 146053320537,
+    // 2026-12-06, a fresh seed; 2026-12-05's run passed within 120 and printed nothing), then 140 and 141 on the
+    // restored dump (jobs 146617813835 to 148418281854, 2026-12-07 to 12-09), so its 100k budget is 290. The
+    // others passed within their estimates and are set when a run reports them.
     // Either index for a project tree's children (4.2d, on the restored 10k dump): the partial `Page_live_project_tree`
     // and the plain `Page_tenantId_projectId_parentId_sortKey_idx` (with `deletedAt IS NULL` as a filter) cost exactly
     // the same for one parent's range (15.44 at 10k, a few deleted leaves), so the planner keeps the one with the higher
     // OID: a fresh seed creates the partial one last and uses it, `pg_restore --jobs=4` in no fixed order. Both are one
     // index range on the parent's key, never a scan (docs/performance.md, "Either index for a tree's children").
-    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 30, maxBuffers100k: 120 },
+    { name: "pages: a tree's top level (a project)", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 30, maxBuffers100k: 290 },
     { name: "pages: a page's subpages", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_project_tree|Page_tenantId_projectId_parentId_sortKey_idx'], maxBuffers: 40, maxBuffers100k: 120 },
     { name: "pages: the workspace's tree, top level", methods: ['PageRepository.children', 'PageRepository.childCounts'], indexes: ['Page_live_workspace_tree'], maxBuffers: 35, maxBuffers100k: 105 },
     { name: 'pages: the breadcrumb (one statement)', methods: ['PageRepository.chainUp'], indexes: ['Page_pkey|Page_id_tenantId_key|Page_id_projectId_tenantId_key'], maxBuffers: 30, maxBuffers100k: 30 },
@@ -585,7 +605,7 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'SearchVectorRepository.descriptionTexts': 'one rebuild page of ids by primary key',
     'SearchVectorRepository.commentTexts': 'one rebuild page of ids by primary key',
     'TimeEntryRepository.get': 'one time entry by primary key (the write gate of a change or a delete, 3.4b)',
-    'WorkItemRepository.keyTitlesByIds': 'at most 2,000 given ids by primary key (the analytics points\' keys and titles, 3.6a)',
+    'WorkItemRepository.keyTitlesByIds': 'the given ids by primary key, as a sub-select\'s array so each is probed by its key: the analytics points\' keys and titles (at most 2,000, 3.6a) and the time export\'s items (at most 50,000, issue #166; the time export\'s check reads the entries, and the statements suite counts this read once)',
     'TimeEntryRepository.anyInProject': "an existence probe, one row, on TimeEntry_tenantId_projectId_workDate_idx (the purge's choice of a tombstone, issue #117)",
     // ── Pages (4.1a) ──
     'PageRepository.getAny': 'one page by primary key (the gate of every page read and write)',

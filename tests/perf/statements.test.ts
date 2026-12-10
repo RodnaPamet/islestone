@@ -418,11 +418,12 @@ const SCENARIOS: Scenario[] = [
     // Time totals and the export (3.4d), as measured on the 10k seed: the totals of a quarter by project, as the
     // heavy member (no money: the tenant binding, the aggregate, the projects' names: 3) and as the owner (also the
     // currency, the rate book, the approved weeks and the priced lines: 7); the export of a month as CSV by the
-    // owner (the binding, the entries, the projects, the people, the items, the pricing reads and the audit
-    // entry's statements: 13). None is per row.
+    // owner (the binding, the entries, the projects, the people, the items' keys and titles, the pricing reads and
+    // the audit entry's statements: 11). None is per row: the items were read in chunks of 5,000 full rows, three
+    // statements a chunk (13 at 10k, 31.6 at 100k, issue #166); now one statement whatever their number.
     { name: 'time totals: a quarter by project, no money', file: `${ROUTES}/time-totals/route.ts`, method: 'GET', path: (w) => `/time-totals?${quarterQuery(w.timeWeek)}&groupBy=project`, budget: 3 },
     { name: 'time totals: a quarter by project, priced', file: `${ROUTES}/time-totals/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals?${quarterQuery(w.timeWeek)}&groupBy=project`, budget: 7 },
-    { name: "time export: a month's entries as CSV", file: `${ROUTES}/time-totals/export/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals/export?${monthQuery(w.timeWeek)}&format=csv`, budget: 13 },
+    { name: "time export: a month's entries as CSV", file: `${ROUTES}/time-totals/export/route.ts`, method: 'GET', as: 'approver', path: (w) => `/time-totals/export?${monthQuery(w.timeWeek)}&format=csv`, budget: 11 },
     { name: 'calendar: the workspace, a month grid', file: `${ROUTES}/work-items/calendar/route.ts`, method: 'GET', path: () => `/work-items/calendar?${monthGrid()}`, budget: 7 },
     { name: 'calendar: one project, a month grid', file: `${ROUTES}/work-items/calendar/route.ts`, method: 'GET', path: (w) => `/work-items/calendar?projectId=${w.projectId}&${monthGrid()}`, budget: 7 },
     // ── Analytics (3.6a; the map's budget: at most 7 statements a read), as measured on the 10k seed: the tenant
@@ -621,6 +622,9 @@ describe(`statements per request on the seeded database (PERF_SHAPE=${process.en
             '',
         ];
         if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
+        // The same table in the job's log (issue #166): the summary and the uploaded report can be out of reach, so the
+        // log is where a failing night's counts live.
+        process.stdout.write(`${lines.join('\n')}\n`);
         if (process.env.PERF_REPORT_DIR) {
             fs.mkdirSync(process.env.PERF_REPORT_DIR, { recursive: true });
             fs.writeFileSync(`${process.env.PERF_REPORT_DIR}/statements.json`, JSON.stringify(measured, null, 2));

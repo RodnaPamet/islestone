@@ -27,6 +27,7 @@
  */
 import { logEvent } from '../events/audit';
 import { entryAmount, entryRate, timeAmounts, type RateBook } from '../domain/billable-rate';
+import { formatKey } from '../domain/work-item-key';
 import { visibleProjects, type ProjectVisibility } from '../policies/project-visibility';
 import { mayApproveTime, mayManageRates, mayViewTime } from '../policies/time.policies';
 import { MembershipRepository } from '../repositories/MembershipRepository';
@@ -54,8 +55,14 @@ import {
 } from '@/lib/time/totals';
 import { dateKeyOf, dateOnlyValue, weekStartOf } from '@/lib/time/week';
 
-/** Items looked up per read for the export's labels (an id list stays well under Postgres's bind limit). */
+/** Items looked up per read for Time totals' item groups (an id list stays well under Postgres's bind limit). */
 const ITEM_LOOKUP_CHUNK = 5_000;
+/**
+ * The export's transaction (issue #166): an export holds up to
+ * `exportRowsMax` (50,000) entries, read with their people, items and prices
+ * in one transaction, which at 100k took longer than the 5 s default.
+ */
+export const EXPORT_TX_TIMEOUT_MS = 30_000;
 /** The key a deleted item's group carries. */
 const DELETED_ITEM_KEY = 'deleted';
 
@@ -123,6 +130,27 @@ async function itemsOf(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, 
     }
     return out;
 }
+
+/**
+ * The export's items, their keys and titles, in ONE statement whatever their
+ * number (issue #166): a month at 100k names about 35,000 items, and the
+ * chunked read of `itemsOf` ran one read per 5,000 of them, so the export's
+ * statements grew with the workspace.
+ */
+async function exportItemsOf(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, ids: readonly string[]): Promise<Map<string, { key: string; title: string }>> {
+    const rows = await WorkItemRepository.keyTitlesByIds(db, ctx, v, ids);
+    return new Map(rows.map((r) => [r.id, { key: formatKey(r.keyPrefix, r.number), title: r.title }]));
+}
+
+/** What an exported entry's item reads as: `itemFor`'s rule over the export's labels. */
+function exportItemFor(workItemId: string | null, items: ReadonlyMap<string, { key: string; title: string }>, v: ProjectVisibility): ExportItem {
+    if (!workItemId) return { kind: 'deleted' };
+    const hit = items.get(workItemId);
+    if (hit) return { kind: 'visible', ...hit };
+    return v.kind === 'ALL' ? { kind: 'deleted' } : { kind: 'hidden' };
+}
+
+type ExportItem = { kind: 'visible'; key: string; title: string } | { kind: 'deleted' } | { kind: 'hidden' };
 
 function itemSubject(item: TimeEntryItem): TimeTotalsSubject {
     return { kind: 'item', item: item.kind === 'visible' ? { kind: 'visible', id: item.id, key: item.key, title: item.title } : item };
@@ -279,12 +307,12 @@ export async function exportTimeEntries(ctx: RequestContext, input: { filter: Ti
         }
         const projects = new Map((await ProjectRepository.labelsForTime(db, ctx, [...new Set(rows.map((r) => r.projectId))])).map((p) => [p.id, p]));
         const people = new Map((await MembershipRepository.contactsOf(db, [...new Set(rows.map((r) => r.userId))])).map((c) => [c.id, c.name]));
-        const items = await itemsOf(db, ctx, v, [...new Set(rows.map((r) => r.workItemId).filter((x): x is string => x !== null))]);
+        const items = await exportItemsOf(db, ctx, v, [...new Set(rows.map((r) => r.workItemId).filter((x): x is string => x !== null))]);
         const money = rates && f && rows.some((r) => r.billable) ? await pricing(db, ctx, f) : null;
         const currency = rates ? (money?.currency ?? (await TimesheetRepository.settings(db, ctx))?.currency ?? null) : null;
         const entries: ExportEntry[] = rows.map((r) => {
             const workDate = dateKeyOf(r.workDate);
-            const item = itemFor(r.workItemId, items, v);
+            const item = exportItemFor(r.workItemId, items, v);
             const rateInput = money
                 ? {
                       projectId: r.projectId,
@@ -319,7 +347,7 @@ export async function exportTimeEntries(ctx: RequestContext, input: { filter: Ti
             metadata: { format, from: filter.from, to: filter.to, projectId: filter.projectId ?? null, userId: filter.userId ?? null, billable: filter.billable ?? null, rows: entries.length, amounts: currency !== null },
         });
         return { entries, currency };
-    });
+    }, { timeout: EXPORT_TX_TIMEOUT_MS });
     const table = timeExportTable(built.entries, built.currency ? { currency: built.currency } : null);
     const body = format === 'csv' ? Buffer.from(toCsv(table), 'utf8') : await toXlsx(table);
     return { body, contentType: CONTENT_TYPES[format], filename: `time-entries-${filter.from}-to-${filter.to}.${format}`, rows: built.entries.length };
