@@ -34,7 +34,7 @@ const isSource = (f: string) => /^src\/.*\.(ts|tsx)$/.test(f) && !f.endsWith('.d
 /** Every call `name(` in `code`, its argument text bounded by balanced parentheses. */
 function calls(code: string, name: string): string[] {
     const out: string[] = [];
-    const re = new RegExp(`\\b${name.replace(/\./g, '\\.')}\\s*\\(`, 'g');
+    const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\(`, 'g');
     let m: RegExpExecArray | null;
     while ((m = re.exec(code)) !== null) {
         let depth = 0;
