@@ -8,6 +8,8 @@
  * - The majors the owner held on 2026-11-19 stay held: TypeScript 7, ioredis 6,
  *   and Redis 8, whose RSALv2/SSPLv1/AGPLv3 licence is not 7.x's BSD-3-Clause.
  *   The Redis image in both compose files stays on 7.x to match.
+ * - ClamAV stays on its 1.4 long-term-support line (decision 450): a later
+ *   line is not proposed weekly.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -69,6 +71,7 @@ describe('Dependabot configuration', () => {
         expect(heldFrom(update('npm'), 'typescript')).toEqual(['>=7']);
         expect(heldFrom(update('npm'), 'ioredis')).toEqual(['>=6']);
         expect(heldFrom(update('docker-compose'), 'redis')).toEqual(['>=8']);
+        expect(heldFrom(update('docker-compose'), 'clamav/clamav')).toEqual(['>=1.5']);
     });
 
     it('proposes no tldraw version at all (ADR 0001 D3, decision 379)', () => {

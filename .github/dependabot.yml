@@ -95,3 +95,7 @@ updates:
       # as Valkey, is a licence decision, not a weekly bump.
       - dependency-name: redis
         versions: ['>=8']
+      # Decision 450: ClamAV stays on the 1.4 long-term-support line. A move to a
+      # later line (1.5 is not long-term support) is an owner decision.
+      - dependency-name: clamav/clamav
+        versions: ['>=1.5']
