@@ -35,6 +35,21 @@ async function main(): Promise<number> {
         return 2;
     }
     const json = process.argv.includes('--json');
+    // 4.4c (decision 519): only write the sampled files' bytes again, for a database restored from a dump.
+    if (process.argv.includes('--file-bytes')) {
+        const { PrismaClient } = await import('@prisma/client');
+        const { PrismaPg } = await import('@prisma/adapter-pg');
+        const { writeSeedFileBytes } = await import('./attachments');
+        const { workspaceSlugs: seedSlugs } = await import('./seed');
+        const bulk = new PrismaClient({ adapter: new PrismaPg({ connectionString: bulkUrl }) });
+        try {
+            const written = await writeSeedFileBytes(bulk, seedSlugs(SHAPES[shapeName]), (line) => console.error(`[seed-scale] ${line}`));
+            console.log(`seed-scale: ${written} sampled files' bytes written`);
+            return 0;
+        } finally {
+            await bulk.$disconnect();
+        }
+    }
     const run = await seedScale({
         shape: SHAPES[shapeName],
         seed: arg('seed'),

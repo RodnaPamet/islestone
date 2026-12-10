@@ -49,6 +49,7 @@ import { bindUploadInTx, isCommentDraft, makePendingFileInTx, parentColumnsOf } 
 import { FileRepository, type FileUploadRow, type StoredFileRow } from '../repositories/FileRepository';
 import type { RequestContext } from '../types';
 import { runInTenantContext } from '@/lib/db-context';
+import { EMBEDDED_IMAGE_CONTENT_TYPES } from '@/lib/files/attachments';
 import { stagedUploadPath } from '@/lib/files/config';
 import { scanTimeoutMs, type FileScanner, type ScanVerdict } from '@/lib/files/clamd';
 import { DETECTION_HEAD_BYTES, detectContentType, refusedFile } from '@/lib/files/detect';
@@ -192,7 +193,11 @@ async function parentIsLive(db: Parameters<typeof FileRepository.workItemIsLive>
             return upload.pageId !== null && FileRepository.pageIsLive(db, ctx, upload.pageId);
         case 'COMMENT':
             // A draft (4.4b) names its item until the comment is posted.
-            if (upload.commentId === null) return upload.workItemId !== null && FileRepository.workItemIsLive(db, ctx, upload.workItemId);
+            if (upload.commentId === null) {
+                // A page comment's draft (4.4c) names its page.
+                if (upload.pageId !== null) return FileRepository.pageIsLive(db, ctx, upload.pageId);
+                return upload.workItemId !== null && FileRepository.workItemIsLive(db, ctx, upload.workItemId);
+            }
             return FileRepository.commentIsLive(db, ctx, upload.commentId, upload);
         case 'INTAKE_REQUEST':
             return upload.intakeRequestId !== null && FileRepository.intakeRequestExists(db, ctx, upload.intakeRequestId);
@@ -365,7 +370,9 @@ export async function checkUpload(ctx: RequestContext, uploadId: string, input: 
 
     const head = await readHead(staged);
     const contentType = await detectContentType(head);
-    const refused = refusedFile({ contentType, fileName: claimed.upload.fileName, head });
+    // An embedded file (4.4c) is an image of a type that has a preview copy: anything else is refused as a type is.
+    const notAnImage = claimed.upload.placement === 'EMBEDDED' && !(EMBEDDED_IMAGE_CONTENT_TYPES as readonly string[]).includes(contentType);
+    const refused = refusedFile({ contentType, fileName: claimed.upload.fileName, head }) ?? (notAnImage ? ('TYPE' as const) : null);
     if (refused) {
         await refuse(ctx, claimed, refused);
         await removeStaged(staged);

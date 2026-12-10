@@ -836,6 +836,20 @@ executorRegistry.register('file-thumbnail', async (payload) => {
     return makeResult('file-thumbnail', startedAt, startMs, 1, outcome === 'MADE' ? 1 : 0, 0, { outcome });
 });
 
+executorRegistry.register('file-recheck', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processFileRecheck } = await import('./files');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        storedFileId: payload.storedFileId,
+        attachmentId: payload.attachmentId,
+        requestedByUserId: payload.requestedByUserId,
+    };
+    const outcome = await processFileRecheck(forwarded);
+    return makeResult('file-recheck', startedAt, startMs, 1, outcome === 'CLEAN' || outcome === 'QUARANTINED' ? 1 : 0, 0, { outcome });
+});
+
 executorRegistry.register('file-upload-expiry', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

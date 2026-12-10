@@ -61,3 +61,26 @@
 /* Comment anchors (4.1d): decorations drawn from the comment rows, never marks in the document. */
 .page-editor .ProseMirror .page-comment-anchor { background: color-mix(in srgb, var(--bg-warning, #fde68a) 55%, transparent); border-bottom: 2px solid var(--border-warning, #f59e0b); cursor: pointer; }
 .page-editor .ProseMirror .page-comment-anchor-active { background: color-mix(in srgb, var(--bg-warning, #fde68a) 90%, transparent); }
+
+/* Images in a page's text (4.4c): one embedded attachment each, drawn from the preview route. */
+.page-editor figure[data-page-image] {
+    margin: 0.75rem 0;
+}
+.page-editor figure[data-page-image][data-selected='true'] {
+    outline: 2px solid var(--border-emphasis);
+    outline-offset: 2px;
+}
+.page-editor .page-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: 0.375rem;
+}
+.page-editor .page-image-note {
+    display: block;
+    padding: 0.75rem 1rem;
+    border: 1px dashed var(--border-subtle);
+    border-radius: 0.375rem;
+    color: var(--content-muted);
+    font-size: 0.875rem;
+}

@@ -82,7 +82,7 @@ describeFn('files: two-tenant isolation (4.4a)', () => {
         const fileId = (await prisma.fileUpload.findUniqueOrThrow({ where: { id: upload.id } })).storedFileId!;
         const attachmentId = (await prisma.attachment.findFirstOrThrow({ where: { tenantId } })).id;
         await runInTenantContext(owner, (db) =>
-            SearchVectorRepository.replaceForSource(db, owner, { kind: 'attachmentName', attachmentId, workItemId: item.id, commentId: null }, 'quarterly-report.txt'),
+            SearchVectorRepository.replaceForSource(db, owner, { kind: 'attachmentName', attachmentId, workItemId: item.id, pageId: null, commentId: null }, 'quarterly-report.txt'),
         );
 
         const otherTenant = (await createTenantWithDek({ name: `${TAG}x`, slug: `${TAG}x` })).id;

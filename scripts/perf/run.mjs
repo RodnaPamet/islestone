@@ -530,8 +530,31 @@ async function discover(userId) {
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
     // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas };
+    // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
+    const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas, previews };
 }
+
+/**
+ * The seed's files that hold real bytes (`scripts/seed-scale/attachments.ts`, "Seed sample N.png" and ".pdf"):
+ * the palette's file-name search finds their items, each item's attachments name the previewable ones.
+ */
+async function sampledPreviews() {
+    const found = await getJson(`/search/files?q=${encodeURIComponent('Seed sample')}&limit=20`);
+    const itemIds = [...new Set((found.hits ?? []).map((h) => h.id))].slice(0, 20);
+    const lists = await Promise.all(itemIds.map((id) => getJson(`/work-items/${id}/attachments`)));
+    const out = [];
+    for (const list of lists) {
+        for (const a of list.attachments ?? []) {
+            if (!/^Seed sample \d+\.(png|pdf)$/.test(a.fileName) || a.state !== 'available') continue;
+            if (a.preview === 'pdf' || (a.preview === 'image' && a.thumbnail)) out.push({ id: a.id, kind: a.preview, bytes: a.byteCount });
+        }
+    }
+    return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** A tus `Upload-Metadata` value: `key base64(value)` pairs. */
+const tusMetadata = (pairs) => Object.entries(pairs).map(([k, v]) => `${k} ${Buffer.from(String(v), 'utf8').toString('base64')}`).join(',');
 
 // ── Scenarios ──────────────────────────────────────────────────────────
 const isOk = (status) => status >= 200 && status < 300;
@@ -583,6 +606,8 @@ function scenarioRunners(w) {
     const versions = new Map(w.open.map((r) => [r.id, r.version]));
     const [editItem, moveItem, reorderItem, anchor] = w.open;
     const bulkIds = w.open.slice(4, 104).map((r) => r.id);
+    // The item `upload-start` starts its uploads on: an open one no other write touches.
+    const uploadItem = w.open[104] ?? w.open[w.open.length - 1];
     const myWork = ['reviewerId=me', `assigneeId=${w.userId}`, 'waitingOnId=me', `createdById=${w.userId}`, 'watching=me', `assigneeId=${w.userId}&due=soon`].map(
         (f) => listQ(`${f}&stateCategory=${OPEN_CATEGORIES}&order=manual&limit=25`),
     );
@@ -699,6 +724,26 @@ function scenarioRunners(w) {
             null,
             { after: (b) => (dashboardVersion = b.version) },
         ),
+        // An upload started (4.4c, decision 519): the tus creation, which checks the scanner answers, reserves the
+        // bytes and writes the upload's row. No byte is sent; the upload is cancelled outside the measurement, so
+        // the item's 200 and the workspace's reservation never fill.
+        'upload-start': async (run) => {
+            const r = await call('POST', api('/uploads'), {
+                headers: {
+                    'tus-resumable': '1.0.0',
+                    'upload-length': '4096',
+                    'upload-metadata': tusMetadata({ filename: `perf-harness-${process.pid}-${run}.txt`, parent: 'WORK_ITEM', workItemId: uploadItem.id }),
+                },
+            });
+            const location = typeof r.headers.location === 'string' ? r.headers.location : null;
+            const problem = r.status === 201 && !location ? 'the creation answered no Location' : r.status === 503 ? 'the scanner does not answer (clamd beside the harness?)' : null;
+            if (location) {
+                const path = location.startsWith('http') ? new URL(location).pathname : location.startsWith('/') ? location : `${api('/uploads')}/${location}`;
+                const gone = await call('DELETE', path, { headers: { 'tus-resumable': '1.0.0' } });
+                if (!isOk(gone.status)) return { ok: false, status: gone.status, ms: NaN, problem: 'the started upload could not be cancelled' };
+            }
+            return { ok: r.status === 201 && !problem, status: r.status, ms: r.ms, problem };
+        },
         // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
         'canvas-create-items-10': single(
             'POST',
@@ -710,6 +755,20 @@ function scenarioRunners(w) {
             (b) => (Array.isArray(b?.items) && b.items.length === 10 ? null : 'the create answered fewer than ten items'),
             { after: (b) => w.itemsCanvas.made.push(...b.items.map((x) => x.workItemId)) },
         ),
+        // A preview's first byte (4.4c, decision 519): the read route asked for one of the seed's files with bytes
+        // (an image's stored preview copy, or a PDF), until the answer's headers arrive; the body is then drained.
+        'file-preview': async (run) => {
+            if (w.previews.length === 0) return { ok: false, status: 'error', ms: NaN, problem: 'the seed holds no file with bytes (seed with STORAGE_PROVIDER=local, or run seed:scale --file-bytes)' };
+            const file = w.previews[Math.abs(run) % w.previews.length];
+            const started = performance.now();
+            const res = await request(`${base}${api(`/files/${file.id}?as=preview`)}`, { method: 'GET', dispatcher: agent, headers: { cookie } });
+            const ms = performance.now() - started;
+            const raw = Buffer.from(await res.body.arrayBuffer());
+            const type = String(res.headers['content-type'] ?? '');
+            const wanted = file.kind === 'pdf' ? 'application/pdf' : 'image/';
+            const problem = res.statusCode !== 200 ? null : raw.length === 0 ? 'the preview answered no bytes' : type.startsWith(wanted) ? null : `the preview answered ${type || 'no type'}`;
+            return { ok: res.statusCode === 200 && !problem, status: res.statusCode, ms, problem };
+        },
         // A canvas opened (4.2b): its page read, the collaboration token, then the first sync of its 200 shapes, wall clock.
         'canvas-open': async () => {
             const started = performance.now();

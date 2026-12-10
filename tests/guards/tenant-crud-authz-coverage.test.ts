@@ -135,6 +135,9 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/uploads/[uploadId]/route.ts`]: { PATCH: 'work_items.view', DELETE: 'work_items.view' },
     [`${T}/files/[attachmentId]/route.ts`]: { GET: 'work_items.view' },
     [`${T}/files/[attachmentId]/content/route.ts`]: { GET: 'work_items.view' },
+    // Sub-phase 4.4c (decision 462): "Allow this file" is an Owner's; a re-check is asked by anyone who sees the file.
+    [`${T}/files/[attachmentId]/allow/route.ts`]: { POST: 'admin.tenant_lifecycle' },
+    [`${T}/files/[attachmentId]/recheck/route.ts`]: { POST: 'work_items.view' },
     [`${W}/[workItemId]/attachments/route.ts`]: { GET: 'work_items.view' },
     [`${W}/[workItemId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.edit' },
     [`${W}/[workItemId]/comments/[commentId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'work_items.comment' },
@@ -213,6 +216,7 @@ const SPEC: Readonly<Record<string, Spec>> = {
     // Sub-phase 4.1f: the palette's Pages group, under the pages key.
     [`${T}/search/pages/route.ts`]: { GET: 'pages.view' },
     [`${T}/search/files/route.ts`]: { GET: 'projects.view' },
+    [`${T}/search/page-files/route.ts`]: { GET: 'pages.view' },
     [`${T}/views/[viewId]/route.ts`]: { GET: 'views.view', PATCH: 'views.edit', DELETE: 'views.edit' },
     [`${T}/projects/route.ts`]: { GET: 'projects.view', POST: 'projects.create' },
     [`${T}/projects/[projectId]/route.ts`]: { GET: 'projects.view', PATCH: 'projects.edit', DELETE: 'projects.archive' },

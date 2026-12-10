@@ -26,7 +26,7 @@ import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Body, Meta, Uppy } from '@uppy/core';
-import { UPLOAD_CHUNK_BYTES, UPLOAD_RETRY_DELAYS_MS } from '@/lib/files/attachments';
+import { ATTACHMENT_ID_HEADER, UPLOAD_CHUNK_BYTES, UPLOAD_RETRY_DELAYS_MS } from '@/lib/files/attachments';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
 /** One file the person chose, as the section shows it. */
@@ -44,11 +44,23 @@ export interface UploadingFile {
     error: string | null;
 }
 
-export interface UseUploadsOptions {
-    workItemId: string;
-    parent: 'WORK_ITEM' | 'COMMENT';
-    /** A file finished (an item's file is attached by now). */
-    onUploaded?: (uploadId: string) => void;
+/** Where a page's upload goes (4.4c): its Attachments panel, an image in its content, or a comment being written. */
+export type PageUploadTarget = 'LISTED' | 'EMBEDDED' | 'COMMENT';
+
+/** What an upload is for: an item (4.4b) or a page (4.4c). Each has its own route and metadata. */
+export type UploadParent = { workItemId: string; parent: 'WORK_ITEM' | 'COMMENT' } | { pageId: string; target: PageUploadTarget };
+
+export type UseUploadsOptions = UploadParent & {
+    /** A file finished (an item's or a page's file is attached by now; `attachmentId` names it). */
+    onUploaded?: (uploadId: string, attachmentId: string | null) => void;
+};
+
+/** The creation route and the metadata it reads, for a parent. */
+export function uploadRouteOf(parent: UploadParent): { path: string; meta: Record<string, string>; fields: string[] } {
+    if ('pageId' in parent) {
+        return { path: `/pages/${encodeURIComponent(parent.pageId)}/uploads`, meta: { target: parent.target }, fields: ['filename', 'target'] };
+    }
+    return { path: '/uploads', meta: { parent: parent.parent, workItemId: parent.workItemId }, fields: ['filename', 'parent', 'workItemId'] };
 }
 
 type UppyInstance = Uppy<Meta, Body>;
@@ -85,7 +97,33 @@ export function shouldRetry(status: number | null): boolean {
     return status >= 500;
 }
 
-export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions) {
+/** One Uppy with its tus plugin for a route, loaded on demand; `attachmentOf` answers the attachment a finished upload made. */
+export async function createUploader(endpoint: string, route: { meta: Record<string, string>; fields: string[] }): Promise<{ uppy: UppyInstance; attachmentOf: (uploadURL: string | undefined) => string | null }> {
+    const [{ default: UppyClass }, { default: Tus }] = await Promise.all([import('@uppy/core'), import('@uppy/tus')]);
+    const uppy: UppyInstance = new UppyClass<Meta, Body>({ autoProceed: true, allowMultipleUploadBatches: true, meta: route.meta });
+    /** The attachment each finished upload made, by the upload's URL (the last chunk's response names it). */
+    const attached = new Map<string, string>();
+    uppy.use(Tus, {
+        endpoint,
+        chunkSize: UPLOAD_CHUNK_BYTES,
+        retryDelays: [...UPLOAD_RETRY_DELAYS_MS],
+        // Only what the route reads; never Uppy's `name`, `type` or a relative path.
+        allowedMetaFields: route.fields,
+        removeFingerprintOnSuccess: true,
+        onShouldRetry: (err) => shouldRetry(refusalOf(err)?.status ?? null),
+        onAfterResponse: (req, res) => {
+            const attachmentId = res.getHeader(ATTACHMENT_ID_HEADER);
+            const uploadId = uploadIdOf(req.getURL());
+            if (attachmentId && uploadId) attached.set(uploadId, attachmentId);
+        },
+    });
+    return { uppy, attachmentOf: (uploadURL) => attached.get(uploadIdOf(uploadURL) ?? '') ?? null };
+}
+
+export function useUploads(options: UseUploadsOptions) {
+    const { onUploaded } = options;
+    const route = uploadRouteOf(options);
+    const routeKey = `${route.path} ${JSON.stringify(route.meta)}`;
     const t = useTranslations('workItems.attachments');
     const apiUrl = useTenantApiUrl();
     const [files, setFiles] = useState<UploadingFile[]>([]);
@@ -108,6 +146,7 @@ export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions
             if (refusal.code === 'FILE_LIMIT_REACHED') return t('workspaceFull');
             if (refusal.code === 'TOO_MANY_ATTACHMENTS') return t('tooMany');
             if (refusal.code === 'ATTACHMENTS_OFF') return t('attachmentsOff');
+            if (refusal.code === 'PROJECT_ARCHIVED') return t('archived');
             if (refusal.status === 503 || refusal.code === 'FILE_STORAGE_OFF' || refusal.code === 'FILE_CHECKS_UNAVAILABLE') return t('unavailable');
             return refusal.message ?? t('uploadFailed');
         },
@@ -118,21 +157,7 @@ export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions
         if (uppyRef.current) return uppyRef.current;
         if (!loading.current) {
             loading.current = (async () => {
-                const [{ default: UppyClass }, { default: Tus }] = await Promise.all([import('@uppy/core'), import('@uppy/tus')]);
-                const uppy: UppyInstance = new UppyClass<Meta, Body>({
-                    autoProceed: true,
-                    allowMultipleUploadBatches: true,
-                    meta: { parent, workItemId },
-                });
-                uppy.use(Tus, {
-                    endpoint: apiUrl('/uploads'),
-                    chunkSize: UPLOAD_CHUNK_BYTES,
-                    retryDelays: [...UPLOAD_RETRY_DELAYS_MS],
-                    // Only what the route reads; never Uppy's `name`, `type` or a relative path.
-                    allowedMetaFields: ['filename', 'parent', 'workItemId'],
-                    removeFingerprintOnSuccess: true,
-                    onShouldRetry: (err) => shouldRetry(refusalOf(err)?.status ?? null),
-                });
+                const { uppy, attachmentOf } = await createUploader(apiUrl(route.path), route);
                 uppy.on('upload-progress', (file, progress) => {
                     if (!file || !progress.bytesTotal) return;
                     patch(file.id, { progress: Math.min(1, (progress.bytesUploaded ?? 0) / progress.bytesTotal) });
@@ -141,7 +166,7 @@ export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions
                     if (!file) return;
                     const uploadId = uploadIdOf(response.uploadURL);
                     patch(file.id, { status: 'done', progress: 1, uploadId });
-                    if (uploadId) onUploadedRef.current?.(uploadId);
+                    if (uploadId) onUploadedRef.current?.(uploadId, attachmentOf(response.uploadURL));
                 });
                 uppy.on('upload-error', (file, error) => {
                     if (!file) return;
@@ -152,7 +177,9 @@ export function useUploads({ workItemId, parent, onUploaded }: UseUploadsOptions
             })();
         }
         return loading.current!;
-    }, [apiUrl, parent, workItemId, patch, errorText]);
+        // `routeKey` names the route and its metadata: one Uppy per parent.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [apiUrl, routeKey, patch, errorText]);
 
     useEffect(
         () => () => {

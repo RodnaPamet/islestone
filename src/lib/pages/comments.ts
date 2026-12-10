@@ -3,6 +3,7 @@
  * "Comments"; owner decisions 355 and 356). Written fresh for Islestone.
  */
 import type { ItemTextDocument } from './item-text';
+import type { AttachmentData } from '@/lib/files/attachments';
 
 /**
  * A comment anchor's half: one Yjs relative position, base64 (decision 355),
@@ -40,6 +41,8 @@ export interface PageCommentData {
     createdAt: string;
     /** What the caller may do to this comment, asked on the server. */
     affordances: { edit: boolean; deleteBasis: PageCommentDeleteBasis | null };
+    /** The comment's files (4.4c), each removable by its author. */
+    attachments: AttachmentData[];
 }
 
 export interface PageCommentsData {

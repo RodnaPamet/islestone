@@ -373,6 +373,18 @@ export interface FileThumbnailPayload {
     storedFileId: string;
 }
 
+/**
+ * A person asked for a re-check of a held file (4.4c, decision 462): the held
+ * bytes are scanned again, as that person re-resolved when the job runs.
+ */
+export interface FileRecheckPayload {
+    tenantId: string;
+    storedFileId: string;
+    /** The attachment the person reached the file through: its parent's view rule is asked again. */
+    attachmentId: string;
+    requestedByUserId: string;
+}
+
 /** Hourly: end uploads older than 24 hours, return their reservations (4.4b). No `tenantId` sweeps every workspace that has some. */
 export interface FileUploadExpiryPayload {
     tenantId?: string;
@@ -443,6 +455,7 @@ export interface JobPayloadMap {
     'attachment-purge': AttachmentPurgePayload;
     'file-thumbnail': FileThumbnailPayload;
     'file-upload-expiry': FileUploadExpiryPayload;
+    'file-recheck': FileRecheckPayload;
 }
 
 /** Union of all valid job names */
@@ -718,6 +731,14 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'fixed', delay: 60_000 },
         removeOnComplete: 30,
         removeOnFail: 100,
+    },
+    'file-recheck': {
+        // One attempt: a scanner that gives no answer leaves the file held,
+        // and the person may ask again.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
     },
     'file-thumbnail': {
         // Three attempts for a store or database error; an image sharp cannot

@@ -101,6 +101,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      # ClamAV beside the harness (4.4c, decision 519): `upload-start` is refused
+      # while the scanner does not answer. The image and flags are the
+      # Integration job's; started early, clamd takes a minute to load.
+      - name: Start ClamAV
+        run: |
+          docker run -d --name islestone-ci-clamav -p 127.0.0.1:3310:3310 \
+            -e CLAMAV_NO_FRESHCLAMD=true \
+            -e CLAMD_CONF_ConcurrentDatabaseReload=no \
+            -e CLAMD_CONF_StreamMaxLength=100M -e CLAMD_CONF_MaxFileSize=100M -e CLAMD_CONF_MaxScanSize=400M \
+            -e CLAMD_CONF_AlertExceedsMax=yes -e CLAMD_CONF_AlertEncrypted=yes \
+            clamav/clamav:1.4.7@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
       - run: npm ci
       - name: Build the app
         run: npm run build
@@ -135,7 +146,12 @@ jobs:
           key: perf-seed-10k-k1-${{ env.SEED_HASH }}
       - name: Latency at 10k (the baseline; reported)
         if: env.SCALE == '100k'
+        env:
+          STORAGE_PROVIDER: local
+          FILE_STORAGE_PATH: ${{ github.workspace }}/.perf-cache/files/store
         run: |
+          for _ in $(seq 1 60); do docker exec islestone-ci-clamav clamdcheck.sh >/dev/null 2>&1 && break; sleep 5; done
+          npm run seed:scale -- --shape 10k --file-bytes
           scripts/perf/serve.sh start
           node scripts/perf/run.mjs --shape 10k --out perf-report/10k
           scripts/perf/serve.sh stop
@@ -163,6 +179,21 @@ jobs:
         env:
           PERF_SHAPE: ${{ env.SCALE }}
           PERF_REPORT_DIR: perf-report/${{ env.SCALE }}
+      # The sampled attachments' bytes in the local store the harness's app
+      # serves (4.4c, decision 519): a dump holds rows, never objects.
+      - name: Write the seed's sampled file bytes
+        run: npm run seed:scale -- --shape "$SCALE" --file-bytes
+        env:
+          STORAGE_PROVIDER: local
+          FILE_STORAGE_PATH: ${{ github.workspace }}/.perf-cache/files/store
+      - name: Wait for clamd
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec islestone-ci-clamav clamdcheck.sh >/dev/null 2>&1; then echo "clamd answers"; exit 0; fi
+            sleep 5
+          done
+          docker logs islestone-ci-clamav | tail -50
+          exit 1
       - name: Start the built app (scripts/perf/serve.sh)
         run: scripts/perf/serve.sh start
       - name: Latency harness

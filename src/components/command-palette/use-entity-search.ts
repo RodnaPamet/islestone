@@ -172,25 +172,30 @@ export function useEntitySearch(
             setState((prev) => ({ ...prev, loading: true, disabled: false }));
             const base = `/api/t/${encodeURIComponent(tenantSlug)}/search`;
             const q = `?q=${encodeURIComponent(trimmed)}`;
-            const [items, files, pages] = await Promise.all([
+            const [items, files, pages, pageFiles] = await Promise.all([
                 fetchSearch(`${base}${q}`, signal),
                 searchFiles ? fetchSearch(`${base}/files${q}`, signal) : Promise.resolve(undefined),
                 searchPages ? fetchSearch(`${base}/pages${q}`, signal) : Promise.resolve(undefined),
+                // Pages found by a listed file's name (4.4c), for a reader of pages.
+                searchPages ? fetchSearch(`${base}/page-files${q}`, signal) : Promise.resolve(undefined),
             ]);
             if (signal.aborted || seq !== seqRef.current) return;
 
             // An item the first call found by its title or text keeps that hit (4.4b).
             const found = new Set((items?.hits ?? []).map((h) => `${h.type}:${h.id}`));
             const fileHits = (files?.hits ?? []).filter((h) => !found.has(`${h.type}:${h.id}`));
-            const answered = [items, files, pages].filter((payload) => payload !== undefined);
+            // A page the Pages group found by its title or text keeps that hit (4.4c).
+            const foundPages = new Set((pages?.hits ?? []).map((h) => `${h.type}:${h.id}`));
+            const pageFileHits = (pageFiles?.hits ?? []).filter((h) => !foundPages.has(`${h.type}:${h.id}`));
+            const answered = [items, files, pages, pageFiles].filter((payload) => payload !== undefined);
             setState({
                 loading: false,
                 disabled: false,
                 unavailable: false,
-                results: [...(items?.hits ?? []), ...fileHits, ...(pages?.hits ?? [])].map(adaptHit),
+                results: [...(items?.hits ?? []), ...fileHits, ...(pages?.hits ?? []), ...pageFileHits].map(adaptHit),
                 failed: answered.some((payload) => payload === null),
                 contentMatchesBounded: items?.meta?.contentMatchesBounded === true || files?.meta?.contentMatchesBounded === true,
-                pageMatchesBounded: pages?.meta?.contentMatchesBounded === true,
+                pageMatchesBounded: pages?.meta?.contentMatchesBounded === true || pageFiles?.meta?.contentMatchesBounded === true,
             });
         }, DEBOUNCE_MS);
 

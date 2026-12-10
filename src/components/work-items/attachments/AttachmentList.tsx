@@ -25,29 +25,36 @@ import { lazy, Suspense, useState } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
-import { fileReadPath, type AttachmentData } from '@/lib/files/attachments';
+import type { AttachmentData } from '@/lib/files/attachments';
 import { formatBytes } from '@/lib/format-bytes';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
+import { useFilePaths } from '../data/file-paths';
 import type { UploadingFile } from '../data/use-uploads';
 
 const AttachmentPreview = lazy(() => import('./AttachmentPreview'));
+// A held file's two acts (4.4c) are rare: their buttons, requests and dialog load only for a row the server offers them on.
+const HeldFileActions = lazy(() => import('./HeldFileActions'));
 
 export function AttachmentList({
     attachments,
     nameOf,
     onRemove,
+    onChanged,
     label,
 }: {
     attachments: readonly AttachmentData[];
     /** A member's display name, or the "former member" wording. */
     nameOf: (userId: string | null) => string;
     onRemove?: (attachment: AttachmentData) => void;
+    /** A held file was allowed or queued for another check: read the list again. */
+    onChanged?: () => void;
     /** The list's accessible name. */
     label: string;
 }) {
     const tFiles = useTranslations('workItems.attachments');
     const apiUrl = useTenantApiUrl();
+    const paths = useFilePaths();
     const [previewing, setPreviewing] = useState<AttachmentData | null>(null);
     if (attachments.length === 0) return null;
     return (
@@ -58,7 +65,7 @@ export function AttachmentList({
                         <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded bg-bg-muted text-xs text-content-muted" aria-hidden>
                             {a.state === 'available' && a.thumbnail ? (
                                 // eslint-disable-next-line @next/next/no-img-element -- a same-origin stream behind the session; next/image's optimiser would fetch it without one
-                                <img src={apiUrl(fileReadPath(a.id, 'thumbnail'))} alt="" className="size-10 object-cover" loading="lazy" />
+                                <img src={apiUrl(paths.read(a.id, 'thumbnail'))} alt="" className="size-10 object-cover" loading="lazy" />
                             ) : (
                                 <span>{extensionOf(a.fileName)}</span>
                             )}
@@ -74,6 +81,7 @@ export function AttachmentList({
                             {a.state === 'held' && (
                                 <p className="text-xs text-content-error">{a.held === 'unchecked' ? tFiles('heldUnchecked') : tFiles('heldQuarantined')}</p>
                             )}
+                            {a.allowed && <p className="text-xs text-content-muted">{tFiles('allowedNote')}</p>}
                         </div>
                         <div className="flex shrink-0 items-center gap-tight">
                             {a.state === 'available' && a.preview && (
@@ -87,12 +95,17 @@ export function AttachmentList({
                             )}
                             {a.state === 'available' && (
                                 <a
-                                    href={apiUrl(fileReadPath(a.id, 'download'))}
+                                    href={apiUrl(paths.read(a.id, 'download'))}
                                     className="rounded px-2 py-1 text-sm text-content-default hover:bg-bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                     aria-label={tFiles('downloadNamed', { name: a.fileName })}
                                 >
                                     {tFiles('download')}
                                 </a>
+                            )}
+                            {(a.recheckable || a.allowable) && (
+                                <Suspense fallback={null}>
+                                    <HeldFileActions attachment={a} onChanged={onChanged} />
+                                </Suspense>
                             )}
                             {a.removable && onRemove && (
                                 <Button

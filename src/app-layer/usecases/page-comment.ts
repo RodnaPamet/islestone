@@ -46,6 +46,7 @@ import { createPageCommentNotifications } from '../notifications/page-comment';
 import { commentDeleteBasis, mayEditComment } from '../policies/comment.policies';
 import { assertCanCommentOnPages, assertCanReadPages, mayCommentOnPages } from '../policies/page.policies';
 import { visibleProjects } from '../policies/project-visibility';
+import { FileRepository } from '../repositories/FileRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { MentionRepository } from '../repositories/MentionRepository';
 import { PAGE_COMMENTS_MAX, PageCommentRepository, type PageCommentRow } from '../repositories/PageCommentRepository';
@@ -55,11 +56,13 @@ import type { RequestContext } from '../types';
 import { itemTextFromInput, tokenAllowance } from './item-text';
 import { writesAsPerson } from './mention';
 import { loadReadablePage } from './page';
+import { bindPageCommentUploadsInTx, pageCommentAttachmentsInTx } from './page-attachment';
 import { emitPageMentionBells, pageMentionableAmong, type PageMentionNotice, type PageRef } from './page-mention';
 import { appendAuditEntryOrQueue } from '@/lib/audit';
 import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { ConflictError, ValidationError, forbidden, notFound } from '@/lib/errors/types';
 import { logger } from '@/lib/observability/logger';
+import type { AttachmentData } from '@/lib/files/attachments';
 import type { CommentAnchor, PageCommentData, PageCommentsData } from '@/lib/pages/comments';
 import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { tenantPagePath } from '@/lib/pages/paths';
@@ -82,7 +85,7 @@ function parseStored(bodyJson: string | null): ItemTextDocument {
     return { type: 'doc', content: [] };
 }
 
-function toDto(ctx: RequestContext, row: PageCommentRow, mentions: readonly string[]): PageCommentData {
+function toDto(ctx: RequestContext, row: PageCommentRow, mentions: readonly string[], attachments: readonly AttachmentData[] = []): PageCommentData {
     const anchor: CommentAnchor | null = row.anchorFrom && row.anchorTo ? { from: row.anchorFrom, to: row.anchorTo } : null;
     return {
         id: row.id,
@@ -97,6 +100,7 @@ function toDto(ctx: RequestContext, row: PageCommentRow, mentions: readonly stri
         editedAt: row.editedAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
         affordances: { edit: mayEditComment(ctx, row), deleteBasis: commentDeleteBasis(ctx, row) },
+        attachments: [...attachments],
     };
 }
 
@@ -287,8 +291,10 @@ export async function listPageComments(ctx: RequestContext, pageId: string): Pro
             byComment.set(m.commentId, list);
         }
         const archived = scope.kind === 'project' && scope.archived;
+        // The comments' files (4.4c): one read for the whole panel.
+        const files = await pageCommentAttachmentsInTx(db, ctx, { id: page.id, archived }, shown);
         return {
-            comments: shown.map((r) => toDto(ctx, r, byComment.get(r.id) ?? [])),
+            comments: shown.map((r) => toDto(ctx, r, byComment.get(r.id) ?? [], files.get(r.id) ?? [])),
             truncated: rows.length > PAGE_COMMENTS_MAX,
             mayComment: !archived && mayCommentOnPages(ctx),
             anchors: page.kind === 'TEXT',
@@ -302,6 +308,8 @@ export interface AddPageCommentInput {
     body: unknown;
     parentCommentId?: string | null;
     anchor?: CommentAnchor | null;
+    /** The caller's finished uploads attached while writing it (4.4c). */
+    uploadIds?: readonly string[];
 }
 
 /** Add a comment or a reply to a page. */
@@ -348,10 +356,13 @@ export async function addPageComment(ctx: RequestContext, pageId: string, input:
         const skip = new Set(effects.mention?.userIds ?? []);
         const recipients = await commentRecipientsInTx(db, ctx, page, skip);
         const mentions = [...(await MentionRepository.listForPageComment(db, ctx, page.id, row.id))];
-        return { page, row, effects, recipients, mentions };
+        // Its files (4.4c): the drafts the request names, bound in the comment's transaction.
+        const bound = await bindPageCommentUploadsInTx(db, ctx, page.id, row.id, input.uploadIds ?? []);
+        const files = bound.length > 0 ? ((await pageCommentAttachmentsInTx(db, ctx, { id: page.id, archived: false }, [row])).get(row.id) ?? []) : [];
+        return { page, row, effects, recipients, mentions, files };
     });
     await emitCommentBells(ctx, outcome.page, { id: outcome.row.id, reply: parentCommentId !== null }, outcome.effects, outcome.recipients);
-    return toDto(ctx, outcome.row, outcome.mentions);
+    return toDto(ctx, outcome.row, outcome.mentions, outcome.files);
 }
 
 /** Change a comment's text: its author only (decision 53). */
@@ -379,11 +390,12 @@ export async function editPageComment(ctx: RequestContext, pageId: string, comme
         const row = await PageCommentRepository.get(db, ctx, page.id, commentId);
         if (!row) commentNotFound();
         const mentions = [...(await MentionRepository.listForPageComment(db, ctx, page.id, commentId))];
-        return { page, row, effects, mentions };
+        const files = (await pageCommentAttachmentsInTx(db, ctx, { id: page.id, archived: false }, [row])).get(row.id) ?? [];
+        return { page, row, effects, mentions, files };
     });
     // An edit rings only the people it newly mentions; the watchers heard of the comment when it was added.
     if (outcome.effects.mention) await emitPageMentionBells(outcome.page, outcome.effects.mention);
-    return toDto(ctx, outcome.row, outcome.mentions);
+    return toDto(ctx, outcome.row, outcome.mentions, outcome.files);
 }
 
 /**
@@ -407,6 +419,8 @@ export async function deletePageComment(ctx: RequestContext, pageId: string, com
         await PageCommentRepository.softDelete(db, ctx, page.id, ids);
         await MentionRepository.removeForPageComments(db, ctx, page.id, ids);
         await PageSearchVectorRepository.removeForComments(db, ctx, page.id, ids);
+        // The comments' files go with them, under one group (the attachment purge then removes them).
+        await FileRepository.softDeletePageCommentAttachments(db, ctx, page.id, ids, new Date(), crypto.randomUUID());
         const moderation = basis === 'moderation';
         await logEvent(db, ctx, {
             action: moderation ? 'COMMENT_MODERATED' : 'PAGE_COMMENT_DELETED',
@@ -444,6 +458,7 @@ export async function resolvePageComment(ctx: RequestContext, pageId: string, co
         const row = await PageCommentRepository.get(db, ctx, page.id, commentId);
         if (!row) commentNotFound();
         const mentions = [...(await MentionRepository.listForPageComment(db, ctx, page.id, commentId))];
-        return toDto(ctx, row, mentions);
+        const files = (await pageCommentAttachmentsInTx(db, ctx, { id: page.id, archived: false }, [row])).get(row.id) ?? [];
+        return toDto(ctx, row, mentions, files);
     });
 }

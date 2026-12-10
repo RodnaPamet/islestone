@@ -16,8 +16,10 @@ import { useTranslations } from 'next-intl';
 import { Component, lazy, Suspense, type ReactNode } from 'react';
 
 import { Modal } from '@/components/ui/modal';
-import { fileReadPath, type AttachmentData } from '@/lib/files/attachments';
+import type { AttachmentData } from '@/lib/files/attachments';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
+
+import { useFilePaths } from '../data/file-paths';
 
 const PdfPages = lazy(() => import('./PdfPages'));
 
@@ -36,7 +38,8 @@ class PreviewBoundary extends Component<{ fallback: ReactNode; children: ReactNo
 export default function AttachmentPreview({ attachment, onClose }: { attachment: AttachmentData; onClose: () => void }) {
     const tPreview = useTranslations('workItems.attachments');
     const apiUrl = useTenantApiUrl();
-    const download = apiUrl(fileReadPath(attachment.id, 'download'));
+    const paths = useFilePaths();
+    const download = apiUrl(paths.read(attachment.id, 'download'));
     const fallback = (
         <p role="alert" className="text-sm text-content-muted">
             {tPreview('previewFailed')}{' '}
@@ -62,13 +65,13 @@ export default function AttachmentPreview({ attachment, onClose }: { attachment:
                     {attachment.preview === 'image' ? (
                         // eslint-disable-next-line @next/next/no-img-element -- a same-origin stream behind the session; next/image's optimiser would fetch it without one
                         <img
-                            src={apiUrl(fileReadPath(attachment.id, 'preview'))}
+                            src={apiUrl(paths.read(attachment.id, 'preview'))}
                             alt={attachment.fileName}
                             className="mx-auto max-h-[70vh] max-w-full object-contain"
                         />
                     ) : attachment.preview === 'pdf' ? (
                         <Suspense fallback={<p className="text-sm text-content-muted">{tPreview('previewLoading')}</p>}>
-                            <PdfPages url={apiUrl(fileReadPath(attachment.id, 'preview'))} title={attachment.fileName} fallback={fallback} />
+                            <PdfPages url={apiUrl(paths.read(attachment.id, 'preview'))} title={attachment.fileName} fallback={fallback} />
                         </Suspense>
                     ) : (
                         fallback

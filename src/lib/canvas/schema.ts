@@ -56,7 +56,7 @@ import { isAllowedPageUri } from '@/lib/pages/link-uri';
  * document at revision 1 is carried to 2 by the collaboration server when it
  * loads it (`upgradeCanvasDoc`, `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 2;
+export const CANVAS_SCHEMA_REVISION = 3;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';
@@ -86,9 +86,28 @@ export type CanvasKind = (typeof CANVAS_KINDS)[number];
 
 /** The Work item shape's tldraw type (4.2c; ADR 0006 "Work item shape"). */
 export const WORK_ITEM_SHAPE_TYPE = 'workItem';
+/** tldraw's own image shape (4.4c): admitted from revision 3, drawing one embedded attachment of the canvas. */
+export const IMAGE_SHAPE_TYPE = 'image';
+/**
+ * How an asset names its file in the stored document (4.4c; ADR 0005 §6.7):
+ * `islestone-file:<attachmentId>`, never a URL or a `data:` URI.
+ */
+export const CANVAS_FILE_SRC_PREFIX = 'islestone-file:';
+/**
+ * The same reference inside tldraw's store. tldraw's own validator admits
+ * only `http:`, `https:`, `data:` and `asset:` for an asset's `src`; `asset:`
+ * is the one that names no network address, so the binding writes
+ * `asset:<attachmentId>` into the store and {@link CANVAS_FILE_SRC_PREFIX}
+ * into the document (`canvasRecordForStore` / `canvasRecordForDoc`).
+ */
+export const CANVAS_STORE_SRC_PREFIX = 'asset:';
+/** An attachment's id as an asset names it (a cuid). */
+export const CANVAS_ATTACHMENT_ID_PATTERN = /^[a-z0-9]{20,40}$/;
+/** The image types a canvas takes (decision 457): the four the file check lets an embedded image be. */
+export const CANVAS_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
 /** The tldraw shape types the schema knows (all registered whatever the kind, decision 401). */
-export const CANVAS_SHAPE_TYPES = ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE] as const;
+export const CANVAS_SHAPE_TYPES = ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE] as const;
 export type CanvasShapeType = (typeof CANVAS_SHAPE_TYPES)[number];
 
 /** The shapes each canvas kind admits on store and offers on its toolbar (decision 401). */
@@ -106,6 +125,7 @@ export const CANVAS_SHAPE_KIND = {
     draw: 'FREEHAND',
     line: 'LINE',
     workItem: 'WORK_ITEM',
+    image: 'IMAGE',
 } as const satisfies Record<CanvasShapeType, string>;
 export type CanvasShapeKind = (typeof CANVAS_SHAPE_KIND)[CanvasShapeType];
 
@@ -130,6 +150,7 @@ const idOf = (prefix: string) => z.string().regex(new RegExp(`^${prefix}:${ID_TA
 export const shapeId = idOf('shape');
 export const bindingId = idOf('binding');
 export const pageId = idOf('page');
+export const assetId = idOf('asset');
 const parentId = z.string().regex(new RegExp(`^(?:page|shape):${ID_TAIL}$`));
 /** A fractional index key (tldraw's `IndexKey`): letters and digits, bounded. */
 const indexKey = z.string().regex(/^[A-Za-z][0-9A-Za-z]{0,127}$/);
@@ -328,6 +349,13 @@ const shapeProps = {
     // What a link stores (4.2c; ADR 0005 §6.3): the item's id and the shape's
     // size, nothing else. Its key, title and state are read for each viewer.
     workItem: z.object({ workItemId, w: size, h: size }).strict(),
+    // tldraw's image shape (4.4c): its asset by id, never a URL of its own
+    // (`url` is tldraw's "open this link" and stays empty), no playing state.
+    image: z.object({
+        w: size, h: size, playing: z.boolean(), url: z.literal(''), assetId,
+        crop: z.object({ topLeft: vec, bottomRight: vec, isCircle: z.boolean().optional() }).strict().nullable(),
+        flipX: z.boolean(), flipY: z.boolean(), altText: z.string().max(500),
+    }).strict(),
 } as const satisfies Record<CanvasShapeType, z.ZodType>;
 
 const shapeRecord = z.discriminatedUnion('type', [
@@ -339,7 +367,51 @@ const shapeRecord = z.discriminatedUnion('type', [
     z.object({ ...shapeBase, type: z.literal('draw'), props: shapeProps.draw }).strict(),
     z.object({ ...shapeBase, type: z.literal('line'), props: shapeProps.line }).strict(),
     z.object({ ...shapeBase, type: z.literal(WORK_ITEM_SHAPE_TYPE), props: shapeProps.workItem }).strict(),
+    z.object({ ...shapeBase, type: z.literal(IMAGE_SHAPE_TYPE), props: shapeProps.image }).strict(),
 ]);
+
+/**
+ * An image asset (4.4c): the attachment it names and the picture's
+ * dimensions, nothing else. No file name (the attachment row holds it,
+ * encrypted), no URL and no bytes.
+ */
+const assetRecord = z.object({
+    id: assetId,
+    typeName: z.literal('asset'),
+    type: z.literal('image'),
+    props: z.object({
+        w: size,
+        h: size,
+        name: z.literal(''),
+        isAnimated: z.boolean(),
+        mimeType: z.enum(CANVAS_IMAGE_CONTENT_TYPES).nullable(),
+        src: z.string().refine((src) => canvasAttachmentIdOf(src) !== null),
+        fileSize: z.number().gt(0).lte(BOUND * 1_000).optional(),
+    }).strict(),
+    meta: emptyMeta,
+}).strict();
+
+/** The attachment a stored asset `src` names, or `null` for anything else (a URL, a `data:` URI, tldraw's own form). */
+export function canvasAttachmentIdOf(src: unknown): string | null {
+    if (typeof src !== 'string' || !src.startsWith(CANVAS_FILE_SRC_PREFIX)) return null;
+    const id = src.slice(CANVAS_FILE_SRC_PREFIX.length);
+    return CANVAS_ATTACHMENT_ID_PATTERN.test(id) ? id : null;
+}
+
+type AssetLike = { typeName?: unknown; props?: { src?: unknown } };
+function withSrc<T>(record: T, from: string, to: string): T {
+    const asset = record as AssetLike;
+    if (!asset || asset.typeName !== 'asset' || typeof asset.props?.src !== 'string' || !asset.props.src.startsWith(from)) return record;
+    return { ...(record as object), props: { ...asset.props, src: to + asset.props.src.slice(from.length) } } as T;
+}
+/** A document record as tldraw's store takes it: an asset's `src` in tldraw's `asset:` form. Any other record is returned as it is. */
+export function canvasRecordForStore<T>(record: T): T {
+    return withSrc(record, CANVAS_FILE_SRC_PREFIX, CANVAS_STORE_SRC_PREFIX);
+}
+/** A store record as the document holds it: an asset's `src` in Islestone's form. Any other record is returned as it is. */
+export function canvasRecordForDoc<T>(record: T): T {
+    return withSrc(record, CANVAS_STORE_SRC_PREFIX, CANVAS_FILE_SRC_PREFIX);
+}
 
 const bindingRecord = z.object({
     id: bindingId,
@@ -377,13 +449,14 @@ export type CanvasShapeRecord = z.infer<typeof shapeRecord>;
 export type CanvasBindingRecord = z.infer<typeof bindingRecord>;
 export type CanvasDocumentRecord = z.infer<typeof documentRecord>;
 export type CanvasPageRecord = z.infer<typeof pageRecord>;
-export type CanvasRecord = CanvasShapeRecord | CanvasBindingRecord | CanvasDocumentRecord | CanvasPageRecord;
+export type CanvasAssetRecord = z.infer<typeof assetRecord>;
+export type CanvasRecord = CanvasShapeRecord | CanvasBindingRecord | CanvasDocumentRecord | CanvasPageRecord | CanvasAssetRecord;
 
 /** Why a record was refused, counted (`canvas.records_refused`), never with its content. */
 export type CanvasRecordRefusal = 'type' | 'invalid';
 
 /** The record types the schema allows (`typeName`). */
-export const CANVAS_RECORD_TYPES = ['document', 'page', 'shape', 'binding'] as const;
+export const CANVAS_RECORD_TYPES = ['document', 'page', 'asset', 'shape', 'binding'] as const;
 
 /**
  * Parse one record through the allowlist: the record, or why it was refused
@@ -401,6 +474,11 @@ export function parseCanvasRecord(value: unknown): { ok: true; record: CanvasRec
             break;
         case 'page':
             parsed = pageRecord.safeParse(value);
+            break;
+        case 'asset':
+            // Images only: video and bookmark assets stay off (decision 457).
+            if ((value as { type?: unknown }).type !== 'image') return { ok: false, reason: 'type' };
+            parsed = assetRecord.safeParse(value);
             break;
         case 'binding':
             if ((value as { type?: unknown }).type !== 'arrow') return { ok: false, reason: 'type' };

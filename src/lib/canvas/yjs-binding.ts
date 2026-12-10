@@ -50,6 +50,8 @@ import {
     CANVAS_META_TLDRAW_SCHEMA,
     CANVAS_RECORDS_MAP,
     CANVAS_SCHEMA_REVISION,
+    canvasRecordForDoc,
+    canvasRecordForStore,
     parseCanvasRecord,
     TldrawStoreSchemaSchema,
     tldrawSchemaKey,
@@ -109,9 +111,9 @@ export interface CanvasBinding {
 }
 
 /** The record types the binding syncs (the document scope tldraw holds). */
-const SYNCED_TYPES = new Set(['document', 'page', 'shape', 'binding']);
+const SYNCED_TYPES = new Set(['document', 'page', 'asset', 'shape', 'binding']);
 /** Applied before the rest, so a shape's page and a binding's ends exist first. */
-const TYPE_ORDER: Record<string, number> = { document: 0, page: 1, shape: 2, binding: 3 };
+const TYPE_ORDER: Record<string, number> = { document: 0, page: 1, asset: 2, shape: 3, binding: 4 };
 
 export function bindCanvas(options: {
     doc: Y.Doc;
@@ -169,7 +171,8 @@ export function bindCanvas(options: {
     const accept = (key: string, value: unknown): CanvasRecordLike | null => {
         const parsed = parseCanvasRecord(value);
         if (!parsed.ok || parsed.record.id !== key) return null;
-        const record = parsed.record as unknown as CanvasRecordLike;
+        // An asset's file reference in the form tldraw's own validator takes (4.4c).
+        const record = canvasRecordForStore(parsed.record) as unknown as CanvasRecordLike;
         try {
             const before = store.get(key) ?? null;
             store.schema.validateRecord(store as never, record, before ? 'updateRecord' : 'createRecord', before);
@@ -268,7 +271,7 @@ export function bindCanvas(options: {
         let refusedNow = 0;
         const stage = (id: string, record: CanvasRecordLike) => {
             if (!SYNCED_TYPES.has(record.typeName)) return;
-            const parsed = parseCanvasRecord(record);
+            const parsed = parseCanvasRecord(canvasRecordForDoc(record));
             if (parsed.ok) writes.set(id, parsed.record as unknown as CanvasRecordLike);
             else {
                 refusedNow += 1;

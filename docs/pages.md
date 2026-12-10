@@ -112,7 +112,8 @@ Components are `src/components/pages/` (the data hook `use-pages.ts`, whose dele
 - **References** (4.1c; decisions 353 and 354; ADR 0005 §6.3): `personMention`, `workItemMention` (inline), `workItemEmbed` (a block) and `pageLink` (inline), each an atom storing `id` and nothing else, so a chip always shows the current name, key, title or state under the reader's visibility. Their plain text is empty: no person's name or item title reaches `plainText` (ADR 0008).
 - **Item text**: the subset descriptions and comments take from 4.1d and 4.1g: no table, toggle, callout, table of contents, work-item chip, embed or page link; person mentions, yes.
 - **Links** keep only `http`, `https`, `mailto` and `tel` URLs and same-origin paths (`isAllowedPageUri`, the sanitiser's schemes): the link extension asks it when it renders, parses, pastes and autolinks.
-- **`PAGE_SCHEMA_REVISION`** (2 since 4.1c, which added the reference nodes; 1 was 4.1b's) changes with any change to the node set; the projections record the revision they were built with. Adding nodes needed no transform of stored states.
+- **Images** (4.4c; decision 457): the block `image`, an atom storing `attachmentId` and nothing else (no URL, alt text or size; decision 536: no alt text for now); `docs/files.md`, "Pages and canvases (4.4c)". Its plain text is empty, and the projection drops one whose id is not among the page's own embedded attachments.
+- **`PAGE_SCHEMA_REVISION`** (3 since 4.4c, which added the image node; 2 since 4.1c, which added the reference nodes; 1 was 4.1b's) changes with any change to the node set; the projections record the revision they were built with. Adding nodes needed no transform of stored states.
 
 `src/lib/pages/projection.ts` builds `contentJson` and `plainText` from a state on the server: the fragment read without a schema, then walked against the page schema, dropping and counting unknown nodes (with their text), marks and attributes, refused links and nesting past 48 levels, then built and checked over the schema; a structure the schema refuses produces no projection.
 
@@ -158,6 +159,10 @@ A page's comments are `Comment` rows whose parent is the page (decision 355, ADR
 - **Search** over page comments (4.1f, decision 347): `addPageComment` and `editPageComment` write the comment's vector from its plain-text projection in their transaction, `deletePageComment` removes the root's and its replies' ("Search (4.1f)" below).
 
 Copy is `pages.comments.*`.
+
+## Attachments and images (4.4c; decisions 456 and 457)
+
+`docs/files.md`, "Pages and canvases (4.4c)". A page and a canvas have an "Attachments" section under the body (`PageAttachmentsPanel`; `use-page-attachments.ts`, whose removal goes through the undo toast), a page comment lists its files and the composer attaches them, and a text page takes images: "Image" in the slash menu and the toolbar, or an image dropped or pasted (`page-images.tsx`, on `@tiptap/extension-image` and `@tiptap/extension-file-handler` 3.35.1). Every button follows the server's `viewer`. A version keeps its image nodes; an image whose attachment is gone shows as removed.
 
 ## Versions (4.1e; decisions 348 to 350)
 

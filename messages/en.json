@@ -1699,7 +1699,24 @@
             "tooMany": "No more files can be attached here.",
             "attachmentsOff": "Attachments are turned off in this workspace.",
             "unavailable": "Uploads are unavailable right now. Try again later.",
-            "paperclip": "{count, plural, one {# file attached} other {# files attached}}"
+            "paperclip": "{count, plural, one {# file attached} other {# files attached}}",
+            "archived": "Nothing can be attached here: the project is archived.",
+            "allow": "Allow this file",
+            "allowNamed": "Allow {name}",
+            "allowTitle": "Allow this file",
+            "allowDescription": "{name} is held because the malware check did not clear it. Allowing it lets every reader download it as it is. It is never previewed.",
+            "allowReason": "Reason",
+            "allowReasonHint": "At least {min} characters. Kept with the workspace's audit trail.",
+            "allowReasonShort": "Give a reason of at least {min} characters.",
+            "allowConfirm": "Allow this file",
+            "allowCancel": "Cancel",
+            "allowFailed": "The file could not be allowed.",
+            "allowedDone": "{name} can now be downloaded.",
+            "allowedNote": "Allowed by an owner without a clean malware check. Download only.",
+            "recheck": "Check again",
+            "recheckNamed": "Check {name} again",
+            "recheckQueued": "{name} is being checked again.",
+            "recheckFailed": "The file could not be checked again."
         }
     },
     "settings": {
@@ -4090,6 +4107,16 @@
                 "danger": "Danger"
             },
             "insertLink": "Insert link",
+            "insertImage": "Insert image",
+            "image": {
+                "choose": "Choose images",
+                "checking": "Checking this image for malware…",
+                "held": "This image is held: the malware check did not clear it.",
+                "missing": "This image is not available.",
+                "typeRefused": "Only PNG, JPEG, GIF and WebP images can be placed in a page.",
+                "tooMany": "This page holds as many images as it can.",
+                "uploadFailed": "The image could not be uploaded. Try again."
+            },
             "linkUrlPrompt": "Link URL (https://…, mailto:…, tel:… or a path in Islestone)",
             "linkRefused": "That link is not allowed: use https://, http://, mailto:, tel: or a path in Islestone.",
             "failedToLoad": "The editor could not be loaded. Reload the page to try again.",
@@ -4106,6 +4133,7 @@
             },
             "slash": {
                 "label": "Insert",
+                "image": "Image",
                 "text": "Text",
                 "heading1": "Heading 1",
                 "heading2": "Heading 2",
@@ -4162,6 +4190,15 @@
         },
         "canvas": {
             "label": "Canvas",
+            "images": {
+                "uploading": "{count, plural, one {Uploading # image. It is placed once the malware check clears it.} other {Uploading # images. Each is placed once the malware check clears it.}}",
+                "typeRefused": "Only PNG, JPEG, GIF and WebP images can be placed on a canvas.",
+                "held": "The image is held: the malware check did not clear it. It was not placed.",
+                "notReady": "The image is still being checked. Place it again in a moment.",
+                "tooLarge": "This image is larger than the workspace allows.",
+                "tooMany": "This canvas holds as many images as it can.",
+                "uploadFailed": "The image could not be uploaded. Try again."
+            },
             "status": {
                 "connecting": "Connecting…",
                 "offline": "Offline. Your changes are kept and sent when the connection returns.",
@@ -4283,7 +4320,8 @@
             "showResolved": "Show resolved ({count})",
             "hideResolved": "Hide resolved ({count})",
             "conversationBy": "Conversation started by {name}",
-            "truncated": "This page has more comments than are shown here."
+            "truncated": "This page has more comments than are shown here.",
+            "filesUploading": "Wait for the files to finish uploading."
         },
         "document": {
             "versions": "Versions",
@@ -4365,6 +4403,7 @@
                     "FREEHAND": "Drawing",
                     "LINE": "Line",
                     "WORK_ITEM": "Work item",
+                    "IMAGE": "Image",
                     "SHAPE": "Shape"
                 }
             }

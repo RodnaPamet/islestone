@@ -207,6 +207,7 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
                     ) : canvas && content.data.canvas ? (
                         content.data.canvas.records.some((r) => r.typeName === 'shape') ? (
                             <CanvasVersionPreview
+                                pageId={pageId}
                                 records={content.data.canvas.records}
                                 readsItems={list.readsWorkItems}
                                 label={selected === CURRENT_VERSION_ID ? t('current') : chosen ? labelOf(chosen) : t('noneChosen')}

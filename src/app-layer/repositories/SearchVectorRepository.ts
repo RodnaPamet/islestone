@@ -54,8 +54,25 @@ export interface SearchVectorTextSource {
 export interface AttachmentNameSource {
     kind: 'attachmentName';
     attachmentId: string;
-    workItemId: string;
+    /** The item (its own attachment, or its comment's); `null` for a page's (4.4c). */
+    workItemId: string | null;
+    /** The page (its own attachment, or its comment's); `null` for an item's. Exactly one of the two is set. */
+    pageId: string | null;
     commentId: string | null;
+}
+
+/** One page matched through an attachment's name: its best attachment (4.4c). */
+export interface PageAttachmentNameMatch {
+    attachmentId: string;
+    pageId: string;
+    /** The page comment the attachment belongs to; `null`: the page's own. */
+    commentId: string | null;
+    rank: number;
+}
+
+export interface PageAttachmentNameMatches {
+    matches: PageAttachmentNameMatch[];
+    bounded: boolean;
 }
 
 /** One indexed source. */
@@ -157,6 +174,7 @@ export class SearchVectorRepository {
     ): Promise<void> {
         if (isAttachmentName(source)) {
             const name = fileNameSearchText(plaintext);
+            if ((source.workItemId === null) === (source.pageId === null)) throw new Error('an attachment name is an item\'s or a page\'s');
             if (!name) {
                 await SearchVectorRepository.removeForSource(db, ctx, source);
                 return;
@@ -164,7 +182,7 @@ export class SearchVectorRepository {
             const time = opts.keepTime ? Prisma.sql`"AttachmentSearchVector"."updatedAt"` : Prisma.sql`EXCLUDED."updatedAt"`;
             await db.$executeRaw(Prisma.sql`
                 INSERT INTO "AttachmentSearchVector" ("id", "tenantId", "attachmentId", "workItemId", "commentId", "pageId", "lexemes", "configName", "revision", "updatedAt")
-                VALUES (${randomUUID()}, ${ctx.tenantId}, ${source.attachmentId}, ${source.workItemId}, ${source.commentId}, NULL,
+                VALUES (${randomUUID()}, ${ctx.tenantId}, ${source.attachmentId}, ${source.workItemId}, ${source.commentId}, ${source.pageId},
                         to_tsvector('islestone_bg_en', ${name}), 'islestone_bg_en', ${SEARCH_VECTOR_REVISION}, now())
                 ON CONFLICT ("attachmentId")
                 DO UPDATE SET "lexemes" = EXCLUDED."lexemes", "configName" = EXCLUDED."configName",
@@ -250,7 +268,8 @@ export class SearchVectorRepository {
         if (sources.length > SEED_BULK_MAX) throw new Error(`insertAttachmentNamesBulkForSeed takes at most ${SEED_BULK_MAX} sources`);
         const ids: string[] = [];
         const attachments: string[] = [];
-        const items: string[] = [];
+        const items: Array<string | null> = [];
+        const pages: Array<string | null> = [];
         const comments: Array<string | null> = [];
         const texts: string[] = [];
         for (const s of sources) {
@@ -259,16 +278,17 @@ export class SearchVectorRepository {
             ids.push(randomUUID());
             attachments.push(s.attachmentId);
             items.push(s.workItemId);
+            pages.push(s.pageId);
             comments.push(s.commentId);
             texts.push(text);
         }
         if (ids.length === 0) return 0;
         return db.$executeRaw(Prisma.sql`
             INSERT INTO "AttachmentSearchVector" ("id", "tenantId", "attachmentId", "workItemId", "commentId", "pageId", "lexemes", "configName", "revision", "updatedAt")
-            SELECT t."id", ${ctx.tenantId}, t."attachmentId", t."workItemId", t."commentId", NULL,
+            SELECT t."id", ${ctx.tenantId}, t."attachmentId", t."workItemId", t."commentId", t."pageId",
                    to_tsvector('islestone_bg_en', t."text"), 'islestone_bg_en', ${SEARCH_VECTOR_REVISION}, now()
-              FROM unnest(${ids}::text[], ${attachments}::text[], ${items}::text[], ${comments}::text[], ${texts}::text[])
-                   AS t("id", "attachmentId", "workItemId", "commentId", "text")`);
+              FROM unnest(${ids}::text[], ${attachments}::text[], ${items}::text[], ${comments}::text[], ${pages}::text[], ${texts}::text[])
+                   AS t("id", "attachmentId", "workItemId", "commentId", "pageId", "text")`);
     }
 
     /** Remove one source's vector (a cleared description, a deleted comment, a removed attachment). */
@@ -324,11 +344,30 @@ export class SearchVectorRepository {
         };
     }
 
+    /**
+     * Pages found through a listed attachment's name, or the name of an
+     * attachment on one of their comments (4.4c), through the SECURITY DEFINER
+     * `search_page_attachment_names`: the attachment live and listed, the page
+     * and the comment live, the page's tree the workspace's or a live,
+     * unarchived, visible project's, decision 250's bound; each page once,
+     * with its best attachment. Ids and ranks only.
+     */
+    static async matchPageAttachmentNames(db: PrismaTx, _ctx: RequestContext, v: ProjectVisibility, query: string, cap: number): Promise<PageAttachmentNameMatches> {
+        const limit = Math.min(Math.max(1, Math.floor(cap)), SEARCH_MATCH_CAP);
+        const rows = await db.$queryRaw<Array<{ attachmentId: string; pageId: string; commentId: string | null; rank: number; bounded: boolean }>>(Prisma.sql`
+            SELECT m."attachmentId", m."pageId", m."commentId", m."rank", m."bounded"
+              FROM search_page_attachment_names(${query}::text, ${projectVisibilityArgs(v)}, ${limit}::integer) m`);
+        return {
+            matches: rows.map((r) => ({ attachmentId: r.attachmentId, pageId: r.pageId, commentId: r.commentId, rank: Number(r.rank) })),
+            bounded: rows.some((r) => r.bounded === true),
+        };
+    }
+
     // ── The rebuild (search-index-rebuild) ──────────────────────────────
 
     /**
-     * One page of the rebuild's walk over listed attachments of items and item
-     * comments (4.4b, issue #79's rule): the next {@link REBUILD_PAGE_SIZE}
+     * One page of the rebuild's walk over listed attachments of items, pages
+     * (4.4c) and their comments (4.4b, issue #79's rule): the next {@link REBUILD_PAGE_SIZE}
      * live attachments after `afterId` in id order, and of those the ones
      * whose name vector is missing, older than the current revision or built
      * with another configuration (all of them when `force`). Whatever the state
@@ -346,7 +385,7 @@ export class SearchVectorRepository {
                  WHERE a."tenantId" = ${ctx.tenantId}
                    AND a."deletedAt" IS NULL
                    AND a."placement" = 'LISTED'
-                   AND a."workItemId" IS NOT NULL
+                   AND (a."workItemId" IS NOT NULL OR a."pageId" IS NOT NULL)
                    ${after}
                  ORDER BY a."id" ASC
                  LIMIT ${REBUILD_PAGE_SIZE}
@@ -366,14 +405,16 @@ export class SearchVectorRepository {
         db: PrismaTx,
         ctx: RequestContext,
         ids: readonly string[],
-    ): Promise<Array<{ id: string; workItemId: string; commentId: string | null; fileName: string }>> {
+    ): Promise<Array<{ id: string; workItemId: string | null; pageId: string | null; commentId: string | null; fileName: string }>> {
         if (ids.length === 0) return [];
         const rows = await db.attachment.findMany({
-            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, placement: 'LISTED', workItemId: { not: null } },
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] }, deletedAt: null, placement: 'LISTED', OR: [{ workItemId: { not: null } }, { pageId: { not: null } }] },
             take: REBUILD_PAGE_SIZE,
-            select: { id: true, workItemId: true, commentId: true, storedFile: { select: { fileName: true } } },
+            select: { id: true, workItemId: true, pageId: true, commentId: true, storedFile: { select: { fileName: true } } },
         });
-        return rows.flatMap((r) => (r.workItemId === null ? [] : [{ id: r.id, workItemId: r.workItemId, commentId: r.commentId, fileName: r.storedFile.fileName }]));
+        return rows.flatMap((r) =>
+            (r.workItemId === null) === (r.pageId === null) ? [] : [{ id: r.id, workItemId: r.workItemId, pageId: r.pageId, commentId: r.commentId, fileName: r.storedFile.fileName }],
+        );
     }
 
     /**

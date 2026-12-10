@@ -25,9 +25,11 @@ import { FileStore } from '@tus/file-store';
 import { Server } from '@tus/server';
 
 import { env as clientEnv } from '@/env-client';
+import { ATTACHMENT_ID_HEADER } from '@/lib/files/attachments';
 import { fileCeilings, uploadStagingRoot } from '@/lib/files/config';
 
-type Finisher = () => Promise<void>;
+/** What to do when the bytes are complete; answers the attachment the finish made, if it made one (4.4c). */
+type Finisher = () => Promise<{ attachmentId: string | null } | void>;
 
 /** A creation's id (the `FileUpload` row's), by its request. */
 const namedIds = new WeakMap<Request, string>();
@@ -61,8 +63,9 @@ function tusServer(): Server {
         },
         onUploadFinish: async (req) => {
             const finish = finishers.get(req as unknown as Request);
-            if (finish) await finish();
-            return {};
+            const finished = finish ? await finish() : undefined;
+            // The attachment's id, for a client that places it (an image in a page, 4.4c). An id only.
+            return finished?.attachmentId ? { headers: { [ATTACHMENT_ID_HEADER]: finished.attachmentId } } : {};
         },
     });
     return server;

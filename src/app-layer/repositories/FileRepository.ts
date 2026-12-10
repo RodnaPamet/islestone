@@ -16,8 +16,8 @@ import { randomUUID } from 'node:crypto';
 import type { AttachmentParent, AttachmentPlacement, FileCheck, FileUploadFailure, Prisma, StorageProvider } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
-import { ATTACHMENTS_PER_PARENT, COMMENT_UPLOADS_MAX } from '@/lib/files/attachments';
-import { itemPartNotices, recordNotice, rowNotices, type RowResolver } from '@/lib/live/collector';
+import { ATTACHMENTS_PER_PARENT, COMMENT_UPLOADS_MAX, EMBEDDED_PER_PAGE } from '@/lib/files/attachments';
+import { itemPartNotices, recordNotice, rowNotices, type NoticeIntent, type RowResolver } from '@/lib/live/collector';
 import type { RequestContext } from '../types';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
@@ -113,11 +113,22 @@ export interface RemovalRow {
 const resolveFileRows: RowResolver = async (db, tenantId, keys) => {
     const fileIds = keys.filter((k) => k.startsWith('file:')).map((k) => k.slice(5));
     if (fileIds.length === 0) return [];
-    const rows = await db.$queryRaw<Array<{ workItemId: string }>>`
-        SELECT DISTINCT "workItemId" FROM "Attachment"
-         WHERE "tenantId" = ${tenantId} AND "storedFileId" = ANY(${fileIds}::text[]) AND "workItemId" IS NOT NULL`;
-    return itemPartNotices('attachments', rows.map((r) => r.workItemId));
+    const rows = await db.$queryRaw<Array<{ workItemId: string | null; pageId: string | null }>>`
+        SELECT DISTINCT "workItemId", "pageId" FROM "Attachment"
+         WHERE "tenantId" = ${tenantId} AND "storedFileId" = ANY(${fileIds}::text[])`;
+    return parentNotices(rows);
 };
+
+/** The `page` notices of a page's files (4.4c): its Attachments panel, its images and its comments' files re-read. */
+function pageFileNotices(pageIds: readonly (string | null | undefined)[]): NoticeIntent[] {
+    const ids = [...new Set(pageIds.filter((id): id is string => typeof id === 'string'))];
+    return ids.map((pageId) => ({ kind: 'page' as const, op: 'attachments' as const, pageId }));
+}
+
+/** The notices of the parents some attachments name: an item's `attachments` part, or its page's files. */
+function parentNotices(rows: ReadonlyArray<{ workItemId?: string | null; pageId?: string | null }>): NoticeIntent[] {
+    return [...itemPartNotices('attachments', rows.map((r) => r.workItemId)), ...pageFileNotices(rows.map((r) => r.pageId))];
+}
 
 function fileNotices(fileIds: readonly string[]) {
     return rowNotices(resolveFileRows, fileIds.map((id) => `file:${id}`));
@@ -128,6 +139,7 @@ export const attachmentReadSelect = {
     id: true,
     parent: true,
     workItemId: true,
+    pageId: true,
     commentId: true,
     placement: true,
     createdByUserId: true,
@@ -315,7 +327,7 @@ export class FileRepository {
         data: FileParentColumns & { storedFileId: string; createdByUserId: string },
     ): Promise<{ id: string }> {
         const row = await db.attachment.create({ data: { tenantId: ctx.tenantId, ...data }, select: { id: true } });
-        recordNotice(db, ctx.tenantId, ...itemPartNotices('attachments', [data.workItemId]));
+        recordNotice(db, ctx.tenantId, ...parentNotices([data]));
         return row;
     }
 
@@ -329,10 +341,10 @@ export class FileRepository {
     }
 
     static async deleteAttachmentsOfFile(db: PrismaTx, ctx: Ctx, storedFileId: string): Promise<number> {
-        const rows = await db.$queryRaw<Array<{ workItemId: string | null }>>`
+        const rows = await db.$queryRaw<Array<{ workItemId: string | null; pageId: string | null }>>`
             DELETE FROM "Attachment" WHERE "tenantId" = ${ctx.tenantId} AND "storedFileId" = ${storedFileId}
-            RETURNING "workItemId"`;
-        recordNotice(db, ctx.tenantId, ...itemPartNotices('attachments', rows.map((r) => r.workItemId)));
+            RETURNING "workItemId", "pageId"`;
+        recordNotice(db, ctx.tenantId, ...parentNotices(rows));
         return rows.length;
     }
 
@@ -447,10 +459,160 @@ export class FileRepository {
     }
 
     /** A person's removal: soft, a group of its own (`Attachment_deletion_group`), purged after `ATTACHMENT_PURGE_DAYS` (rule 11). */
-    static async softDeleteAttachment(db: PrismaTx, ctx: Ctx, id: string, workItemId: string | null, now: Date): Promise<number> {
+    static async softDeleteAttachment(db: PrismaTx, ctx: Ctx, id: string, parent: { workItemId: string | null; pageId: string | null }, now: Date): Promise<number> {
         const r = await db.attachment.updateMany({ where: { id, tenantId: ctx.tenantId, deletedAt: null }, data: { deletedAt: now, deletionId: randomUUID() } });
-        if (r.count > 0) recordNotice(db, ctx.tenantId, ...itemPartNotices('attachments', [workItemId]));
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...parentNotices([parent]));
         return r.count;
+    }
+
+    // ─── Attachments on pages and page comments (4.4c) ──────────────
+
+    /**
+     * A page's own live files, listed and embedded, oldest first: at most
+     * {@link ATTACHMENTS_PER_PARENT} listed and {@link EMBEDDED_PER_PAGE}
+     * embedded (the caps of each), on `Attachment_tenantId_pageId_placement_idx`.
+     */
+    static async listPageFiles(db: PrismaTx, ctx: Ctx, pageId: string): Promise<AttachmentReadRow[]> {
+        const where = { tenantId: ctx.tenantId, pageId, commentId: null, parent: 'PAGE' as const, deletedAt: null };
+        const [listed, embedded] = await Promise.all([
+            db.attachment.findMany({ where: { ...where, placement: 'LISTED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: ATTACHMENTS_PER_PARENT, select: attachmentReadSelect }),
+            db.attachment.findMany({ where: { ...where, placement: 'EMBEDDED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: EMBEDDED_PER_PAGE, select: attachmentReadSelect }),
+        ]);
+        return [...listed, ...embedded];
+    }
+
+    /** The stored files of the given ids (a comment's drafts, read after their lock). At most {@link COMMENT_UPLOADS_MAX}. */
+    static async filesByIds(db: PrismaTx, ctx: Ctx, ids: readonly string[]): Promise<StoredFileRow[]> {
+        if (ids.length === 0) return [];
+        return db.storedFile.findMany({ where: { tenantId: ctx.tenantId, id: { in: [...ids].slice(0, COMMENT_UPLOADS_MAX) } }, take: COMMENT_UPLOADS_MAX, select: storedFileSelect });
+    }
+
+    /** The live attachments of one read of a page's comments: one read by `commentId IN`. */
+    static async listPageCommentAttachments(db: PrismaTx, ctx: Ctx, pageId: string, commentIds: readonly string[]): Promise<AttachmentReadRow[]> {
+        if (commentIds.length === 0) return [];
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId: { in: [...commentIds] }, parent: 'COMMENT', placement: 'LISTED', deletedAt: null },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: commentIds.length * COMMENT_UPLOADS_MAX,
+            select: attachmentReadSelect,
+        });
+    }
+
+    /**
+     * How many live attachments of one placement the page holds of its own,
+     * and uploads on their way to it (the caps: {@link ATTACHMENTS_PER_PARENT}
+     * listed, {@link EMBEDDED_PER_PAGE} embedded).
+     */
+    static async countPageAttachments(db: PrismaTx, ctx: Ctx, pageId: string, placement: AttachmentPlacement, now: Date): Promise<number> {
+        const [attached, inFlight] = await Promise.all([
+            db.attachment.count({ where: { tenantId: ctx.tenantId, pageId, commentId: null, parent: 'PAGE', placement, deletedAt: null } }),
+            db.fileUpload.count({ where: { tenantId: ctx.tenantId, pageId, parent: 'PAGE', placement, storedFileId: null, failure: null, expiresAt: { gt: now } } }),
+        ]);
+        return attached + inFlight;
+    }
+
+    /**
+     * The ids of a page's live EMBEDDED attachments (4.4c): the only ids an
+     * image node of the page, or an asset record of the canvas, may name.
+     * Read by the store path before it projects. At most {@link EMBEDDED_PER_PAGE}.
+     */
+    static async embeddedIdsOfPage(db: PrismaTx, ctx: Ctx, pageId: string): Promise<string[]> {
+        const rows = await db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId: null, parent: 'PAGE', placement: 'EMBEDDED', deletedAt: null },
+            orderBy: { id: 'asc' },
+            take: EMBEDDED_PER_PAGE,
+            select: { id: true },
+        });
+        return rows.map((r) => r.id);
+    }
+
+    /** A page comment's delete takes its attachments with it, under one group. */
+    static async softDeletePageCommentAttachments(db: PrismaTx, ctx: Ctx, pageId: string, commentIds: readonly string[], now: Date, deletionId: string): Promise<number> {
+        if (commentIds.length === 0) return 0;
+        const r = await db.attachment.updateMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId: { in: [...commentIds] }, deletedAt: null },
+            data: { deletedAt: now, deletionId },
+        });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...pageFileNotices([pageId]));
+        return r.count;
+    }
+
+    /** {@link lockCommentDrafts} for a comment being written on a page. */
+    static async lockPageCommentDrafts(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId' | 'userId'>, pageId: string, ids: readonly string[]): Promise<string[]> {
+        if (ids.length === 0) return [];
+        const rows = await db.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "FileUpload"
+             WHERE "tenantId" = ${ctx.tenantId} AND "id" = ANY(${[...ids]}::text[])
+               AND "parent" = 'COMMENT' AND "commentId" IS NULL AND "pageId" = ${pageId}
+               AND "uploadedByUserId" = ${ctx.userId}
+               AND "completedAt" IS NOT NULL AND "storedFileId" IS NOT NULL
+               AND ("failure" IS NULL OR "failure" IN ('QUARANTINED', 'UNCHECKED'))
+             ORDER BY "id"
+             FOR UPDATE`;
+        return rows.map((r) => r.id);
+    }
+
+    /** {@link countCommentDrafts} for a page. */
+    static async countPageCommentDrafts(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId' | 'userId'>, pageId: string, now: Date): Promise<number> {
+        return db.fileUpload.count({
+            where: { tenantId: ctx.tenantId, pageId, parent: 'COMMENT', commentId: null, uploadedByUserId: ctx.userId, failure: null, expiresAt: { gt: now } },
+        });
+    }
+
+    // ─── "Allow this file" and the re-check (4.4c; decisions 462 and 520) ──
+
+    /** Lock one stored file `FOR UPDATE` (after the usage row when bytes move); `null` when it is gone. */
+    static async lockFile(db: PrismaTx, ctx: Ctx, id: string): Promise<StoredFileRow | null> {
+        const rows = await db.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "StoredFile" WHERE "tenantId" = ${ctx.tenantId} AND "id" = ${id} FOR UPDATE`;
+        if (!rows[0]) return null;
+        return db.storedFile.findFirst({ where: { id, tenantId: ctx.tenantId }, select: storedFileSelect });
+    }
+
+    /**
+     * The allowance, written once: only while the file is held and not yet
+     * allowed, with the key's one move from held/ to files/ (the trigger
+     * `stored_file_write_once` admits exactly this).
+     */
+    static async allowFile(
+        db: PrismaTx,
+        ctx: Ctx,
+        id: string,
+        data: { allowedAt: Date; allowedByUserId: string; allowReason: string; fromKey: string; toKey: string },
+    ): Promise<number> {
+        const r = await db.storedFile.updateMany({
+            where: { id, tenantId: ctx.tenantId, check: { in: ['QUARANTINED', 'UNCHECKED'] }, allowedAt: null, storageKey: data.fromKey },
+            data: { allowedAt: data.allowedAt, allowedByUserId: data.allowedByUserId, allowReason: data.allowReason, storageKey: data.toKey },
+        });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...fileNotices([id]));
+        return r.count;
+    }
+
+    /**
+     * A re-check's answer (decision 462): only for a held file that is not
+     * allowed and whose check is still the one the run read. CLEAN moves the
+     * key to files/ and stamps the time; QUARANTINED (from UNCHECKED) keeps
+     * the key and the time, so a re-check never postpones a held file's
+     * removal.
+     */
+    static async finishRecheck(
+        db: PrismaTx,
+        ctx: Ctx,
+        id: string,
+        from: { check: 'QUARANTINED' | 'UNCHECKED'; storageKey: string },
+        to: { check: 'CLEAN'; storageKey: string; checkEngine: string; checkedAt: Date } | { check: 'QUARANTINED'; checkEngine: string },
+    ): Promise<number> {
+        const r = await db.storedFile.updateMany({
+            where: { id, tenantId: ctx.tenantId, check: from.check, allowedAt: null, storageKey: from.storageKey },
+            data: to,
+        });
+        if (r.count > 0) recordNotice(db, ctx.tenantId, ...fileNotices([id]));
+        return r.count;
+    }
+
+    /** A clean re-check clears the held mark of the file's uploads. */
+    static async clearUploadsHeld(db: PrismaTx, ctx: Ctx, storedFileId: string): Promise<void> {
+        await db.fileUpload.updateMany({ where: { tenantId: ctx.tenantId, storedFileId, failure: { in: ['QUARANTINED', 'UNCHECKED'] } }, data: { failure: null } });
     }
 
     /** A comment's delete takes its attachments with it, under one group (the attachment purge then removes them). */
@@ -536,16 +698,17 @@ export class FileRepository {
         db: PrismaTx,
         ctx: Ctx,
         storedFileId: string,
-    ): Promise<{ uploadedByUserId: string; contentType: string | null; workItemIds: string[]; tenantSlug: string | null } | null> {
+    ): Promise<{ uploadedByUserId: string; contentType: string | null; workItemIds: string[]; pageIds: string[]; tenantSlug: string | null } | null> {
         const file = await db.storedFile.findFirst({ where: { id: storedFileId, tenantId: ctx.tenantId }, select: { uploadedByUserId: true, contentType: true } });
         if (!file) return null;
         const [attachments, uploads, tenant] = await Promise.all([
-            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true }, take: FILE_SWEEP_PAGE }),
-            db.fileUpload.findMany({ where: { tenantId: ctx.tenantId, storedFileId }, select: { workItemId: true }, take: FILE_SWEEP_PAGE }),
+            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true, pageId: true }, take: FILE_SWEEP_PAGE }),
+            db.fileUpload.findMany({ where: { tenantId: ctx.tenantId, storedFileId }, select: { workItemId: true, pageId: true }, take: FILE_SWEEP_PAGE }),
             db.tenant.findFirst({ where: { id: ctx.tenantId }, select: { slug: true } }),
         ]);
         const workItemIds = [...new Set([...attachments, ...uploads].map((r) => r.workItemId).filter((id): id is string => id !== null))];
-        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, tenantSlug: tenant?.slug ?? null };
+        const pageIds = [...new Set([...attachments, ...uploads].map((r) => r.pageId).filter((id): id is string => id !== null))];
+        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, pageIds, tenantSlug: tenant?.slug ?? null };
     }
 
     // ─── The upload expiry (file-upload-expiry) ─────────────────────

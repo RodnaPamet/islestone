@@ -17,6 +17,7 @@
  * Written fresh for Islestone.
  */
 import type { RequestContext } from '../types';
+import { mayCommentOnPages, mayEditPages } from './page.policies';
 import { mayEditWorkItems } from './work-item.policies';
 
 /** May the caller comment on work items (the key the comments route takes)? */
@@ -41,4 +42,33 @@ export function mayRemoveCommentAttachment(
         item.answerCommentId !== comment.id &&
         item.project.archivedAt === null
     );
+}
+
+// ─── Pages (4.4c) ────────────────────────────────────────────────────────
+
+/** Attach to a page, embed an image in it or remove one of its listed files: `pages.edit`, never in an archived project. */
+export function mayAttachToPage(ctx: RequestContext, page: { archived: boolean }): boolean {
+    return mayEditPages(ctx) && !page.archived;
+}
+
+/** Attach while writing a comment on a page: `pages.comment`, never in an archived project. */
+export function mayAttachToPageComment(ctx: RequestContext, page: { archived: boolean }): boolean {
+    return mayCommentOnPages(ctx) && !page.archived;
+}
+
+/** Remove a page comment's file: its author, while they may comment and the page's project is not archived. */
+export function mayRemovePageCommentAttachment(ctx: RequestContext, comment: { authorUserId: string }, page: { archived: boolean }): boolean {
+    return mayCommentOnPages(ctx) && comment.authorUserId === ctx.userId && !page.archived;
+}
+
+// ─── "Allow this file" (4.4c; decisions 462 and 520) ─────────────────────
+
+/**
+ * "Allow this file": an Owner's act (`admin.tenant_lifecycle`, which no other
+ * built-in role holds), done by the signed-in person, never an API key. The
+ * route carries the key; the usecase asserts this again; the sections offer
+ * the button from it (`AttachmentData.allowable`).
+ */
+export function mayAllowFiles(ctx: RequestContext): boolean {
+    return ctx.appPermissions?.admin?.tenant_lifecycle === true && !ctx.apiKeyId;
 }

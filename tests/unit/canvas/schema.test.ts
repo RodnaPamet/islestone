@@ -17,6 +17,9 @@ import {
     richTextPlainText,
     shapeText,
     tldrawSchemaKey,
+    canvasAttachmentIdOf,
+    canvasRecordForDoc,
+    canvasRecordForStore,
     TldrawStoreSchemaSchema,
     type CanvasShapeRecord,
     WORK_ITEM_SHAPE_PROPS,
@@ -25,9 +28,12 @@ import {
 import {
     ALL_RECORDS,
     ARROW,
+    ASSET,
     BINDING_START,
     FRAME,
     GEO,
+    IMAGE,
+    IMAGE_ATTACHMENT_ID,
     LISTS_NOTE,
     LISTS_PLAIN_TEXT,
     LISTS_RICH_TEXT,
@@ -58,7 +64,8 @@ const tlValidate = (record: { typeName: string }) => (tl.types as unknown as Rec
 
 describe('the canvas schema', () => {
     it.each(ALL_RECORDS.map((r) => [r.id, r] as const))('%s is valid under tldraw and under Islestone', (_id, record) => {
-        expect(() => tlValidate(record)).not.toThrow();
+        // tldraw's store holds an asset's `src` in its own `asset:` form (4.4c); the document holds Islestone's.
+        expect(() => tlValidate(canvasRecordForStore(record))).not.toThrow();
         expect(parseCanvasRecord(record)).toMatchObject({ ok: true });
     });
 
@@ -75,13 +82,39 @@ describe('the canvas schema', () => {
     });
 
     it('refuses record types and shape kinds it does not hold', () => {
-        expect(parseCanvasRecord({ ...GEO, type: 'image' })).toEqual({ ok: false, reason: 'type' });
         expect(parseCanvasRecord({ ...GEO, type: 'embed' })).toEqual({ ok: false, reason: 'type' });
-        expect(parseCanvasRecord({ id: 'asset:a', typeName: 'asset', type: 'image' })).toEqual({ ok: false, reason: 'type' });
+        expect(parseCanvasRecord({ ...GEO, type: 'video' })).toEqual({ ok: false, reason: 'type' });
+        expect(parseCanvasRecord({ ...ASSET, type: 'video' })).toEqual({ ok: false, reason: 'type' });
+        expect(parseCanvasRecord({ ...ASSET, type: 'bookmark' })).toEqual({ ok: false, reason: 'type' });
         expect(parseCanvasRecord({ id: 'instance_presence:x', typeName: 'instance_presence' })).toEqual({ ok: false, reason: 'type' });
         expect(parseCanvasRecord({ ...BINDING_START, type: 'custom' })).toEqual({ ok: false, reason: 'type' });
         expect(parseCanvasRecord(null)).toEqual({ ok: false, reason: 'invalid' });
         expect(parseCanvasRecord([TEXT])).toEqual({ ok: false, reason: 'invalid' });
+    });
+
+    it("holds an image's file by its attachment id alone: never a URL, a data: URI, a file name or tldraw's own form (4.4c)", () => {
+        const withSrc = (src: string) => ({ ...ASSET, props: { ...ASSET.props, src } });
+        expect(parseCanvasRecord(ASSET)).toMatchObject({ ok: true });
+        for (const src of ['https://example.com/a.png', 'http://127.0.0.1/a.png', 'data:image/png;base64,AAAA', `asset:${IMAGE_ATTACHMENT_ID}`, 'islestone-file:', 'islestone-file:../../etc', `islestone-file:${IMAGE_ATTACHMENT_ID}?x=1`, '']) {
+            expect({ src, got: parseCanvasRecord(withSrc(src)) }).toEqual({ src, got: { ok: false, reason: 'invalid' } });
+        }
+        expect(parseCanvasRecord({ ...ASSET, props: { ...ASSET.props, name: 'site-plan.png' } })).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord({ ...ASSET, props: { ...ASSET.props, mimeType: 'image/svg+xml' } })).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord({ ...IMAGE, props: { ...IMAGE.props, url: 'https://example.com' } })).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord({ ...IMAGE, props: { ...IMAGE.props, assetId: null } })).toEqual({ ok: false, reason: 'invalid' });
+        expect(canvasAttachmentIdOf(ASSET.props.src)).toBe(IMAGE_ATTACHMENT_ID);
+        expect(canvasAttachmentIdOf('https://example.com/a.png')).toBeNull();
+    });
+
+    it("translates an asset's src between the document and tldraw's store, and nothing else", () => {
+        const stored = canvasRecordForStore(ASSET);
+        expect(stored.props.src).toBe(`asset:${IMAGE_ATTACHMENT_ID}`);
+        expect(canvasRecordForDoc(stored)).toEqual(ASSET);
+        expect(canvasRecordForStore(GEO)).toBe(GEO);
+        expect(canvasRecordForDoc(IMAGE)).toBe(IMAGE);
+        // A record a peer forged with a URL is not rewritten into something that passes.
+        const forged = { ...ASSET, props: { ...ASSET.props, src: 'https://example.com/a.png' } };
+        expect(parseCanvasRecord(canvasRecordForDoc(forged))).toEqual({ ok: false, reason: 'invalid' });
     });
 
     it('refuses a link outside the rule, in a shape url and in rich text', () => {
@@ -196,7 +229,7 @@ describe('the canvas schema', () => {
 
     it('reads each shape kind\'s text', () => {
         const texts = Object.fromEntries(SHAPES.map((s) => [s.type, shapeText(parseCanvasRecord(s).ok ? (s as unknown as CanvasShapeRecord) : (null as never))]));
-        expect(texts).toEqual({ text: 'Hello', note: 'A sticky', geo: 'Box', frame: 'Plan', arrow: ARROW.props.text, draw: '', line: '', workItem: '' });
+        expect(texts).toEqual({ text: 'Hello', note: 'A sticky', geo: 'Box', frame: 'Plan', arrow: ARROW.props.text, draw: '', line: '', workItem: '', image: '' });
     });
 
     it('reads tldraw 3.15.6\'s serialised store schema and spells it one way', () => {

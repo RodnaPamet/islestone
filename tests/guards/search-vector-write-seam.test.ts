@@ -220,7 +220,7 @@ describe('search vectors — one seam', () => {
     it('finds the writers of descriptions and comments (the population is real)', () => {
         expect(writers(REPO_ROOT).map((w) => `${w.file}#${w.fn}`)).toEqual([
             'src/app-layer/usecases/attachment-bind.ts#bindUploadInTx',
-            'src/app-layer/usecases/attachment.ts#removeLocked',
+            'src/app-layer/usecases/attachment.ts#removeLockedAttachmentInTx',
             'src/app-layer/usecases/item-text-conversion.ts#commentsPage',
             'src/app-layer/usecases/item-text-conversion.ts#descriptionsPage',
             'src/app-layer/usecases/work-item-collab.ts#addComment',

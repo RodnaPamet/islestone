@@ -107,5 +107,16 @@ export const WORK_ITEM = {
     props: { workItemId: 'cmitem000000000000000001', w: 240, h: 96 },
 };
 
-export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE, WORK_ITEM] as const;
-export const ALL_RECORDS = [DOCUMENT, PAGE, ...SHAPES, BINDING_START, BINDING_END] as const;
+/** An image (4.4c): the asset names an EMBEDDED attachment of the page by id, the shape names the asset. */
+export const IMAGE_ATTACHMENT_ID = 'cmfixtureattachment000001';
+export const ASSET = {
+    id: 'asset:img1', typeName: 'asset', type: 'image', meta: {},
+    props: { w: 640, h: 400, name: '', isAnimated: false, mimeType: 'image/png', src: `islestone-file:${IMAGE_ATTACHMENT_ID}` },
+};
+export const IMAGE = {
+    ...base, id: 'shape:image1', typeName: 'shape', type: 'image', x: 900, y: 600, index: 'aA',
+    props: { w: 320, h: 200, playing: true, url: '', assetId: ASSET.id, crop: null, flipX: false, flipY: false, altText: 'A site plan' },
+};
+
+export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE, WORK_ITEM, IMAGE] as const;
+export const ALL_RECORDS = [DOCUMENT, PAGE, ASSET, ...SHAPES, BINDING_START, BINDING_END] as const;

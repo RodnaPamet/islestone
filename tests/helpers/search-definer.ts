@@ -147,6 +147,21 @@ export const SEARCH_DEFINER_FUNCTIONS: readonly SearchDefinerSpec[] = [
         candidates: { bound: 2000, walkWindow: 50000, largeWorkspace: 100000, denseSample: 2000, denseMatches: 100 },
         planSettings: true,
     },
+    // 4.4c (decision 452): the same over the names of live, listed attachments
+    // of pages and page comments, one row per page (its best attachment), under
+    // the page tree's visibility. A function of its own, so the item function's
+    // body and hash stand (`docs/search.md`, "Page attachments (4.4c)").
+    {
+        name: 'search_page_attachment_names',
+        argTypes: 'text, boolean, text[], integer',
+        caller: 'src/app-layer/repositories/SearchVectorRepository.ts',
+        tables: { s: 'AttachmentSearchVector', a: 'Attachment', g: 'Page', p: 'Project', c: 'Comment' },
+        cap: 1000,
+        returns: ['attachmentId', 'pageId', 'commentId', 'rank', 'bounded'],
+        bodySha256: 'fd2af2f6967f6a0009ce10500b95bab3c0689dc8a7ab104d7d5daa5f2c12507b',
+        candidates: { bound: 2000, walkWindow: 50000, largeWorkspace: 100000, denseSample: 2000, denseMatches: 100 },
+        planSettings: true,
+    },
 ];
 
 /** One `CREATE FUNCTION search_…` as written in a migration. */
@@ -303,7 +318,8 @@ export function definerProblems(spec: SearchDefinerSpec, def: Pick<SearchDefiner
         if (JSON.stringify(others) !== JSON.stringify(expected)) problems.push(`does not walk as pinned (LIMIT ${others.join(', ') || 'none'}, not ${expected.join(', ')})`);
         const count = (needle: string) => flat.split(needle).length - 1;
         // The vectors' parent: a work item (`search_item_contents`) or, from 4.1f, a page (`search_page_contents`).
-        const page = spec.tables.s === 'PageSearchVector';
+        // A page's attachments too (4.4c, `search_page_attachment_names`): the function reads a page and no item.
+        const page = pageAlias !== undefined && itemAlias === undefined;
         const vectors = spec.tables.s ?? 'SearchVector';
         const parent = page ? 'g' : 'w';
         const parentKey = page ? 'pageId' : 'workItemId';

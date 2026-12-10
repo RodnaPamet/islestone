@@ -40,7 +40,7 @@ const COMMENT_KINDS = ['page'] as const;
  */
 export function usePageComments(pageId: string) {
     const path = PAGE_COMMENT_PATHS.list(pageId);
-    useLiveRevalidate(COMMENT_KINDS, (notice) => (notice.kind === 'page' && notice.op === 'comments' && notice.pageId === pageId ? [`${path}$`] : null));
+    useLiveRevalidate(COMMENT_KINDS, (notice) => (notice.kind === 'page' && (notice.op === 'comments' || notice.op === 'attachments') && notice.pageId === pageId ? [`${path}$`] : null));
     return useTenantSWR<PageCommentsData>(path);
 }
 
@@ -48,6 +48,8 @@ export interface NewPageComment {
     body: ItemTextDocument;
     parentCommentId?: string;
     anchor?: CommentAnchor;
+    /** The files drafted for this comment (4.4c): the caller's own finished uploads on this page. */
+    uploadIds?: string[];
 }
 
 export function usePageCommentWrites(pageId: string) {

@@ -16,7 +16,9 @@
  * item from selection", only when the editor passes `onCreateWorkItem`
  * (the reader edits the page and may create work items). Since 4.1d,
  * `mode="item-text"` (a comment's editor, `ItemTextEditor.tsx`) offers only
- * the item-text set's formats: no table, toggle or callout.
+ * the item-text set's formats: no table, toggle or callout. Since 4.4c,
+ * "Image", only when the editor passes `onImage` (the reader may attach
+ * to the page).
  */
 import { useTranslations } from 'next-intl';
 import type { Editor } from '@tiptap/react';
@@ -26,6 +28,7 @@ import {
     Heading1,
     Heading2,
     Heading3,
+    Image as ImageIcon,
     Italic,
     Link as LinkIcon,
     List,
@@ -42,7 +45,7 @@ import {
 
 import { CALLOUT_TONES, isAllowedPageUri, normaliseCalloutTone } from '@/lib/pages/schema';
 
-export function EditorToolbar({ editor, onCreateWorkItem, mode = 'page' }: { editor: Editor; onCreateWorkItem?: () => void; mode?: 'page' | 'item-text' }) {
+export function EditorToolbar({ editor, onCreateWorkItem, onImage, mode = 'page' }: { editor: Editor; onCreateWorkItem?: () => void; onImage?: () => void; mode?: 'page' | 'item-text' }) {
     const t = useTranslations('pages.editor');
     const chain = () => editor.chain().focus();
     const page = mode === 'page';
@@ -110,6 +113,17 @@ export function EditorToolbar({ editor, onCreateWorkItem, mode = 'page' }: { edi
             >
                 <LinkIcon size={12} />
             </button>
+            {onImage && (
+                <button
+                    type="button"
+                    onClick={onImage}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-content-muted hover:bg-bg-muted hover:text-content-emphasis"
+                    aria-label={t('insertImage')}
+                    data-testid="page-editor-image"
+                >
+                    <ImageIcon size={12} />
+                </button>
+            )}
             {onCreateWorkItem && (
                 <>
                     <Divider />

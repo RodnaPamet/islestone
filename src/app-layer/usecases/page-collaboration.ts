@@ -47,6 +47,7 @@
 import { logEvent } from '../events/audit';
 import { buildTenantSystemJobContext, resolveInitiatorContext, resolveMemberContext } from '../context-system';
 import { MembershipRepository } from '../repositories/MembershipRepository';
+import { FileRepository } from '../repositories/FileRepository';
 import { PageContentRepository, type LockedPageContent } from '../repositories/PageContentRepository';
 import { PageItemMentionRepository } from '../repositories/PageItemMentionRepository';
 import { PageRepository } from '../repositories/PageRepository';
@@ -241,10 +242,14 @@ export async function storePageContent(input: {
     // editor's schema (Tiptap) belongs to the collaboration server, not the app's routes.
     const { pageReferences, projectState } = await import('@/lib/pages/projection');
     const { PAGE_SCHEMA_REVISION } = await import('@/lib/pages/schema');
-    const projection = projectState(input.state);
-    const references = projection.ok ? pageReferences(projection.contentJson) : null;
     const at = input.now ?? new Date();
     const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
+    // The page's own embedded files (4.4c): an image node naming any other
+    // attachment is dropped by the projection, so a document can never show
+    // another page's file.
+    const embeddedIds = new Set(await runInTenantContext(sys, (db) => FileRepository.embeddedIdsOfPage(db, sys, input.pageId)));
+    const projection = projectState(input.state, { embeddedIds });
+    const references = projection.ok ? pageReferences(projection.contentJson) : null;
     const editors = await Promise.all(
         [...new Set(input.auditFor)].map(async (userId) => ({
             userId,
@@ -492,12 +497,14 @@ export async function storeCanvasContent(input: {
     const doc = new Y.Doc();
     try {
         Y.applyUpdate(doc, input.state);
-        const projection = projectCanvasDoc(doc);
+        const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
+        // The canvas's own embedded files (4.4c): an asset naming any other attachment is dropped.
+        const embeddedIds = new Set(await runInTenantContext(sys, (db) => FileRepository.embeddedIdsOfPage(db, sys, input.pageId)));
+        const projection = projectCanvasDoc(doc, 'whiteboard', { embeddedIds });
         if (projection.over) return { stored: false, stateBytes: input.state.byteLength, drops: projection.drops, over: projection.over, versions: [] };
         const plainText = projection.texts.map((text) => sanitizePlainText(text)).filter((text) => text !== '').join('\n');
         const contentJson = JSON.stringify(projection.content);
         const at = input.now ?? new Date();
-        const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
         const editors = await Promise.all(
             [...new Set(input.auditFor)].map(async (userId) => ({
                 userId,

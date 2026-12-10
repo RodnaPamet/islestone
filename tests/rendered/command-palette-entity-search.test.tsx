@@ -133,11 +133,13 @@ function installFetchStub(
     contentMatchesBounded = false,
     pages: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: PAGE_HITS },
     files: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: [] },
+    pageFiles: { hits: SearchHit[]; bounded?: boolean; ok?: boolean } = { hits: [] },
 ) {
     (global as unknown as { fetch: jest.Mock }).fetch = jest.fn(async (url: string) => {
         calls.push(url);
         const match = url.match(/[?&]q=([^&]+)/);
         const query = match ? decodeURIComponent(match[1]!) : '';
+        if (url.includes('/search/page-files')) return { ok: pageFiles.ok ?? true, json: async () => searchResponse(pageFiles.hits, query, pageFiles.bounded ?? false) };
         if (url.includes('/search/pages')) return { ok: pages.ok ?? true, json: async () => searchResponse(pages.hits, query, pages.bounded ?? false) };
         if (url.includes('/search/files')) return { ok: files.ok ?? true, json: async () => searchResponse(files.hits, query, files.bounded ?? false) };
         return { ok, json: async () => searchResponse(hits, query, contentMatchesBounded) };
@@ -329,7 +331,7 @@ describe('CommandPalette — the Pages group (4.1f)', () => {
     it('searches pages beside the workspace for a member who reads pages, and renders them under Pages', async () => {
         render(<Shell role="MEMBER" />);
         await typeIntoPalette('login');
-        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
+        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/page-files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
         const rows = await waitFor(() => {
             const found = document.querySelectorAll('[data-testid="command-palette-result-page"]');
             expect(found).toHaveLength(2);
@@ -340,6 +342,21 @@ describe('CommandPalette — the Pages group (4.1f)', () => {
         expect(rows[1]!.querySelector('[data-testid="command-palette-result-match"]')!.textContent).toBe('In the page: …the login page moved…');
         const headings = Array.from(document.querySelectorAll('[cmdk-group-heading]')).map((h) => h.textContent);
         expect(headings).toEqual(['Work items', 'Pages', 'Projects']);
+    });
+
+    it("adds the pages found by a file's name (4.4c), after the pages found otherwise and once each", async () => {
+        const byFile = (id: string, title: string): SearchHit => ({ ...PAGE_HITS[0]!, id, title, href: `/t/acme/pages/${id}`, score: 0.4, matchedIn: 'attachment', snippet: 'login-flow.pdf' });
+        installFetchStub(SAMPLE_HITS, true, false, { hits: PAGE_HITS }, { hits: [] }, { hits: [byFile('pg-1', 'Login runbook'), byFile('pg-9', 'Site plans')] });
+        render(<Shell role="MEMBER" />);
+        await typeIntoPalette('login');
+        const rows = await waitFor(() => {
+            const found = document.querySelectorAll('[data-testid="command-palette-result-page"]');
+            expect(found).toHaveLength(3);
+            return Array.from(found);
+        });
+        // pg-1 was found by its title: it keeps that hit; pg-9 is found by its file alone, and says so.
+        expect(rows.map((r) => r.getAttribute('data-href'))).toEqual(['/t/acme/pages/pg-1', '/t/acme/pages/pg-2', '/t/acme/pages/pg-9']);
+        expect(rows[2]!.querySelector('[data-testid="command-palette-result-match"]')!.textContent).toContain('login-flow.pdf');
     });
 
     it('never searches pages or file names for a member who may not read them (a guest), nor before the shell registers', async () => {
@@ -389,7 +406,7 @@ describe('CommandPalette — attachments\' names (4.4b)', () => {
         installFetchStub(SAMPLE_HITS, true, false, { hits: [] }, { hits: [FILE_HIT, { ...SAMPLE_HITS[0]!, matchedIn: 'attachment', snippet: 'x.pdf' }] });
         render(<Shell role="VIEWER" />);
         await typeIntoPalette('login');
-        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
+        expect([...calls].sort()).toEqual(['/api/t/acme/search/files?q=login', '/api/t/acme/search/page-files?q=login', '/api/t/acme/search/pages?q=login', '/api/t/acme/search?q=login']);
         const rows = await waitFor(() => {
             const found = document.querySelectorAll('[data-testid="command-palette-result-workItem"]');
             expect(found).toHaveLength(2);

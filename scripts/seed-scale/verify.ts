@@ -209,7 +209,7 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const canvases = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1 AND "kind" = 'CANVAS'`);
     const storedCanvases = await q(
         `SELECT count(*) AS n FROM "PageContent" c JOIN "Page" p ON p."id" = c."pageId"
-          WHERE c."tenantId" = $1 AND p."kind" = 'CANVAS' AND c."state" LIKE 'v2:%' AND c."contentJson" LIKE 'v2:%' AND c."plainText" LIKE 'v2:%' AND c."schemaRevision" = 2`,
+          WHERE c."tenantId" = $1 AND p."kind" = 'CANVAS' AND c."state" LIKE 'v2:%' AND c."contentJson" LIKE 'v2:%' AND c."plainText" LIKE 'v2:%' AND c."schemaRevision" = 3`,
     );
     const canvasItemRefs = await q(
         `SELECT count(*) AS n FROM "PageItemMention" m JOIN "Page" p ON p."id" = m."pageId" WHERE m."tenantId" = $1 AND p."kind" = 'CANVAS'`,

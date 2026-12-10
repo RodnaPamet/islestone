@@ -60,6 +60,7 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/workload/data/use-workload.ts': 'removing a future capacity change (Settings → Workload, 3.5a, decision 284)',
     'src/components/time/data/use-time-totals.ts': 'removing a billable rate whose date has not come (Settings → Time tracking and a project\'s rates, 3.4d, decision 273)',
     'src/components/work-items/data/use-attachments.ts': "removing a file attached to an item or to one of its comments (the detail's Attachments section and the comments panel, 4.4b, decision 460)",
+    'src/components/pages/use-page-attachments.ts': "removing a file attached to a page or to one of its comments (a page's Attachments section and its comments panel, 4.4c, decision 460)",
     'src/components/work-items/data/use-timeline-writes.ts': 'a change of dates with the items it pushes later, held before it is sent, and removing a dependency (the timeline, 3.1c, decision 194)',
 };
 

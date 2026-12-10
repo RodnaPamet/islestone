@@ -48,6 +48,7 @@
  */
 import { Node, mergeAttributes, type Extensions } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import Image from '@tiptap/extension-image';
 import Link from '@tiptap/extension-link';
 import { TableKit } from '@tiptap/extension-table';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
@@ -57,7 +58,7 @@ import { isAllowedPageUri } from './link-uri';
 import { isRefId } from './ref-id';
 
 /** The node set's revision. Bump with any change to the extensions below. */
-export const PAGE_SCHEMA_REVISION = 2;
+export const PAGE_SCHEMA_REVISION = 3;
 
 /** The Yjs fragment a page's content lives in (Collaboration's default). */
 export const PAGE_FRAGMENT = 'default';
@@ -184,6 +185,54 @@ export const WorkItemEmbed = referenceNode('workItemEmbed', 'div', true);
 /** Another page, by id: shown with its current title. */
 export const PageLink = referenceNode('pageLink', 'span', false);
 
+/**
+ * An image in a page (4.4c, decision 457; ADR 0005 §6.7): a block atom that
+ * names one EMBEDDED attachment of the same page by id and holds nothing
+ * else. Tiptap's image node with its attributes replaced: no `src`, `alt` or
+ * `title` is ever stored or parsed, so no URL and no `data:` URI can enter a
+ * page through it. The browser draws the attachment's preview copy from the
+ * page's own file route; the collaboration server drops a node whose id is
+ * not an embedded attachment of the page when it builds the projections.
+ * Nothing in it is text: the plain-text projection (and so search) holds none
+ * of it.
+ */
+export const PageImage = Image.extend({
+    name: 'image',
+    group: 'block',
+    inline: false,
+    atom: true,
+    draggable: true,
+    selectable: true,
+    addAttributes() {
+        return {
+            attachmentId: {
+                default: null,
+                parseHTML: (el: HTMLElement) => {
+                    const id = el.getAttribute('data-attachment-id');
+                    return isRefId(id) ? id : null;
+                },
+                renderHTML: (attrs: { attachmentId?: unknown }) => (isRefId(attrs.attachmentId) ? { 'data-attachment-id': attrs.attachmentId } : {}),
+            },
+        };
+    },
+    parseHTML() {
+        // Only Islestone's own marker: a pasted `<img src>` from anywhere is not an image here.
+        return [{ tag: 'figure[data-page-image]' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+        return ['figure', mergeAttributes(HTMLAttributes, { 'data-page-image': '' })];
+    },
+    renderText() {
+        return '';
+    },
+    addCommands() {
+        return {};
+    },
+    addInputRules() {
+        return [];
+    },
+}).configure({ inline: false, allowBase64: false });
+
 /** The hardened link mark: our schemes, no automatic opening, safe `rel`. */
 function pageLink() {
     return Link.configure({
@@ -225,6 +274,7 @@ export function pageSchemaExtensions(): Extensions {
         WorkItemMention,
         WorkItemEmbed,
         PageLink,
+        PageImage,
     ];
 }
 

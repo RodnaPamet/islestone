@@ -20,6 +20,17 @@
 # database, Redis and key, admitting the app's origin; its log is
 # ${PERF_COLLAB_LOG:-perf-report/collab.log}. Its per-IP upgrade limit stands:
 # the harness opens one socket a run, as a browser tab does.
+#
+# Since 4.4c (decision 519) the app serves files: the local store under
+# ${PERF_FILES_ROOT:-.perf-cache/files} (the seed writes its sampled files'
+# bytes there: run it, or `npm run seed:scale -- --shape <shape> --file-bytes`
+# after a restored dump, with the same STORAGE_PROVIDER and FILE_STORAGE_PATH)
+# and clamd at ${CLAMAV_HOST:-127.0.0.1:3310}, which `upload-start` needs to
+# answer (a tus start is refused while the scanner does not); the local store
+# in a production-mode server is said on purpose (FILE_STORAGE_LOCAL_IN_PRODUCTION=1:
+# a throwaway store beside a throwaway seed). The server is
+# started either way: without clamd, `upload-start` measures nothing and the
+# harness says so.
 set -euo pipefail
 
 port="${PERF_PORT:-3100}"
@@ -29,6 +40,7 @@ collab_log="${PERF_COLLAB_LOG:-perf-report/collab.log}"
 collab_pidfile="${PERF_COLLAB_PID:-.perf-cache/collab.pid}"
 collab_port="${PERF_COLLAB_PORT:-$((port + 1))}"
 collab_internal_port="${PERF_COLLAB_INTERNAL_PORT:-$((port + 2))}"
+files_root="${PERF_FILES_ROOT:-$(pwd)/.perf-cache/files}"
 
 case "${1:-}" in
     start)
@@ -37,6 +49,10 @@ case "${1:-}" in
         : "${DATA_ENCRYPTION_KEY:?DATA_ENCRYPTION_KEY (the key the seed was written under) is required}"
         : "${AUTH_SECRET:?AUTH_SECRET is required}"
         origin="http://127.0.0.1:${port}"
+        mkdir -p "$files_root/store" "$files_root/staging"
+        export STORAGE_PROVIDER="${STORAGE_PROVIDER:-local}" FILE_STORAGE_PATH="${FILE_STORAGE_PATH:-$files_root/store}" \
+            FILE_UPLOAD_STAGING_PATH="${FILE_UPLOAD_STAGING_PATH:-$files_root/staging}" CLAMAV_HOST="${CLAMAV_HOST:-127.0.0.1:3310}" \
+            FILE_STORAGE_LOCAL_IN_PRODUCTION="${FILE_STORAGE_LOCAL_IN_PRODUCTION:-1}"
         mkdir -p "$(dirname "$log")" "$(dirname "$pidfile")" "$(dirname "$collab_log")" "$(dirname "$collab_pidfile")"
         NODE_ENV=production APP_URL="$origin" NEXT_PUBLIC_APP_URL="${NEXT_PUBLIC_APP_URL:-$origin}" \
             COLLAB_PORT="$collab_port" COLLAB_INTERNAL_PORT="$collab_internal_port" RATE_LIMIT_MODE=memory LOG_LEVEL="${LOG_LEVEL:-warn}" \

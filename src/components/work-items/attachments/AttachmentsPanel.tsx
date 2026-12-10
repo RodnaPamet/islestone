@@ -100,7 +100,7 @@ export function AttachmentsPanel({ workItemId }: { workItemId: string }) {
             </div>
             {error && <p role="alert">{tAttach('loadFailed')}</p>}
             <UploadingRows files={uploads.files} onDismiss={uploads.dismiss} />
-            <AttachmentList attachments={attachments} nameOf={nameOf} onRemove={(a) => remove(a)} label={tAttach('heading')} />
+            <AttachmentList attachments={attachments} nameOf={nameOf} onRemove={(a) => remove(a)} onChanged={() => void mutate()} label={tAttach('heading')} />
             {data && attachments.length === 0 && uploads.files.length === 0 && (
                 <p className="text-sm text-content-muted">{mayAttach ? tAttach('emptyCanAttach') : tAttach('empty')}</p>
             )}

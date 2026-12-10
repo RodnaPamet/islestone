@@ -138,12 +138,13 @@ describe('<PageEditor>', () => {
     it("the slash menu lists decision 351's blocks and 4.1c's references, filters by label and keyword, with no checkbox list", () => {
         const label = (id: string) => (messages.pages.editor.slash as Record<string, string>)[id] ?? id;
         expect(SLASH_ITEMS.map((i) => label(i.id))).toEqual([
-            'Text', 'Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table', 'Toggle', 'Callout', 'Table of contents',
+            'Text', 'Heading 1', 'Heading 2', 'Heading 3', 'Bullet list', 'Numbered list', 'Quote', 'Code block', 'Divider', 'Table', 'Toggle', 'Callout', 'Table of contents', 'Image',
             'Work item', 'Mention work item', 'Link to page', 'Mention person', 'Create work item',
         ]);
-        const creator = { reference: () => undefined, readsItems: true, createItems: true };
-        const reader = { reference: () => undefined, readsItems: true, createItems: false };
-        const pagesOnly = { reference: () => undefined, readsItems: false, createItems: false };
+        // The creator may also attach files here (4.4c): the image entry is offered only then.
+        const creator = { reference: () => undefined, image: () => undefined, readsItems: true, createItems: true };
+        const reader = { reference: () => undefined, image: null, readsItems: true, createItems: false };
+        const pagesOnly = { reference: () => undefined, image: null, readsItems: false, createItems: false };
         expect(filterSlashItems('head', label, creator).map((i) => i.id)).toEqual(['heading1', 'heading2', 'heading3']);
         expect(filterSlashItems('toc', label, creator).map((i) => i.id)).toEqual(['tableOfContents']);
         expect(filterSlashItems('checkbox', label, creator)).toEqual([]);
@@ -151,7 +152,9 @@ describe('<PageEditor>', () => {
         expect(filterSlashItems('create', label, creator).map((i) => i.id)).toEqual(['createWorkItem']);
         expect(filterSlashItems('create', label, reader)).toEqual([]);
         expect(filterSlashItems('', label, creator)).toHaveLength(SLASH_ITEMS.length);
-        expect(filterSlashItems('', label, reader)).toHaveLength(SLASH_ITEMS.length - 1);
+        expect(filterSlashItems('', label, reader)).toHaveLength(SLASH_ITEMS.length - 2);
+        expect(filterSlashItems('image', label, creator).map((i) => i.id)).toEqual(['image']);
+        expect(filterSlashItems('image', label, reader)).toEqual([]);
         // A reader of pages but not of work items is offered only the page link of 4.1c's entries.
         expect(filterSlashItems('', label, pagesOnly).map((i) => i.id).slice(13)).toEqual(['linkPage']);
     });

@@ -18,7 +18,7 @@ import { useSWRConfig } from 'swr';
 import { useLiveRevalidate } from '@/components/live/live-updates';
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
-import type { ChangeNotice } from '@/lib/live/notice-schema';
+import { pageOpTouchesAccess, type ChangeNotice } from '@/lib/live/notice-schema';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { DeletedPageData, PageChildren, PageData, PageDetail, PageKind, PageTreeKey, PageWatchData } from '@/lib/pages/types';
@@ -82,7 +82,7 @@ export function usePage(id: string, fallback?: PageDetail) {
     const read = useTenantSWR<PageDetail>(path, fallback ? { fallbackData: fallback } : {});
     const scope = read.data?.scope;
     useLiveRevalidate(PAGE_KINDS, (notice) => {
-        if (notice.kind === 'page') return notice.pageId === id && notice.op !== 'comments' ? [`${path}$`] : null;
+        if (notice.kind === 'page') return notice.pageId === id && pageOpTouchesAccess(notice.op) ? [`${path}$`] : null;
         if (!scope) return null;
         return pageTreeNoticeNames(notice, scope.kind === 'workspace' ? { kind: 'workspace' } : { kind: 'project', projectId: scope.projectId }) ? [`${path}$`] : null;
     });

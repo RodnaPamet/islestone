@@ -320,9 +320,10 @@ describeFn('the search functions (decision 245)', () => {
                     await n(`search_item_contents('${WORD}', true, '{}', 1000)`),
                     await n(`search_page_contents('${WORD}', true, '{}', 1000)`),
                     await n(`search_attachment_names('${WORD}', true, '{}', 1000)`),
+                    await n(`search_page_attachment_names('${WORD}', true, '{}', 1000)`),
                 ];
             });
-            expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0]);
+            expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
         });
 
         it("attachments' names (4.4b): its own workspace's live, listed attachments of live items and comments in live, visible projects, each item once", async () => {
@@ -360,7 +361,7 @@ describeFn('the search functions (decision 245)', () => {
                     },
                 });
                 await runInTenantContext(ctx, (db) =>
-                    SearchVectorRepository.replaceForSource(db, ctx, { kind: 'attachmentName', attachmentId: attachment.id, workItemId, commentId }, name),
+                    SearchVectorRepository.replaceForSource(db, ctx, { kind: 'attachmentName', attachmentId: attachment.id, workItemId, pageId: null, commentId }, name),
                 );
                 return attachment.id;
             };
@@ -387,6 +388,82 @@ describeFn('the search functions (decision 245)', () => {
             expect(await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchAttachmentNames(db, ownerA, ALL, 'договор', 100)).matches.length)).toBe(1);
             expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [] })).toEqual([]);
             expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [projects.b1!] })).toEqual([]);
+        });
+
+        it("page attachments' names (4.4c): its own workspace's live, listed attachments of live pages and page comments, each page once", async () => {
+            const PWORD = 'чертеж';
+            const attach = async (ctx: RequestContext, key: string, pageId: string, commentId: string | null, name: string, opts: { deleted?: boolean; embedded?: boolean } = {}) => {
+                const fileId = `${TAG}pf${key}`.replace(/[^a-z0-9]/gi, '');
+                const at = new Date('2026-12-01T00:00:00Z');
+                await prisma.storedFile.create({
+                    data: {
+                        id: fileId,
+                        tenantId: ctx.tenantId,
+                        storageKey: `tenants/${ctx.tenantId}/files/2026/12/${fileId}`,
+                        provider: 'LOCAL',
+                        fileName: 'v1:placeholder',
+                        contentType: opts.embedded ? 'image/png' : 'application/pdf',
+                        byteCount: 10n,
+                        sha256: '0'.repeat(64),
+                        check: 'CLEAN',
+                        checkEngine: 'test',
+                        checkedAt: at,
+                        uploadedByUserId: ctx.userId,
+                        createdAt: at,
+                    },
+                });
+                const attachment = await prisma.attachment.create({
+                    data: {
+                        tenantId: ctx.tenantId,
+                        storedFileId: fileId,
+                        parent: commentId ? 'COMMENT' : 'PAGE',
+                        pageId,
+                        commentId,
+                        placement: opts.embedded ? 'EMBEDDED' : 'LISTED',
+                        createdByUserId: ctx.userId,
+                        ...(opts.deleted ? { deletedAt: new Date(), deletionId: `${TAG}-padel-${key}` } : {}),
+                    },
+                });
+                await runInTenantContext(ctx, (db) =>
+                    SearchVectorRepository.replaceForSource(db, ctx, { kind: 'attachmentName', attachmentId: attachment.id, workItemId: null, pageId, commentId }, name),
+                );
+                return attachment.id;
+            };
+            const mk = async (ctx: RequestContext, projectId: string | null) => (await createPage(ctx, { projectId, title: 'Files' })).id;
+            await prisma.project.update({ where: { id: projects.a4! }, data: { archivedAt: null } });
+            const archivedPage = await mk(ownerA, projects.a4!);
+            await prisma.project.update({ where: { id: projects.a4! }, data: { archivedAt: new Date() } });
+            const pages = { workspace: await mk(ownerA, null), a2: await mk(ownerA, projects.a2!), deleted: await mk(ownerA, null), commented: await mk(ownerA, null), b: await mk(ownerB, null) };
+            const body = { type: 'doc' as const, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'бележка' }] }] };
+            const live = await addPageComment(ownerA, pages.commented, { body });
+            const gone = await addPageComment(ownerA, pages.workspace, { body });
+            const files = {
+                workspace: await attach(ownerA, 'w', pages.workspace, null, `${PWORD}_план.pdf`),
+                // The same page twice: found once.
+                workspace2: await attach(ownerA, 'w2', pages.workspace, null, `${PWORD} втори.pdf`),
+                a2: await attach(ownerA, 'a2', pages.a2, null, `${PWORD}.pdf`),
+                comment: await attach(ownerA, 'c', pages.commented, live.id, `${PWORD}.pdf`),
+                // A removed attachment, an embedded image, a deleted comment's, a deleted page's and an archived project's.
+                removed: await attach(ownerA, 'r', pages.a2, null, `${PWORD} стар.pdf`, { deleted: true }),
+                deletedComment: await attach(ownerA, 'dc', pages.workspace, gone.id, `${PWORD} изтрит.pdf`),
+                deletedPage: await attach(ownerA, 'dp', pages.deleted, null, `${PWORD}.pdf`),
+                archived: await attach(ownerA, 'ar', archivedPage, null, `${PWORD}.pdf`),
+                b: await attach(ownerB, 'b', pages.b, null, `${PWORD}.pdf`),
+            };
+            await prisma.page.update({ where: { id: pages.deleted }, data: { deletedAt: new Date(), deletionId: `${TAG}-pfdel` } });
+            await prisma.comment.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+            const read = (ctx: RequestContext, named: RequestContext, v: ProjectVisibility) =>
+                runInTenantContext(ctx, async (db) => (await SearchVectorRepository.matchPageAttachmentNames(db, named, v, PWORD, 100)).matches.map((m) => m.pageId).sort());
+            expect(await read(ownerA, ownerA, ALL)).toEqual([pages.workspace, pages.a2, pages.commented].sort());
+            expect(await read(ownerB, ownerA, ALL)).toEqual([pages.b]);
+            // Outside the visibility input the workspace's own pages remain.
+            expect(await read(ownerA, ownerA, { kind: 'GRANTED', projectIds: [] })).toEqual([pages.workspace, pages.commented].sort());
+            // The comment's file names its comment; a word split out of the underscore matches.
+            const byComment = await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchPageAttachmentNames(db, ownerA, ALL, PWORD, 100)).matches.find((m) => m.pageId === pages.commented));
+            expect(byComment).toMatchObject({ attachmentId: files.comment, commentId: live.id });
+            expect(await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchPageAttachmentNames(db, ownerA, ALL, 'план', 100)).matches.map((m) => m.attachmentId))).toEqual([files.workspace]);
+            // The item function never answers a page's file, nor the page function an item's.
+            expect(await runInTenantContext(ownerA, async (db) => (await SearchVectorRepository.matchAttachmentNames(db, ownerA, ALL, PWORD, 100)).matches.length)).toBe(0);
         });
 
         it('the bound holds whatever the caller asks', async () => {

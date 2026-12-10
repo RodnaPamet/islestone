@@ -38,9 +38,7 @@ export const POST = withApiErrorHandling(
             fileName: meta.data.filename,
             byteCount: creation.byteCount,
         });
-        return handleTusCreation(req, upload.id, async () => {
-            await finishUpload(ctx, upload.id);
-        });
+        return handleTusCreation(req, upload.id, () => finishUpload(ctx, upload.id));
     }),
     { rateLimit: { config: UPLOAD_START_LIMIT, scope: 'upload-start', getUserId: sessionUserId } },
 );

@@ -37,6 +37,8 @@ export interface SlashActions {
     readsItems: boolean;
     /** Whether the reader may create work items here ("Create work item" is offered only then). */
     createItems: boolean;
+    /** Open the image picker (4.4c), or `null` where the reader may not attach to the page. */
+    image: (() => void) | null;
 }
 
 /** One entry: its copy key under `pages.editor.slash`, extra words to find it by, and what it does. */
@@ -92,6 +94,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     { id: 'callout', keywords: ['note', 'info', 'warning', 'highlight'], run: (e, r) => start(e, r).wrapIn('callout', { tone: 'info' }).run() },
     { id: 'tableOfContents', keywords: ['toc', 'contents', 'outline'], run: (e, r) => start(e, r).insertContent({ type: 'tableOfContents' }).run() },
     // 4.1c (decisions 352 to 354).
+    { id: 'image', keywords: ['picture', 'photo', 'screenshot', 'upload'], run: (e, r, a) => (start(e, r).run(), a.image?.()), offered: (a) => a.image !== null },
     { id: 'workItem', keywords: ['embed', 'issue', 'task', 'item'], run: (e, r, a) => (start(e, r).run(), a.reference({ kind: 'embed' })), offered: (a) => a.readsItems },
     { id: 'mentionWorkItem', keywords: ['chip', 'issue', 'task', 'item', 'key'], run: (e, r, a) => (start(e, r).run(), a.reference({ kind: 'mention' })), offered: (a) => a.readsItems },
     { id: 'linkPage', keywords: ['page', 'link'], run: (e, r, a) => (start(e, r).run(), a.reference({ kind: 'page' })) },
@@ -128,7 +131,7 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
     name: 'slashMenu',
 
     addOptions() {
-        return { labelOf: (id: string) => id, actions: { reference: () => undefined, readsItems: false, createItems: false }, onState: () => undefined };
+        return { labelOf: (id: string) => id, actions: { reference: () => undefined, readsItems: false, createItems: false, image: null }, onState: () => undefined };
     },
 
     addProseMirrorPlugins() {

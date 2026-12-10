@@ -45,7 +45,23 @@ jest.mock('@/lib/collab/internal', () => {
     };
 });
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describeMatrix } from './harness';
+
+// The pages' upload and file rows (4.4c) need a store and a scanner, as the
+// work items' (4.4b): the local provider in a temporary directory and the
+// in-process stand-in, which the scanner resolution admits only beside
+// NEXT_TEST_MODE=1. Set before any cell runs; the env mock reads process.env live.
+const fileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-page-files-'));
+process.env.STORAGE_PROVIDER = 'local';
+process.env.FILE_STORAGE_PATH = path.join(fileRoot, 'store');
+process.env.FILE_UPLOAD_STAGING_PATH = path.join(fileRoot, 'staging');
+process.env.NEXT_TEST_MODE = '1';
+process.env.FILE_CHECK_FAKE_SCANNER = '1';
+afterAll(() => fs.rmSync(fileRoot, { recursive: true, force: true }));
 
 const describeFn = DB_AVAILABLE ? describe : describe.skip;
 
