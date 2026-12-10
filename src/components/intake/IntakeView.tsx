@@ -14,7 +14,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useCallback, useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
@@ -30,6 +30,19 @@ import { IntakeDialog, type IntakeDialogKind } from './IntakeDialogs';
 
 function formatDate(iso: string): string {
     return iso.slice(0, 10);
+}
+
+// Sub-phase 4.4d: a request's files, loaded on demand so the Intake page's first load carries no file code.
+const RequestAttachments = lazy(() => import('./RequestAttachments'));
+
+class AttachmentsBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+    override state = { failed: false };
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+    override render() {
+        return this.state.failed ? this.props.fallback : this.props.children;
+    }
 }
 
 function RequestDetail({
@@ -114,6 +127,11 @@ function RequestDetail({
             </div>
             {request.body && <p className="whitespace-pre-wrap text-sm text-content-default">{request.body}</p>}
             {request.attachmentsDropped > 0 && <p className="text-sm text-content-muted">{tDetail('detail.attachmentsDropped', { count: request.attachmentsDropped })}</p>}
+            <AttachmentsBoundary key={request.id} fallback={<p className="text-sm text-content-error">{tDetail('detail.attachmentsFailed')}</p>}>
+                <Suspense fallback={null}>
+                    <RequestAttachments requestId={request.id} />
+                </Suspense>
+            </AttachmentsBoundary>
             {request.followUps.length > 0 && (
                 <section aria-labelledby="intake-follow-ups" className="space-y-tight">
                     <h3 id="intake-follow-ups" className="text-sm font-semibold text-content-emphasis">

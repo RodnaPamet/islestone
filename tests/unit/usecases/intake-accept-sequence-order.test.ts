@@ -92,6 +92,13 @@ jest.mock('@/app-layer/repositories/IntakeRepository', () => ({
         }),
     },
 }));
+// Sub-phase 4.4d: the request's files are copied onto the item inside the transaction, after the claim.
+jest.mock('@/app-layer/usecases/intake-attachments', () => ({
+    copyRequestAttachmentsInTx: jest.fn(async () => {
+        events.push('copy:attachments');
+        return { copied: 0, notCopied: 0 };
+    }),
+}));
 jest.mock('@/app-layer/notifications/enqueue', () => ({
     enqueueEmail: jest.fn(async (_db: unknown, input: { type: string }) => {
         events.push(`email:${input.type}`);
@@ -150,6 +157,7 @@ describe('intake accept side-effect order', () => {
             'lock:request',
             'create:in-tx',
             'claim:accepted',
+            'copy:attachments',
             'read:confirmed:r1',
             'email:INTAKE_ACCEPTED',
             'watch:u-requester',

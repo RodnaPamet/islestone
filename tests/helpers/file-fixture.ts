@@ -30,19 +30,22 @@ export type FixtureParent =
     | { workItemId: string; commentId?: string | null }
     | { pageId: string; commentId?: string | null; placement?: 'LISTED' | 'EMBEDDED' }
     // Evidence of a check result (4.5b): it names the result and no item.
-    | { checkResultId: string; workItemId?: null; commentId?: undefined };
+    | { checkResultId: string; workItemId?: null; commentId?: undefined }
+    // A file an intake request holds (4.4d): kept from a verified sender's email, here reserved as the caller's.
+    | { intakeRequestId: string; workItemId?: null; commentId?: undefined };
 
 /** An upload reserved and staged, finished, not yet checked. */
 export async function stagedUploadOf(ctx: RequestContext, input: FixtureParent & { bytes: Buffer; fileName: string; completed?: boolean }) {
     const onPage = 'pageId' in input;
     const evidenceOf = 'checkResultId' in input ? input.checkResultId : null;
+    const requestOf = 'intakeRequestId' in input ? input.intakeRequestId : null;
     const upload = await reserveUpload(ctx, {
-        parent: evidenceOf ? 'CHECK_RESULT' : input.commentId === undefined || input.commentId === null ? (onPage ? 'PAGE' : 'WORK_ITEM') : 'COMMENT',
+        parent: evidenceOf ? 'CHECK_RESULT' : requestOf ? 'INTAKE_REQUEST' : input.commentId === undefined || input.commentId === null ? (onPage ? 'PAGE' : 'WORK_ITEM') : 'COMMENT',
         workItemId: 'workItemId' in input ? (input.workItemId ?? null) : null,
         checkResultId: evidenceOf,
         commentId: input.commentId ?? null,
         pageId: onPage ? input.pageId : null,
-        intakeRequestId: null,
+        intakeRequestId: requestOf,
         placement: onPage ? (input.placement ?? 'LISTED') : 'LISTED',
         fileName: input.fileName,
         byteCount: BigInt(input.bytes.length),

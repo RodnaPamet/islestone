@@ -21,7 +21,7 @@ import fc from 'fast-check';
 import sanitizeHtml from 'sanitize-html';
 
 import { contentFromRaw, MAX_BODY, MAX_HEADER_SCAN, MAX_HTML_SCAN, MAX_TEXT_SCAN, MAX_TITLE } from '@/lib/intake/email/content';
-import { displayHeader, parseEmail } from '@/lib/intake/email/mime';
+import { attachmentName, decodeAttachmentPart, displayHeader, headerParams, MAX_NAME_LENGTH, MAX_NAME_PARAM_SCAN, MAX_PARTS, parseEmail } from '@/lib/intake/email/mime';
 import { RAW_EMAIL_MAX_BYTES } from '@/lib/intake/email/resend-download';
 import { decodeEncodedWords } from '@/lib/intake/email/rfc2047';
 import { decodeEntities, htmlToText, stripQuotedHistory } from '@/lib/intake/email/text';
@@ -57,6 +57,14 @@ const TOKENS = [
     'Content-Transfer-Encoding: base64\r\n',
     'Content-Transfer-Encoding: quoted-printable\r\n',
     'Content-Disposition: attachment; filename="x.bin"\r\n',
+    // An attachment's name (4.4d): RFC 2231 extended values and continuations, quoting, paths.
+    "Content-Disposition: attachment; filename*=UTF-8''%E2%82%AC%2F..%5C.txt\r\n",
+    'Content-Disposition: attachment; filename*0="a"; filename*1*=%41; filename*2="\\"\r\n',
+    'Content-Type: application/pdf; name="=?utf-8?Q?a=2Fb?="\r\n',
+    '; filename="',
+    '\\"',
+    '../',
+    '%',
     '=?utf-8?B?',
     '=?x-unknown?Q?',
     '?=',
@@ -191,10 +199,22 @@ function checkContent(raw: Uint8Array): void {
     }
     if (c.fromName !== null) expect(c.fromName).not.toMatch(/[\u0000-\u001f\u007f]/);
     const lines = latin1(raw).split('\n').length;
-    expect(Number.isInteger(c.attachmentsDropped)).toBe(true);
-    expect(c.attachmentsDropped).toBeGreaterThanOrEqual(0);
-    expect(c.attachmentsDropped).toBeLessThanOrEqual(lines + 1);
+    expect(Number.isInteger(c.attachmentCount)).toBe(true);
+    expect(c.attachmentCount).toBeGreaterThanOrEqual(0);
+    expect(c.attachmentCount).toBeLessThanOrEqual(lines + 1);
     expect(c.dedupeHash).toMatch(/^[0-9a-f]{64}$/);
+    // The attachment parts (4.4d): no more than the walk's part cap and the count it reports, each name
+    // bounded, free of controls and path separators, and each part's bytes decoded without throwing,
+    // never more bytes than the part holds.
+    expect(c.attachmentParts.length).toBeLessThanOrEqual(Math.min(MAX_PARTS, c.attachmentCount));
+    for (const part of c.attachmentParts) {
+        if (part.name !== null) {
+            expect(part.name.length).toBeGreaterThanOrEqual(1);
+            expect(Array.from(part.name).length).toBeLessThanOrEqual(MAX_NAME_LENGTH);
+            expect(part.name).not.toMatch(/[\u0000-\u001f\u007f/\\]/);
+        }
+        expect(decodeAttachmentPart(part).byteLength).toBeLessThanOrEqual(part.body.length);
+    }
     // Decoding never grows text past its bytes; a part's lines are rejoined with
     // CRLF, so a part written with bare LFs can at most double.
     const parsed = parseEmail(raw);
@@ -261,6 +281,38 @@ describe('the inbound email parsers (fuzzed, from the seed corpus)', () => {
     );
 });
 
+describe("the inbound email parsers: an attachment's name (4.4d)", () => {
+    it(
+        'reads any parameter list in linear time, and a name is bounded and free of controls and path separators',
+        () => {
+            const piece = fc.constantFrom('filename', 'name', '*', '*0', '*1*', '*63', '=', ';', '"', '\\', "'", "UTF-8''", '%', '%2F', '%5C', '%00', '%E2%82', '/', '\\', '..', '=?utf-8?B?', '?=', 'a', ' ', '\t');
+            const params = fc.array(piece, { maxLength: 60 }).map((p) => `attachment; ${p.join('')}`);
+            const huge = fc
+                .tuple(fc.array(piece, { minLength: 1, maxLength: 4 }), fc.integer({ min: 1_000, max: 200_000 }))
+                .map(([unit, n]) => `attachment; filename*0*=${unit.join('').repeat(Math.ceil(n / Math.max(1, unit.join('').length)))}`);
+            assertFuzz(
+                fc.property(fc.oneof(params, huge, fc.string({ maxLength: 300 })), fc.oneof(params, fc.string({ maxLength: 100 })), (disposition, type) => {
+                    const h = { get: (n: string) => (n === 'content-disposition' ? disposition : n === 'content-type' ? type : null), all: () => [] };
+                    const name = attachmentName(h);
+                    if (name !== null) {
+                        expect(Array.from(name).length).toBeLessThanOrEqual(MAX_NAME_LENGTH);
+                        expect(name).not.toMatch(/[\u0000-\u001f\u007f/\\]/);
+                        expect(name.trim()).toBe(name);
+                    }
+                    for (const [k] of headerParams(disposition)) expect(k).toBe(k.toLowerCase());
+                    expect(bestTimeMs(() => attachmentName(h), PER_MESSAGE_MS)).toBeLessThanOrEqual(PER_MESSAGE_MS);
+                }),
+            );
+        },
+        fuzzTimeout(30),
+    );
+
+    it('reads no more than its scan of a parameter list, so a name past it is none', () => {
+        const disposition = `attachment; ${'x'.repeat(MAX_NAME_PARAM_SCAN)}; filename="late.pdf"`;
+        expect(attachmentName({ get: (n: string) => (n === 'content-disposition' ? disposition : null), all: () => [] })).toBeNull();
+    });
+});
+
 /** The hostile shapes at the raw message's cap, each a header or a part made of one unit repeated to 10 MB. */
 const AT_CAP_SHAPES: Array<{ name: string; message: (fill: (unit: string) => string) => string }> = [
     { name: 'unclosed blockquotes in HTML', message: (f) => `Content-Type: text/html\r\n\r\n${f('<blockquote')}` },
@@ -280,6 +332,11 @@ const AT_CAP_SHAPES: Array<{ name: string; message: (fill: (unit: string) => str
     { name: 'quoted-printable soft breaks', message: (f) => `Content-Transfer-Encoding: quoted-printable\r\n\r\n${f('=41=\r\n')}` },
     { name: 'a folded subject', message: (f) => `Subject: ${f('word\r\n ')}\r\n\r\nx` },
     { name: 'encoded words', message: (f) => `Subject: ${f('=?utf-8?B?QUJD?= ')}\r\n\r\nx` },
+    // An attachment's name (4.4d): a disposition of one long parameter list, of RFC 2231 continuations, of quotes.
+    { name: 'a filename of one long word', message: (f) => `Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment; filename="${f('a')}"\r\n\r\nx\r\n--b--` },
+    { name: 'a disposition of continuations', message: (f) => `Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment${f('; filename*0*=%41')}\r\n\r\nx\r\n--b--` },
+    { name: 'a disposition of escaped quotes', message: (f) => `Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment; filename="${f('\\"')}\r\n\r\nx\r\n--b--` },
+    { name: 'tiny named attachments past the part cap', message: (f) => `Content-Type: multipart/mixed; boundary=b\r\n\r\n${f('--b\r\nContent-Disposition: attachment; filename=a\r\n\r\nx\r\n')}` },
 ];
 
 describe('the inbound email parsers at the raw message cap (10 MB)', () => {
@@ -290,6 +347,19 @@ describe('the inbound email parsers at the raw message cap (10 MB)', () => {
             const raw = Buffer.from(shape.message((unit) => unit.repeat(Math.floor(room / unit.length))), 'latin1');
             expect(raw.byteLength).toBeLessThanOrEqual(RAW_EMAIL_MAX_BYTES);
             expect(bestTimeMs(() => contentFromRaw(raw, { emailId: 'em_cap', authservId: 'mx.inbound.test' }), AT_CAP_MS, 2)).toBeLessThanOrEqual(AT_CAP_MS);
+        },
+        30_000,
+    );
+
+    it(
+        "decodes an attachment of the whole cap (base64 and quoted-printable) in linear time (4.4d)",
+        () => {
+            const room = RAW_EMAIL_MAX_BYTES - 300;
+            for (const [encoding, unit] of [['base64', 'QUJD\r\n'], ['quoted-printable', '=41=\r\n']] as const) {
+                const raw = Buffer.from(`Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Disposition: attachment; filename=a.bin\r\nContent-Transfer-Encoding: ${encoding}\r\n\r\n${unit.repeat(Math.floor(room / unit.length))}\r\n--b--`, 'latin1');
+                const part = contentFromRaw(raw, { emailId: 'em_cap' }).attachmentParts[0]!;
+                expect(bestTimeMs(() => decodeAttachmentPart(part), AT_CAP_MS, 2)).toBeLessThanOrEqual(AT_CAP_MS);
+            }
         },
         30_000,
     );
@@ -347,6 +417,14 @@ describe('the inbound email parsers: examples the fuzzing found (H2f)', () => {
         // whole part was converted before, so `<i>` repeated to 10 MB held the worker for minutes.
         const raw = Buffer.from(`Content-Type: text/html\r\n\r\n${'<i>'.repeat(3_000_000)}`, 'latin1');
         expect(bestTimeMs(() => contentFromRaw(raw, { emailId: 'em_cap' }), AT_CAP_MS, 2)).toBeLessThanOrEqual(AT_CAP_MS);
+    });
+
+    it("an attachment's name cut at its length ends on no space (4.4d)", () => {
+        // FC_SEED=-857909086: continuations of "*1*" and tabs, cut mid-run on a space.
+        const disposition = `attachment; filename*0*=${'\t*1*'.repeat(300)}`;
+        const name = attachmentName({ get: (n: string) => (n === 'content-disposition' ? disposition : null), all: () => [] })!;
+        expect(name.length).toBeLessThanOrEqual(MAX_NAME_LENGTH);
+        expect(name).toBe(name.trim());
     });
 });
 

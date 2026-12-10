@@ -4,8 +4,10 @@
  * and LF removed, at most 200 characters), the plain-text part (else the HTML
  * part turned into text) with quoted history stripped as the body (at most
  * 10,000), the sender, the Message-ID's hash (one request per message),
- * attachments counted, whether it is an auto-reply or a bounce, and the
- * sender check from `Authentication-Results`. Sanitising happens in the
+ * attachments counted, and since 4.4d the attachment parts read from the raw
+ * message (owner decision 455: the usecase keeps a verified sender's), whether
+ * it is an auto-reply or a bounce, and the sender check from
+ * `Authentication-Results`. Sanitising happens in the
  * usecase that stores it. Server-only (it hashes); written fresh for
  * Islestone.
  */
@@ -13,7 +15,7 @@ import { createHash } from 'node:crypto';
 
 import { domainOf, hasAsciiLookalike, mailboxOf } from './address';
 import { senderCheckFrom, type SenderCheck } from './auth-results';
-import { displayHeader, parseEmail } from './mime';
+import { displayHeader, parseEmail, type AttachmentPart } from './mime';
 import { htmlToText, isAutomatedMessage, stripQuotedHistory } from './text';
 
 export const NO_SUBJECT = 'No subject';
@@ -27,7 +29,10 @@ export interface InboundContent {
     fromName: string | null;
     /** sha256 of the Message-ID, else of the provider's email id. */
     dedupeHash: string;
-    attachmentsDropped: number;
+    /** Every attachment the message carries, read or not. */
+    attachmentCount: number;
+    /** The attachment parts read from the raw message (none from the provider's fields): what 4.4d may keep. */
+    attachmentParts: AttachmentPart[];
     automated: boolean;
     senderCheck: SenderCheck;
 }
@@ -79,7 +84,8 @@ export function contentFromRaw(raw: Uint8Array, opts: { emailId: string; authser
         fromAddress: from.address,
         fromName: from.name,
         dedupeHash: sha256(messageId || `provider:${opts.emailId}`),
-        attachmentsDropped: parsed.attachments,
+        attachmentCount: parsed.attachments,
+        attachmentParts: parsed.attachmentParts,
         automated: isAutomatedMessage(parsed.headers, parsed.contentType, from.address),
         // An address spelt with a character that folds into ASCII is never
         // VERIFIED: the lookups that attribute a request to a member, count an
@@ -113,7 +119,8 @@ export function contentFromFields(fields: {
         fromAddress: from.address,
         fromName: from.name,
         dedupeHash: sha256(fields.messageId?.trim() || `provider:${fields.emailId}`),
-        attachmentsDropped: fields.attachments,
+        attachmentCount: fields.attachments,
+        attachmentParts: [],
         automated: false,
         senderCheck: 'NONE',
     };

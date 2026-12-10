@@ -9,7 +9,9 @@
  * `NotificationPreference_in_app_only_types`), under each person's
  * preference: it asks `isInAppTypeEnabled` BEFORE it writes. The row names
  * the parent and "a file you attached", never the file's name; the link is
- * the item's page, or the page a page's file is on (4.4c). One per file and person (the dedupe key names the file).
+ * the item's page, or the page a page's file is on (4.4c), or the intake
+ * request an email's file came with (4.4d: the uploader is the workspace's
+ * system user, never a member, so the Owners hear). One per file and person (the dedupe key names the file).
  *
  * Written fresh for Islestone, in the shape of `time-off.ts`.
  */
@@ -38,13 +40,15 @@ export interface FileHeldTarget {
     workItem: { id: string; key: string } | null;
     /** The file is a page's or a page comment's (4.4c): the body says "a page", never its title. */
     onPage?: boolean;
+    /** The file came with an intake email (4.4d): nobody attached it; the body says so. */
+    fromIntakeEmail?: boolean;
     linkUrl: string | null;
 }
 
 /** "A file you attached to ISL-12 was quarantined by the malware check." — never the file's name. */
-export function fileHeldBody(t: Pick<FileHeldTarget, 'type' | 'toUploader' | 'workItem' | 'onPage'>): string {
-    const who = t.toUploader ? 'A file you attached' : 'A file a former member attached';
-    const where = t.workItem ? ` to ${t.workItem.key}` : t.onPage ? ' to a page' : '';
+export function fileHeldBody(t: Pick<FileHeldTarget, 'type' | 'toUploader' | 'workItem' | 'onPage' | 'fromIntakeEmail'>): string {
+    const who = t.fromIntakeEmail ? 'A file attached to an intake email' : t.toUploader ? 'A file you attached' : 'A file a former member attached';
+    const where = t.fromIntakeEmail ? (t.workItem ? `, now on ${t.workItem.key},` : '') : t.workItem ? ` to ${t.workItem.key}` : t.onPage ? ' to a page' : '';
     return t.type === 'FILE_QUARANTINED'
         ? `${who}${where} was quarantined by the malware check. It cannot be downloaded.`
         : `${who}${where} could not be checked for malware. It is held and cannot be downloaded.`;

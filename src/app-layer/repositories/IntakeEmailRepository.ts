@@ -126,6 +126,14 @@ export class IntakeEmailRepository {
         return db.intakeFollowUp.create({ data: { tenantId: ctx.tenantId, ...data }, select: { id: true, createdAt: true } });
     }
 
+    /**
+     * The attachments an emailed request dropped (4.4d): written once, in the
+     * transaction that created the request, after its files were kept or not.
+     */
+    static async setAttachmentsDropped(db: PrismaTx, ctx: Ctx, requestId: string, attachmentsDropped: number): Promise<void> {
+        await db.intakeRequest.updateMany({ where: { id: requestId, tenantId: ctx.tenantId }, data: { attachmentsDropped } });
+    }
+
     static async listFollowUps(db: PrismaTx, ctx: Ctx, requestId: string) {
         return db.intakeFollowUp.findMany({
             where: { tenantId: ctx.tenantId, requestId },

@@ -33,6 +33,14 @@
  * Auto-replies and bounces are dropped and never answered, which also keeps
  * another system's auto-responder from looping with ours.
  *
+ * Attachments (4.4d; owner decision 455): a verified sender's files, at most
+ * ten an email, are decoded to the staging volume before the transaction,
+ * kept on the request in it (reserved, bound, checked by `file-check` after
+ * the commit) and the rest counted in `attachmentsDropped`
+ * (`intake-attachments.ts`). The request's row is locked before a
+ * follow-up's files are reserved, in the order an accept takes them (the
+ * request, then the usage row).
+ *
  * Audit entries name ids, the channel, codes and counts; never an address,
  * name, subject or text. Written fresh for Islestone.
  */
@@ -46,6 +54,7 @@ import { IntakeEmailRepository, type InboundRow } from '../repositories/IntakeEm
 import { IntakeRepository } from '../repositories/IntakeRepository';
 import { enqueueEmail } from '../notifications/enqueue';
 import type { RequestContext } from '../types';
+import { attachEmailFilesInTx, discardEmailFiles, finishEmailFiles, stageEmailAttachments, type KeptEmailFile } from './intake-attachments';
 import { cleanText, cleanTitle, notifyIntakeReceived } from './intake-request';
 import { inIntakeWriteQueue } from './intake-write-queue';
 import { env } from '@/env';
@@ -280,6 +289,15 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
     }
     const c = content;
     const domain = intakeEmailDomain();
+    // A verified sender's files, decoded to the staging volume before the transaction (4.4d).
+    const staged = await stageEmailAttachments(ctx, c);
+    let kept: KeptEmailFile[] = [];
+    const filesMeta = (files: readonly KeptEmailFile[]) => ({
+        attachmentsKept: files.length,
+        attachmentIds: files.map((f) => f.attachmentId),
+        attachmentBytes: files.reduce((n, f) => n + f.byteCount, 0),
+        ...(staged.off && staged.off !== 'NONE_SENT' ? { attachmentsOff: staged.off } : {}),
+    });
 
     const done = await runInTenantContext(ctx, async (db) => {
         const intake = await IntakeEmailRepository.getProjectEmail(db, ctx, row.projectId);
@@ -310,11 +328,14 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
                     await IntakeEmailRepository.finishInbound(db, ctx, row.id, { status: 'DROPPED', outcome: 'NO_CONTENT' });
                     return { outcome: 'NO_CONTENT' as const };
                 }
+                // The request's row, then its files' reservations (the usage row): an accept's order.
+                await IntakeRepository.lockRequest(db, ctx, target.id);
+                kept = await attachEmailFilesInTx(db, ctx, target.id, staged);
                 const follow = await IntakeEmailRepository.createFollowUp(db, ctx, {
                     requestId: target.id,
                     body,
                     sourceDedupeHash: c.dedupeHash,
-                    attachmentsDropped: c.attachmentsDropped,
+                    attachmentsDropped: c.attachmentCount - kept.length,
                 });
                 // A follow-up brings a snoozed request back (decision 90).
                 const woke =
@@ -326,7 +347,7 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
                     entityId: target.id,
                     details: `A follow-up email was added to request ${target.id}`,
                     detailsJson: { category: 'entity_lifecycle', entityName: 'IntakeFollowUp', operation: 'created', summary: 'INTAKE_FOLLOW_UP_RECEIVED' },
-                    metadata: { followUpId: follow.id, inboundId: row.id, woke, attachmentsDropped: c.attachmentsDropped },
+                    metadata: { followUpId: follow.id, inboundId: row.id, woke, attachmentsDropped: c.attachmentCount - kept.length, ...filesMeta(kept) },
                 });
                 await IntakeEmailRepository.finishInbound(db, ctx, row.id, { status: 'PROCESSED', outcome: null, followUpId: follow.id, requestId: target.id });
                 return { outcome: 'FOLLOW_UP_ADDED' as const };
@@ -359,8 +380,10 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
             senderCheck: c.senderCheck,
             replyToken,
             sourceDedupeHash: c.dedupeHash,
-            attachmentsDropped: c.attachmentsDropped,
+            attachmentsDropped: c.attachmentCount,
         });
+        kept = await attachEmailFilesInTx(db, ctx, created.id, staged);
+        if (kept.length > 0) await IntakeEmailRepository.setAttachmentsDropped(db, ctx, created.id, c.attachmentCount - kept.length);
         await logEvent(db, ctx, {
             action: 'INTAKE_REQUEST_RECEIVED',
             entityType: 'IntakeRequest',
@@ -373,7 +396,8 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
                 inboundId: row.id,
                 senderCheck: c.senderCheck,
                 attributedToMember: member !== null,
-                attachmentsDropped: c.attachmentsDropped,
+                attachmentsDropped: c.attachmentCount - kept.length,
+                ...filesMeta(kept),
             },
         });
         await emitAutomationEvent(ctx, {
@@ -396,8 +420,13 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
         }
         await IntakeEmailRepository.finishInbound(db, ctx, row.id, { status: 'PROCESSED', outcome: null, requestId: created.id });
         return { outcome: 'REQUEST_CREATED' as const, created, keyPrefix: intake.project.keyPrefix };
+    }).catch(async (err: unknown) => {
+        // Nothing committed: every staged byte goes, moved or not.
+        await discardEmailFiles(staged);
+        throw err;
     });
-    // After the commit: the notify list's bell.
+    // After the commit: each kept file's check queued, the rest deleted; then the notify list's bell.
+    await finishEmailFiles(ctx, staged, kept);
     if (done.outcome === 'REQUEST_CREATED' && 'created' in done) await notifyIntakeReceived(ctx, done.created, done.keyPrefix);
     return done.outcome;
 }

@@ -102,6 +102,16 @@ export interface PageAttachmentsData {
     viewer: { attach: boolean; attachToComment: boolean };
 }
 
+/**
+ * An intake request's files (4.4d; decision 455): a verified sender's email
+ * attachments and the copies a merge brought, each with its check's state.
+ * Nobody attaches to or removes from a request by hand; `createdBy` is
+ * `null` for an email's own file (nobody attached it).
+ */
+export interface IntakeRequestAttachmentsData {
+    attachments: AttachmentData[];
+}
+
 /** `as` of the read route. */
 export type FileReadAs = 'download' | 'preview' | 'thumbnail';
 
@@ -113,6 +123,11 @@ export function fileReadPath(attachmentId: string, as: FileReadAs): string {
 /** The read route's path for a page's attachment (4.4c: a route under the pages keys), relative to the workspace's API. */
 export function pageFileReadPath(pageId: string, attachmentId: string, as: FileReadAs): string {
     return `/pages/${encodeURIComponent(pageId)}/files/${encodeURIComponent(attachmentId)}?as=${as}`;
+}
+
+/** The read route's path for an intake request's file (4.4d: a route under the intake keys), relative to the workspace's API. */
+export function intakeFileReadPath(intakeRequestId: string, attachmentId: string, as: FileReadAs): string {
+    return `/intake/requests/${encodeURIComponent(intakeRequestId)}/files/${encodeURIComponent(attachmentId)}?as=${as}`;
 }
 
 /** The detected types an image in a page's text or on a canvas may have (4.4c): the ones with a stripped preview copy. */

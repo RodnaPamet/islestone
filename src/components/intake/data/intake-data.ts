@@ -14,6 +14,7 @@ import { useSWRConfig } from 'swr';
 
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
+import type { IntakeRequestAttachmentsData } from '@/lib/files/attachments';
 import type {
     IntakeBlockedSenderView,
     IntakeFormData,
@@ -29,6 +30,7 @@ export const INTAKE_PATHS = {
     requests: (view: IntakeView, projectId?: string) =>
         `/intake/requests?view=${view}${projectId ? `&projectId=${encodeURIComponent(projectId)}` : ''}&limit=100`,
     request: (id: string) => `/intake/requests/${encodeURIComponent(id)}`,
+    attachments: (id: string) => `/intake/requests/${encodeURIComponent(id)}/attachments`,
     count: '/intake/requests/count',
     forms: '/intake/forms?includeArchived=1',
     openForms: '/intake/open-forms',
@@ -38,6 +40,15 @@ export const INTAKE_PATHS = {
 
 export const useIntakeRequests = (view: IntakeView, projectId?: string) => useTenantSWR<IntakeRequestPage>(INTAKE_PATHS.requests(view, projectId));
 export const useIntakeRequest = (id: string | null) => useTenantSWR<IntakeRequestDetail>(id ? INTAKE_PATHS.request(id) : null);
+/**
+ * A request's files (4.4d): the files a verified sender's email brought, and
+ * those of requests merged into it. Read again every few seconds while one is
+ * still being checked, so "Checking for malware…" turns into the file.
+ */
+export const useIntakeRequestAttachments = (id: string | null) =>
+    useTenantSWR<IntakeRequestAttachmentsData>(id ? INTAKE_PATHS.attachments(id) : null, {
+        refreshInterval: (data) => (data?.attachments.some((a) => a.state === 'checking') ? 3_000 : 0),
+    });
 export const useIntakeForms = (enabled = true) => useTenantSWR<IntakeFormData[]>(enabled ? INTAKE_PATHS.forms : null);
 export const useOpenIntakeForms = () => useTenantSWR<OpenIntakeForm[]>(INTAKE_PATHS.openForms);
 export const useProjectIntakes = (enabled = true) => useTenantSWR<ProjectIntakeSettings[]>(enabled ? INTAKE_PATHS.projects : null);
