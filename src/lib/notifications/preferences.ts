@@ -56,6 +56,7 @@ export const PREFERENCE_TYPES = [
     'FILE_QUARANTINED',
     'FILE_UNCHECKED',
     'CHECKLIST_SIGN_OFF_REQUESTED',
+    'CHECKLIST_RECORD_COMPLETED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -68,9 +69,10 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * The types immediate email is offered for (decision 132: assigned, mentioned
  * and waiting on; mentions since 2.7d; review requested and returned since
  * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276; a page
- * mention since 4.1c, decision 364). The
- * CHECK `NotificationPreference_immediate_types` (migration
- * `20270114120300_checklist_records`) holds the same list.
+ * mention since 4.1c, decision 364; a sign-off asked of you since 4.5b; a
+ * completed checklist record, its PDF attached, since 4.5c, decision 475).
+ * The CHECK `NotificationPreference_immediate_types` (migration
+ * `20270116120400_checklist_record_pdf`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -81,6 +83,7 @@ export const IMMEDIATE_EMAIL_TYPES = [
     'TIMESHEET_RETURNED',
     'PAGE_MENTIONED',
     'CHECKLIST_SIGN_OFF_REQUESTED',
+    'CHECKLIST_RECORD_COMPLETED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersImmediateEmail(type: NotificationType): boolean {
@@ -102,10 +105,22 @@ export function offersEmail(type: NotificationType): boolean {
     return !(IN_APP_ONLY_TYPES as readonly string[]).includes(type);
 }
 
-/** The email choices a type offers: OFF alone for an in-app-only type, IMMEDIATE only for the direct types. */
+/**
+ * The types never taken in the daily digest (4.5c, decision 475): a completed
+ * checklist record's email carries its PDF, and a digest carries no
+ * attachment. The CHECK `NotificationPreference_no_daily_types` (migration
+ * `20270116120400_checklist_record_pdf`) holds the same list.
+ */
+export const NO_DAILY_EMAIL_TYPES = ['CHECKLIST_RECORD_COMPLETED'] as const satisfies readonly PreferenceType[];
+
+export function offersDailyEmail(type: NotificationType): boolean {
+    return offersEmail(type) && !(NO_DAILY_EMAIL_TYPES as readonly string[]).includes(type);
+}
+
+/** The email choices a type offers: OFF alone for an in-app-only type, IMMEDIATE only for the direct types, DAILY not for a type with an attachment. */
 export function emailChoicesFor(type: NotificationType): EmailDelivery[] {
     if (!offersEmail(type)) return ['OFF'];
-    return EMAIL_DELIVERIES.filter((d) => d !== 'IMMEDIATE' || offersImmediateEmail(type));
+    return EMAIL_DELIVERIES.filter((d) => (d !== 'IMMEDIATE' || offersImmediateEmail(type)) && (d !== 'DAILY' || offersDailyEmail(type)));
 }
 
 /**
@@ -165,6 +180,9 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     FILE_UNCHECKED: { inApp: true, email: 'OFF' },
     // Sub-phase 4.5b (decision 478): a sign-off asked of you at once, as a review's.
     CHECKLIST_SIGN_OFF_REQUESTED: { inApp: true, email: 'IMMEDIATE' },
+    // Sub-phase 4.5c (decision 475): a completed checklist record at once, its
+    // PDF attached; never daily.
+    CHECKLIST_RECORD_COMPLETED: { inApp: true, email: 'IMMEDIATE' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */
@@ -211,6 +229,9 @@ export function resolveDelivery(type: NotificationType, stored: StoredPreference
     // one; a type moved off the list later would leave one) reads as DAILY:
     // never louder than the type allows, never silently off.
     if (chosen.email === 'IMMEDIATE' && !offersImmediateEmail(type)) chosen = { ...chosen, email: 'DAILY' };
+    // A stored DAILY for a type the digest never carries (the CHECK refuses
+    // one) reads as IMMEDIATE: never silently off.
+    if (chosen.email === 'DAILY' && offersEmail(type) && !offersDailyEmail(type)) chosen = { ...chosen, email: 'IMMEDIATE' };
     // An in-app-only type is never mailed, whatever a row says (the CHECK refuses one).
     if (!offersEmail(type) && chosen.email !== 'OFF') chosen = { ...chosen, email: 'OFF' };
 
@@ -234,13 +255,18 @@ export function resolveDelivery(type: NotificationType, stored: StoredPreference
 
 /**
  * Is a choice one the member may save? No email for an in-app-only type;
- * `IMMEDIATE` only for the direct types;
+ * `IMMEDIATE` only for the direct types; `DAILY` not for a type whose email
+ * carries an attachment;
  * `DAILY` with the bell off only where the digest reads the items. Returns the
  * refusal's code, or `null`.
  */
-export function choiceRefusal(type: PreferenceType, choice: PreferenceChoice): 'EMAIL_NOT_OFFERED' | 'IMMEDIATE_NOT_OFFERED' | 'DAILY_NEEDS_IN_APP' | null {
+export function choiceRefusal(
+    type: PreferenceType,
+    choice: PreferenceChoice,
+): 'EMAIL_NOT_OFFERED' | 'IMMEDIATE_NOT_OFFERED' | 'DAILY_NOT_OFFERED' | 'DAILY_NEEDS_IN_APP' | null {
     if (choice.email !== 'OFF' && !offersEmail(type)) return 'EMAIL_NOT_OFFERED';
     if (choice.email === 'IMMEDIATE' && !offersImmediateEmail(type)) return 'IMMEDIATE_NOT_OFFERED';
+    if (choice.email === 'DAILY' && !offersDailyEmail(type)) return 'DAILY_NOT_OFFERED';
     if (choice.email === 'DAILY' && !choice.inApp && !digestReadsItems(type)) return 'DAILY_NEEDS_IN_APP';
     return null;
 }

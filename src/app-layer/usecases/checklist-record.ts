@@ -29,6 +29,7 @@ import type { CheckResultValue, WorkItemPriority } from '@prisma/client';
 import { sha256Hex } from '../domain/checklist-version';
 import { formatKey } from '../domain/work-item-key';
 import { logEvent } from '../events/audit';
+import { enqueue } from '../jobs/queue';
 import { createChecklistSignOffNotifications, type ChecklistSignOffNoticeKind } from '../notifications/checklist';
 import { enqueueEmail } from '../notifications/enqueue';
 import { memberDeliveries } from '../notifications/settings';
@@ -40,6 +41,7 @@ import { assertCanCreateWorkItem, assertCanReadWorkItems, mayCreateWorkItem } fr
 import { ChecklistRepository } from '../repositories/ChecklistRepository';
 import {
     ChecklistRecordRepository,
+    PDF_SWEEP_WINDOW_MS,
     type CheckResultRow,
     type SignOffRow,
     type ChecklistRecordCheckRow,
@@ -52,6 +54,7 @@ import { ProjectRepository } from '../repositories/ProjectRepository';
 import { RecipientListRepository } from '../repositories/RecipientListRepository';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
+import { attachmentDataOf } from './attachment';
 import type { ItemTextInput } from './item-text';
 import { createWorkItemInTx, emitCreatedItemBells } from './work-item';
 import { inProjectSequenceQueue } from './project-sequence-queue';
@@ -89,6 +92,7 @@ import { ConflictError, badRequest, forbidden, notFound } from '@/lib/errors/typ
 import { logger } from '@/lib/observability/logger';
 import { permissionsForMembership } from '@/lib/permissions';
 import { sanitizePlainText } from '@/lib/security/sanitize';
+import { configuredStorageName } from '@/lib/storage';
 
 const NO_EVIDENCE: EvidenceCounts = { available: 0, checking: 0, held: 0 };
 
@@ -449,10 +453,12 @@ async function viewOf(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, h
     const state = await loadState(db, ctx, header);
     const j = judge(state);
     const removedRows = state.results.filter((r) => r.removedInVersionNumber !== null);
-    const [refs, removedChecks, cancelReason] = await Promise.all([
+    const [refs, removedChecks, cancelReason, pdfRow] = await Promise.all([
         itemRefs(db, ctx, v, [header.workItemId, ...state.results.map((r) => r.workItemId)]),
         ChecklistRecordRepository.checksByIds(db, ctx, removedRows.map((r) => r.checkId)),
         header.status === 'CANCELLED' ? ChecklistRecordRepository.cancelReasonOf(db, ctx, header.id) : Promise.resolve(null),
+        // A completed record's PDF (4.5c); a Started one has none, and reads nothing for it.
+        header.status === 'COMPLETED' ? FileRepository.recordPdf(db, ctx, header.id) : Promise.resolve(null),
     ]);
     const people = await peopleOf(db, ctx, [
         header.startedByUserId,
@@ -537,6 +543,15 @@ async function viewOf(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, h
         newerVersionNumber: header.status === 'STARTED' && header.checklistCurrentVersionNumber > header.versionNumber ? header.checklistCurrentVersionNumber : null,
         sections,
         removed,
+        // Made by the PDF job, never by a person: no creator shown, never removable.
+        pdf: pdfRow ? { ...attachmentDataOf(ctx, pdfRow, new Map(), false), createdBy: null } : null,
+        // Still to come while the PDF jobs may file it: a store, and within the sweep's window of the completion.
+        pdfPreparing:
+            header.status === 'COMPLETED' &&
+            !pdfRow &&
+            configuredStorageName() !== null &&
+            header.completedAt !== null &&
+            Date.now() - header.completedAt.getTime() < PDF_SWEEP_WINDOW_MS,
         missing: header.status === 'STARTED' ? j.problems : [],
         people,
         viewer: {
@@ -1259,6 +1274,11 @@ export async function completeChecklistRecord(ctx: RequestContext, recordId: str
             detailsJson: { category: 'status_change', entityName: 'ChecklistRecord', fromStatus: 'STARTED', toStatus: 'COMPLETED' },
             metadata: { checklistId: header.checklistId, versionNumber: header.versionNumber, contentHash, checks: state.checks.length, signOffs: state.signOffs.length },
         });
+    });
+    // The filed PDF (4.5c), made in the worker after the commit; the PDF sweep
+    // makes it if this enqueue is lost.
+    await enqueue('checklist-record-pdf', { tenantId: ctx.tenantId, recordId }).catch((err: unknown) => {
+        logger.warn('checklist record PDF not queued; the sweep will make it', { component: 'checklists', recordId, error: err instanceof Error ? err.name : 'unknown' });
     });
     return getChecklistRecord(ctx, recordId);
 }

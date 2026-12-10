@@ -221,6 +221,7 @@ describe('search vectors — one seam', () => {
         expect(writers(REPO_ROOT).map((w) => `${w.file}#${w.fn}`)).toEqual([
             'src/app-layer/usecases/attachment-bind.ts#bindUploadInTx',
             'src/app-layer/usecases/attachment.ts#removeLockedAttachmentInTx',
+            'src/app-layer/usecases/checklist-record-pdf.ts#renderChecklistRecordPdf',
             'src/app-layer/usecases/item-text-conversion.ts#commentsPage',
             'src/app-layer/usecases/item-text-conversion.ts#descriptionsPage',
             'src/app-layer/usecases/work-item-collab.ts#addComment',

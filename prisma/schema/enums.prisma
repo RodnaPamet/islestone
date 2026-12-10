@@ -145,6 +145,9 @@ enum NotificationType {
   /// sign-off, you were newly named its signer, or a sign-off needs a signer
   /// named (rule 11); never a remark or a check's text.
   CHECKLIST_SIGN_OFF_REQUESTED
+  /// Sub-phase 4.5c: a checklist record was completed and its PDF filed
+  /// (decision 475): the checklist, the record, the project and the counts.
+  CHECKLIST_RECORD_COMPLETED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -195,6 +198,9 @@ enum EmailNotificationType {
   /// sign-off, mailed at once when your preference says so (the default);
   /// never a remark or a check's text.
   CHECKLIST_SIGN_OFF_REQUESTED
+  /// Sub-phase 4.5c: a completed checklist record, its PDF attached when its
+  /// file check is CLEAN and it is at most 10 MB, else linked (decision 475).
+  CHECKLIST_RECORD_COMPLETED
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,
@@ -571,6 +577,8 @@ enum AttachmentParent {
   PAGE
   INTAKE_REQUEST
   CHECK_RESULT
+  /// Sub-phase 4.5c: a completed checklist record's PDF (always GENERATED).
+  CHECKLIST_RECORD
 }
 
 /// A checklist record's life (sub-phase 4.5b; ADR 0018; ADR 0006
@@ -595,6 +603,9 @@ enum CheckResultValue {
 enum AttachmentPlacement {
   LISTED
   EMBEDDED
+  /// Sub-phase 4.5c: a file Islestone made, a checklist record's PDF;
+  /// written only by the PDF job, never removable by a person.
+  GENERATED
 }
 
 /// Why an upload ended without a file (sub-phase 4.4a; a closed set).

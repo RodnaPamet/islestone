@@ -495,13 +495,25 @@ export interface FileReadScope {
     contentPath(row: AttachmentReadRow): string;
 }
 
-/** Read the attachment under its item's view rule: 404 for anything the caller may not see. */
+/**
+ * Read the attachment under its parent's view rule: an item's or an item
+ * comment's file, a check result's evidence (4.5b) or a checklist record's
+ * PDF (4.5c); 404 for anything the caller may not see.
+ */
 async function readableItemAttachment(db: PrismaTx, ctx: RequestContext, attachmentId: string): Promise<AttachmentReadRow> {
     const row = await FileRepository.findAttachment(db, ctx, attachmentId);
     if (row && row.parent === 'CHECK_RESULT') {
         // Evidence (4.5b): readers of checklists who see the record's project.
         if (!mayReadChecklists(ctx) || row.checkResultId === null) throw notFound('File not found');
         const target = await ChecklistRecordRepository.evidenceProjectOf(db, ctx, row.checkResultId);
+        const v = await visibleProjects(ctx, db);
+        if (!target || !target.projectLive || (v.kind !== 'ALL' && !v.projectIds.includes(target.projectId))) throw notFound('File not found');
+        return row;
+    }
+    if (row && row.parent === 'CHECKLIST_RECORD') {
+        // A completed checklist record's PDF (4.5c): readers of checklists who see the record's project.
+        if (!mayReadChecklists(ctx) || row.checklistRecordId === null || row.placement !== 'GENERATED') throw notFound('File not found');
+        const target = await ChecklistRecordRepository.recordProjectOf(db, ctx, row.checklistRecordId);
         const v = await visibleProjects(ctx, db);
         if (!target || !target.projectLive || (v.kind !== 'ALL' && !v.projectIds.includes(target.projectId))) throw notFound('File not found');
         return row;

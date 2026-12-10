@@ -17,6 +17,8 @@
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 
+import type { Readable } from 'node:stream';
+
 import { env } from '@/env';
 import { deploymentSenderAddress } from '@/lib/email/sender-identity';
 import { logger } from '@/lib/observability/logger';
@@ -24,7 +26,8 @@ import { hashForLookup } from '@/lib/security/encryption';
 
 export interface EmailAttachment {
     filename: string;
-    content: Buffer;
+    /** The bytes, or a stream of them (4.5c: a checklist record's PDF, streamed from the store). */
+    content: Buffer | Readable;
     contentType?: string;
 }
 
@@ -143,7 +146,19 @@ export class StubEmailProvider implements EmailProvider {
     public sentMessages: EmailMessage[] = [];
 
     async send(msg: EmailMessage): Promise<void> {
-        this.sentMessages.push(msg);
+        // A streamed attachment is read whole here, so a test can read it
+        // after the sender has closed the stream.
+        const attachments = msg.attachments
+            ? await Promise.all(
+                  msg.attachments.map(async (a) => {
+                      if (Buffer.isBuffer(a.content)) return a;
+                      const chunks: Buffer[] = [];
+                      for await (const chunk of a.content) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+                      return { ...a, content: Buffer.concat(chunks) };
+                  }),
+              )
+            : undefined;
+        this.sentMessages.push(attachments ? { ...msg, attachments } : msg);
     }
 
     reset(): void {

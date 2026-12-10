@@ -130,10 +130,20 @@ model NotificationOutbox {
   sentAt    DateTime?
   /// Hashed recipient, never the raw address (`buildDedupeKey`).
   dedupeKey String                @unique
+  /// Sub-phase 4.5c (decision 475): the checklist record's PDF the
+  /// `CHECKLIST_RECORD_COMPLETED` email attaches, resolved by `processOutbox`
+  /// when it sends (attached only when CLEAN and at most 10 MB, else linked).
+  /// `(attachmentId, tenantId)` → `Attachment`, `ON DELETE SET NULL
+  /// ("attachmentId")` in SQL; a CHECK allows it on that type alone and a
+  /// trigger only a checklist record's GENERATED file. Never the bytes.
+  attachmentId String?
   tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attachment Attachment?          @relation(fields: [attachmentId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([status, sendAfter])
   @@index([tenantId])
+  /// The outbox rows that attach one file (4.5c).
+  @@index([tenantId, attachmentId])
 }
 
 /// A workspace's notification preferences: whether email is sent at all, the

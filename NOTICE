@@ -155,6 +155,24 @@ tus-js-client, used unmodified.
   MIT License, Copyright (c) 2016 Matthew Mueller. Its package.json declares
   no licence; its License.md carries the MIT text (ADR 0007, decision E14).
 
+The checklist record's PDF (sub-phase 4.5c)
+------------------------------------------
+
+The worker image carries the font Noto Sans 2.015, its regular and its bold
+TrueType files, used unmodified to draw a completed checklist record's PDF
+(assets/fonts/noto-sans/; ADR 0007, decision E12, amended by owner decision
+474).
+  Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic).
+  Licensed under the SIL Open Font License, Version 1.1
+  (https://openfontlicense.org). Its full text is kept beside the files, at
+  assets/fonts/noto-sans/OFL.txt in this repository and in the worker image.
+  A PDF the worker makes embeds a subset of the font, as the licence allows.
+
+The worker draws the PDF with PDFKit 0.21.0 (the npm package pdfkit,
+Copyright (c) 2014 Devon Govett), MIT License, used unmodified; its licence
+travels in its installed package.
+
 Planned
 -------
 

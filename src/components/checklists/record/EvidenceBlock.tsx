@@ -7,7 +7,10 @@
  * picker is the phone's camera or files (`capture="environment"`; no in-page
  * camera), and the bytes go through 4.4's resumable upload naming the result.
  * The list is read only once the block is shown, so a long record does
- * not ask for every check's files.
+ * not ask for every check's files. A held file offers "Check again" and,
+ * to an Owner, "Allow this file" (4.5c, decision 551), as the server says
+ * (`recheckable`, `allowable`), through the on-demand chunk items and pages
+ * use (`attachments/HeldFileActions.tsx`) on 4.4c's routes.
  *
  * Written fresh for Islestone.
  */
@@ -52,7 +55,17 @@ export function EvidenceBlock({ recordId, checkId, checkResultId, checkTitle }: 
         <div className="space-y-tight" data-testid="check-evidence">
             {error && <p className="text-sm text-content-error">{t('evidenceLoadFailed')}</p>}
             <UploadingRows files={uploads.files} onDismiss={uploads.dismiss} />
-            <AttachmentList attachments={attachments} nameOf={nameOf} onRemove={mayAttach ? remove : undefined} label={t('evidenceOf', { check: checkTitle })} />
+            <AttachmentList
+                attachments={attachments}
+                nameOf={nameOf}
+                onRemove={mayAttach ? remove : undefined}
+                // A held file allowed or queued for another check (4.5c, decision 551): its state and the record's counts change.
+                onChanged={() => {
+                    void mutate();
+                    void mutateAll(apiUrl(recordApiPath(recordId)));
+                }}
+                label={t('evidenceOf', { check: checkTitle })}
+            />
             {data && attachments.length === 0 && uploads.files.length === 0 && <p className="text-sm text-content-muted">{t('noEvidence')}</p>}
             {mayAttach && (
                 <>

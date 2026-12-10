@@ -9,7 +9,8 @@
  * saved and "Complete" (or what is missing, each a link to its check). On an
  * older version the banner offers the move to the starter and admins. A
  * completed or cancelled record shows every result, remark and file with
- * no control, the results moves left behind, the sign-offs and the hash.
+ * no control, the results moves left behind, the sign-offs and the hash, and
+ * a completed one its PDF (4.5c, `RecordPdf`).
  *
  * Online only: a write that did not arrive is kept in memory and retried, the
  * page warns before leaving with one waiting, and nothing is kept in browser
@@ -48,6 +49,7 @@ import { useResultWrites, useChecklistRecord, useChecklistRecordWrites, recordRe
 import { CheckCard } from './CheckCard';
 import { FailureItemDialog } from './FailureItemDialog';
 import { MoveDialog } from './MoveDialog';
+import { RecordPdf } from './RecordPdf';
 import { SignOffBlock } from './SignOffBlock';
 
 /** The first id a completion problem names: where its link goes. */
@@ -61,7 +63,8 @@ export function ChecklistRecordView({ initial, hasWorkConfig }: { initial: Check
     const t = useTranslations('checklists.record');
     const toast = useToast();
     const tenantHref = useTenantHref();
-    const { data } = useChecklistRecord(initial.id, initial);
+    const { data, mutate } = useChecklistRecord(initial.id, initial);
+    const refresh = useCallback(() => void mutate(), [mutate]);
     const w = data ?? initial;
     const writes = useChecklistRecordWrites();
     const knownName = useMemberNameOf();
@@ -150,6 +153,7 @@ export function ChecklistRecordView({ initial, hasWorkConfig }: { initial: Check
                         )}
                     </div>
                 )}
+                {w.status === 'COMPLETED' && <RecordPdf record={w} refresh={refresh} />}
                 {w.status === 'CANCELLED' && (
                     <div className="space-y-tight rounded-md border border-border-default p-default" role="status">
                         <p className="text-sm text-content-emphasis">{t('cancelledBy', { name: nameOf(w.cancelledByUserId), when: w.cancelledAt ? formatDateTime(w.cancelledAt) : '' })}</p>

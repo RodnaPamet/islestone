@@ -10,6 +10,8 @@
  *   - QUARANTINED or UNCHECKED: the `FILE_QUARANTINED` / `FILE_UNCHECKED`
  *     bell to the uploader, or to the workspace's Owners when the uploader
  *     is no longer an active member. Never the file's name.
+ *   - A checklist record's PDF (4.5c), whatever the outcome: only the
+ *     record's continuation (`afterRecordPdf`), never a bell here.
  *
  * A failure here is logged and never undoes the check: the file's state is
  * already committed and shown.
@@ -34,6 +36,13 @@ import { emitWatcherActivity } from './work-item-shared';
 export interface AfterCheckDeps {
     /** Queue the thumbnail of an available image (`file-thumbnail`). */
     enqueueThumbnail?: (storedFileId: string) => Promise<void>;
+    /**
+     * A checklist record's PDF was checked (4.5c): its continuation queues
+     * the send, or the one re-render of a PDF that could not be checked
+     * (`afterChecklistRecordPdfCheck`). Nobody else hears of a PDF's check:
+     * no watcher, no held-file bell (the record's people hear when it is sent).
+     */
+    afterRecordPdf?: (recordId: string, outcome: 'CLEAN' | 'QUARANTINED' | 'UNCHECKED') => Promise<void>;
     now?: () => Date;
 }
 
@@ -52,6 +61,10 @@ export async function afterFileCheck(
         const facts = await runInTenantContext(ctx, (db) => FileRepository.checkFollowUp(db, ctx, storedFileId));
         if (!facts) return;
         const slugged: RequestContext = { ...ctx, tenantSlug: ctx.tenantSlug ?? facts.tenantSlug ?? undefined };
+        if (facts.checklistRecordIds.length > 0) {
+            for (const recordId of facts.checklistRecordIds) await deps.afterRecordPdf?.(recordId, outcome);
+            return;
+        }
         if (outcome === 'CLEAN') {
             if (previewKindOf(facts.contentType) === 'image' && deps.enqueueThumbnail) await deps.enqueueThumbnail(storedFileId);
             const at = (deps.now ?? (() => new Date()))();

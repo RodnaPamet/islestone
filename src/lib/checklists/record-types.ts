@@ -7,6 +7,7 @@
  *
  * Written fresh for Islestone.
  */
+import type { AttachmentData } from '@/lib/files/attachments';
 
 export const RECORD_STATUSES = ['STARTED', 'COMPLETED', 'CANCELLED'] as const;
 export type ChecklistRecordStatus = (typeof RECORD_STATUSES)[number];
@@ -175,6 +176,19 @@ export interface ChecklistRecordData extends Omit<ChecklistRecordSummary, 'start
     newerVersionNumber: number | null;
     sections: ChecklistRecordSectionData[];
     removed: ChecklistRecordRemovedResult[];
+    /**
+     * A completed record's PDF (4.5c): its attachment once filed (checking,
+     * available or held, with "Allow this file" and "Check again" as the
+     * server offers them), `null` while it is being made or on a record that
+     * is not completed.
+     */
+    pdf: AttachmentData | null;
+    /**
+     * A completed record whose PDF is not filed yet and may still be: a store
+     * is configured and the PDF jobs' day (the sweep's window) has not passed.
+     * False with no `pdf`: no PDF was made, and none will be.
+     */
+    pdfPreparing: boolean;
     /** What completion still refuses, in the order the server answers it; empty when it may complete. */
     missing: CompletionProblem[];
     /** Display names of every person the record names. */

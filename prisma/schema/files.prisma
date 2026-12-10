@@ -99,6 +99,12 @@ model Attachment {
   /// Sub-phase 4.5b: evidence of one check result (`parent` CHECK_RESULT);
   /// `(checkResultId, tenantId)` → `CheckResult`, cascading.
   checkResultId   String?
+  /// Sub-phase 4.5c: a completed checklist record's PDF (`parent`
+  /// CHECKLIST_RECORD, `placement` GENERATED); `(checklistRecordId,
+  /// tenantId)` → `ChecklistRecord`, cascading. At most one live GENERATED
+  /// attachment a record (the partial unique
+  /// `Attachment_one_live_generated_per_record`, SQL only).
+  checklistRecordId String?
   placement       AttachmentPlacement @default(LISTED)
   /// An actor stamp, no FK.
   createdByUserId String
@@ -115,6 +121,10 @@ model Attachment {
   page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   intakeRequest IntakeRequest? @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   checkResult   CheckResult?            @relation(fields: [checkResultId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  checklistRecord ChecklistRecord?      @relation(fields: [checklistRecordId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  /// Sub-phase 4.5c: outbox rows that attach this file (the completed
+  /// record's email); `ON DELETE SET NULL ("attachmentId")` in SQL.
+  outboxRows    NotificationOutbox[]
   /// The stemmed words of its name (4.4b, decision 452): LISTED attachments of
   /// items and comments only.
   searchVector  AttachmentSearchVector?
@@ -125,11 +135,15 @@ model Attachment {
   @@index([tenantId, intakeRequestId])
   /// A check result's evidence (4.5b).
   @@index([tenantId, checkResultId])
+  /// A checklist record's PDF (4.5c).
+  @@index([tenantId, checklistRecordId])
   @@index([tenantId, storedFileId])
   /// The purge's pages: attachments soft-deleted before the window.
   @@index([tenantId, deletedAt])
   /// The search-index rebuild's keyset walk over a workspace's attachments (4.4b).
   @@index([tenantId, id])
+  /// The outbox's composite key names it (4.5c).
+  @@unique([id, tenantId])
 }
 
 /// An upload in flight (ADR 0006 "Upload").
@@ -148,6 +162,8 @@ model FileUpload {
   /// Sub-phase 4.5b: the check result an evidence upload is for (no FK, as
   /// the other parent columns here).
   checkResultId    String?
+  /// Sub-phase 4.5c: the checklist record a PDF is filed for (no FK).
+  checklistRecordId String?
   placement        AttachmentPlacement @default(LISTED)
   /// ENCRYPTED (manifest), sanitised.
   fileName         String

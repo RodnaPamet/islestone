@@ -59,6 +59,18 @@ export function reserve(usage: FileUsage, limits: FileCeilings, bytes: bigint): 
     return { ok: true, usage: { byteCount: usage.byteCount, reservedByteCount: usage.reservedByteCount + bytes } };
 }
 
+/**
+ * A file Islestone makes itself (4.5c: a completed checklist record's PDF,
+ * placement GENERATED): reserved past the workspace's total and past its own
+ * per-file limit, and counted (decision 474: "a workspace at its limit still
+ * gets its PDF"), but never past the deployment's per-file ceiling, which is
+ * the scanner's limit too: a file above it could never be checked.
+ */
+export function reserveGenerated(usage: FileUsage, ceilings: FileCeilings, bytes: bigint): ReservationOutcome {
+    if (bytes <= 0n || bytes > ceilings.maxFileBytes) return { ok: false, reason: 'TOO_LARGE' };
+    return { ok: true, usage: { byteCount: usage.byteCount, reservedByteCount: usage.reservedByteCount + bytes } };
+}
+
 /** A stored upload's reservation becomes stored bytes. */
 export function promote(usage: FileUsage, bytes: bigint): FileUsage {
     const moved = bytes < usage.reservedByteCount ? bytes : usage.reservedByteCount;

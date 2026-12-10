@@ -35,9 +35,14 @@ import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from '@/app-l
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-mention';
 import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-comment';
 import { FILE_HELD_NOTIFICATION_COPY } from '@/app-layer/notifications/file-held';
-import { CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE, CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE } from '@/app-layer/notifications/checklist';
+import {
+    CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
+    CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
+    CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE,
+    CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE,
+} from '@/app-layer/notifications/checklist';
 
-import { codeOf } from '../../helpers/source-blocks';
+import { codeOf, functionBodyOf } from '../../helpers/source-blocks';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const read = (rel: string) => codeOf(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
@@ -75,6 +80,8 @@ describe('the in-app type catalogue', () => {
             ...Object.entries(FILE_HELD_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
             // Sub-phase 4.5b: a sign-off asked of a person (decision 472).
             { type: CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE, title: CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE },
+            // Sub-phase 4.5c: a completed checklist record (decision 475).
+            { type: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE, title: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE },
         ]);
     });
 
@@ -102,6 +109,11 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/checklist.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
+        }
+        // checklist.ts holds two emitters (4.5b, 4.5c): each is held on its own.
+        const checklist = fs.readFileSync(path.join(ROOT, 'src/app-layer/notifications/checklist.ts'), 'utf8');
+        for (const fn of ['createChecklistSignOffNotifications', 'createChecklistRecordCompletedNotifications']) {
+            expect({ fn, mutesFirst: checksMuteBeforeWrite(codeOf(functionBodyOf(checklist, fn))) }).toEqual({ fn, mutesFirst: true });
         }
     });
 

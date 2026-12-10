@@ -9,7 +9,7 @@
  * (a signed section, a finished record) offers no change. Queries by
  * role and label; jest-axe on each state.
  */
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
 
 jest.mock('next/navigation', () => ({
@@ -134,5 +134,39 @@ describe('a checklist record\'s check card', () => {
             </ul>,
         );
         expect(screen.getByRole('status').textContent).toBe('Not saved yet. Trying again…');
+    });
+
+    it("held evidence offers \"Allow this file\" and \"Check again\" as the server says (decision 551), and reads the evidence again after", async () => {
+        const held = {
+            id: 'ev-1',
+            fileName: 'supplier-form.zip',
+            byteCount: 4096,
+            contentType: null,
+            state: 'held',
+            held: 'quarantined',
+            preview: null,
+            thumbnail: false,
+            imageWidth: null,
+            imageHeight: null,
+            createdAt: '2027-01-13T10:00:00.000Z',
+            createdBy: { id: 'u-ada', name: 'Ada' },
+            commentId: null,
+            removable: false,
+            allowed: false,
+            allowable: true,
+            recheckable: true,
+        };
+        const fetched = installFetch({
+            'GET /checklist-records/w-1/results/chk-1/attachments': { body: { checkResultId: 'res-1', attachments: [held], viewer: { attach: false } } },
+            'POST /files/ev-1/recheck': { body: { queued: true } },
+        });
+        renderCard({ readOnly: true, check: { ...CHECK, result: { ...RESULT, evidence: { available: 0, checking: 0, held: 1 } } } });
+        fireEvent.click(screen.getByRole('button', { name: /evidence/i }));
+        expect(await screen.findByRole('button', { name: 'Allow supplier-form.zip' })).toBeInTheDocument();
+        const reads = () => fetched.calls.filter((c) => c.method === 'GET' && c.path === '/checklist-records/w-1/results/chk-1/attachments').length;
+        const before = reads();
+        fireEvent.click(screen.getByRole('button', { name: 'Check supplier-form.zip again' }));
+        await waitFor(() => expect(fetched.calls.some((c) => c.method === 'POST' && c.path === '/files/ev-1/recheck')).toBe(true));
+        await waitFor(() => expect(reads()).toBeGreaterThan(before));
     });
 });

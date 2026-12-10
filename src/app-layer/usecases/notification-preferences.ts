@@ -68,8 +68,8 @@ export async function getMyNotificationPreferences(ctx: RequestContext): Promise
  * Change some types (a partial update): a choice is stored as the member's
  * row, `reset` deletes it so the type's default applies again. A choice the
  * type does not offer is a 400 naming why (`EMAIL_NOT_OFFERED`,
- * `IMMEDIATE_NOT_OFFERED`, `DAILY_NEEDS_IN_APP`); the migrations' CHECKs
- * hold the first two for every writer. Audited `NOTIFICATION_PREFERENCES_UPDATED` with the changed types and
+ * `IMMEDIATE_NOT_OFFERED`, `DAILY_NOT_OFFERED`, `DAILY_NEEDS_IN_APP`); the
+ * migrations' CHECKs hold the first three for every writer. Audited `NOTIFICATION_PREFERENCES_UPDATED` with the changed types and
  * their values, before and after (configuration, no personal data).
  */
 export async function updateMyNotificationPreferences(ctx: RequestContext, input: UpdatePreferencesInput): Promise<PreferencesData> {
@@ -84,6 +84,7 @@ export async function updateMyNotificationPreferences(ctx: RequestContext, input
             const text = {
                 EMAIL_NOT_OFFERED: `${row.type} notifications are shown in the bell only, never by email.`,
                 IMMEDIATE_NOT_OFFERED: `Immediate email is not offered for ${row.type}.`,
+                DAILY_NOT_OFFERED: `${row.type} email carries an attachment, so it is never sent in the daily digest.`,
                 DAILY_NEEDS_IN_APP: `The daily digest lists ${row.type} notifications from the bell, so it needs the bell on.`,
             }[refusal];
             throw badRequest(text, { reason: refusal, type: row.type });

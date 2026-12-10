@@ -1,0 +1,11 @@
+-- Sub-phase 4.5c: a checklist record was completed and its PDF filed
+-- (docs/porting/maps/4.5.md, "Notifications and sending the PDF"; ADR 0018;
+-- owner decision 475). A bare ADD VALUE, alone in its migration
+-- (tests/guards/migration-enum-isolation.test.ts).
+--
+-- The bell names the checklist, the checklist record, the project and the
+-- counts; never a remark, a check's title, a person's name or a file name.
+-- Its writer ships in the same release; a previous image never reads a row
+-- of this type it did not write, and the bell list reads the type as a
+-- string.
+ALTER TYPE "NotificationType" ADD VALUE 'CHECKLIST_RECORD_COMPLETED';

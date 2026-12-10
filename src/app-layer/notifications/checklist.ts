@@ -105,3 +105,68 @@ export async function createChecklistSignOffNotifications(
     }
     return { created: result.count, written };
 }
+
+// ─── A completed checklist record (4.5c; decision 475) ───────────────────────
+
+export const CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE = 'CHECKLIST_RECORD_COMPLETED' as const;
+/** The title the type writes; `in-app-types.ts` lists it. */
+export const CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE = 'Checklist record completed';
+
+export interface ChecklistRecordCompletedNotice {
+    recordId: string;
+    checklistName: string;
+    recordName: string | null;
+    projectName: string;
+    counts: { passed: number; failed: number; notApplicable: number; itemsOpened: number };
+}
+
+/**
+ * The bell's body: the checklist, the checklist record, the project and the
+ * counts; never a remark, a check's title, a person's name or a file name.
+ */
+export function checklistRecordCompletedText(notice: ChecklistRecordCompletedNotice): { title: string; body: string } {
+    const named = notice.recordName?.trim();
+    const which = named ? `"${named}" (${notice.checklistName}, ${notice.projectName})` : `${notice.checklistName} in ${notice.projectName}`;
+    const c = notice.counts;
+    const items = c.itemsOpened === 1 ? '1 work item opened' : `${c.itemsOpened} work items opened`;
+    return {
+        title: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
+        body: `The checklist record ${which} was completed: ${c.passed} passed, ${c.failed} failed, ${c.notApplicable} not applicable, ${items}.`,
+    };
+}
+
+/** Once per checklist record and person, ever: a send that runs again rings nobody twice. */
+export function buildChecklistRecordCompletedDedupeKey(tenantId: string, recordId: string, userId: string): string {
+    return `${tenantId}:${CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE}:${recordId}:${userId}`;
+}
+
+export async function createChecklistRecordCompletedNotifications(
+    db: ChecklistDb,
+    tenantId: string,
+    notice: ChecklistRecordCompletedNotice,
+    userIds: readonly string[],
+    linkUrl: string,
+): Promise<{ created: number }> {
+    if (userIds.length === 0) return { created: 0 };
+    const enabled = await isInAppTypeEnabled(db, tenantId, CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE, userIds);
+    const text = checklistRecordCompletedText(notice);
+    const rows = userIds
+        .filter((userId) => enabled.has(userId))
+        .map((userId) => ({
+            tenantId,
+            userId,
+            type: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
+            title: text.title,
+            body: text.body,
+            linkUrl,
+            workItemId: null,
+            dedupeKey: buildChecklistRecordCompletedDedupeKey(tenantId, notice.recordId, userId),
+        }));
+    if (rows.length === 0) return { created: 0 };
+    const result = await db.notification.createMany({ data: rows, skipDuplicates: true });
+    if (result.count > 0) {
+        const inserted = await insertedNotificationIds(db, tenantId, rows.map((r) => r.dedupeKey));
+        recordNotice(db, tenantId, ...notificationNotices(rows.filter((r) => inserted.get(r.dedupeKey)).map((r) => r.userId)));
+    }
+    return { created: result.count };
+}

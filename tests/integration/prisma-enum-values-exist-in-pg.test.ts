@@ -248,8 +248,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // PageVersionOrigin 3 (4.1e); StorageProvider 2, FileCheck 4, AttachmentParent 4,
         // AttachmentPlacement 2 and FileUploadFailure 6 (4.4a); NotificationType +2 (4.4b);
         // ChecklistRecordStatus 3, CheckResultValue 3, AttachmentParent +1,
-        // NotificationType +1 and EmailNotificationType +1 (4.5b).
-        expect(values).toBe(226);
+        // NotificationType +1 and EmailNotificationType +1 (4.5b); AttachmentParent +1,
+        // AttachmentPlacement +1, NotificationType +1 and EmailNotificationType +1 (4.5c).
+        expect(values).toBe(230);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

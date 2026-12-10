@@ -18,7 +18,8 @@
 import { buildTenantSystemJobContext, resolveMemberContext } from '../context-system';
 import { FileRepository } from '../repositories/FileRepository';
 import { purgeWorkspaceAttachments, type AttachmentPurgeCounts } from '../usecases/attachment-purge';
-import { afterFileCheck } from '../usecases/attachment-effects';
+import { afterFileCheck, type AfterCheckDeps } from '../usecases/attachment-effects';
+import { afterChecklistRecordPdfCheck } from '../usecases/checklist-record-send';
 import { ITEM_FILE_READS } from '../usecases/attachment';
 import { recheckHeldFile, type FileRecheckOutcome } from '../usecases/file-allow';
 import { checkUpload, type FileCheckOutcome } from '../usecases/file-check';
@@ -36,6 +37,26 @@ import { logger } from '@/lib/observability/logger';
 export const UNCLAIMED_AFTER_MS = 10 * 60 * 1000;
 
 // ─── file-check ─────────────────────────────────────────────────────
+
+/** What a check's continuation queues: an image's thumbnail, and a checklist record's send or re-render (4.5c). */
+function followUps(tenantId: string): AfterCheckDeps {
+    return {
+        enqueueThumbnail: async (id) => {
+            await enqueue('file-thumbnail', { tenantId, storedFileId: id });
+        },
+        afterRecordPdf: async (recordId, outcome) => {
+            const ctx = await buildTenantSystemJobContext({ tenantId, job: 'checklist-record-pdf' });
+            await afterChecklistRecordPdfCheck(ctx, recordId, outcome, {
+                enqueueRerender: async (id) => {
+                    await enqueue('checklist-record-pdf', { tenantId, recordId: id, rerender: true });
+                },
+                enqueueSend: async (id) => {
+                    await enqueue('checklist-record-send', { tenantId, recordId: id });
+                },
+            });
+        },
+    };
+}
 
 let running = 0;
 const waiting: Array<() => void> = [];
@@ -62,11 +83,7 @@ export async function processFileCheck(payload: { tenantId: string; uploadId: st
                 },
                 afterCheck: (storedFileId, outcome) =>
                     outcome === 'CLEAN' || outcome === 'QUARANTINED' || outcome === 'UNCHECKED'
-                        ? afterFileCheck(ctx, storedFileId, outcome, {
-                              enqueueThumbnail: async (id) => {
-                                  await enqueue('file-thumbnail', { tenantId: payload.tenantId, storedFileId: id });
-                              },
-                          })
+                        ? afterFileCheck(ctx, storedFileId, outcome, followUps(payload.tenantId))
                         : Promise.resolve(),
             });
         }),
@@ -160,11 +177,7 @@ export async function processFileRecheck(payload: { tenantId: string; storedFile
             const outcome = await recheckHeldFile(ctx, payload.attachmentId, (parent) => (parent.pageId ? pageFileReads(parent.pageId) : ITEM_FILE_READS), {
                 afterClean: async (storedFileId) => {
                     const system = await buildTenantSystemJobContext({ tenantId: payload.tenantId, job: 'file-recheck' });
-                    await afterFileCheck(system, storedFileId, 'CLEAN', {
-                        enqueueThumbnail: async (id) => {
-                            await enqueue('file-thumbnail', { tenantId: payload.tenantId, storedFileId: id });
-                        },
-                    });
+                    await afterFileCheck(system, storedFileId, 'CLEAN', followUps(payload.tenantId));
                 },
             });
             logger.info('file recheck finished', { component: 'jobs', storedFileId: payload.storedFileId, outcome });

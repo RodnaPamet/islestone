@@ -6,7 +6,7 @@
  */
 import fc from 'fast-check';
 
-import { effectiveLimits, limitsRefusal, promote, release, remove, reserve, type FileUsage } from '@/lib/files/limits';
+import { effectiveLimits, limitsRefusal, promote, release, remove, reserve, reserveGenerated, type FileUsage } from '@/lib/files/limits';
 
 const MB = 1024n * 1024n;
 const ceilings = { maxFileBytes: 100n * MB, maxWorkspaceBytes: 10_240n * MB };
@@ -39,6 +39,17 @@ describe('reserve', () => {
         expect(reserve(usage, small, 0n)).toEqual({ ok: false, reason: 'TOO_LARGE' });
         expect(reserve({ byteCount: 10n, reservedByteCount: 10n }, small, 6n)).toEqual({ ok: false, reason: 'LIMIT_REACHED' });
         expect(reserve({ byteCount: 10n, reservedByteCount: 10n }, small, 5n)).toEqual({ ok: true, usage: { byteCount: 10n, reservedByteCount: 15n } });
+    });
+});
+
+describe('reserveGenerated (4.5c: a checklist record\'s PDF)', () => {
+    it("is reserved past the workspace's total and counted, never past the deployment's per-file ceiling", () => {
+        const full = { byteCount: ceilings.maxWorkspaceBytes, reservedByteCount: 0n };
+        expect(reserve(full, ceilings, 10n * MB)).toEqual({ ok: false, reason: 'LIMIT_REACHED' });
+        expect(reserveGenerated(full, ceilings, 10n * MB)).toEqual({ ok: true, usage: { byteCount: ceilings.maxWorkspaceBytes, reservedByteCount: 10n * MB } });
+        expect(reserveGenerated(full, ceilings, ceilings.maxFileBytes)).toMatchObject({ ok: true });
+        expect(reserveGenerated(full, ceilings, ceilings.maxFileBytes + 1n)).toEqual({ ok: false, reason: 'TOO_LARGE' });
+        expect(reserveGenerated(full, ceilings, 0n)).toEqual({ ok: false, reason: 'TOO_LARGE' });
     });
 });
 

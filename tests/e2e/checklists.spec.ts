@@ -168,6 +168,8 @@ test.describe('checklists', () => {
         await page.reload();
         await expect(main.getByText(/^Completed by /)).toBeVisible();
         await expect(main.getByText('Keys returned')).toBeVisible();
+        // Its PDF (4.5c) is made by the worker, which does not run beside the E2E server: the page says it is being prepared.
+        await expect(main.getByRole('region', { name: 'PDF' }).getByRole('status')).toHaveText('Preparing the PDF…');
         await expect(main.getByRole('button', { name: /Move to version/ })).toHaveCount(0);
 
         // The failure item says where it was opened from.
