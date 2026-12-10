@@ -469,6 +469,33 @@ async function firstCards(project, states) {
 
 const DAY_MS = 86_400_000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+/** The export's limits (`TIME_TOTALS_LIMITS` in src/lib/time/totals.ts; tests/unit/perf/harness.test.ts holds them equal). */
+const TIME_EXPORT_RANGE_DAYS = 366;
+const TIME_EXPORT_ROWS_MAX = 50_000;
+
+/**
+ * The time export's window (decision 559): the longest one ending with the Sunday of `timeWeek` that the export
+ * answers, at most TIME_EXPORT_RANGE_DAYS days and TIME_EXPORT_ROWS_MAX entries, found from Time totals by week
+ * (the same filter and the same entries the export reads). Whole weeks are taken from the newest back while they
+ * fit; at 10k that is the whole range, at 100k about a month.
+ */
+async function timeExportWindow(timeWeek) {
+    const end = Date.parse(`${timeWeek}T00:00:00Z`) + 6 * DAY_MS;
+    const earliest = dayOf(end - (TIME_EXPORT_RANGE_DAYS - 1) * DAY_MS);
+    const to = dayOf(end);
+    const totals = await getJson(`/time-totals?from=${earliest}&to=${to}&groupBy=week`);
+    const weeks = (totals.groups ?? []).map((g) => ({ weekStart: g.subject.weekStart, entries: g.entries })).sort((a, b) => (a.weekStart < b.weekStart ? 1 : -1));
+    let from = null;
+    let entries = 0;
+    for (const w of weeks) {
+        if (entries + w.entries > TIME_EXPORT_ROWS_MAX) break;
+        entries += w.entries;
+        from = w.weekStart < earliest ? earliest : w.weekStart;
+    }
+    if (from !== null && entries === totals.total?.entries) from = earliest;
+    if (from === null || entries === 0) usage(`the time export has no window ending ${to} with entries under ${TIME_EXPORT_ROWS_MAX}`);
+    return { from, to, entries, days: Math.round((end - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1 };
+}
 /** The Monday of the week holding `t` (UTC date parts, as the seed's weeks). */
 function mondayOf(t) {
     const d = new Date(dayOf(t) + 'T00:00:00Z');
@@ -518,6 +545,7 @@ async function discover(userId) {
     const week = await getJson(`/time-entries?week=${timeWeek}`);
     const timeItem = week.entries.find((e) => e.item?.kind === 'visible' && e.minutes !== null)?.item;
     if (!timeItem) usage(`the heavy member has no time on a visible item in the week of ${timeWeek}`);
+    const timeExport = !only || only.has('time-export') ? await timeExportWindow(timeWeek) : null;
     // Checklist records (4.5b): the heavy member's Started record of the seed's 300-check checklist, and its first check's result.
     const recordRows = (await getJson(`/checklist-records?projectId=${project.id}&status=STARTED`)).records;
     const largeRow = recordRows.find((r) => r.counts?.checks === 300);
@@ -540,7 +568,7 @@ async function discover(userId) {
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
     // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
     const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, attachmentItem, dashboard, canvas, itemsCanvas, previews, record };
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, timeExport, attachmentItem, dashboard, canvas, itemsCanvas, previews, record };
 }
 
 /**
@@ -641,6 +669,7 @@ function scenarioRunners(w) {
     };
     let timelineExtra = null;
     let roadmapExtra = null;
+    let exportExtra = null;
     let dashboardVersion = w.dashboard.version;
     let resultVersion = w.record.resultVersion;
     // The default composition's first three widgets, sent whole by every layout write (3.6d).
@@ -705,6 +734,19 @@ function scenarioRunners(w) {
             'GET',
             api(`/time-totals?from=${dayOf(Date.parse(w.timeWeek + 'T00:00:00Z') + 6 * DAY_MS - 90 * DAY_MS)}&to=${dayOf(Date.parse(w.timeWeek + 'T00:00:00Z') + 6 * DAY_MS)}&groupBy=project`),
             (b) => (Array.isArray(b?.groups) && b.groups.length > 0 ? null : 'Time totals answered no groups'),
+        ),
+        // The time export (decision 559): CSV of the longest window ending with last week that the export answers,
+        // as a Member (no money; descriptions of the heavy member's own entries).
+        'time-export': single(
+            'GET',
+            () => ({ path: api(`/time-totals/export?format=csv&from=${w.timeExport.from}&to=${w.timeExport.to}`) }),
+            (b, r) => {
+                if (!String(r.headers['content-type'] ?? '').startsWith('text/csv')) return 'the export answered no CSV';
+                const text = typeof b === 'string' ? b : '';
+                if (text.length === 0) return 'the export answered an empty file';
+                exportExtra = { ...w.timeExport, bytes: (r.gzipped ? gunzipSync(r.raw) : r.raw).length, gzipBytes: r.gzipped ? r.raw.length : null };
+                return null;
+            },
         ),
         // Workload (3.5b): every member's twelve weeks from this week, as the Workload page first reads it.
         workload: single('GET', api('/workload?weeks=12'), (b) => (Array.isArray(b?.people) && Array.isArray(b?.weeks) && b.weeks.length === 12 ? null : 'the workload answered no people')),
@@ -866,6 +908,7 @@ function scenarioRunners(w) {
         },
         _timelineExtra: () => timelineExtra,
         _roadmapExtra: () => roadmapExtra,
+        _exportExtra: () => exportExtra,
     };
 }
 
@@ -920,6 +963,11 @@ async function runApi(world, writes) {
             if (id === 'roadmap') {
                 const t = runners._roadmapExtra();
                 if (t) a.extra = `(${t.projects} projects, ${t.initiatives} initiatives, ${t.milestones} milestones, ${Math.round(t.bytes / 1024)} KB, ${t.gzipBytes === null ? 'not compressed' : `${Math.round(t.gzipBytes / 1024)} KB gzip`})`;
+                a.size = t;
+            }
+            if (id === 'time-export') {
+                const t = runners._exportExtra();
+                if (t) a.extra = `(${t.from} to ${t.to}, ${t.days} days, ${t.entries} entries, ${Math.round(t.bytes / 1024)} KB, ${t.gzipBytes === null ? 'not compressed' : `${Math.round(t.gzipBytes / 1024)} KB gzip`})`;
                 a.size = t;
             }
             attempts.push(a);

@@ -204,6 +204,14 @@
       "label": "Time totals, a quarter by project",
       "budgets": { "10k": { "p50": 250, "p95": 500 }, "100k": { "p50": 300, "p95": 700 } }
     },
+    "time-export": {
+      "label": "Time export, CSV, the longest window ending with last week that the export answers (at most 366 days and 50,000 entries; GET /time-totals/export)",
+      "budgets": { "10k": { "p95": 10000 }, "100k": { "p95": 10000 } },
+      "samples": 20,
+      "warmup": 2,
+      "enforced": false,
+      "reportedBecause": "decision 559 (issue #166): measured first, then budgeted. No surface budget names an export; the 10 s here is provisional, the time above which an issue is opened, until the nightly 100k run has measured it and its budget is set from that"
+    },
     "workload": {
       "label": "Workload read, every member, twelve weeks (GET /workload?weeks=12)",
       "budgets": {

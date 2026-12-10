@@ -162,6 +162,44 @@ describe('WorkItemRepository — every person-facing method carries deletedAt AN
         expect(seen).toHaveLength(1);
     });
 
+    it("the forecast's open items per project (decision 557) probe each visible, live, unarchived project with tenantId, deletedAt and the open categories", async () => {
+        const seen: Array<{ sql: string; values: unknown[] }> = [];
+        const db = {
+            $queryRaw: jest.fn(async (q: { sql: string; values: unknown[] }) => {
+                seen.push({ sql: q.sql, values: q.values });
+                return [{ projectId: 'p1', count: 3 }];
+            }),
+        } as unknown as PrismaTx;
+        const today = new Date('2026-01-01');
+        expect(await WorkItemRepository.openCountsByProject(db, ctx, GUEST, { projectId: 'p1', milestoneId: 'm1,none', customFields: [] }, null, today)).toEqual([{ projectId: 'p1', count: 3 }]);
+        expect(seen).toHaveLength(1);
+        const { sql, values } = seen[0]!;
+        // One probe per project: the item count is a lateral sub-select on the project's id.
+        expect(sql).toContain('CROSS JOIN LATERAL');
+        expect(sql).toContain('w."projectId" = p."id"');
+        expect(sql).toContain(`w."tenantId" = ?`);
+        expect(sql).toContain(`p."tenantId" = ?`);
+        expect(sql).toContain('w."deletedAt" IS NULL');
+        expect(sql).toContain('p."deletedAt" IS NULL');
+        expect(sql).toContain('p."archivedAt" IS NULL');
+        // The literal the partial index is declared with, beside the open categories.
+        expect(sql).toContain(`w."stateCategory" <> 'CANCELLED'`);
+        expect(sql).toContain(`w."stateCategory" IN ('BACKLOG', 'UNSTARTED', 'STARTED')`);
+        expect(sql).toContain(`?::boolean OR p."id" = ANY(?::text[])`);
+        expect(sql).toContain(`(w."milestoneId" IS NULL OR w."milestoneId" = ANY(?::text[]))`);
+        expect(values).toEqual(expect.arrayContaining(['tenant-1', false, ['granted-1'], ['p1'], ['m1']]));
+    });
+
+    it("the forecast's open items per project keep the grouped read, with deletedAt and visibility, for a filter the probe does not apply", async () => {
+        const { db, calls } = recorder();
+        await WorkItemRepository.openCountsByProject(db, ctx, GUEST, { projectId: 'p1', labelId: 'l1' }, null, new Date('2026-01-01'));
+        expect(calls.map((c) => c.op)).toEqual(['groupBy']);
+        const where = calls[0]!.args.where as Record<string, unknown>;
+        expect(JSON.stringify(where)).toContain('"tenantId":"tenant-1"');
+        expect(deletedPredicate(where)).toBe(true);
+        expect(carriesVisibility(where)).toBe(true);
+    });
+
     it('the versioned write is ONE updateMany whose where carries the version, the live row and visibility', async () => {
         const { db, calls } = recorder();
         await WorkItemRepository.updateVersioned(db, ctx, GUEST, 'w1', 3, { title: 't' });

@@ -355,6 +355,23 @@ export async function flushAllAuditStreams(): Promise<void> {
 }
 
 /**
+ * Wait until no flush is in flight, starting none itself: a flush that a
+ * full buffer set off (and any its `finally` sets off in turn) completes,
+ * while events below the flush threshold stay buffered for their timer.
+ * Test-only (the statements-per-request harness counts a request's own
+ * flushes whole, owner decision 558); never call from app code.
+ */
+export async function __awaitAuditFlushesInFlight(): Promise<void> {
+    for (;;) {
+        const inFlight = Array.from(buffers.values())
+            .map((b) => b.flushInFlight)
+            .filter((p): p is Promise<void> => p !== null);
+        if (inFlight.length === 0) return;
+        await Promise.all(inFlight);
+    }
+}
+
+/**
  * Drop all buffered events without sending. Test convenience — never
  * call from app code.
  */
@@ -375,6 +392,19 @@ async function flushTenant(tenantId: string): Promise<void> {
     // don't both POST the same batch.
     if (buf.flushInFlight) {
         return buf.flushInFlight;
+    }
+
+    // Nothing to send: return before a flush is started (issue #166). A flush
+    // that found no batch returned before its first await, so its `finally`
+    // cleared `flushInFlight` before the promise was stored, and the spent
+    // promise stayed there: every later flush of the tenant returned it and
+    // sent nothing.
+    if (buf.events.length === 0) {
+        if (buf.timer) {
+            clearTimeout(buf.timer);
+            buf.timer = null;
+        }
+        return;
     }
 
     buf.flushInFlight = (async () => {

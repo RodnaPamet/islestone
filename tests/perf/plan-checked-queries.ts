@@ -325,8 +325,11 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // Issue #166, owner decision 549 (measure first, then decide): at 100k the open items per project read 4,308
     // buffers on `WorkItem_tenantId_projectId_number_key` on a fresh seed, and 25,506 on its restored dump, where the
     // planner took `WorkItem_tenantId_teamId_stateCategory_sortKey_idx` (2026-12-10, the development machine; the
-    // nightly's restored nights took the same index). The budget and the index stand until the owner decides.
-    { name: 'forecast: the open items per project', methods: ['WorkItemRepository.openCountsByProject'], indexes: ['WorkItem_tenantId_projectId_number_key'], maxBuffers: 350, maxBuffers100k: 7000 },
+    // nightly's restored nights took the same index). Owner decision 557: the read probes each project of the
+    // scope through a LATERAL sub-select on `"projectId" = p."id"`, answered by the partial
+    // `WorkItem_progress_project_path` (tenantId, projectId, stateCategory), whatever the statistics; the 100k
+    // budget stays 7,000.
+    { name: 'forecast: the open items per project', methods: ['WorkItemRepository.openCountsByProject'], indexes: ['WorkItem_progress_project_path'], maxBuffers: 350, maxBuffers100k: 7000 },
     { name: "forecast: the record's completions of a project", methods: ['WorkItemTransitionRepository.completionSpanRows'], indexes: ['WorkItemTransition_completions', 'WorkItemTransition_tenantId_workItemId_at_idx'], maxBuffers: 5000, maxBuffers100k: 100000 },
     // ── end of the 3.6c forecasting block ──
     // ── Dashboards (3.6d): a person's list, the caller's own and every shared one ──
@@ -437,7 +440,10 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         methods: ['FileRepository.listPageFiles', 'FileRepository.listPageCommentAttachments', 'FileRepository.embeddedIdsOfPage', 'FileRepository.countPageAttachments'],
         indexes: ['Attachment_tenantId_pageId_placement_idx'],
         maxBuffers: 200,
-        maxBuffers100k: 200,
+        // Owner decision 555 (issue #166): set from its first 100k measurement, 250 buffers (the nightly of
+        // 2026-12-10 and the development machine's fresh seed; 254 on its restored dump), about twice that by
+        // decision 524's rule.
+        maxBuffers100k: 500,
     },
     {
         // The nightly attachment purge (4.4a): one page of attachments removed before the window on
@@ -485,7 +491,9 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         methods: ['ChecklistRecordRepository.results', 'ChecklistRecordRepository.evidenceOf'],
         indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key', 'Attachment_tenantId_checkResultId_idx'],
         maxBuffers: 1300,
-        maxBuffers100k: 1500,
+        // Owner decision 556 (issue #166): set from its first 100k measurement, 5,298 buffers on a fresh 100k seed
+        // (5,281 on its restored dump; 2026-12-10, the development machine), about twice that.
+        maxBuffers100k: 10600,
     },
     {
         name: 'checklist records: against an item, and "Opened from"',
