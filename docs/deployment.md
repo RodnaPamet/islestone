@@ -687,6 +687,13 @@ Decision 450: `islestone-clamav`, the upstream `clamav/clamav` image at the
 `islestone_internal` only. ClamAV is GPL-2.0; Islestone neither links nor
 ships it, and talks to clamd over TCP (INSTREAM).
 
+- **One pin.** The same tag and digest is named in `deploy/docker-compose.prod.yml`,
+  the local `docker-compose.yml`, CI's Integration and E2E services and the nightly
+  (`.github/workflows/perf.yml`), and `tests/guards/clamav-image-pinning.test.ts`
+  fails on a second one. Dependabot watches `deploy/` only and holds the 1.5 line
+  back; when it refreshes the digest of a 1.4 release, move every pin in the same
+  pull request (upstream republished 1.4.7 on 2026-12-10).
+
 - **Memory.** Concurrent signature reload is off
   (`CLAMD_CONF_ConcurrentDatabaseReload=no`), so clamd holds one database at a
   time: about 1.5 GB (`mem_limit: 1536m`; 946 MiB measured at rest on 4.4a's build machine). inflect-compliance runs it with
