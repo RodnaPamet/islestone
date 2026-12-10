@@ -83,6 +83,19 @@ describe('LocalFileStorage', () => {
         expect(await fs.readdir(path.join(root, 'tenants/t1/files/2026/12'))).toEqual([]);
     });
 
+    it('leaves no temp file when the first chunk is refused, however the open and the refusal race', async () => {
+        // The temp file used to be opened by the write stream itself, after
+        // the source's first chunk could already have been refused: the
+        // unlink then ran before the open, and the opened file stayed (CI on
+        // main, 2026-12-10). About one write in a hundred left one; 500 make
+        // the old order show almost surely.
+        const dir = 'tenants/t1/files/2026/12';
+        for (let i = 0; i < 500; i++) {
+            await expect(storage.write(`${dir}/r${i}`, Readable.from([Buffer.alloc(200)]), { maxBytes: 100 })).rejects.toBeInstanceOf(FileTooLargeError);
+        }
+        expect(await fs.readdir(path.join(root, dir))).toEqual([]);
+    });
+
     it('deletes idempotently and refuses a path outside its root', async () => {
         await storage.delete('tenants/t1/files/2026/12/missing');
         expect(() => storage.resolve('../outside')).toThrow(/traversal/);

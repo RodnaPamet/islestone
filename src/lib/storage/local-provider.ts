@@ -9,10 +9,11 @@
  * always names its byte ceiling; there is no signed upload; the "signed"
  * download is `null` (4.4b streams through the app, with its own token);
  * `head` answers `null` for a missing file; a copy is exclusive and private
- * like a write. The temporary file and the traversal check are unchanged.
+ * like a write; the stream path opens its temporary file before it reads the
+ * source. The traversal check is unchanged.
  */
 import crypto from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -62,7 +63,12 @@ export class LocalFileStorage implements FileStorage {
                 byteCount = source.length;
                 await fs.writeFile(tmpPath, source, { flag: 'wx', mode: 0o600 });
             } else {
-                const out = createWriteStream(tmpPath, { flags: 'wx', mode: 0o600 });
+                // The temp file is opened before any byte is read. A stream
+                // given only the path opens it on its own, later: a source
+                // refused on its first chunk then left the file to be created
+                // after the unlink below, and it stayed behind.
+                const handle = await fs.open(tmpPath, 'wx', 0o600);
+                const out = handle.createWriteStream();
                 await pipeline(
                     source,
                     async function* (src: AsyncIterable<Buffer | string>) {
