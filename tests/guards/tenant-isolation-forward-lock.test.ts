@@ -39,6 +39,11 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     TenantNotificationSettings: 'tests/integration/notification-tables-isolation.test.ts',
     NotificationPreference: 'tests/integration/notification-preferences.test.ts',
     RecipientList: 'tests/integration/recipient-lists.test.ts',
+    // Sub-phase 4.5a: checklists and their three version tables.
+    Checklist: 'tests/integration/checklists.test.ts',
+    ChecklistVersion: 'tests/integration/checklists.test.ts',
+    ChecklistSection: 'tests/integration/checklists.test.ts',
+    ChecklistCheck: 'tests/integration/checklists.test.ts',
     RecipientListMember: 'tests/integration/recipient-lists.test.ts',
     Mention: 'tests/integration/mentions.test.ts',
     SearchVector: 'tests/integration/search-vectors.test.ts',

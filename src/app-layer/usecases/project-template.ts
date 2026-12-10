@@ -43,6 +43,7 @@ import { keyBetween } from '../domain/fractional-index';
 import { templateToCreateInput } from '../domain/work-item-template';
 import { todayInTz } from '../notifications/work-item-due';
 import { itemTextFromInput, itemTextFromStored } from './item-text';
+import { applyTemplateChecklistsInTx, captureProjectChecklists, sanitizedTemplateChecklist } from './checklist';
 import { insertTemplateItemInTx } from './work-item';
 import { notificationsTz } from './work-item-shared';
 import { toWorkItemTemplateData } from './work-item-template';
@@ -101,6 +102,7 @@ export function sanitizedContent(content: ProjectTemplateContent): ProjectTempla
             ? { fieldSetEntries: content.fieldSetEntries.map((r) => ({ typeName: clean(r.typeName), fieldName: clean(r.fieldName), requirement: r.requirement })).filter((r) => r.typeName && r.fieldName) }
             : {}),
         ...(content.projectDueInDays !== undefined ? { projectDueInDays: content.projectDueInDays } : {}),
+        ...(content.checklists ? { checklists: content.checklists.map(sanitizedTemplateChecklist) } : {}),
     };
 }
 
@@ -123,6 +125,7 @@ function countsOf(content: ProjectTemplateContent) {
         milestones: content.milestones.length,
         itemTemplates: content.itemTemplates.length,
         items: content.items.length,
+        checklists: content.checklists?.length ?? 0,
     };
 }
 
@@ -160,7 +163,7 @@ async function captureProject(
 ): Promise<ProjectTemplateContent> {
     const v = await visibleProjects(ctx, db);
     const on = today();
-    const [fields, milestones, itemTemplates, types, labels, rules, estimateUnit] = await Promise.all([
+    const [fields, milestones, itemTemplates, types, labels, rules, estimateUnit, checklists] = await Promise.all([
         CustomFieldRepository.listFields(db, ctx, projectId),
         MilestoneRepository.listForProject(db, ctx, projectId),
         WorkItemTemplateRepository.list(db, ctx, projectId),
@@ -168,6 +171,7 @@ async function captureProject(
         LabelRepository.list(db, ctx),
         FieldSetRepository.listForProject(db, ctx, projectId),
         TeamRepository.estimateUnitOfProject(db, ctx, projectId),
+        captureProjectChecklists(db, ctx, projectId, TEMPLATE_LIMITS.checklists),
     ]);
     // An item's estimate as the project's team counts it now (3.4a): a hidden
     // value in the other column is not the item's estimate and is not carried.
@@ -233,6 +237,8 @@ async function captureProject(
             const typeNameOf = typeName.get(r.typeId);
             return fieldName && typeNameOf && r.requirement !== 'OPTIONAL' ? [{ typeName: typeNameOf, fieldName, requirement: r.requirement }] : [];
         }),
+        // The project's live checklists, their current versions (4.5a, rule 13).
+        checklists,
     });
 }
 
@@ -322,7 +328,7 @@ export async function deleteProjectTemplate(ctx: RequestContext, id: string): Pr
 
 export interface AppliedTemplate {
     projectTemplateId: string;
-    counts: { customFields: number; milestones: number; itemTemplates: number; items: number };
+    counts: { customFields: number; milestones: number; itemTemplates: number; items: number; checklists: number };
     /** What the content named that the workspace does not hold (`type:<name>`, `label:<name>`, `field:<name>`, …). */
     skipped: string[];
     /** The project's due date the template gave it (3.1, decision 188); absent when it gave none or the request named one. */
@@ -386,7 +392,7 @@ export async function applyProjectTemplateInTx(
         }
         return [...new Set(out)];
     };
-    const counts = { customFields: 0, milestones: 0, itemTemplates: 0, items: 0 };
+    const counts = { customFields: 0, milestones: 0, itemTemplates: 0, items: 0, checklists: 0 };
 
     // Custom fields and their options.
     const fieldIdByName = new Map<string, string>();
@@ -558,5 +564,7 @@ export async function applyProjectTemplateInTx(
             counts.items++;
         }
     }
+    // The project's checklists (4.5a, rule 13), each its version 1.
+    counts.checklists = await applyTemplateChecklistsInTx(db, ctx, project.id, template.id, content.checklists ?? [], types, skipped);
     return { projectTemplateId: template.id, counts, skipped: [...new Set(skipped)], ...(projectDueDate ? { projectDueDate } : {}) };
 }

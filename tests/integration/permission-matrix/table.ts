@@ -178,10 +178,14 @@ export type FixtureName =
     | 'availablePdf'
     | 'availablePdfToken'
     | 'ownUpload'
-    | 'othersUpload';
+    | 'othersUpload'
+    | 'freshWorkspaceChecklist'
+    | 'archivedWorkspaceChecklist'
+    | 'freshProjectChecklist'
+    | 'archivedProjectChecklist';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
-export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages';
+export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists';
 
 export interface MatrixRow {
     /** Relative to `src/app/api/t/[tenantSlug]/`. */
@@ -232,6 +236,15 @@ function tusCreation(fileName: string, parent: 'WORK_ITEM' | 'COMMENT', workItem
 const TUS_PATCH = { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' };
 
 const READ = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
+/**
+ * A workspace checklist's change (4.5a): `checklists.manage` at the route, which Members and the narrowed member
+ * hold, and `admin.manage` in the usecase, refused past the key with an audited 403.
+ */
+const WS_CHECKLIST_MANAGE = c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied');
+/** A checklist's whole content: one section of one check. */
+function CHECKLIST_BODY(name: string) {
+    return { name, sections: [{ title: 'Before', checks: [{ title: 'Doors shut' }] }] };
+}
 /** A list filtered by project visibility: every workspace-wide role sees the subject. */
 const LIST = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
 /**
@@ -1098,6 +1111,37 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'pages/[pageId]/versions/[versionId]/route.ts', method: 'GET', key: 'pages.view', subject: "a workspace page's saved version", expect: WS_READ },
         { route: 'pages/[pageId]/versions/[versionId]/restore/route.ts', method: 'POST', key: 'pages.edit', subject: 'restoring a workspace page to a version', expect: MEMBER_WRITE },
         { route: 'pages/[pageId]/export/route.ts', method: 'GET', key: 'pages.view', subject: 'a workspace page as Markdown', query: () => ({ format: 'md' }), expect: WS_READ },
+    ],
+    // Sub-phase 4.5a (decision 467): checklists.view for every workspace-wide role; checklists.record and
+    // checklists.manage for Owners, Admins and Members, so the narrowed member keeps them (its base is MEMBER) and the
+    // widened viewer has view alone (its base is VIEWER). A workspace checklist is changed only by a holder of
+    // admin.manage as well: past the route's key, a Member is refused with an audited 403. A GUEST holds no key (204).
+    checklists: [
+        { route: 'checklists/route.ts', method: 'GET', key: 'checklists.view', subject: "the workspace's and the projects' checklists", reveals: (s) => s.projectChecklistId, expect: LIST },
+        { route: 'checklists/route.ts', method: 'POST', key: 'checklists.manage', subject: 'a new workspace checklist', body: (s) => CHECKLIST_BODY(`Workspace ${s.seq}`), expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/route.ts', method: 'GET', key: 'checklists.view', subject: "a project's checklist", params: (s) => ({ checklistId: s.projectChecklistId }), expect: READ },
+        {
+            route: 'checklists/[checklistId]/route.ts', method: 'PUT', key: 'checklists.manage', subject: 'a fresh workspace checklist saved as version 2', fixture: 'freshWorkspaceChecklist',
+            ifMatch: (s) => s.version!, body: (s) => CHECKLIST_BODY(`Saved ${s.seq}`), expect: WS_CHECKLIST_MANAGE,
+        },
+        { route: 'checklists/[checklistId]/archive/route.ts', method: 'POST', key: 'checklists.manage', subject: 'a fresh workspace checklist', fixture: 'freshWorkspaceChecklist', expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/restore/route.ts', method: 'POST', key: 'checklists.manage', subject: 'an archived workspace checklist', fixture: 'archivedWorkspaceChecklist', expect: WS_CHECKLIST_MANAGE },
+        { route: 'checklists/[checklistId]/versions/route.ts', method: 'GET', key: 'checklists.view', subject: "a workspace checklist's versions", params: (s) => ({ checklistId: s.workspaceChecklistId }), expect: WS_READ },
+        { route: 'checklists/[checklistId]/versions/[number]/route.ts', method: 'GET', key: 'checklists.view', subject: "a workspace checklist's version 1", params: (s) => ({ checklistId: s.workspaceChecklistId, number: '1' }), expect: WS_READ },
+        { route: `${PJ}/checklists/route.ts`, method: 'GET', key: 'checklists.view', subject: "a project's checklists", reveals: (s) => s.projectChecklistId, expect: READ },
+        { route: `${PJ}/checklists/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a new project checklist', body: (s) => CHECKLIST_BODY(`Project ${s.seq}`), expect: MEMBER_WRITE },
+        {
+            route: `${PJ}/checklists/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a new checklist in an archived project',
+            params: (s) => ({ projectId: s.archivedProjectId }), body: (s) => CHECKLIST_BODY(`Archived ${s.seq}`),
+            refusedAudit: false,
+            expect: c('archived', 'archived', 'archived', 'denied', g('denied'), 'archived', 'denied'),
+        },
+        {
+            route: `${PJ}/checklists/[checklistId]/route.ts`, method: 'PUT', key: 'checklists.manage', subject: 'a fresh project checklist saved as version 2', fixture: 'freshProjectChecklist',
+            ifMatch: (s) => s.version!, body: (s) => CHECKLIST_BODY(`Saved ${s.seq}`), expect: MEMBER_WRITE,
+        },
+        { route: `${PJ}/checklists/[checklistId]/archive/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'a fresh project checklist', fixture: 'freshProjectChecklist', expect: MEMBER_WRITE },
+        { route: `${PJ}/checklists/[checklistId]/restore/route.ts`, method: 'POST', key: 'checklists.manage', subject: 'an archived project checklist', fixture: 'archivedProjectChecklist', expect: MEMBER_WRITE },
     ],
 };
 

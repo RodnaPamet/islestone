@@ -827,6 +827,64 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Rename, change the people of, archive or restore a project's recipient list.",
     },
 
+    // ── Checklists (sub-phase 4.5a; owner decision 467) ──────────────
+    // Split by scope, so each route carries its key literally; a workspace
+    // checklist's writes also ask `admin.manage` in the usecase.
+    {
+        path: new RegExp(`^${T}\\/checklists$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: "The workspace's checklists and every visible project's, or one scope's.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: 'Create a workspace checklist and its version 1 (the usecase also asks admin.manage).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+(\\/versions(\\/[^\\/]+)?)?$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: 'One checklist (either scope) with its current version, its versions, or one version.',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.manage',
+        note: 'Save a workspace checklist as a new version, If-Match its current number (decision 468).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklists\\/[^\\/]+\\/(archive|restore)$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: 'Archive or restore a workspace checklist (never deleted, rule 10).',
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: "A visible project's own checklists.",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: "Create a project's checklist and its version 1.",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.manage',
+        note: "Save a project's checklist as a new version, If-Match its current number (decision 468).",
+    },
+    {
+        path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/checklists\\/[^\\/]+\\/(archive|restore)$`),
+        methods: ['POST'],
+        permission: 'checklists.manage',
+        note: "Archive or restore a project's checklist (never deleted, rule 10).",
+    },
+
     // ── Milestones (sub-phase 2.5b; owner decision 72: the project keys) ──
     {
         path: new RegExp(`^${T}\\/projects\\/[^\\/]+\\/milestones$`),

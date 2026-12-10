@@ -442,7 +442,7 @@ export interface ProjectTemplateSummary {
     archived: boolean;
     createdAt: string;
     /** What the content holds, counted when it is read for an admin's list. */
-    counts?: { customFields: number; milestones: number; itemTemplates: number; items: number };
+    counts?: { customFields: number; milestones: number; itemTemplates: number; items: number; checklists: number };
 }
 
 export type RecurrenceFrequencyName = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';

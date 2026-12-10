@@ -89,6 +89,12 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     '/settings/working-calendars/[teamId]': { href: '/settings/working-calendars', label: 'Working calendars' },
     // Sub-phase 3.6d: a dashboard falls back to the Analytics page.
     '/analytics/dashboards/[dashboardId]': { href: '/analytics', label: 'Analytics' },
+    // Sub-phase 4.5a: a checklist and a new workspace one fall back to the
+    // Checklists page; a project's checklists to the project.
+    '/checklists/[checklistId]': { href: '/checklists', label: 'Checklists' },
+    '/checklists/new': { href: '/checklists', label: 'Checklists' },
+    '/projects/[projectKey]/checklists': { href: '/projects/[projectKey]', label: 'Project' },
+    '/projects/[projectKey]/checklists/new': { href: '/projects/[projectKey]/checklists', label: 'Checklists' },
 };
 
 /**

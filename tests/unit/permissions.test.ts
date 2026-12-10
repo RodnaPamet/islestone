@@ -45,6 +45,7 @@ describe('the PermissionSet schema', () => {
             'workload',
             'analytics',
             'pages',
+            'checklists',
             'automations',
             'integrations',
             'agents',
@@ -115,6 +116,10 @@ describe('the role matrix', () => {
                 'pages.edit',
                 'pages.comment',
                 'pages.delete',
+                // Checklists (4.5a, decision 467): view, record and manage.
+                'checklists.view',
+                'checklists.record',
+                'checklists.manage',
                 'automations.view',
                 'integrations.view',
                 'agents.view',
@@ -139,6 +144,7 @@ describe('the role matrix', () => {
                 'workload.time_off',
                 'analytics.view',
                 'pages.view',
+                'checklists.view',
                 'agents.view',
             ].sort(),
         );

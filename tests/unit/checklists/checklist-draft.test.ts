@@ -1,0 +1,75 @@
+/**
+ * The checklist editor's draft (sub-phase 4.5a): moves keep every section and
+ * check and stay in bounds; a draft sent back keeps each key; a workspace
+ * checklist names no signer, and a check that opens no item names no type.
+ */
+import { addCheck, addSection, draftOf, draftToInput, emptyDraft, moveCheck, moveSection, removeCheck, removeSection } from '@/components/checklists/checklist-draft';
+import type { ChecklistData } from '@/lib/checklists/types';
+
+const data: ChecklistData = {
+    id: 'c1',
+    projectId: 'p1',
+    name: 'Handover',
+    currentVersionNumber: 2,
+    recipientListId: null,
+    archived: false,
+    createdByUserId: 'u',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    current: {
+        number: 2,
+        name: 'Handover',
+        description: null,
+        contentHash: 'a'.repeat(64),
+        createdByUserId: 'u',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        sections: [
+            {
+                sectionKey: 's1',
+                title: 'Keys',
+                signOffRequired: true,
+                defaultSignerUserId: 'u2',
+                checks: [
+                    { checkKey: 'c1', title: 'Returned', guidance: null, evidenceRequired: false, failNeedsWorkItem: false, notApplicableAllowed: true, workItemTypeId: 't1' },
+                    { checkKey: 'c2', title: 'Logged', guidance: 'In the book', evidenceRequired: true, failNeedsWorkItem: true, notApplicableAllowed: false, workItemTypeId: 't1' },
+                ],
+            },
+            { sectionKey: 's2', title: 'Alarm', signOffRequired: false, defaultSignerUserId: null, checks: [{ checkKey: 'c3', title: 'Set', guidance: null, evidenceRequired: false, failNeedsWorkItem: false, notApplicableAllowed: true, workItemTypeId: null }] },
+        ],
+    },
+};
+
+describe('the checklist draft', () => {
+    it('a new draft has one section of one check', () => {
+        const d = emptyDraft();
+        expect(d.sections).toHaveLength(1);
+        expect(d.sections[0]!.checks).toHaveLength(1);
+    });
+
+    it('sends every key back, and names a signer only on a project checklist and a type only for a Fail that opens an item', () => {
+        const input = draftToInput(draftOf(data), true);
+        expect(input.sections.map((s) => s.sectionKey)).toEqual(['s1', 's2']);
+        expect(input.sections[0]!.checks.map((c) => c.checkKey)).toEqual(['c1', 'c2']);
+        expect(input.sections[0]!.defaultSignerUserId).toBe('u2');
+        expect(input.sections[0]!.checks.map((c) => c.workItemTypeId)).toEqual([null, 't1']);
+        expect(draftToInput(draftOf(data), false).sections[0]!.defaultSignerUserId).toBeNull();
+    });
+
+    it('moves keep every section and check, and a move past an end changes nothing', () => {
+        const d = draftOf(data);
+        const moved = moveSection(d, 0, 1);
+        expect(moved.sections.map((s) => s.sectionKey)).toEqual(['s2', 's1']);
+        expect(moveSection(d, 0, -1).sections.map((s) => s.sectionKey)).toEqual(['s1', 's2']);
+        expect(moveCheck(d, 0, 0, 1).sections[0]!.checks.map((c) => c.checkKey)).toEqual(['c2', 'c1']);
+        expect(moveCheck(d, 0, 1, 1).sections[0]!.checks.map((c) => c.checkKey)).toEqual(['c1', 'c2']);
+    });
+
+    it('adds and removes sections and checks; an added one has no key', () => {
+        const d = draftOf(data);
+        const more = addCheck(addSection(d), 0);
+        expect(more.sections).toHaveLength(3);
+        expect(more.sections[0]!.checks[2]!.checkKey).toBeUndefined();
+        expect(removeSection(d, 0).sections.map((s) => s.sectionKey)).toEqual(['s2']);
+        expect(removeCheck(d, 0, 0).sections[0]!.checks.map((c) => c.checkKey)).toEqual(['c2']);
+    });
+});

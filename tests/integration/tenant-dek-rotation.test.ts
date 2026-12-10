@@ -245,6 +245,9 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
         expect(sweep.perField.map((f) => `${f.model}.${f.field}`).sort()).toEqual([
             // Roadmap 3.3b (decision 238): a member's calendar token blob.
             'CalendarConnection.tokenEncrypted',
+            // Sub-phase 4.5a: a checklist version's description and a check's guidance.
+            'ChecklistCheck.guidance',
+            'ChecklistVersion.description',
             'Comment.body',
             // Sub-phase 4.1d: a page comment's item-text document.
             'Comment.bodyJson',

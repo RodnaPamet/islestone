@@ -135,6 +135,11 @@ model Tenant {
   fileUploads                     FileUpload[]
   fileUsage                       TenantFileUsage?
   fileSettings                    TenantFileSettings?
+  // Sub-phase 4.5a: checklists and their versions (ADR 0018).
+  checklists                      Checklist[]
+  checklistVersions               ChecklistVersion[]
+  checklistSections               ChecklistSection[]
+  checklistChecks                 ChecklistCheck[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]

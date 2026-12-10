@@ -57,6 +57,7 @@ export function ProjectTemplatesSettings({ templates }: { templates: TemplateAff
                               milestones: row.original.counts.milestones,
                               templates: row.original.counts.itemTemplates,
                               items: row.original.counts.items,
+                              checklists: row.original.counts.checklists,
                           })
                         : t('projectTemplates.unreadable'),
             },

@@ -192,10 +192,10 @@ describe('project templates', () => {
     });
 
     it('Settings → Project templates lists what each holds and deletes through the undo toast; a non-admin gets no actions', async () => {
-        const withCounts = { ...STANDARD, counts: { customFields: 2, milestones: 1, itemTemplates: 3, items: 4 } };
+        const withCounts = { ...STANDARD, counts: { customFields: 2, milestones: 1, itemTemplates: 3, items: 4, checklists: 5 } };
         const { calls } = installFetch({ 'GET /project-templates': { body: [withCounts] }, 'DELETE /project-templates/pt-1': { body: { deleted: true } } });
         const { unmount } = renderWorkspace(<ProjectTemplatesSettings templates={{ manageItemTemplates: true, useProjectTemplates: true, manageProjectTemplates: true }} />);
-        expect(await screen.findByText('Fields: 2 · milestones: 1 · item templates: 3 · work items: 4')).toBeInTheDocument();
+        expect(await screen.findByText('Fields: 2 · milestones: 1 · item templates: 3 · work items: 4 · checklists: 5')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Delete Standard' }));
         await waitFor(() => expect(screen.queryByText('Standard')).toBeNull());
         expect(calls.some((c) => c.method === 'DELETE')).toBe(false);

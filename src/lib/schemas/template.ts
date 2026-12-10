@@ -20,6 +20,15 @@ import { CustomFieldValuesInputSchema } from '@/lib/schemas/custom-field';
 import { EstimateMinutesSchema, EstimatePointsSchema, WORK_ITEM_PRIORITIES } from '@/lib/schemas/work-item';
 import { CUSTOM_FIELD_TYPES } from '@/lib/work-items/custom-fields';
 import { ItemTextDocumentInputSchema, itemTextInputSchema } from '@/lib/schemas/item-text';
+import {
+    CHECKLIST_CHECKS_MAX,
+    CHECKLIST_CHECK_TITLE_MAX,
+    CHECKLIST_DESCRIPTION_MAX,
+    CHECKLIST_GUIDANCE_MAX,
+    CHECKLIST_NAME_MAX,
+    CHECKLIST_SECTIONS_MAX,
+    CHECKLIST_SECTION_TITLE_MAX,
+} from '@/lib/checklists/types';
 
 const Id = z.string().min(1).max(64);
 
@@ -35,6 +44,8 @@ export const TEMPLATE_LIMITS = {
     milestones: 50,
     itemTemplates: 50,
     items: 200,
+    /** A project's checklists a template carries (4.5a, rule 13). */
+    checklists: 20,
     contentBytes: 256 * 1024,
 } as const;
 
@@ -109,6 +120,46 @@ const ContentItemBase = {
     estimateMinutes: EstimateMinutesSchema.nullable().optional(),
 };
 
+/**
+ * A project's checklist in a template (4.5a, rule 13): its current version's
+ * content by value, its failure-item types and its default recipient list by
+ * name (a workspace list only), no keys, no suggested signer (people are not
+ * carried). Applied as the new project's checklist, version 1.
+ */
+const ContentChecklist = z
+    .object({
+        name: z.string().min(1).max(CHECKLIST_NAME_MAX),
+        description: z.string().max(CHECKLIST_DESCRIPTION_MAX).nullable(),
+        recipientListName: z.string().min(1).max(200).nullable(),
+        sections: z
+            .array(
+                z
+                    .object({
+                        title: z.string().min(1).max(CHECKLIST_SECTION_TITLE_MAX),
+                        signOffRequired: z.boolean(),
+                        checks: z
+                            .array(
+                                z
+                                    .object({
+                                        title: z.string().min(1).max(CHECKLIST_CHECK_TITLE_MAX),
+                                        guidance: z.string().max(CHECKLIST_GUIDANCE_MAX).nullable(),
+                                        evidenceRequired: z.boolean(),
+                                        failNeedsWorkItem: z.boolean(),
+                                        notApplicableAllowed: z.boolean(),
+                                        workItemTypeName: Name.nullable(),
+                                    })
+                                    .strict(),
+                            )
+                            .max(CHECKLIST_CHECKS_MAX),
+                    })
+                    .strict(),
+            )
+            .max(CHECKLIST_SECTIONS_MAX),
+    })
+    .strict();
+
+export type ProjectTemplateChecklist = z.infer<typeof ContentChecklist>;
+
 export const ProjectTemplateContentSchema = z
     .object({
         /**
@@ -148,6 +199,11 @@ export const ProjectTemplateContentSchema = z
          * is a project without one.
          */
         projectDueInDays: DueInDays.nullable().optional(),
+        /**
+         * The project's checklists (4.5a, rule 13): optional inside versions 1
+         * and 2, so content saved before has none.
+         */
+        checklists: z.array(ContentChecklist).max(TEMPLATE_LIMITS.checklists).optional(),
     })
     .strict()
     .superRefine((c, ctx) => {

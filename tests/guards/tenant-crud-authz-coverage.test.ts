@@ -20,7 +20,7 @@ import { gitFiles } from '../helpers/git-files';
 
 const ROOT = path.resolve(__dirname, '../..');
 const T = 'src/app/api/t/[tenantSlug]';
-const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
+const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'checklists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
 
 type Spec = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', string>>;
 const W = `${T}/work-items`;
@@ -81,6 +81,17 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/projects/[projectId]/recipient-lists/[listId]/members/route.ts`]: { PUT: 'projects.edit', PATCH: 'projects.edit' },
     [`${T}/projects/[projectId]/recipient-lists/[listId]/archive/route.ts`]: { POST: 'projects.edit' },
     [`${T}/projects/[projectId]/recipient-lists/[listId]/restore/route.ts`]: { POST: 'projects.edit' },
+    // Sub-phase 4.5a (owner decision 467): checklists, split by scope.
+    [`${T}/checklists/route.ts`]: { GET: 'checklists.view', POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/route.ts`]: { GET: 'checklists.view', PUT: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/archive/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/restore/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/checklists/[checklistId]/versions/route.ts`]: { GET: 'checklists.view' },
+    [`${T}/checklists/[checklistId]/versions/[number]/route.ts`]: { GET: 'checklists.view' },
+    [`${T}/projects/[projectId]/checklists/route.ts`]: { GET: 'checklists.view', POST: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/route.ts`]: { PUT: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/archive/route.ts`]: { POST: 'checklists.manage' },
+    [`${T}/projects/[projectId]/checklists/[checklistId]/restore/route.ts`]: { POST: 'checklists.manage' },
     [`${W}/[workItemId]/watchers/recipient-list/route.ts`]: { POST: 'work_items.edit' },
     [`${W}/[workItemId]/milestone/route.ts`]: { PUT: 'work_items.edit' },
     // Sub-phase 3.2a (owner decisions 211, 213 and 220).

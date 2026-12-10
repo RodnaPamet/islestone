@@ -65,6 +65,8 @@ export const MAIN_PAGES: readonly string[] = [
     '/analytics',
     // Sub-phase 4.1a: Workspace pages (decision 341).
     '/pages',
+    // Sub-phase 4.5a: the Checklists page (decision 479).
+    '/checklists',
     '/work-items',
     '/views',
     '/projects',
@@ -137,6 +139,12 @@ export const SUBPAGES: readonly string[] = [
     '/projects/[projectKey]/pages',
     // Sub-phase 4.1e: a page's versions.
     '/pages/[pageId]/versions',
+    // Sub-phase 4.5a: a checklist's editor (either scope), a new workspace
+    // checklist, a project's checklists and a new one of its own.
+    '/checklists/[checklistId]',
+    '/checklists/new',
+    '/projects/[projectKey]/checklists',
+    '/projects/[projectKey]/checklists/new',
 ] as const;
 
 /**

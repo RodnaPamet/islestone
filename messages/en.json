@@ -178,7 +178,8 @@
             "time": "Time",
             "workload": "Workload",
             "analytics": "Analytics",
-            "pages": "Pages"
+            "pages": "Pages",
+            "checklists": "Checklists"
         }
     },
     "ui": {
@@ -525,7 +526,8 @@
         "time": "Time",
         "workload": "Workload",
         "analytics": "Analytics",
-        "pages": "Pages"
+        "pages": "Pages",
+        "checklists": "Checklists"
     },
     "commandPalette": {
         "title": "Command palette",
@@ -1999,7 +2001,7 @@
                 "holds": "Holds",
                 "status": "Status"
             },
-            "holds": "Fields: {fields} · milestones: {milestones} · item templates: {templates} · work items: {items}",
+            "holds": "Fields: {fields} · milestones: {milestones} · item templates: {templates} · work items: {items} · checklists: {checklists}",
             "unreadable": "Cannot be read",
             "empty": "No project templates yet. Save a project as a template in Settings → Projects.",
             "resource": "project template",
@@ -4371,6 +4373,101 @@
             "print": "Print",
             "storedAt": "Last saved {when}",
             "empty": "This page is empty."
+        }
+    },
+    "checklists": {
+        "title": "Checklists",
+        "description": "The workspace's checklists and every project's you can see. A checklist changes only by saving a new version.",
+        "projectTitle": "{project} checklists",
+        "projectDescription": "This project's own checklists. The workspace's checklists are on the Checklists page.",
+        "projectArchived": "The project is archived: its checklists are read-only.",
+        "open": "Checklists",
+        "new": "Checklist",
+        "col": {
+            "name": "Name",
+            "scope": "Scope",
+            "version": "Version",
+            "status": "Status"
+        },
+        "scopeWorkspace": "Workspace",
+        "scopeProject": "A project",
+        "versionNumber": "Version {number}",
+        "archived": "Archived",
+        "live": "In use",
+        "loadFailed": "The checklists could not be loaded.",
+        "empty": "No checklists yet.",
+        "emptyEditable": "No checklists yet. Create one with \"Checklist\".",
+        "resource": "checklist",
+        "resourcePlural": "checklists",
+        "editor": {
+            "newTitle": "New checklist",
+            "scopeWorkspace": "The workspace's checklist",
+            "scopeProject": "A checklist of {project}",
+            "details": "Details",
+            "name": "Name",
+            "description": "Description",
+            "recipientList": "Recipient list",
+            "recipientListHint": "Who is sent a walkthrough of this checklist when it is completed. It belongs to the checklist, not to a version.",
+            "noRecipientList": "No recipient list",
+            "clearRecipientList": "Clear the recipient list",
+            "sections": "Sections and checks",
+            "counts": "{sections, plural, one {# section} other {# sections}}, {checks, plural, one {# check} other {# checks}}",
+            "noSections": "Add a section: a checklist needs at least one check.",
+            "sectionTitle": "Section {position}",
+            "checkTitle": "Check {position}",
+            "untitled": "Untitled",
+            "guidance": "Guidance",
+            "signOffRequired": "This section needs a sign-off",
+            "defaultSigner": "Suggested signer",
+            "defaultSignerHint": "Suggested when a walkthrough starts; whoever starts it may name someone else.",
+            "noSigner": "No suggested signer",
+            "formerSigner": "Not a member who can sign off now",
+            "rule": {
+                "evidenceRequired": "Evidence needed",
+                "failNeedsWorkItem": "A Fail opens a work item",
+                "notApplicableAllowed": "Not applicable allowed"
+            },
+            "workItemType": "Work item type for a Fail",
+            "workItemTypeHint": "Left empty, a Fail opens the project's default type.",
+            "projectDefaultType": "The project's default type",
+            "moveUp": "Move up",
+            "moveDown": "Move down",
+            "moveSectionUp": "Move section {position} up",
+            "moveSectionDown": "Move section {position} down",
+            "moveCheckUp": "Move check {position} up",
+            "moveCheckDown": "Move check {position} down",
+            "removeSection": "Remove section",
+            "removeSectionNamed": "Remove section {position}",
+            "removeCheck": "Remove check",
+            "removeCheckNamed": "Remove check {position}",
+            "movedSection": "Section \"{title}\" moved to position {position} of {count}.",
+            "movedCheck": "Check \"{title}\" moved to position {position} of {count}.",
+            "addSection": "Section",
+            "addCheck": "Check",
+            "save": "Save as a new version",
+            "create": "Create checklist",
+            "created": "Checklist created as version 1.",
+            "savedAsVersion": "Saved as version {number}. Walkthroughs already started stay on version {previous} until someone moves them.",
+            "savedNoVersion": "Nothing in the checklist changed: version {number} stays current.",
+            "saveFailed": "The checklist could not be saved.",
+            "archive": "Archive",
+            "restore": "Restore",
+            "archiveTitle": "Archive this checklist?",
+            "archiveBody": "An archived checklist starts no new walkthrough and cannot be changed until it is restored. Its versions are kept.",
+            "archiveConfirm": "Archive checklist",
+            "archivedDone": "Checklist archived.",
+            "restoredDone": "Checklist restored.",
+            "archiveFailed": "The checklist could not be changed.",
+            "archivedNote": "This checklist is archived: restore it to change it.",
+            "readOnly": "You can read this checklist but not change it."
+        },
+        "versions": {
+            "heading": "Versions",
+            "description": "Each save is a new version. A version never changes.",
+            "loadFailed": "The versions could not be loaded.",
+            "loading": "Loading versions…",
+            "line": "Version {number}: {name}",
+            "counts": "{sections, plural, one {# section} other {# sections}}, {checks, plural, one {# check} other {# checks}}"
         }
     }
 }
