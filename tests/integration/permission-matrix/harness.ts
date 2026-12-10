@@ -29,7 +29,8 @@ import type { PrismaClient, Role } from '@prisma/client';
 import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
-import { archiveChecklist, createChecklist } from '@/app-layer/usecases/checklist';
+import { archiveChecklist, createChecklist, saveChecklistVersion } from '@/app-layer/usecases/checklist';
+import { getChecklistRecord, recordCheckResult, startChecklistRecord } from '@/app-layer/usecases/checklist-record';
 import { createCustomRole, assignCustomRole } from '@/app-layer/usecases/custom-roles';
 import { createCustomField, addCustomFieldOption } from '@/app-layer/usecases/custom-field';
 import { createCycle } from '@/app-layer/usecases/cycle';
@@ -184,6 +185,8 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
         // Sub-phase 4.5a: one workspace checklist and one project checklist.
         const workspaceChecklist = await createChecklist(owner, null, matrixChecklist('Matrix opening'));
         const projectChecklist = await createChecklist(owner, project.id, matrixChecklist('Matrix handover'));
+        // Sub-phase 4.5b: one started record of the project's checklist, against the shared item.
+        const record = await startChecklistRecord(ctxAs(w, 'ANN'), { checklistId: projectChecklist.checklist.id, projectId: project.id, workItemId: item.id });
         await setProjectIntake(owner, project.id, { enabled: true, emailEnabled: true });
         await setProjectIntake(owner, other.id, { enabled: true });
         const form = await createIntakeForm(owner, { projectId: project.id, name: 'Matrix form', definition: { fields: [] }, published: true });
@@ -230,6 +233,7 @@ export function setUpMatrixWorld(tag: string): { world: () => World; prisma: () 
                 projectListId: projectList.id,
                 workspaceChecklistId: workspaceChecklist.checklist.id,
                 projectChecklistId: projectChecklist.checklist.id,
+                recordId: record.id,
                 formId: form.id,
                 requestId: request.id,
                 annId: w.users.ANN,
@@ -400,6 +404,39 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const saved = await createChecklist(owner, projectId, matrixChecklist(`C ${nextSeq()}`));
             if (name.startsWith('archived')) await archiveChecklist(owner, projectId, saved.checklist.id);
             return { checklistId: saved.checklist.id, version: String(saved.checklist.currentVersionNumber) };
+        }
+        case 'annChecklistRecord':
+        case 'ownChecklistRecord':
+        case 'annAnsweredChecklistRecord':
+        case 'annChecklistRecordWithEvidence':
+        case 'annChecklistRecordBehind':
+        case 'ownChecklistRecordBehind': {
+            // Started in the caller's name where the row says "own" (a MEMBER context with their id), else by Ann.
+            const starter = name.startsWith('own') ? ctxAs(w, caller, 'MEMBER') : ctxAs(w, 'ANN');
+            const saved = await createChecklist(owner, s.projectId!, matrixChecklist(`W ${nextSeq()}`));
+            let view = await startChecklistRecord(starter, { checklistId: saved.checklist.id, projectId: s.projectId! });
+            const checkId = view.sections[0]!.checks[0]!.id;
+            const out: Record<string, string> = { recordId: view.id, checkId };
+            if (name === 'annAnsweredChecklistRecord' || name === 'annChecklistRecordWithEvidence') {
+                const recorded = await recordCheckResult(starter, view.id, checkId, { value: 'PASSED' });
+                if (name === 'annChecklistRecordWithEvidence') out.attachmentId = (await availableAttachment(starter, { workItemId: null, checkResultId: recorded.result.id })).attachmentId;
+            }
+            if (name.endsWith('Behind')) {
+                await saveChecklistVersion(owner, s.projectId!, saved.checklist.id, { name: `W2 ${nextSeq()}`, sections: [{ title: 'Before', checks: [{ title: 'Doors shut' }, { title: 'Lights off' }] }] }, 1);
+            }
+            view = await getChecklistRecord(owner, view.id);
+            return { ...out, version: String(view.version) };
+        }
+        case 'recordCallerSigns':
+        case 'recordRaeSigns': {
+            // One section that asks for a sign-off, its check answered, so the section is ready to sign.
+            const saved = await createChecklist(owner, s.projectId!, { name: `S ${nextSeq()}`, sections: [{ title: 'Before', signOffRequired: true, checks: [{ title: 'Doors shut' }] }] });
+            const sectionKey = saved.checklist.current.sections[0]!.sectionKey;
+            // A GUEST cannot be named; its record names Rae.
+            const signer = name === 'recordCallerSigns' && !guest ? me : w.users.RAE;
+            const view = await startChecklistRecord(ctxAs(w, 'ANN'), { checklistId: saved.checklist.id, projectId: s.projectId!, signers: { [sectionKey]: signer } });
+            await recordCheckResult(ctxAs(w, 'ANN'), view.id, view.sections[0]!.checks[0]!.id, { value: 'PASSED' });
+            return { recordId: view.id, sectionId: view.sections[0]!.id, checkId: view.sections[0]!.checks[0]!.id, version: String(view.version) };
         }
         case 'annOverWeek': {
             // An hours team's project where Ann holds 30h next week twice over (over her 40h) and Rae 1h.

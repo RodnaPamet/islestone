@@ -40,6 +40,8 @@ jest.mock('@/app-layer/jobs/queue', () => ({
 }));
 
 import type { RequestContext } from '@/app-layer/types';
+import { createChecklist } from '@/app-layer/usecases/checklist';
+import { getChecklistRecord, startChecklistRecord } from '@/app-layer/usecases/checklist-record';
 import { createCustomField } from '@/app-layer/usecases/custom-field';
 import { createCycle } from '@/app-layer/usecases/cycle';
 import { setProjectTypeField, setTypeField } from '@/app-layer/usecases/field-set';
@@ -178,6 +180,22 @@ const ROWS: readonly Row[] = [
         params: (i) => ({ pageId: i.canvas! }), body: (i) => ({ projectId: i.project, typeId: i.strictType, items: [{ shapeId: 'shape:fsr1', title: 'From a sticky' }] }),
         expect: unmet(...STRICT_FIELDS, 'cf'),
     },
+    {
+        // 4.5b (decision 472): the failure item a Fail opens is a create; the dialog's request with only a type and a title
+        // is refused whole, and no result is recorded (the count of results is in `state`).
+        name: 'PUT /checklist-records/:id/results/:checkId opening a failure item of the strict type, giving none of them',
+        route: `${T}/checklist-records/[recordId]/results/[checkId]/route.ts`, method: 'PUT',
+        params: (i) => ({ recordId: i.record!, checkId: i.check! }),
+        body: (i) => ({ value: 'FAILED', workItem: { create: { typeId: i.strictType, title: 'Found on the record' } } }),
+        expect: unmet(...STRICT_FIELDS, 'cf'),
+    },
+    {
+        name: 'PUT /checklist-records/:id/results/:checkId opening a failure item of the hiding type naming a due date (4.5b)',
+        route: `${T}/checklist-records/[recordId]/results/[checkId]/route.ts`, method: 'PUT',
+        params: (i) => ({ recordId: i.record!, checkId: i.check! }),
+        body: (i) => ({ value: 'FAILED', workItem: { create: { typeId: i.hidingType, title: 'Found on the record', dueDate: '2049-02-10' } } }),
+        expect: hidden('dueDate'),
+    },
     // ── A write that sets a hidden field ──
     ...([
         ['description', { description: 'hidden text' }],
@@ -289,6 +307,10 @@ describeFn('required and hidden fields, and the Done check, at the route (H2 par
         await setProjectIntake(owner, project.id, { enabled: true });
         w.canvas = (await createPage(owner, { projectId: project.id, title: 'Fields canvas', kind: 'CANVAS' })).id;
         w.form = (await createIntakeForm(owner, { projectId: project.id, name: 'Fields form', definition: { fields: [] }, published: true })).id;
+        const checklist = (await createChecklist(owner, project.id, { name: 'Fields checklist', sections: [{ title: 'A', checks: [{ title: 'One', failNeedsWorkItem: true }] }] })).checklist;
+        const record = await startChecklistRecord(owner, { checklistId: checklist.id, projectId: project.id });
+        w.record = record.id;
+        w.check = (await getChecklistRecord(owner, record.id)).sections[0]!.checks[0]!.id;
     });
 
     afterAll(async () => {
@@ -313,7 +335,8 @@ describeFn('required and hidden fields, and the Done check, at the route (H2 par
         const items = await prisma.workItem.count({ where: { tenantId } });
         const row = i.item ? await prisma.workItem.findUnique({ where: { id: i.item }, select: { version: true, stateId: true, typeId: true } }) : null;
         const req = i.request ? await prisma.intakeRequest.findUnique({ where: { id: i.request }, select: { status: true, version: true } }) : null;
-        return { items, row, req };
+        const results = await prisma.checkResult.count({ where: { tenantId } });
+        return { items, row, req, results };
     }
 
     it('every configurable built-in field has a row naming it (a new field needs its row)', () => {

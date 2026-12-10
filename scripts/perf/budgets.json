@@ -108,6 +108,18 @@
       "label": "Detail, an item's attachments (the Attachments section, 4.4b; the detail's budget)",
       "budgets": { "10k": { "p50": 50, "p95": 120 }, "100k": { "p50": 50, "p95": 120 } }
     },
+    "checklist-records-list": {
+      "label": "Checklist records, a project's first page (the Records tab, 4.5b; the list's budget)",
+      "budgets": { "10k": { "p50": 80, "p95": 200 }, "100k": { "p50": 100, "p95": 250 } },
+      "enforced": false,
+      "reportedBecause": "4.5b's budget (docs/porting/maps/4.5.md, 'Performance'), at the list's: reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
+    },
+    "checklist-record-open": {
+      "label": "A checklist record of 300 checks, whole (the checklist record view, 4.5b; the detail sheet's budget)",
+      "budgets": { "10k": { "p50": 150, "p95": 350 }, "100k": { "p50": 150, "p95": 350 } },
+      "enforced": false,
+      "reportedBecause": "4.5b's budget (docs/porting/maps/4.5.md, 'Performance'), at the detail sheet's: reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
+    },
     "detail": {
       "label": "Detail, the item",
       "budgets": {
@@ -323,6 +335,13 @@
       }
     }
 ,
+    "check-result-save": {
+      "write": true,
+      "label": "Write: one check result of a 300-check checklist record, without an item (PUT …/results/:checkId, If-Match)",
+      "budgets": { "10k": { "p95": 400 }, "100k": { "p95": 400 } },
+      "enforced": false,
+      "reportedBecause": "4.5b's write (docs/porting/maps/4.5.md, 'Performance'), at the other writes' 400 ms: reported and not enforced until the nightly 100k run has measured it"
+    },
     "dashboard-widgets-set": {
       "write": true,
       "label": "Write: a dashboard's whole widget list (PUT /dashboards/:id/widgets, If-Match)",

@@ -46,6 +46,8 @@ export interface FileParentColumns {
     commentId: string | null;
     pageId: string | null;
     intakeRequestId: string | null;
+    /** The check result an evidence file belongs to (4.5b, parent `CHECK_RESULT`); absent means none. */
+    checkResultId?: string | null;
     placement: AttachmentPlacement;
 }
 
@@ -66,6 +68,7 @@ export const uploadSelect = {
     commentId: true,
     pageId: true,
     intakeRequestId: true,
+    checkResultId: true,
     placement: true,
     fileName: true,
     byteCount: true,
@@ -141,6 +144,7 @@ export const attachmentReadSelect = {
     workItemId: true,
     pageId: true,
     commentId: true,
+    checkResultId: true,
     placement: true,
     createdByUserId: true,
     createdAt: true,
@@ -396,6 +400,26 @@ export class FileRepository {
             take: ATTACHMENTS_PER_PARENT,
             select: attachmentReadSelect,
         });
+    }
+
+    /** A check result's live evidence files (4.5b), oldest first, at most `take`. */
+    static async listCheckResultAttachments(db: PrismaTx, ctx: Ctx, checkResultId: string, take: number): Promise<AttachmentReadRow[]> {
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, checkResultId, parent: 'CHECK_RESULT', deletedAt: null },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take,
+            select: attachmentReadSelect,
+        });
+    }
+
+    /** The check results a stored file is evidence of (4.5b): the check's follow-up rings a section that became ready. */
+    static async checkResultsOfFile(db: PrismaTx, ctx: Ctx, storedFileId: string): Promise<string[]> {
+        const rows = await db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, storedFileId, parent: 'CHECK_RESULT', deletedAt: null, checkResultId: { not: null } },
+            select: { checkResultId: true },
+            take: FILE_SWEEP_PAGE,
+        });
+        return rows.map((r) => r.checkResultId).filter((id): id is string => id !== null);
     }
 
     /** The live attachments of one page of an item's comments: one read by `commentId IN` (each comment holds at most {@link COMMENT_UPLOADS_MAX}). */

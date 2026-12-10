@@ -8,6 +8,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 
 import { seedAttachments } from './attachments';
+import { seedChecklists } from './checklists';
 import { BATCH_SIZE, seedProjectBulk } from './bulk';
 import { planProject } from './plan';
 import { stream } from './random';
@@ -108,6 +109,8 @@ export async function seedScale(opts: {
             await seedPageReferences(env, bulk, ws);
             // Sub-phase 4.4b: attachments on items and comments, with their names' vectors.
             await seedAttachments(env, bulk, ws);
+            // Sub-phase 4.5b (decision 528): two checklists of the first project and their records, with results and evidence rows.
+            await seedChecklists(env, bulk, ws, ws.projects.reduce((n, p) => n + p.size, 0));
             // Sub-phase 3.6a: the record's back-dated year, ending on every item's current picture.
             await seedHistory(env, bulk, ws.tenantId, slug);
             seededSlugs.push(slug);

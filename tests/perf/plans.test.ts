@@ -22,6 +22,8 @@ import type { PrismaClient } from '@prisma/client';
 
 import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
+import { ChecklistRepository } from '@/app-layer/repositories/ChecklistRepository';
+import { ChecklistRecordRepository } from '@/app-layer/repositories/ChecklistRecordRepository';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
 import { FileRepository } from '@/app-layer/repositories/FileRepository';
@@ -229,6 +231,35 @@ const RUNNERS: Record<string, Runner> = {
         await FileRepository.listPageCommentAttachments(db, ctx, w.attachmentPageId, comments.map((c) => c.id));
         await FileRepository.embeddedIdsOfPage(db, ctx, w.attachmentPageId);
         return FileRepository.countPageAttachments(db, ctx, w.attachmentPageId, 'LISTED', new Date());
+    },
+    // The Records tab (4.5b): a project's Started ones, every visible project's, one checklist's, and the page's counts;
+    // the Checklists tab's own list rides along (decision 528; `Checklist` is not a guarded table).
+    'checklist records: the list and its counts': async (w, db, ctx, v) => {
+        await ChecklistRepository.list(db, ctx, { kind: 'project', projectId: w.projectId });
+        const started = await ChecklistRecordRepository.list(db, ctx, v, { projectId: w.projectId, status: 'STARTED' }, 51);
+        const all = await ChecklistRecordRepository.list(db, ctx, v, {}, 51);
+        await ChecklistRecordRepository.list(db, ctx, v, { checklistId: w.checklistId }, 51);
+        await ChecklistRecordRepository.countsFor(db, ctx, started);
+        return ChecklistRecordRepository.countsFor(db, ctx, all);
+    },
+    // As `getChecklistRecord` reads the 300-check record: its version's sections and checks, results, sign-offs and evidence summary.
+    'checklist record: its results and evidence (300 checks)': async (w, db, ctx, v) => {
+        const header = await ChecklistRecordRepository.header(db, ctx, v, w.recordId);
+        await ChecklistRecordRepository.versionSections(db, ctx, header!.versionId);
+        await ChecklistRecordRepository.versionChecks(db, ctx, header!.versionId);
+        await ChecklistRecordRepository.results(db, ctx, w.recordId);
+        await ChecklistRecordRepository.signOffs(db, ctx, w.recordId, { live: true });
+        return ChecklistRecordRepository.evidenceOf(db, ctx, w.recordId);
+    },
+    'checklist records: against an item, and "Opened from"': async (w, db, ctx, v) => {
+        await ChecklistRecordRepository.list(db, ctx, v, { workItemId: w.recordItemId }, 51);
+        await ChecklistRecordRepository.countForItem(db, ctx, w.recordItemId);
+        return ChecklistRecordRepository.resultsNamingItem(db, ctx, w.recordItemId);
+    },
+    "evidence: one result's files": async (w, db, ctx) => {
+        await FileRepository.listCheckResultAttachments(db, ctx, w.evidenceResultId, 21);
+        await ChecklistRecordRepository.countEvidence(db, ctx, w.evidenceResultId, new Date());
+        return FileRepository.checkResultsOfFile(db, ctx, w.evidenceFileId);
     },
     // As `searchPages` reads them (4.1f): the content matches, their rows by id, the comment snippets' bodies.
     'search: page contents and snippets': async (w, db, ctx, v) => {

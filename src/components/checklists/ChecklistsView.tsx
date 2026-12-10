@@ -5,8 +5,8 @@
  * UI"): the Checklists page's Checklists tab (the workspace's checklists and
  * every visible project's) and a project's Checklists subpage (its own). Each
  * name opens the editor; the page offers "Checklist" (a new one) only when
- * the server says the viewer may create one in that scope. Walkthroughs join
- * the page with 4.5b.
+ * the server says the viewer may create one in that scope. Since 4.5b the
+ * page's second tab lists records (`ChecklistsTabs`).
  *
  * Written fresh for Islestone.
  */
@@ -22,6 +22,7 @@ import { checklistEditorPage, type ChecklistSummary } from '@/lib/checklists/typ
 import { useTenantHref } from '@/lib/tenant-context-provider';
 
 import { useChecklistList, type ChecklistListScope } from './data/use-checklists';
+import { ChecklistsTabs } from './record/ChecklistsTabs';
 
 export interface ChecklistsViewProps {
     scope: ChecklistListScope;
@@ -31,11 +32,13 @@ export interface ChecklistsViewProps {
     projects?: ReadonlyArray<{ id: string; name: string; keyPrefix: string }>;
     /** Where "Checklist" opens a new one; absent when the viewer may not create one here (asked on the server). */
     newHref?: string;
+    /** The tabs' base path (4.5b): `/checklists`, or a project's checklists page. */
+    tabsBase: string;
     /** Shown above the table when the scope is read-only (an archived project). */
     readOnlyNote?: string;
 }
 
-export function ChecklistsView({ scope, title, description, projects, newHref, readOnlyNote }: ChecklistsViewProps) {
+export function ChecklistsView({ scope, title, description, projects, newHref, readOnlyNote, tabsBase }: ChecklistsViewProps) {
     const t = useTranslations('checklists');
     const tenantHref = useTenantHref();
     const router = useRouter();
@@ -78,6 +81,7 @@ export function ChecklistsView({ scope, title, description, projects, newHref, r
                 description: readOnlyNote ? `${description} ${readOnlyNote}` : description,
                 actions: newHref ? <Button variant="primary" icon={<Plus />} text={t('new')} onClick={() => router.push(tenantHref(newHref))} /> : undefined,
             }}
+            banner={<ChecklistsTabs base={tabsBase} />}
             table={{
                 data: rows,
                 columns,

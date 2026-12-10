@@ -9,7 +9,8 @@
  * section draws its rows from {@link UploadingFile}.
  *
  *   - The creation goes to `POST /api/t/<slug>/uploads` with the metadata
- *     the route reads (`filename`, `parent`, `workItemId`), and nothing else
+ *     the route reads (`filename`, `parent`, `workItemId`, or `checkResultId`
+ *     for a check result's evidence, 4.5b), and nothing else
  *     Uppy would add; the chunks follow the `Location` the server answered.
  *   - Chunks of {@link UPLOAD_CHUNK_BYTES} (under the proxy's 10 MB body
  *     limit), retried after {@link UPLOAD_RETRY_DELAYS_MS}; a refusal
@@ -47,8 +48,11 @@ export interface UploadingFile {
 /** Where a page's upload goes (4.4c): its Attachments panel, an image in its content, or a comment being written. */
 export type PageUploadTarget = 'LISTED' | 'EMBEDDED' | 'COMMENT';
 
-/** What an upload is for: an item (4.4b) or a page (4.4c). Each has its own route and metadata. */
-export type UploadParent = { workItemId: string; parent: 'WORK_ITEM' | 'COMMENT' } | { pageId: string; target: PageUploadTarget };
+/** What an upload is for: an item (4.4b), a page (4.4c) or a check result's evidence (4.5b). Each has its own route and metadata. */
+export type UploadParent =
+    | { workItemId: string; parent: 'WORK_ITEM' | 'COMMENT' }
+    | { pageId: string; target: PageUploadTarget }
+    | { checkResultId: string; parent: 'CHECK_RESULT' };
 
 export type UseUploadsOptions = UploadParent & {
     /** A file finished (an item's or a page's file is attached by now; `attachmentId` names it). */
@@ -59,6 +63,10 @@ export type UseUploadsOptions = UploadParent & {
 export function uploadRouteOf(parent: UploadParent): { path: string; meta: Record<string, string>; fields: string[] } {
     if ('pageId' in parent) {
         return { path: `/pages/${encodeURIComponent(parent.pageId)}/uploads`, meta: { target: parent.target }, fields: ['filename', 'target'] };
+    }
+    // Evidence (4.5b; owner decision 539): the shared upload route, naming the result and no item.
+    if ('checkResultId' in parent) {
+        return { path: '/uploads', meta: { parent: parent.parent, checkResultId: parent.checkResultId }, fields: ['filename', 'parent', 'checkResultId'] };
     }
     return { path: '/uploads', meta: { parent: parent.parent, workItemId: parent.workItemId }, fields: ['filename', 'parent', 'workItemId'] };
 }

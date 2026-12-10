@@ -95,6 +95,10 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     '/checklists/new': { href: '/checklists', label: 'Checklists' },
     '/projects/[projectKey]/checklists': { href: '/projects/[projectKey]', label: 'Project' },
     '/projects/[projectKey]/checklists/new': { href: '/projects/[projectKey]/checklists', label: 'Checklists' },
+    // Sub-phase 4.5b: the Records tab and a record's page.
+    '/checklists/records': { href: '/checklists', label: 'Checklists' },
+    '/checklists/records/[recordId]': { href: '/checklists/records', label: 'Checklist records' },
+    '/projects/[projectKey]/checklists/records': { href: '/projects/[projectKey]/checklists', label: 'Checklists' },
 };
 
 /**

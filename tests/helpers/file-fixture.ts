@@ -25,15 +25,21 @@ export const TINY_PNG = Buffer.from(
     'hex',
 );
 
-/** What a fixture's file hangs from: an item (or one of its comments), or since 4.4c a page (or one of its comments). */
-export type FixtureParent = { workItemId: string; commentId?: string | null } | { pageId: string; commentId?: string | null; placement?: 'LISTED' | 'EMBEDDED' };
+/** What a fixture's file hangs from: an item (or one of its comments), since 4.4c a page (or one of its comments), or since 4.5b a check result. */
+export type FixtureParent =
+    | { workItemId: string; commentId?: string | null }
+    | { pageId: string; commentId?: string | null; placement?: 'LISTED' | 'EMBEDDED' }
+    // Evidence of a check result (4.5b): it names the result and no item.
+    | { checkResultId: string; workItemId?: null; commentId?: undefined };
 
 /** An upload reserved and staged, finished, not yet checked. */
 export async function stagedUploadOf(ctx: RequestContext, input: FixtureParent & { bytes: Buffer; fileName: string; completed?: boolean }) {
     const onPage = 'pageId' in input;
+    const evidenceOf = 'checkResultId' in input ? input.checkResultId : null;
     const upload = await reserveUpload(ctx, {
-        parent: input.commentId === undefined || input.commentId === null ? (onPage ? 'PAGE' : 'WORK_ITEM') : 'COMMENT',
-        workItemId: onPage ? null : input.workItemId,
+        parent: evidenceOf ? 'CHECK_RESULT' : input.commentId === undefined || input.commentId === null ? (onPage ? 'PAGE' : 'WORK_ITEM') : 'COMMENT',
+        workItemId: 'workItemId' in input ? (input.workItemId ?? null) : null,
+        checkResultId: evidenceOf,
         commentId: input.commentId ?? null,
         pageId: onPage ? input.pageId : null,
         intakeRequestId: null,

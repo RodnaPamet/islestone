@@ -4,7 +4,7 @@
  *
  * - A checklist is the workspace's (`projectId` null) or one project's: a
  *   name unique in its scope (archived included), an optional default
- *   recipient list for its walkthroughs (4.5b), and its versions.
+ *   recipient list for its records (4.5b), and its versions.
  * - **Versions never change** (decision 468). A create writes version 1; a
  *   save (`PUT`, with the current version number in `If-Match`) writes
  *   version N+1 whole, in one transaction, under the checklist's row lock.
@@ -399,7 +399,7 @@ export async function createChecklist(ctx: RequestContext, projectId: string | n
  * Save a checklist: version N+1 when the content changed (`expectedVersion`
  * must be the current number, 409 `VERSION_CONFLICT` otherwise, 428 when it
  * is missing), and the default recipient list, which is the checklist's and
- * not a version's. Walkthroughs started on an older version stay on it
+ * not a version's. Checklist records started on an older version stay on it
  * until someone moves them (4.5b).
  */
 export async function saveChecklistVersion(

@@ -3,7 +3,13 @@
  * isolated workspace: from a project's page open its checklists, create one
  * with two checks, reorder them, save it as version 2 and read the editor's
  * words and versions list; see it on the Checklists page beside a workspace
- * checklist; archive it. Walkthroughs are 4.5b's.
+ * checklist; archive it.
+ *
+ * Checklist records (4.5b; decisions 468 to 476), on a phone-sized viewport: start
+ * one from a project's Records tab, record a Pass, move it onto a newer
+ * version of its checklist, open a work item from a Fail, sign the section
+ * off as its named signer, complete it, and find it read-only afterwards and
+ * on the failure item's page.
  */
 import type { APIRequestContext } from '@playwright/test';
 
@@ -50,7 +56,7 @@ test.describe('checklists', () => {
         const saved = page.waitForResponse((r) => /\/checklists\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
         await main.getByRole('button', { name: 'Save as a new version' }).click();
         expect((await saved).status()).toBe(200);
-        await expect(page.getByText('Saved as version 2. Walkthroughs already started stay on version 1 until someone moves them.')).toBeVisible();
+        await expect(page.getByText('Saved as version 2. Checklist records already started stay on version 1 until someone moves them.')).toBeVisible();
         await expect(main.getByText('Version 2: Handover')).toBeVisible();
 
         // The Checklists page lists both scopes.
@@ -67,5 +73,128 @@ test.describe('checklists', () => {
         await page.getByRole('button', { name: 'Archive checklist' }).click();
         expect((await archived).status()).toBe(200);
         await expect(page.getByRole('main').getByText('This checklist is archived: restore it to change it.')).toBeVisible();
+    });
+
+    test('fill in a checklist record on a phone: start, record results, move to a new version, open an item from a Fail, sign off and complete', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const api = page.request;
+        await seed(api, slug);
+        const project = ((await (await api.get(`${base}/projects`)).json()) as Array<{ id: string; keyPrefix: string }>).find((p) => p.keyPrefix === 'DEP')!;
+        const section = (checks: Array<Record<string, unknown>>, sectionKey?: string) => ({ ...(sectionKey ? { sectionKey } : {}), title: 'Keys', signOffRequired: true, defaultSignerUserId: isolatedTenant.ownerUserId, checks });
+        const made = await api.post(`${base}/projects/${project.id}/checklists`, {
+            data: { name: 'Handover', sections: [section([{ title: 'Keys returned' }, { title: 'Logbook signed', failNeedsWorkItem: true }])] },
+        });
+        expect(made.status()).toBe(201);
+        const checklist = ((await made.json()) as { checklist: { id: string; current: { sections: Array<{ sectionKey: string; checks: Array<{ checkKey: string; title: string }> }> } } }).checklist;
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`/t/${slug}/projects/DEP/checklists`);
+        await page.getByRole('navigation', { name: 'Checklists and records' }).getByRole('link', { name: 'Records' }).click();
+        await expect(page).toHaveURL(new RegExp(`/t/${slug}/projects/DEP/checklists/records$`));
+        await page.getByRole('main').getByRole('button', { name: 'Checklist record', exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Start a checklist record' });
+        await dialog.locator('#record-checklist').click();
+        await page.getByRole('option', { name: 'Handover' }).click();
+        const started = page.waitForResponse((r) => r.url().endsWith('/checklist-records') && r.request().method() === 'POST');
+        await dialog.getByRole('button', { name: 'Start checklist record' }).click();
+        expect((await started).status()).toBe(201);
+        await expect(page).toHaveURL(new RegExp(`/t/${slug}/checklists/records/[^/]+$`));
+        const main = page.getByRole('main');
+        await expect(main.getByText('0 of 2 checks recorded')).toBeVisible();
+
+        // A Pass is saved as it is chosen; nothing scrolls sideways on a phone.
+        const saveOf = () => page.waitForResponse((r) => /\/results\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT');
+        let saved = saveOf();
+        await main.getByRole('radiogroup', { name: 'Result of Keys returned' }).getByRole('radio', { name: 'Passed' }).click();
+        expect((await saved).status()).toBe(200);
+        await expect(main.getByText('1 of 2 checks recorded')).toBeVisible();
+        await expect(page.getByTestId('save-state')).toHaveText('All results saved');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+        // A new version of the checklist (one more check): the record offers the move, and its result is carried.
+        const [keys, logbook] = checklist.current.sections[0]!.checks;
+        const next = await api.put(`${base}/projects/${project.id}/checklists/${checklist.id}`, {
+            headers: { 'If-Match': '"1"' },
+            data: {
+                name: 'Handover',
+                sections: [section([{ checkKey: keys!.checkKey, title: 'Keys returned' }, { checkKey: logbook!.checkKey, title: 'Logbook signed', failNeedsWorkItem: true }, { title: 'Alarm set' }], checklist.current.sections[0]!.sectionKey)],
+            },
+        });
+        expect(next.status()).toBe(200);
+        await page.reload();
+        await expect(main.getByText('Version 2 of this checklist has been published.')).toBeVisible();
+        await main.getByRole('button', { name: 'Move to version 2' }).click();
+        const moveDialog = page.getByRole('dialog', { name: 'Move to version 2' });
+        await expect(moveDialog.getByText('1 result is carried')).toBeVisible();
+        await expect(moveDialog.getByText('1 new check', { exact: true })).toBeVisible();
+        const moved = page.waitForResponse((r) => r.url().endsWith('/move') && r.request().method() === 'POST');
+        await moveDialog.getByRole('button', { name: 'Move to version 2' }).click();
+        expect((await moved).status()).toBe(200);
+        await expect(main.getByText('1 of 3 checks recorded')).toBeVisible();
+
+        saved = saveOf();
+        await main.getByRole('radiogroup', { name: 'Result of Alarm set' }).getByRole('radio', { name: 'Not applicable' }).click();
+        expect((await saved).status()).toBe(200);
+
+        // A Fail that needs a work item opens the dialog; the result and the item are saved together.
+        await main.getByRole('radiogroup', { name: 'Result of Logbook signed' }).getByRole('radio', { name: 'Failed' }).click();
+        const failDialog = page.getByRole('dialog', { name: 'Failed check' });
+        await expect(failDialog.getByRole('textbox', { name: 'Title' })).toHaveValue('Failed: Logbook signed');
+        saved = saveOf();
+        await failDialog.getByRole('button', { name: 'Save result and open item' }).click();
+        expect((await saved).status()).toBe(200);
+        await expect(main.getByRole('link', { name: /DEP-1/ })).toBeVisible();
+        await expect(main.getByText('3 of 3 checks recorded')).toBeVisible();
+
+        // The named signer signs the section off, then the record completes.
+        const signed = page.waitForResponse((r) => r.url().endsWith('/sign') && r.request().method() === 'POST');
+        await main.getByRole('button', { name: 'Sign off section 1' }).click();
+        expect((await signed).status()).toBe(200);
+        await expect(main.getByText(/^Signed off by /)).toBeVisible();
+        await page.getByTestId('record-footer').getByRole('button', { name: 'Complete' }).click();
+        const completed = page.waitForResponse((r) => r.url().endsWith('/complete') && r.request().method() === 'POST');
+        await page.getByRole('button', { name: 'Complete checklist record' }).click();
+        expect((await completed).status()).toBe(200);
+        await expect(main.getByText(/^Completed by /)).toBeVisible();
+        await expect(main.getByRole('radiogroup', { name: 'Result of Keys returned' }).getByRole('radio', { name: 'Failed' })).toBeDisabled();
+
+        // The checklist changes again: the completed record stays as it was, and offers no move.
+        const third = await api.put(`${base}/projects/${project.id}/checklists/${checklist.id}`, {
+            headers: { 'If-Match': '"2"' },
+            data: { name: 'Handover', sections: [section([{ checkKey: keys!.checkKey, title: 'Keys handed back' }], checklist.current.sections[0]!.sectionKey)] },
+        });
+        expect(third.status()).toBe(200);
+        await page.reload();
+        await expect(main.getByText(/^Completed by /)).toBeVisible();
+        await expect(main.getByText('Keys returned')).toBeVisible();
+        await expect(main.getByRole('button', { name: /Move to version/ })).toHaveCount(0);
+
+        // The failure item says where it was opened from.
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(`/t/${slug}/work-items/DEP-1`);
+        const section2 = page.getByRole('main').getByRole('region', { name: 'Checklist records' });
+        await expect(section2.getByText('Opened from')).toBeVisible();
+        await expect(section2.getByRole('link', { name: 'Logbook signed in Handover' })).toBeVisible();
+
+        // The Records tab lists it as Completed.
+        await page.goto(`/t/${slug}/checklists/records`);
+        const table = page.getByRole('main').locator('#records-table');
+        await expect(table.getByRole('link', { name: 'Handover' })).toBeVisible();
+        await expect(table.getByText('Completed')).toBeVisible();
+    });
+
+    test('drag a check above another in the editor, beside the Move buttons', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        await seed(page.request, slug);
+        const made = await page.request.post(`/api/t/${slug}/checklists`, { data: { name: 'Drill', sections: [{ title: 'Before', checks: [{ title: 'Exits clear' }, { title: 'Alarm tested' }] }] } });
+        expect(made.status()).toBe(201);
+        const id = ((await made.json()) as { checklist: { id: string } }).checklist.id;
+        await page.goto(`/t/${slug}/checklists/${id}`);
+        const main = page.getByRole('main');
+        await expect(main.getByRole('textbox', { name: 'Check 1' })).toHaveValue('Exits clear');
+        await main.getByTitle('Drag check 2 to move it').dragTo(main.getByRole('textbox', { name: 'Check 1' }), { targetPosition: { x: 20, y: 2 } });
+        await expect(main.getByRole('textbox', { name: 'Check 1' })).toHaveValue('Alarm tested');
+        await expect(page.getByRole('status').filter({ hasText: 'moved to position 1 of 2' })).toHaveCount(1);
     });
 });

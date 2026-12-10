@@ -65,6 +65,7 @@ export async function reserveUploadInTx(db: PrismaTx, ctx: RequestContext, input
         commentId: input.commentId,
         pageId: input.pageId,
         intakeRequestId: input.intakeRequestId,
+        checkResultId: input.checkResultId ?? null,
         placement: input.placement,
         fileName: cleanFileName(input.fileName),
         byteCount: input.byteCount,

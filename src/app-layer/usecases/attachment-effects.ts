@@ -28,6 +28,7 @@ import { FileRepository } from '../repositories/FileRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
+import { ringSignOffsAfterEvidence } from './checklist-record';
 import { emitWatcherActivity } from './work-item-shared';
 
 export interface AfterCheckDeps {
@@ -54,6 +55,8 @@ export async function afterFileCheck(
         if (outcome === 'CLEAN') {
             if (previewKindOf(facts.contentType) === 'image' && deps.enqueueThumbnail) await deps.enqueueThumbnail(storedFileId);
             const at = (deps.now ?? (() => new Date()))();
+            // Evidence of a check result (4.5b): its section may now be ready for its signer.
+            await ringSignOffsAfterEvidence(slugged, storedFileId);
             await emitWatcherActivity(
                 slugged,
                 facts.workItemIds.map((workItemId) => ({

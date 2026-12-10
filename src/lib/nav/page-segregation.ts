@@ -145,6 +145,11 @@ export const SUBPAGES: readonly string[] = [
     '/checklists/new',
     '/projects/[projectKey]/checklists',
     '/projects/[projectKey]/checklists/new',
+    // Sub-phase 4.5b: the Records tab (the workspace's and a
+    // project's) and one record's page.
+    '/checklists/records',
+    '/checklists/records/[recordId]',
+    '/projects/[projectKey]/checklists/records',
 ] as const;
 
 /**

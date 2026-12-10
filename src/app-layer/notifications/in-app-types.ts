@@ -3,7 +3,7 @@
  * notification-settings API.
  *
  * A type is listed ONLY when its emitter asks `isInAppTypeEnabled` before it
- * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`), so the API never offers a mute that
+ * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`, `checklist.ts`), so the API never offers a mute that
  * changes nothing. A new in-app emitter must do both — check the mute list and
  * add its type here — or its type is not listed;
  * `tests/unit/notifications/in-app-types.test.ts` holds the two together.
@@ -32,6 +32,7 @@ import { TIMESHEET_NOTIFICATION_COPY, type TimesheetNotificationType } from './t
 import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from './time-off';
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from './page-mention';
 import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from './page-comment';
+import { CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE, CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE } from './checklist';
 import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './file-held';
 
 export interface InAppNotificationTypeEntry {
@@ -69,5 +70,6 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
             type,
             title: FILE_HELD_NOTIFICATION_COPY[type].title,
         })),
+        { type: CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE, title: CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE },
     ];
 }

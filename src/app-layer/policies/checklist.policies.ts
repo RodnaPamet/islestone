@@ -5,7 +5,7 @@
  * project); `checklists.manage` creates, changes (a new version), archives
  * and restores a project's checklists; a workspace checklist also asks
  * `admin.manage`, as a workspace recipient list does. `checklists.record`
- * is 4.5b's (walkthroughs).
+ * starts a record, records its results and completes it (4.5b).
  *
  * Same semantics as the other policies: the coarse tier applies, and a
  * present granular layer must also grant the key. Each gate is a predicate
@@ -30,6 +30,11 @@ export function mayReadChecklists(ctx: ChecklistViewer): boolean {
     return ctx.permissions.canRead && granted(ctx, (p) => p.checklists?.view);
 }
 
+/** Starting a record and recording its results (4.5b, decision 467). */
+export function mayRecordChecklists(ctx: ChecklistViewer): boolean {
+    return ctx.permissions.canWrite && granted(ctx, (p) => p.checklists?.record);
+}
+
 export function mayManageProjectChecklists(ctx: ChecklistViewer): boolean {
     return ctx.permissions.canWrite && granted(ctx, (p) => p.checklists?.manage);
 }
@@ -46,6 +51,7 @@ export function mayManageChecklistsOf(ctx: ChecklistViewer, projectId: string | 
 export function checklistAffordances(ctx: ChecklistViewer): ChecklistAffordances {
     return {
         view: mayReadChecklists(ctx),
+        record: mayRecordChecklists(ctx),
         manageWorkspaceChecklists: mayManageWorkspaceChecklists(ctx),
         manageProjectChecklists: mayManageProjectChecklists(ctx),
     };
@@ -53,4 +59,8 @@ export function checklistAffordances(ctx: ChecklistViewer): ChecklistAffordances
 
 export function assertCanReadChecklists(ctx: RequestContext) {
     if (!mayReadChecklists(ctx)) throw forbidden('You do not have permission to view checklists.');
+}
+
+export function assertCanRecordChecklists(ctx: RequestContext) {
+    if (!mayRecordChecklists(ctx)) throw forbidden('You do not have permission to record check results.');
 }

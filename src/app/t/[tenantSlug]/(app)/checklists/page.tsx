@@ -9,7 +9,7 @@ import { checklistsPageContext } from '@/lib/server/checklist-pages.server';
  * checklists and every visible project's, each opening its editor. Read under
  * `checklists.view`, asked on the server (a 404 otherwise); "Checklist"
  * creates a workspace checklist only for a viewer who may (decision 467).
- * Its Walkthroughs tab arrives with 4.5b.
+ * Its second tab, Checklist records, is `/checklists/records` (4.5b).
  */
 export default async function ChecklistsPage({ params }: { params: Promise<{ tenantSlug: string }> }) {
     const { tenantSlug } = await params;
@@ -18,6 +18,7 @@ export default async function ChecklistsPage({ params }: { params: Promise<{ ten
     return (
         <ChecklistsView
             scope={{ kind: 'all' }}
+            tabsBase="/checklists"
             title={t('title')}
             description={t('description')}
             projects={projects}

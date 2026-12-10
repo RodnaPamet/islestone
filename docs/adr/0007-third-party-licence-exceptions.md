@@ -1,6 +1,6 @@
 # 0007 — Third-party licence exceptions
 
-Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03; E14, `combine-errors` 3.0.4, with owner decisions 448 to 465, 2026-12-03; the amendment of E12 for the checklist walkthrough's PDF, owner decision 474, 2026-12-03)
+Status: Accepted (owner decisions, 2026-11-18 and 2026-11-19; E10, owner decision 145, 2026-11-20; E11 and E12, owner decisions 380 and 417, 2026-12-03; E13, owner decision 443, 2026-12-03; E14, `combine-errors` 3.0.4, with owner decisions 448 to 465, 2026-12-03; the amendment of E12 for the checklist record's PDF, owner decision 474, 2026-12-03)
 
 ## Context
 
@@ -195,10 +195,10 @@ Sub-phase 4.6 (Electrical design) renders a PDF of a design on the server (owner
 - The font is used only by the PDF rendered in the worker with an MIT-licensed PDF library, with no browser on the server. The web app ships no font file under this entry (the 4.2 map's decision 382 stands).
 - It reopens decision 365 only for 4.6's PDF: 4.1e's page export (Markdown and a print view) is unchanged.
 
-**Amended for the checklist walkthrough's PDF (sub-phase 4.5c).** Owner decision 474, 2026-12-03 (relayed; `docs/porting/maps/4.5.md`, open question 9; ADR 0018 §7):
+**Amended for the checklist record's PDF (sub-phase 4.5c).** Owner decision 474, 2026-12-03 (relayed; `docs/porting/maps/4.5.md`, open question 9; ADR 0018 §7):
 
 - **Two files of one family.** E12's "one pinned font" is one font family: its regular file and its bold file, both OFL-1.1, both covering Cyrillic, pinned together (package and version, or a file record with each file's sha256). No other weight, style or family passes; a third file is an amendment to E12.
-- **A second user.** The same font serves the checklist walkthrough's PDF of sub-phase 4.5 (rendered once in the worker when a walkthrough completes, ADR 0018), as well as 4.6's PDF. Decision 365 is reopened for that PDF too (ADR 0015 §11 amended); 4.1e's page export is unchanged.
+- **A second user.** The same font serves the checklist record's PDF of sub-phase 4.5 (rendered once in the worker when a checklist record completes, ADR 0018), as well as 4.6's PDF. Decision 365 is reopened for that PDF too (ADR 0015 §11 amended); 4.1e's page export is unchanged.
 - **The library is PDFKit** (MIT, 0.21.0 when 4.5c or 4.6g installs it; its eleven dependencies MIT, on the allowlist, no entry needed). Rendering stays in the worker with no browser on the server, and the web app ships no font file under E12. PDFKit 0.20.2 is not taken: its `png-js` 2.0.0 declares no licence and would need an entry of its own.
 - **Who installs it.** Whichever of 4.5c and 4.6g lands first adds PDFKit, the font, the `scripts/licence-exemptions.json` entry citing this ADR, `NOTICE` and `PROVENANCE.md` in its pull request; the other reuses them.
 

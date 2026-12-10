@@ -13,10 +13,15 @@ import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
 import { checklistAffordances, mayManageChecklistsOf, mayReadChecklists } from '@/app-layer/policies/checklist.policies';
+import { mayReadWorkItems } from '@/app-layer/policies/work-item.policies';
 import { getChecklist, listChecklistProjects, type ChecklistProjectRef } from '@/app-layer/usecases/checklist';
+import { getChecklistRecord } from '@/app-layer/usecases/checklist-record';
+import { getWorkItemViewConfig } from '@/app-layer/usecases/work-item-views';
 import { listWorkItemTypes } from '@/app-layer/usecases/work-item-type';
 import type { RequestContext } from '@/app-layer/types';
 import type { ChecklistAffordances, ChecklistData } from '@/lib/checklists/types';
+import type { ChecklistRecordData } from '@/lib/checklists/record-types';
+import type { WorkItemViewConfig } from '@/lib/work-items/types';
 import { isAppError } from '@/lib/errors/types';
 
 /** A failure item type the editor offers. */
@@ -100,5 +105,46 @@ export function newChecklistContext(tenantSlug: string, keyPrefix: string | null
         }
         if (!mayManageChecklistsOf(ctx, project?.id ?? null)) notFound();
         return { checklist: null, project, canManage: true, types: await typeOptions(ctx) };
+    });
+}
+
+/** The Records tab (4.5b): every visible project's records, and whether the viewer may start one (`checklists.record`). */
+export function recordsPageContext(tenantSlug: string): Promise<{ projects: ChecklistProjectRef[]; canStart: boolean }> {
+    return orNotFound(async () => {
+        const ctx = await readerContext(tenantSlug);
+        return { projects: await listChecklistProjects(ctx), canStart: checklistAffordances(ctx).record };
+    });
+}
+
+/** A project's Records tab (4.5b): nothing is started in an archived project. */
+export function projectChecklistRecordsPageContext(tenantSlug: string, keyPrefix: string): Promise<{ project: ChecklistProjectRef; canStart: boolean }> {
+    return orNotFound(async () => {
+        const ctx = await readerContext(tenantSlug);
+        const project = (await listChecklistProjects(ctx)).find((p) => p.keyPrefix === keyPrefix);
+        if (!project) notFound();
+        return { project, canStart: checklistAffordances(ctx).record && !project.archived };
+    });
+}
+
+/**
+ * One record's page (4.5b): the record with its viewer's
+ * affordances (decided by its own read), and the work-item view
+ * configuration of its project for the failure item's dialog, read only for
+ * a viewer who reads work items (`null` otherwise: the dialog then links an
+ * existing item only when the server says so).
+ */
+export function recordPageContext(tenantSlug: string, recordId: string): Promise<{ record: ChecklistRecordData; config: WorkItemViewConfig | null }> {
+    return orNotFound(async () => {
+        const ctx = await readerContext(tenantSlug);
+        const record = await getChecklistRecord(ctx, recordId);
+        let config: WorkItemViewConfig | null = null;
+        if (mayReadWorkItems(ctx)) {
+            try {
+                config = await getWorkItemViewConfig(ctx, { projectKeyPrefix: record.project.keyPrefix });
+            } catch (err) {
+                if (!(isAppError(err) && (err.status === 403 || err.status === 404))) throw err;
+            }
+        }
+        return { record, config };
     });
 }

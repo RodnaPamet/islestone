@@ -8,8 +8,9 @@
  * its suggested signer; the checklist's recipient list. "Save" writes the
  * next version and says so; a version never changes, so the versions list is
  * read-only. Reordering is "Move up" and "Move down" on each section and
- * check, announced in a live region (as a project's milestones); dragging is
- * not built in 4.5a.
+ * check, announced in a live region (as a project's milestones), and since
+ * 4.5b (decision 527) dragging a section or a check by its handle beside
+ * them (`use-checklist-dnd.ts`; a check may be dropped into another section).
  *
  * The editor keeps each section's and check's key from the version it was
  * opened on and sends it back, so "the same check" survives an edit or a
@@ -20,10 +21,10 @@
  */
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
-import { Plus } from '@inflect/ui/components/ui/icons/nucleo';
+import { GripDotsVertical, Plus } from '@inflect/ui/components/ui/icons/nucleo';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useUsableRecipientLists, useWorkspaceRecipientLists } from '@/components/recipient-lists/use-recipient-lists';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
@@ -51,7 +52,24 @@ import { useTenantHref } from '@/lib/tenant-context-provider';
 
 import { ChecklistVersionsList } from './ChecklistVersionsList';
 import { useChecklist, useChecklistWrites } from './data/use-checklists';
-import { addCheck, addSection, draftOf, draftToInput, emptyDraft, moveCheck, moveSection, removeCheck, removeSection, type CheckDraft, type ChecklistDraft, type SectionDraft } from './checklist-draft';
+import {
+    addCheck,
+    addSection,
+    draftOf,
+    draftToInput,
+    emptyDraft,
+    moveCheck,
+    moveSection,
+    placeCheck,
+    placeSection,
+    positionOf,
+    removeCheck,
+    removeSection,
+    type CheckDraft,
+    type ChecklistDraft,
+    type SectionDraft,
+} from './checklist-draft';
+import { useChecklistDropMonitor, useChecklistRow, type ChecklistDrop, type ChecklistRowKind } from './use-checklist-dnd';
 
 export interface ChecklistEditorProps {
     /** The checklist as the server read it; `null` for a new one. */
@@ -60,6 +78,43 @@ export interface ChecklistEditorProps {
     project: { id: string; name: string; keyPrefix: string; archived: boolean } | null;
     canManage: boolean;
     types: ReadonlyArray<{ id: string; name: string }>;
+}
+
+/**
+ * A section's or a check's row: dragged by its handle (pointer only; "Move up"
+ * and "Move down" are the keyboard's), and a drop target for the rows that may
+ * land on it.
+ */
+function DragRow({
+    kind,
+    localId,
+    enabled,
+    handleLabel,
+    className,
+    testId,
+    children,
+}: {
+    kind: ChecklistRowKind;
+    localId: string;
+    enabled: boolean;
+    handleLabel: string;
+    className: string;
+    testId: string;
+    children: ReactNode;
+}) {
+    const ref = useRef<HTMLLIElement | null>(null);
+    const handleRef = useRef<HTMLSpanElement | null>(null);
+    useChecklistRow(ref, handleRef, kind, localId, enabled);
+    return (
+        <li ref={ref} className={className} data-testid={testId}>
+            {enabled && (
+                <span ref={handleRef} title={handleLabel} className="float-right ml-2 inline-flex size-8 cursor-grab items-center justify-center rounded text-content-muted hover:bg-bg-muted" data-testid={`${testId}-handle`}>
+                    <GripDotsVertical aria-hidden className="size-4" />
+                </span>
+            )}
+            {children}
+        </li>
+    );
 }
 
 /** The refusal a person reads: the server's sentence, or `fallback`. */
@@ -114,6 +169,27 @@ export function ChecklistEditor({ initial, project, canManage, types }: Checklis
         setDraft((d) => moveCheck(d, sectionIndex, index, by));
         setAnnouncement(t('movedCheck', { title: check.title || t('untitled'), position: index + by + 1, count: section.checks.length }));
     };
+
+    // A drop (pointer): the same pure moves, announced as the buttons' are.
+    const draftRef = useRef(draft);
+    useEffect(() => {
+        draftRef.current = draft;
+    }, [draft]);
+    const onDrop = useCallback(
+        (drop: ChecklistDrop) => {
+            const before = draftRef.current;
+            const after = drop.kind === 'section' ? placeSection(before, drop.fromId, drop.toId, drop.edge) : placeCheck(before, drop.checkId, drop.target);
+            if (after === before) return;
+            setDraft(after);
+            const id = drop.kind === 'section' ? drop.fromId : drop.checkId;
+            const place = positionOf(after, drop.kind, id);
+            const rowTitle = drop.kind === 'section' ? after.sections.find((sec) => sec.localId === id)?.title : after.sections.flatMap((sec) => sec.checks).find((c) => c.localId === id)?.title;
+            if (place) setAnnouncement(t(drop.kind === 'section' ? 'movedSection' : 'movedCheck', { title: rowTitle || t('untitled'), position: place.position, count: place.count }));
+        },
+        [t],
+    );
+    const sectionsRef = useRef<HTMLOListElement | null>(null);
+    useChecklistDropMonitor(onDrop, sectionsRef, editable);
 
     async function save() {
         const input: ChecklistContentInput = draftToInput(draft, projectId !== null);
@@ -215,9 +291,17 @@ export function ChecklistEditor({ initial, project, canManage, types }: Checklis
                     <p className="text-sm text-content-muted">{t('counts', { sections: draft.sections.length, checks: checkCount })}</p>
                 </div>
                 {draft.sections.length === 0 && <p className="text-sm text-content-muted">{t('noSections')}</p>}
-                <ol className="space-y-default">
+                <ol className="space-y-default" ref={sectionsRef}>
                     {draft.sections.map((section, si) => (
-                        <li key={section.localId} className="space-y-tight rounded-md border border-border-subtle p-default" data-testid="checklist-section">
+                        <DragRow
+                            key={section.localId}
+                            kind="section"
+                            localId={section.localId}
+                            enabled={editable}
+                            handleLabel={t('dragSection', { position: si + 1 })}
+                            className="space-y-tight rounded-md border border-border-subtle p-default"
+                            testId="checklist-section"
+                        >
                             <div className="flex flex-wrap items-end gap-tight">
                                 <FormField label={t('sectionTitle', { position: si + 1 })} className="min-w-0 flex-1">
                                     <Input
@@ -267,7 +351,15 @@ export function ChecklistEditor({ initial, project, canManage, types }: Checklis
                             )}
                             <ol className="space-y-tight">
                                 {section.checks.map((check, ci) => (
-                                    <li key={check.localId} className="space-y-tight rounded-md border border-border-subtle p-tight" data-testid="checklist-check">
+                                    <DragRow
+                                        key={check.localId}
+                                        kind="check"
+                                        localId={check.localId}
+                                        enabled={editable}
+                                        handleLabel={t('dragCheck', { position: ci + 1 })}
+                                        className="space-y-tight rounded-md border border-border-subtle p-tight"
+                                        testId="checklist-check"
+                                    >
                                         <div className="flex flex-wrap items-end gap-tight">
                                             <FormField label={t('checkTitle', { position: ci + 1 })} className="min-w-0 flex-1">
                                                 <Input
@@ -328,7 +420,7 @@ export function ChecklistEditor({ initial, project, canManage, types }: Checklis
                                                 />
                                             </FormField>
                                         )}
-                                    </li>
+                                    </DragRow>
                                 ))}
                             </ol>
                             {editable && (
@@ -340,7 +432,7 @@ export function ChecklistEditor({ initial, project, canManage, types }: Checklis
                                     onClick={() => setDraft((d) => addCheck(d, si))}
                                 />
                             )}
-                        </li>
+                        </DragRow>
                     ))}
                 </ol>
                 {editable && (

@@ -84,6 +84,11 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // the other writes' 400 ms, a file's preview at 80 / 200 ms, both enforced like the others.
     'upload-start': { '10k': { p95: 400 }, '100k': { p95: 400 } },
     'file-preview': { '10k': { p50: 80, p95: 200 }, '100k': { p50: 80, p95: 200 } },
+    // 4.5b's (docs/porting/maps/4.5.md, "Performance"), in decision 167's terms: the records list at the list's
+    // budget, a 300-check record at the detail sheet's, a result's write at the writes' 400 ms.
+    'checklist-records-list': { '10k': { p50: 80, p95: 200 }, '100k': { p50: 100, p95: 250 } },
+    'checklist-record-open': { '10k': { p50: 150, p95: 350 }, '100k': { p50: 150, p95: 350 } },
+    'check-result-save': { '10k': { p95: 400 }, '100k': { p95: 400 } },
 };
 const DECIDED_BROWSER: Record<string, number> = { list: 1300, board: 2000, detail: 600, timeline: 2000 };
 /**
@@ -183,7 +188,7 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'check-result-save', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));

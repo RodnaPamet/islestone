@@ -21,6 +21,8 @@ A notice names what changed and nothing else (ADR 0005 §4, decision 428). The o
 | `cycle`, `milestone` | `op`, `id` (a milestone also `projectId`) | their writes |
 | `savedView` | `op`, `id`, `userId` for a personal view | a saved view's writes |
 | `notification` | `userId` | every bell row written (decision 426) |
+| `checklist` | `op` (`upsert`), `id`, `projectId` (none for a workspace checklist) | a checklist created, saved as a new version, archived or restored (4.5b) |
+| `checklistRecord` | `op` (`upsert`), `id`, `projectId`, `version` | every write to a checklist record, its results, its evidence and its sign-offs (4.5b) |
 
 As built: a `cycle` notice carries no `version` and a `milestone` notice carries its `projectId` (so the filter can hold it to the project's visibility); `tests/unit/live/notice-schema-and-filter.test.ts` plants a title, a name, a body and an unknown key in every kind and expects each refused.
 
@@ -106,6 +108,10 @@ Every view decision 429 names hears its notices through `useChangeNotices`, and 
 A cycle's and a milestone's counts and burn-up follow their own notice and the catch-up, never every change to an item in them (decision 498): the items list under them is live, and the counts catch up on the next notice of their own, a resync or focus. The command palette's search (`/search`, and 4.1f's Pages group, `/search/pages`) is not a live view: decision 429 does not name it, and an open palette reads as the person types, outside SWR.
 
 Each re-read of the rows above goes through `useLiveRevalidate(kinds, keysOf)` (`live-updates.tsx`): the hook names the reads a notice concerns (a path ending `$` names that read alone; otherwise a prefix), and they are revalidated once for a burst, 500 ms after the first notice. SWR fetches only a read a component has mounted. The infinite reads (the lists, the Inbox) hear `useLiveResync` themselves.
+
+### Checklists and records (4.5b)
+
+Both kinds go to holders of `checklists.view` who see the notice's project (a workspace checklist's notice to every holder). An open checklist record reads again on its own `checklistRecord` notice and on any `checklist` notice (a newer version may exist now); the Checklist records lists and an item's "Checklist records" section read again on either kind. Nothing is placed from a notice: a checklist record is read whole. A failure item a Fail opened reaches mounted lists through its own `workItem` notice, as any create. A checklist's list and its editor do not read again on a notice: the editor holds a draft, and its save names the version it started from.
 
 ### Placing work items (decision 430)
 

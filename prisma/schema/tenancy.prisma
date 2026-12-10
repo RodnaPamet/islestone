@@ -137,6 +137,10 @@ model Tenant {
   fileSettings                    TenantFileSettings?
   // Sub-phase 4.5a: checklists and their versions (ADR 0018).
   checklists                      Checklist[]
+  // Sub-phase 4.5b: records, check results and sign-offs.
+  checklistRecords           ChecklistRecord[]
+  checkResults                    CheckResult[]
+  checklistSignOffs               ChecklistSignOff[]
   checklistVersions               ChecklistVersion[]
   checklistSections               ChecklistSection[]
   checklistChecks                 ChecklistCheck[]
@@ -302,4 +306,6 @@ model User {
   timesheets    Timesheet[]    @relation("TimesheetPerson")
   // Sub-phase 3.4d: the person's member-level billable rates (ADR 0012 §6).
   billableRates BillableRate[] @relation("BillableRateMember")
+  /// Sub-phase 4.5b: the sign-offs that name this person.
+  checklistSignOffs ChecklistSignOff[] @relation("ChecklistSignOffSigner")
 }

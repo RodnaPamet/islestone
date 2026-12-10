@@ -46,13 +46,17 @@ export const ChangeNoticeSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('savedView'), op: UpsertOrDelete, id: Id, userId: Id.optional() }).strict(),
     z.object({ kind: z.literal('notification'), userId: Id }).strict(),
     z.object({ kind: z.literal('pageTree'), projectId: Id.optional() }).strict(),
+    // Sub-phase 4.5b: a checklist (or a new version of it) changed; `projectId` absent for a workspace checklist.
+    z.object({ kind: z.literal('checklist'), op: z.literal('upsert'), id: Id, projectId: Id.optional() }).strict(),
+    // Sub-phase 4.5b: a record, one of its results or sign-offs, or its evidence changed.
+    z.object({ kind: z.literal('checklistRecord'), op: z.literal('upsert'), id: Id, projectId: Id, version: Version }).strict(),
 ]);
 export type ChangeNotice = z.infer<typeof ChangeNoticeSchema>;
 export type ChangeNoticeKind = ChangeNotice['kind'];
 
 /** Every kind, in the schema's order (the metric's attribute values). */
 export const CHANGE_NOTICE_KINDS: readonly ChangeNoticeKind[] = [
-    'access', 'page', 'workItem', 'workItemOrder', 'workItemPart', 'resync', 'project', 'cycle', 'milestone', 'savedView', 'notification', 'pageTree',
+    'access', 'page', 'workItem', 'workItemOrder', 'workItemPart', 'resync', 'project', 'cycle', 'milestone', 'savedView', 'notification', 'pageTree', 'checklist', 'checklistRecord',
 ];
 
 /** A serialised notice is at most this long (ADR 0005 §8). */

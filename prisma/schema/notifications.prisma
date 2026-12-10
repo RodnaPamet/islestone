@@ -210,8 +210,10 @@ model RecipientList {
   typeReviewSteps WorkItemTypeReviewStepReviewer[]
   /// The time tracking settings that name this list for submitted weeks (3.4c, decision 269).
   timeSettings    TenantTimeSettings[]
-  /// The checklists that name this list as their walkthroughs' default (4.5a, rule 14).
+  /// The checklists that name this list as their records' default (4.5a, rule 14).
   checklists      Checklist[]
+  /// The records that name this list (4.5b).
+  checklistRecords ChecklistRecord[]
 
   @@unique([id, tenantId])
   @@index([tenantId, projectId, archivedAt])

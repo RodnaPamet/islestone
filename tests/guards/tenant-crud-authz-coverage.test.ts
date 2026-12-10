@@ -20,7 +20,7 @@ import { gitFiles } from '../helpers/git-files';
 
 const ROOT = path.resolve(__dirname, '../..');
 const T = 'src/app/api/t/[tenantSlug]';
-const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'checklists', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
+const ROOTS = ['work-items', 'projects', 'teams', 'work-item-types', 'labels', 'views', 'cycles', 'project-templates', 'intake', 'search', 'recipient-lists', 'checklists', 'checklist-records', 'working-calendar', 'goals', 'initiatives', 'roadmap', 'time-entries', 'time-settings', 'timesheets', 'workload', 'workload-settings', 'members', 'time-off', 'billable-rates', 'time-totals', 'analytics', 'dashboards', 'file-settings', 'file-usage', 'uploads', 'files'].map((r) => `${T}/${r}/`);
 
 type Spec = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', string>>;
 const W = `${T}/work-items`;
@@ -88,6 +88,19 @@ const SPEC: Readonly<Record<string, Spec>> = {
     [`${T}/checklists/[checklistId]/restore/route.ts`]: { POST: 'checklists.manage' },
     [`${T}/checklists/[checklistId]/versions/route.ts`]: { GET: 'checklists.view' },
     [`${T}/checklists/[checklistId]/versions/[number]/route.ts`]: { GET: 'checklists.view' },
+    // Sub-phase 4.5b: records.
+    [`${T}/checklist-records/route.ts`]: { GET: 'checklists.view', POST: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/route.ts`]: { GET: 'checklists.view', PUT: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/results/[checkId]/route.ts`]: { PUT: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/results/[checkId]/attachments/route.ts`]: { GET: 'checklists.view' },
+    [`${T}/checklist-records/[recordId]/results/[checkId]/attachments/[attachmentId]/route.ts`]: { DELETE: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/sign-offs/[sectionId]/route.ts`]: { PUT: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/sign-offs/[sectionId]/sign/route.ts`]: { POST: 'checklists.view' },
+    [`${T}/checklist-records/[recordId]/move-preview/route.ts`]: { GET: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/move/route.ts`]: { POST: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/complete/route.ts`]: { POST: 'checklists.record' },
+    [`${T}/checklist-records/[recordId]/cancel/route.ts`]: { POST: 'checklists.record' },
+    [`${T}/work-items/[workItemId]/checklist-records/route.ts`]: { GET: 'work_items.view' },
     [`${T}/projects/[projectId]/checklists/route.ts`]: { GET: 'checklists.view', POST: 'checklists.manage' },
     [`${T}/projects/[projectId]/checklists/[checklistId]/route.ts`]: { PUT: 'checklists.manage' },
     [`${T}/projects/[projectId]/checklists/[checklistId]/archive/route.ts`]: { POST: 'checklists.manage' },

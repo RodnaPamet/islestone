@@ -72,6 +72,11 @@ export const NOT_ITEM_ACTIVITY: ReadonlySet<string> = new Set([
     'WORK_ITEM_REVIEW_RETURNED',
     'WORK_ITEM_REVIEW_COMPLETED',
     'WORK_ITEM_REVIEWERS_WITHDRAWN_ON_MEMBER_REMOVAL',
+    // Checklist records (4.5b): refusal reasons of a check result's failure item, never audit actions.
+    'WORK_ITEM_REQUIRED',
+    'WORK_ITEM_ONLY_ON_FAIL',
+    'WORK_ITEM_NOT_USABLE',
+    'WORK_ITEM_NOT_IN_PROJECT',
 ]);
 
 export function activityPhraseKey(action: string | undefined): string {

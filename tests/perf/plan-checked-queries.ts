@@ -4,7 +4,7 @@
  * checks on the seeded database, and the repository methods each one runs.
  *
  * A repository method that reads `WorkItem`, `Comment`, `SearchVector`,
- * (3.4b) `TimeEntry`, (3.6a) `WorkItemTransition` or (4.1a) `Page` is
+ * (3.4b) `TimeEntry`, (3.6a) `WorkItemTransition`, (4.1a) `Page` or (4.5b) `CheckResult` is
  * either named by a query here or carries a reason in `PLAN_CHECK_EXEMPT`
  * (`tests/guards/plan-checked-queries-coverage.test.ts`): a new list query
  * cannot avoid the check. `tests/perf/plans.test.ts` holds one runner per
@@ -415,6 +415,45 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers: 3300,
         maxBuffers100k: 6000,
     },
+    // ── 4.5b records (decision 528; docs/performance.md, "Checklist records (4.5b)") ──
+    // `CheckResult` is a guarded table since 4.5b. The records list (a project's by status, every visible
+    // project's, one checklist's) reads `ChecklistRecord`, which is not guarded (a workspace holds hundreds, and
+    // the planner may read a small one whole), then its counts: one grouped read of the page's results on
+    // (tenantId, recordId) and one of their versions' checks. A record's view reads its results by
+    // `recordId` and its evidence summary by `checkResultId IN` the same results. An item's section reads the
+    // records against it and the one result it was opened from, by `workItemId`. A result's evidence list, the
+    // per-result count and the file check's follow-up read one result's or one file's attachments.
+    // Measured on a fresh 10k seed (2026-12-10, after the rebase onto 4.4c, with evidence on 3 % of results):
+    // 252, 316, 9 and 13 buffers; each budget about twice that (the two small ones with room for an index level). The 100k budgets are estimates (a record's own rows do not grow
+    // with the workspace) until the nightly 100k run measures them.
+    {
+        name: 'checklist records: the list and its counts',
+        methods: ['ChecklistRecordRepository.countsFor'],
+        indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key'],
+        maxBuffers: 550,
+        maxBuffers100k: 700,
+    },
+    {
+        name: 'checklist record: its results and evidence (300 checks)',
+        methods: ['ChecklistRecordRepository.results', 'ChecklistRecordRepository.evidenceOf'],
+        indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key', 'Attachment_tenantId_checkResultId_idx'],
+        maxBuffers: 700,
+        maxBuffers100k: 800,
+    },
+    {
+        name: 'checklist records: against an item, and "Opened from"',
+        methods: ['ChecklistRecordRepository.resultsNamingItem'],
+        indexes: ['CheckResult_tenantId_workItemId_idx'],
+        maxBuffers: 40,
+        maxBuffers100k: 60,
+    },
+    {
+        name: "evidence: one result's files",
+        methods: ['FileRepository.listCheckResultAttachments', 'ChecklistRecordRepository.countEvidence', 'FileRepository.checkResultsOfFile'],
+        indexes: ['Attachment_tenantId_checkResultId_idx', 'Attachment_tenantId_storedFileId_idx'],
+        maxBuffers: 40,
+        maxBuffers100k: 60,
+    },
     {
         name: 'search: page contents and snippets',
         methods: ['PageSearchVectorRepository.matchPages', 'PageRepository.findSearchRows', 'PageCommentRepository.searchSnippetBodies'],
@@ -510,6 +549,10 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
  * "too hard to set up".
  */
 export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
+    'ChecklistRecordRepository.resultOf': 'one result by its unique key (a record and a check; the result write, 4.5b)',
+    'ChecklistRecordRepository.resultById': 'one result by primary key (the evidence routes, 4.5b)',
+    'ChecklistRecordRepository.evidenceProjectOf': 'one result by primary key, joined to its record and project (the evidence gate, 4.5b)',
+    'ChecklistRecordRepository.lockEvidenceTarget': 'one result by primary key, then its record locked and its section read by primary keys (4.5b)',
     'FileRepository.workItemIsLive': 'one item by primary key (the file check\'s claim, 4.4a)',
     'FileRepository.pageIsLive': 'one page by primary key (the file check\'s claim, 4.4a)',
     'PageCommentRepository.isLive': "one comment by primary key, narrowed to its page (a read of one of a page comment's files, 4.4c)",

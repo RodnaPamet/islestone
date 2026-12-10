@@ -141,6 +141,10 @@ enum NotificationType {
   /// Sub-phase 4.4b: a file you attached could not be checked for malware and
   /// is held; bell only, never the file's name.
   FILE_UNCHECKED
+  /// Sub-phase 4.5b: a section of a checklist record is ready for your
+  /// sign-off, you were newly named its signer, or a sign-off needs a signer
+  /// named (rule 11); never a remark or a check's text.
+  CHECKLIST_SIGN_OFF_REQUESTED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -187,6 +191,10 @@ enum EmailNotificationType {
   /// when your preference says so (owner decision 364; the default); never
   /// the page's text.
   PAGE_MENTIONED
+  /// Sub-phase 4.5b: a section of a checklist record is ready for your
+  /// sign-off, mailed at once when your preference says so (the default);
+  /// never a remark or a check's text.
+  CHECKLIST_SIGN_OFF_REQUESTED
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,
@@ -554,12 +562,31 @@ enum FileCheck {
 
 /// What an attachment is placed on (sub-phase 4.4a; ADR 0017; ADR 0002: an
 /// attachment is a sub-resource of its parent). A CHECK names the parent
-/// columns each kind sets. 4.5 widens it with a check result.
+/// columns each kind sets. 4.5b widened it with a check result: evidence of
+/// one result of a checklist record (`checkResultId`), added alone in
+/// migration `20270114120000_attachment_parent_check_result`.
 enum AttachmentParent {
   WORK_ITEM
   COMMENT
   PAGE
   INTAKE_REQUEST
+  CHECK_RESULT
+}
+
+/// A checklist record's life (sub-phase 4.5b; ADR 0018; ADR 0006
+/// "Checklist record"): Started, then Completed or Cancelled, and never back.
+enum ChecklistRecordStatus {
+  STARTED
+  COMPLETED
+  CANCELLED
+}
+
+/// What a check result says (sub-phase 4.5b; decision 469; ADR 0006 "Check
+/// result"). The values are the map's; the word "Pass" alone names nothing.
+enum CheckResultValue {
+  PASSED
+  FAILED
+  NOT_APPLICABLE
 }
 
 /// How an attachment is shown (ADR 0017): LISTED under its parent, or

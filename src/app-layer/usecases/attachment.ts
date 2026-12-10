@@ -32,9 +32,11 @@ import type { Readable } from 'node:stream';
 import { enqueue } from '../jobs/queue';
 import { logEvent } from '../events/audit';
 import { mayAllowFiles, mayAttachToItem, mayCommentOnWorkItems, mayRemoveCommentAttachment } from '../policies/attachment.policies';
+import { mayReadChecklists, mayRecordChecklists } from '../policies/checklist.policies';
 import { assertCanReadPages } from '../policies/page.policies';
 import { visibleProjects } from '../policies/project-visibility';
 import { assertCanCommentOnWorkItems, assertCanEditWorkItems, assertCanReadWorkItems, mayEditWorkItems } from '../policies/work-item.policies';
+import { ChecklistRecordRepository } from '../repositories/ChecklistRecordRepository';
 import { FileRepository, type AttachmentReadRow, type FileParentColumns, type FileUploadRow } from '../repositories/FileRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { SearchVectorRepository } from '../repositories/SearchVectorRepository';
@@ -56,6 +58,7 @@ import {
     type FileReadAs,
     type WorkItemAttachmentsData,
 } from '@/lib/files/attachments';
+import { ATTACHMENTS_PER_CHECK_RESULT } from '@/lib/checklists/record-types';
 import { createDownloadToken, downloadTokenRefusal } from '@/lib/files/download-token';
 import { release } from '@/lib/files/limits';
 import { scannerAnswers } from '@/lib/files/scanner-health';
@@ -73,13 +76,12 @@ export const ITEM_UPLOADS: UploadSurface = { kind: 'items' };
 /** The parents `POST /uploads` takes (a page's go through `startPageUpload`, 4.4c; intake requests are 4.4d's). */
 export const UPLOAD_PARENTS = ['WORK_ITEM', 'COMMENT'] as const;
 export type UploadParent = (typeof UPLOAD_PARENTS)[number];
+/** Evidence of a check result (4.5b): an upload names the result, never an item. */
+export const EVIDENCE_UPLOAD_PARENT = 'CHECK_RESULT' as const;
 
-export interface StartUploadInput {
-    parent: UploadParent;
-    workItemId: string;
-    fileName: string;
-    byteCount: bigint;
-}
+export type StartUploadInput =
+    | { parent: UploadParent; workItemId: string; fileName: string; byteCount: bigint }
+    | { parent: typeof EVIDENCE_UPLOAD_PARENT; checkResultId: string; fileName: string; byteCount: bigint };
 
 export function storageOff(): AppError {
     return new AppError('File storage is not set up on this deployment.', 'SERVICE_UNAVAILABLE', 503, true, { reason: 'FILE_STORAGE_OFF' });
@@ -120,7 +122,8 @@ export async function refuseFileWrite(ctx: RequestContext, entity: string, entit
 function uploadParentColumns(input: StartUploadInput): FileParentColumns {
     return {
         parent: input.parent,
-        workItemId: input.workItemId,
+        workItemId: input.parent === 'CHECK_RESULT' ? null : input.workItemId,
+        checkResultId: input.parent === 'CHECK_RESULT' ? input.checkResultId : null,
         commentId: null,
         pageId: null,
         intakeRequestId: null,
@@ -132,9 +135,31 @@ function uploadParentColumns(input: StartUploadInput): FileParentColumns {
  * A tus creation (`POST /uploads`): the checks, then the reservation and the
  * row in one transaction. Returns the row, whose id is the tus upload id.
  */
+/**
+ * The result an evidence file is for, its record's row locked: 404 when
+ * the caller cannot see its project, 409 with the record's own reason
+ * when it takes no file any more (4.5b; the trigger
+ * `check_result_attachment_frozen` holds the same rule).
+ */
+export async function assertEvidenceTarget(db: PrismaTx, ctx: RequestContext, checkResultId: string) {
+    const target = await ChecklistRecordRepository.lockEvidenceTarget(db, ctx, checkResultId);
+    const v = await visibleProjects(ctx, db);
+    if (!target || !target.projectLive || (v.kind !== 'ALL' && !v.projectIds.includes(target.projectId))) throw notFound('Check result not found');
+    if (target.status === 'COMPLETED') throw new ConflictError('The checklist record is completed.', { reason: 'RECORD_COMPLETED' });
+    if (target.status === 'CANCELLED') throw new ConflictError('The checklist record is cancelled.', { reason: 'RECORD_CANCELLED' });
+    if (target.projectArchived) throw new ConflictError('The project is archived; unarchive it to change its checklist records.', { reason: 'PROJECT_ARCHIVED' });
+    if (target.removed) throw notFound('Check result not found');
+    if (target.signed) throw new ConflictError('This section is signed off; its results and evidence no longer change.', { reason: 'SECTION_SIGNED' });
+    if (target.waiting) throw new ConflictError('An earlier section waits for its sign-off.', { reason: 'SECTION_NOT_OPEN' });
+    return target;
+}
+
 export async function startUpload(ctx: RequestContext, input: StartUploadInput, now: Date = new Date()): Promise<FileUploadRow> {
     assertCanReadWorkItems(ctx);
-    if (input.parent === 'WORK_ITEM' ? !mayEditWorkItems(ctx) : !mayCommentOnWorkItems(ctx)) {
+    if (input.parent === 'CHECK_RESULT') {
+        // Evidence (4.5b; owner decision 539): the record's own write key, asked here past the route's.
+        if (!mayRecordChecklists(ctx)) await refuseFileWrite(ctx, 'CheckResult', input.checkResultId, 'EVIDENCE_NEEDS_RECORD', 'You cannot attach files here.');
+    } else if (input.parent === 'WORK_ITEM' ? !mayEditWorkItems(ctx) : !mayCommentOnWorkItems(ctx)) {
         await refuseFileWrite(ctx, 'WorkItem', input.workItemId, input.parent === 'WORK_ITEM' ? 'ATTACH_NEEDS_EDIT' : 'ATTACH_NEEDS_COMMENT', 'You cannot attach files here.');
     }
     if (input.byteCount <= BigInt(0)) throw badRequest('An empty file cannot be attached.', { reason: 'FILE_EMPTY' });
@@ -146,11 +171,16 @@ export async function startUpload(ctx: RequestContext, input: StartUploadInput, 
         if (settings && !settings.attachmentsOn) {
             throw new ConflictError('Attachments are turned off in this workspace.', { reason: 'ATTACHMENTS_OFF' });
         }
+        if (input.parent === 'CHECK_RESULT') {
+            await assertEvidenceTarget(db, ctx, input.checkResultId);
+            if ((await ChecklistRecordRepository.countEvidence(db, ctx, input.checkResultId, now)) >= ATTACHMENTS_PER_CHECK_RESULT) throw tooMany(ATTACHMENTS_PER_CHECK_RESULT);
+        } else {
         await loadWritableItem(db, ctx, await visibleProjects(ctx, db), input.workItemId);
         if (input.parent === 'WORK_ITEM') {
             if ((await FileRepository.countItemAttachments(db, ctx, input.workItemId, now)) >= ATTACHMENTS_PER_PARENT) throw tooMany(ATTACHMENTS_PER_PARENT);
         } else if ((await FileRepository.countCommentDrafts(db, ctx, input.workItemId, now)) >= COMMENT_UPLOADS_MAX) {
             throw tooMany(COMMENT_UPLOADS_MAX);
+        }
         }
         const upload = await reserveUploadInTx(db, ctx, { ...uploadParentColumns(input), fileName: input.fileName, byteCount: input.byteCount, completed: false }, now);
         await logEvent(db, ctx, {
@@ -159,7 +189,11 @@ export async function startUpload(ctx: RequestContext, input: StartUploadInput, 
             entityId: upload.id,
             details: 'An upload was started',
             detailsJson: { category: 'entity_lifecycle', entityName: 'FileUpload', operation: 'created' },
-            metadata: { parent: input.parent, workItemId: input.workItemId, byteCount: Number(input.byteCount) },
+            metadata: {
+                parent: input.parent,
+                ...(input.parent === 'CHECK_RESULT' ? { checkResultId: input.checkResultId } : { workItemId: input.workItemId }),
+                byteCount: Number(input.byteCount),
+            },
         });
         return upload;
     });
@@ -179,7 +213,8 @@ export async function assertOwnUpload(ctx: RequestContext, uploadId: string, now
     }
     // An upload is reached only through its own parent's routes (4.4c): an
     // item's under the work-item keys, a page's under the pages keys.
-    if (surface.kind === 'items' ? upload.workItemId === null : upload.pageId !== surface.pageId) throw notFound('Upload not found');
+    // Evidence of a check result (4.5b; owner decision 539) goes through the items' route and names no item.
+    if (surface.kind === 'items' ? upload.workItemId === null && upload.checkResultId === null : upload.pageId !== surface.pageId) throw notFound('Upload not found');
     return upload;
 }
 
@@ -197,6 +232,19 @@ export async function finishUpload(ctx: RequestContext, uploadId: string, now: D
         if (!upload || upload.uploadedByUserId !== ctx.userId) throw notFound('Upload not found');
         if (upload.completedAt === null) await FileRepository.completeUpload(db, ctx, upload.id, now);
         if (upload.storedFileId !== null || upload.failure !== null) return { attachmentId: null };
+        if (upload.parent === 'CHECK_RESULT') {
+            // Evidence (4.5b): bound only while its result still takes a file. A
+            // result frozen meanwhile ends the upload as its parent being gone,
+            // as the file check does, instead of meeting the trigger.
+            const target = upload.checkResultId ? await ChecklistRecordRepository.lockEvidenceTarget(db, ctx, upload.checkResultId) : null;
+            if (!target?.writable) {
+                const usage = await FileRepository.lockUsage(db, ctx);
+                await FileRepository.setUsage(db, ctx, release(usage, upload.byteCount));
+                await FileRepository.failUpload(db, ctx, upload.id, 'PARENT_GONE');
+                return { attachmentId: null, gone: true };
+            }
+            ChecklistRecordRepository.touched(db, ctx, { id: target.recordId, projectId: target.projectId, version: target.version });
+        }
         const file = await makePendingFileInTx(db, ctx, { ...upload, completedAt: upload.completedAt ?? now }, storageName, now);
         if (!file) return { attachmentId: null };
         if (isCommentDraft(upload)) return { attachmentId: null };
@@ -210,8 +258,12 @@ export async function finishUpload(ctx: RequestContext, uploadId: string, now: D
         });
         return { attachmentId: bound.id };
     });
+    if ('gone' in outcome && outcome.gone) {
+        await removeStagedUpload(uploadId);
+        return { uploadId, attachmentId: null };
+    }
     await enqueue('file-check', { tenantId: ctx.tenantId, uploadId });
-    return { uploadId, ...outcome };
+    return { uploadId, attachmentId: outcome.attachmentId };
 }
 
 /**
@@ -363,14 +415,17 @@ export async function bindCommentUploadsInTx(db: PrismaTx, ctx: RequestContext, 
 
 export async function removeLockedAttachmentInTx(db: PrismaTx, ctx: RequestContext, row: AttachmentReadRow, now: Date): Promise<void> {
     await FileRepository.softDeleteAttachment(db, ctx, row.id, row, now);
-    await SearchVectorRepository.removeForSource(db, ctx, { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId });
+    // Evidence of a check result (4.5b) has no name vector: its names are not searched.
+    if (row.parent !== 'CHECK_RESULT') {
+        await SearchVectorRepository.removeForSource(db, ctx, { kind: 'attachmentName', attachmentId: row.id, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId });
+    }
     await logEvent(db, ctx, {
         action: 'ATTACHMENT_REMOVED',
         entityType: 'Attachment',
         entityId: row.id,
         details: 'An attachment was removed',
         detailsJson: { category: 'entity_lifecycle', entityName: 'Attachment', operation: 'deleted' },
-        metadata: { parent: row.parent, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId, storedFileId: row.storedFile.id },
+        metadata: { parent: row.parent, workItemId: row.workItemId, pageId: row.pageId, commentId: row.commentId, ...(row.checkResultId ? { checkResultId: row.checkResultId } : {}), storedFileId: row.storedFile.id },
     });
 }
 
@@ -443,6 +498,14 @@ export interface FileReadScope {
 /** Read the attachment under its item's view rule: 404 for anything the caller may not see. */
 async function readableItemAttachment(db: PrismaTx, ctx: RequestContext, attachmentId: string): Promise<AttachmentReadRow> {
     const row = await FileRepository.findAttachment(db, ctx, attachmentId);
+    if (row && row.parent === 'CHECK_RESULT') {
+        // Evidence (4.5b): readers of checklists who see the record's project.
+        if (!mayReadChecklists(ctx) || row.checkResultId === null) throw notFound('File not found');
+        const target = await ChecklistRecordRepository.evidenceProjectOf(db, ctx, row.checkResultId);
+        const v = await visibleProjects(ctx, db);
+        if (!target || !target.projectLive || (v.kind !== 'ALL' && !v.projectIds.includes(target.projectId))) throw notFound('File not found');
+        return row;
+    }
     if (!row || row.placement !== 'LISTED' || row.workItemId === null || (row.parent !== 'WORK_ITEM' && row.parent !== 'COMMENT')) {
         throw notFound('File not found');
     }

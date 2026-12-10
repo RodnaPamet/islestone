@@ -44,7 +44,7 @@ import { memberLabel, useMembers, useWorkConfig } from './data/use-work-config';
 import { useWorkItem, useWorkItemCollab } from './data/use-work-item-collab';
 import { toRow, useWorkItemMutations } from './data/use-work-item-mutations';
 import { ActivityPanel, CommentsPanel, LinksPanel, RelationsPanel, WatchersPanel } from './detail/collab-panels';
-import { LazyMentionedInPagesPanel } from './detail/lazy-page-panels';
+import { LazyMentionedInPagesPanel, LazyWorkItemChecklistRecords } from './detail/lazy-page-panels';
 import { SubItemsPanel } from './detail/SubItemsPanel';
 import { ItemRichText, ItemTextBox } from './mentions/ItemText';
 import { itemTextHasContent, itemTextPlainText, type ItemTextDocument } from '@/lib/pages/item-text';
@@ -495,6 +495,8 @@ export function WorkItemDetail({ workItemId, variant, onOpenItem, onDeleted }: W
                         <TimePanel itemId={item.id} itemKey={item.key} estimateMinutes={estimateUnit === 'HOURS' ? (item.estimateMinutes ?? null) : null} />
                         {/* Attachments (4.4b): the item's own files; the panel follows its own read's viewer. */}
                         <AttachmentsPanel workItemId={item.id} />
+                        {/* Checklist records (4.5b): those carried out against the item and "Opened from"; the section follows its own read's viewer. */}
+                        <LazyWorkItemChecklistRecords workItemId={item.id} project={project && !project.archived ? { id: project.id, name: project.name, keyPrefix: project.keyPrefix } : null} />
                         <WatchersPanel workItemId={item.id} projectId={item.projectId} />
                     </div>
                 );

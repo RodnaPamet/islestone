@@ -58,6 +58,7 @@ import { InitiativeRepository } from '../repositories/InitiativeRepository';
 import { deletePersonalDashboardsOfRemovedMember } from './dashboard';
 import { stopTimerOfRemovedMemberInTx } from './time-entry';
 import { WorkItemTemplateRepository } from '../repositories/TemplateRepository';
+import { clearSignOffsOfRemovedMemberInTx, emitSignOffRings, type SignOffRing } from './checklist-record';
 import { withdrawReviewerRowsOfUser, type ReviewNoticeOut } from './review-engine';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { emitReviewNotices } from './work-item-shared';
@@ -542,7 +543,7 @@ async function clearRowsNamingMember(
     membershipId: string,
     userId: string,
     pass: 1 | 2,
-): Promise<{ notices: ReviewNoticeOut[] }> {
+): Promise<{ notices: ReviewNoticeOut[]; signOffRings: SignOffRing[] }> {
     // The second pass is named in its entries; the first writes them as before.
     const passMeta = pass === 2 ? { afterMembershipLock: true } : {};
     // ADR 0003 §1, step 2: unassign every work item assigned to them, so
@@ -651,7 +652,13 @@ async function clearRowsNamingMember(
             metadata: { withdrawnCount: reviews.withdrawn, ...passMeta },
         });
     }
-    return { notices: reviews.notices };
+
+    // Sub-phase 4.5b (rule 11): their name leaves every sign-off still to be
+    // signed on a Started record; whoever may name another is told
+    // after the commit. The sign-off rows alone are taken, never a
+    // record's lock.
+    const signOffRings = await clearSignOffsOfRemovedMemberInTx(db, ctx, membershipId, userId, passMeta);
+    return { notices: reviews.notices, signOffRings };
 }
 
 /**
@@ -775,10 +782,11 @@ export async function removeTenantMember(
 
         // Their open page connections and change-notice streams close at once after the commit (4.1b, decision 360; 4.3a; H4).
         recordNotice(db, ctx.tenantId, ...accessNotices([membership.userId]));
-        return { id: membership.id, userId: membership.userId, reviewNotices: [...first.notices, ...second.notices], calendarConnections };
+        return { id: membership.id, userId: membership.userId, reviewNotices: [...first.notices, ...second.notices], signOffRings: [...first.signOffRings, ...second.signOffRings], calendarConnections };
     });
     // After the commit: the review steps the removal decided, or left with nobody.
     await emitReviewNotices(ctx, removed.reviewNotices);
+    await emitSignOffRings(ctx, removed.signOffRings);
     await enqueueTeardowns(ctx.tenantId, removed.calendarConnections);
     return { id: removed.id, userId: removed.userId };
 }

@@ -899,6 +899,78 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Rename, change the people of, archive or restore a project's recipient list.",
     },
 
+    // ── Checklist records (sub-phase 4.5b; owner decision 467) ──
+    // Reads take `checklists.view`; starting, recording, evidence, naming a
+    // signer, the move, completion and cancel take `checklists.record` (the
+    // usecase narrows the move, cancel and naming to the starter or an
+    // admin); signing takes `checklists.view`, for the named signer alone.
+    {
+        path: new RegExp(`^${T}\\/checklist-records$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: 'The checklist records of the projects the caller sees, newest first.',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records$`),
+        methods: ['POST'],
+        permission: 'checklists.record',
+        note: "Start a checklist record on a checklist's current version.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+(\\/results\\/[^\\/]+\\/attachments)?$`),
+        methods: ['GET'],
+        permission: 'checklists.view',
+        note: "One checklist record with its results and sign-offs, or a result's evidence files.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/move-preview$`),
+        methods: ['GET'],
+        permission: 'checklists.record',
+        note: 'What a move onto a newer version would do; nothing is written (decision 468).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.record',
+        note: "Change a checklist record's name or recipient list, If-Match its version.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/results\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.record',
+        note: "Record or change a check's result; a failure item also asks work_items.create in the usecase.",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/results\\/[^\\/]+\\/attachments\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'checklists.record',
+        note: 'Remove one evidence file of a check result: soft, purged later.',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/sign-offs\\/[^\\/]+$`),
+        methods: ['PUT'],
+        permission: 'checklists.record',
+        note: "Name a section's signer (the starter or an admin, asked in the usecase).",
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/sign-offs\\/[^\\/]+\\/sign$`),
+        methods: ['POST'],
+        permission: 'checklists.view',
+        note: 'Sign off a section: the named signer alone, a person (decision 473).',
+    },
+    {
+        path: new RegExp(`^${T}\\/checklist-records\\/[^\\/]+\\/(move|complete|cancel)$`),
+        methods: ['POST'],
+        permission: 'checklists.record',
+        note: 'Move a Started checklist record onto a newer version, complete it or cancel it, If-Match its version.',
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/checklist-records$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: 'The checklist records run against an item and where it was opened from (rows only for readers of checklists).',
+    },
+
     // ── Checklists (sub-phase 4.5a; owner decision 467) ──────────────
     // Split by scope, so each route carries its key literally; a workspace
     // checklist's writes also ask `admin.manage` in the usecase.

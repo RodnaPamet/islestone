@@ -50,7 +50,7 @@ export const NAV_PATHS = {
     analytics: '/analytics',
     // Sub-phase 4.1a (decision 341): Workspace pages, the workspace's page tree.
     pages: '/pages',
-    // Sub-phase 4.5a (decision 479): the Checklists page; its Walkthroughs tab with 4.5b.
+    // Sub-phase 4.5a (decision 479): the Checklists page; its Records tab with 4.5b.
     checklists: '/checklists',
     settings: '/settings',
 } as const;

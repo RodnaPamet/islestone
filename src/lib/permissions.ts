@@ -80,9 +80,9 @@ export type PermissionSet = {
     pages: { view: boolean; create: boolean; edit: boolean; comment: boolean; delete: boolean };
     /**
      * Checklists (sub-phase 4.5, owner decision 467; ADR 0018): `view` the
-     * checklists and walkthroughs of the projects one can see, `record` check
+     * checklists and records of the projects one can see, `record` check
      * results and sign-offs (4.5b), `manage` checklists (definitions and their
-     * versions) and walkthroughs. A workspace checklist is also asked
+     * versions) and records. A workspace checklist is also asked
      * `admin.manage` by its usecases. A new domain: a custom role stored
      * before it reads it as all false (`parsePermissionsJson`).
      */
