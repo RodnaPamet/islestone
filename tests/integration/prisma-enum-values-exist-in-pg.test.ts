@@ -169,6 +169,8 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'CalendarProvider',
             'CalendarSyncedEventKind',
             'CalendarSyncedEventState',
+            // Sub-phase 4.6a: the canvas kind.
+            'CanvasKind',
             // Sub-phase 4.5b: records.
             'CheckResultValue',
             'ChecklistRecordStatus',
