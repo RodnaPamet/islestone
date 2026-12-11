@@ -11,6 +11,6 @@ export default async function ProjectPagesPage({ params }: { params: Promise<{ t
     const { tenantSlug, projectKey } = await params;
     const prefix = decodeURIComponent(projectKey).toUpperCase();
     const t = await getTranslations('pages');
-    const { scope, children, affordances, trees } = await pageTreePageContext(tenantSlug, prefix, t('workspaceTitle'));
-    return <PageTreeView scope={scope} initialChildren={children} affordances={affordances} trees={trees} />;
+    const { scope, children, affordances, trees, canvasKinds } = await pageTreePageContext(tenantSlug, prefix, t('workspaceTitle'));
+    return <PageTreeView scope={scope} initialChildren={children} affordances={affordances} trees={trees} canvasKinds={canvasKinds} />;
 }

@@ -41,6 +41,7 @@ import { PageRepository, PAGE_SUBTREE_CAP, type PageRow, type PageTreeSpot } fro
 import { ProjectRepository } from '../repositories/ProjectRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { PageWatcherRepository } from '../repositories/PageWatcherRepository';
+import { ElectricalDesignSettingsRepository } from '../repositories/ElectricalDesignSettingsRepository';
 import { visibleProjects, type ProjectVisibility } from '../policies/project-visibility';
 import { assertCanCreatePages, assertCanDeletePages, assertCanEditPages, assertCanReadPages, pageAffordances } from '../policies/page.policies';
 import { inPageTreeQueue, lockPageTree } from './page-tree-lock';
@@ -58,6 +59,7 @@ import {
     PAGE_CHILDREN_PAGE,
     PAGE_DEFAULT_TITLE,
     PAGE_TITLE_MAX,
+    type CanvasPageKind,
     type DeletedPageData,
     type PageAffordances,
     type PageChildren,
@@ -77,6 +79,7 @@ export function toPageDto(row: PageRow): PageData {
         projectId: row.projectId,
         parentId: row.parentId,
         kind: row.kind,
+        canvasKind: row.canvasKind,
         title: row.title,
         version: row.version,
         createdByUserId: row.createdByUserId,
@@ -324,6 +327,8 @@ export interface CreatePageInput {
     title?: string;
     /** A text page (the default) or a canvas (4.2a, decision 376). */
     kind?: PageKind;
+    /** A canvas's kind (4.6a, decision 401): a whiteboard (the default) or an electrical design. */
+    canvasKind?: CanvasPageKind;
     afterId?: string | null;
     beforeId?: string | null;
 }
@@ -333,7 +338,11 @@ export interface CreatePageInput {
  * 341), at a place among its siblings (last by default), with its empty
  * content row, audited `PAGE_CREATED`; the creator watches it (4.1c,
  * decision 364). A canvas is created the same way, with `kind: 'CANVAS'`
- * (decision 376): it opens empty, and its kind never changes.
+ * (decision 376): it opens empty, and its kind never changes. Since 4.6a a
+ * canvas names its own kind (decision 401): a whiteboard by default, or an
+ * electrical design while the workspace's "Electrical design" setting is on
+ * (409 `ELECTRICAL_DESIGN_OFF` otherwise, read in the create's transaction;
+ * decision 411).
  */
 export async function createPage(ctx: RequestContext, input: CreatePageInput): Promise<PageData> {
     assertCanCreatePages(ctx);
@@ -352,7 +361,11 @@ export async function createPage(ctx: RequestContext, input: CreatePageInput): P
             }
             const sortKey = await placementKey(db, ctx, { projectId, parentId }, input);
             const kind = input.kind ?? 'TEXT';
-            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey, kind });
+            const canvasKind = kind === 'CANVAS' ? (input.canvasKind ?? 'WHITEBOARD') : null;
+            if (canvasKind === 'ELECTRICAL_DESIGN' && !(await ElectricalDesignSettingsRepository.enabled(db, ctx))) {
+                throw new ConflictError('Electrical design is off in this workspace.', { reason: 'ELECTRICAL_DESIGN_OFF' });
+            }
+            const page = await PageRepository.create(db, ctx, { projectId, parentId, title, sortKey, kind, canvasKind });
             // The creator watches (decision 364), read FOR KEY SHARE like every row that names a member.
             const creator = isTenantSystemUserId(ctx.userId) ? new Set<string>() : await MembershipRepository.lockActiveUserIds(db, ctx, [ctx.userId]);
             if (creator.size > 0) await PageWatcherRepository.addMany(db, ctx, page.id, [...creator]);
@@ -362,7 +375,7 @@ export async function createPage(ctx: RequestContext, input: CreatePageInput): P
                 entityId: page.id,
                 details: kind === 'CANVAS' ? `Created canvas ${title}` : `Created page ${title}`,
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'created', summary: 'PAGE_CREATED' },
-                metadata: { projectId, parentId, kind, creatorWatching: creator.size > 0 },
+                metadata: { projectId, parentId, kind, ...(canvasKind ? { canvasKind } : {}), creatorWatching: creator.size > 0 },
             });
             return toPageDto(page);
         }),

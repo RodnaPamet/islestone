@@ -1,0 +1,92 @@
+/**
+ * Where a symbol's terminals are on the canvas, and which terminal a
+ * conductor end is at (sub-phase 4.6a; `docs/electrical.md`, "Conductors";
+ * `docs/porting/maps/4.6.md`, "Conductors and their binding").
+ *
+ * tldraw places a shape at `(x, y)` and turns it by `rotation` about that
+ * point; a terminal sits at `(tx·w, ty·h)` in the symbol's box. The editor's
+ * terminal binding (`islestone-terminal`) moves a bound conductor end to its
+ * terminal with these, the conductor tool joins an end to the terminal within
+ * `TERMINAL_JOIN_RADIUS`, and the starter places its conductors on them. A
+ * symbol turns in 90° steps (`snapQuarterTurn`).
+ *
+ * Client-safe and pure. Written fresh for Islestone.
+ */
+import { electricalSize, electricalTerminals, TERMINAL_JOIN_RADIUS, type ElectricalValues, type TerminalSpec } from './spec';
+
+export interface Point {
+    x: number;
+    y: number;
+}
+
+/** A placed symbol as far as its geometry goes. */
+export interface PlacedSymbol {
+    id: string;
+    x: number;
+    y: number;
+    rotation: number;
+    props: { symbol: string } & ElectricalValues;
+}
+
+const HALF_PI = Math.PI / 2;
+
+/** The nearest whole quarter turn to `rotation`, in [0, 2π). */
+export function snapQuarterTurn(rotation: number): number {
+    if (!Number.isFinite(rotation)) return 0;
+    const quarters = Math.round(rotation / HALF_PI);
+    const wrapped = ((quarters % 4) + 4) % 4;
+    return wrapped * HALF_PI;
+}
+
+/** A point in the symbol's box (its own space) on the canvas, through its position and rotation. */
+export function toPage(symbol: Pick<PlacedSymbol, 'x' | 'y' | 'rotation'>, local: Point): Point {
+    const cos = Math.cos(symbol.rotation);
+    const sin = Math.sin(symbol.rotation);
+    return { x: symbol.x + local.x * cos - local.y * sin, y: symbol.y + local.x * sin + local.y * cos };
+}
+
+/** A terminal's point in the symbol's own space. */
+export function terminalLocal(symbol: Pick<PlacedSymbol, 'props'>, terminal: Pick<TerminalSpec, 'x' | 'y'>): Point {
+    const { w, h } = electricalSize(symbol.props);
+    return { x: terminal.x * w, y: terminal.y * h };
+}
+
+/** Every terminal of a symbol with its point on the canvas. */
+export function terminalPagePoints(symbol: PlacedSymbol): Array<TerminalSpec & { page: Point }> {
+    return electricalTerminals(symbol.props).map((terminal) => ({ ...terminal, page: toPage(symbol, terminalLocal(symbol, terminal)) }));
+}
+
+/** One terminal's point on the canvas, or `null` when the symbol has no such terminal. */
+export function terminalPagePoint(symbol: PlacedSymbol, terminalId: string): Point | null {
+    const terminal = electricalTerminals(symbol.props).find((tm) => tm.id === terminalId);
+    return terminal ? toPage(symbol, terminalLocal(symbol, terminal)) : null;
+}
+
+/**
+ * The terminal nearest `point` within `radius` among `symbols`, or `null`.
+ * Ties go to the earlier symbol in the list, then the earlier terminal.
+ */
+export function nearestTerminal(
+    symbols: readonly PlacedSymbol[],
+    point: Point,
+    radius: number = TERMINAL_JOIN_RADIUS,
+): { symbolId: string; terminalId: string; page: Point; distance: number } | null {
+    let best: { symbolId: string; terminalId: string; page: Point; distance: number } | null = null;
+    for (const symbol of symbols) {
+        for (const terminal of terminalPagePoints(symbol)) {
+            const distance = Math.hypot(terminal.page.x - point.x, terminal.page.y - point.y);
+            if (distance <= radius && (!best || distance < best.distance)) best = { symbolId: symbol.id, terminalId: terminal.id, page: terminal.page, distance };
+        }
+    }
+    return best;
+}
+
+/**
+ * The points a conductor is drawn through, in its own space: straight, or
+ * orthogonal (down, across, down: a single-line diagram's usual route).
+ */
+export function conductorPath(start: Point, end: Point, route: 'straight' | 'orthogonal'): Point[] {
+    if (route === 'straight' || start.x === end.x || start.y === end.y) return [start, end];
+    const midY = (start.y + end.y) / 2;
+    return [start, { x: start.x, y: midY }, { x: end.x, y: midY }, end];
+}

@@ -61,6 +61,7 @@ import { loadReadablePage } from './page';
 import { emitPageMentionBells, recordPageMentionsInTx, type PageMentionInput, type PageMentionNotice, type PageRef } from './page-mention';
 import type { RequestContext } from '../types';
 import type { PageKind } from '@prisma/client';
+import { canvasKindOf, type CanvasKind } from '@/lib/canvas/kind';
 import { runInTenantContext, runInTenantReadContext, type PrismaTx } from '@/lib/db-context';
 import { unauthorized } from '@/lib/errors/types';
 import {
@@ -163,14 +164,19 @@ export async function authorizeCollaboration(claims: CollabTokenClaims): Promise
  * fallback to the system user), with the page's kind: a text change is never
  * applied to a canvas, nor a canvas operation to a text page.
  */
-export async function authorizeServerWrite(input: { tenantId: string; userId: string; pageId: string }): Promise<{ ctx: RequestContext; kind: PageKind } | null> {
+export async function authorizeServerWrite(input: {
+    tenantId: string;
+    userId: string;
+    pageId: string;
+}): Promise<{ ctx: RequestContext; kind: PageKind; canvasKind: CanvasKind } | null> {
     const ctx = await resolveInitiatorContext({ tenantId: input.tenantId, userId: input.userId, requestId: `collab-apply-${input.pageId}` });
     if (!ctx || !mayEditPages(ctx)) return null;
     try {
         return await runInTenantReadContext(ctx, async (db) => {
             const v = await visibleProjects(ctx, db);
             const { page, scope } = await loadReadablePage(db, ctx, v, input.pageId);
-            return scope.kind === 'project' && scope.archived ? null : { ctx, kind: page.kind };
+            // A canvas's operations and restores are checked against its own kind (4.6a, decision 401).
+            return scope.kind === 'project' && scope.archived ? null : { ctx, kind: page.kind, canvasKind: canvasKindOf(page.canvasKind) };
         });
     } catch {
         return null;
@@ -499,8 +505,12 @@ export async function storeCanvasContent(input: {
         Y.applyUpdate(doc, input.state);
         const sys = await buildTenantSystemJobContext({ tenantId: input.tenantId, job: 'collab-store', discriminator: input.pageId });
         // The canvas's own embedded files (4.4c): an asset naming any other attachment is dropped.
-        const embeddedIds = new Set(await runInTenantContext(sys, (db) => FileRepository.embeddedIdsOfPage(db, sys, input.pageId)));
-        const projection = projectCanvasDoc(doc, 'whiteboard', { embeddedIds });
+        // The canvas's own embedded files (4.4c) and its kind (4.6a, decision 401): a shape the kind does not admit is dropped.
+        const { embeddedIds, canvasKind } = await runInTenantContext(sys, async (db) => ({
+            embeddedIds: new Set(await FileRepository.embeddedIdsOfPage(db, sys, input.pageId)),
+            canvasKind: await PageContentRepository.canvasKindOf(db, sys, input.pageId),
+        }));
+        const projection = projectCanvasDoc(doc, canvasKindOf(canvasKind), { embeddedIds });
         if (projection.over) return { stored: false, stateBytes: input.state.byteLength, drops: projection.drops, over: projection.over, versions: [] };
         const plainText = projection.texts.map((text) => sanitizePlainText(text)).filter((text) => text !== '').join('\n');
         const contentJson = JSON.stringify(projection.content);

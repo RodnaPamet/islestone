@@ -9,6 +9,15 @@ import path from 'node:path';
 import { createTLSchema, defaultBindingSchemas, defaultShapeSchemas } from '@tldraw/tlschema';
 
 import {
+    CONDUCTOR_SHAPE_PROPS,
+    CONDUCTOR_SHAPE_TYPE,
+    ELECTRICAL_SHAPE_PROPS,
+    ELECTRICAL_SHAPE_TYPE,
+    TERMINAL_BINDING_PROPS,
+    TERMINAL_BINDING_TYPE,
+} from '@/lib/electrical/spec';
+
+import {
     CANVAS_LIMITS,
     CANVAS_LIST_DEPTH,
     CANVAS_SHAPE_TYPES,
@@ -30,6 +39,9 @@ import {
     ARROW,
     ASSET,
     BINDING_START,
+    CONDUCTOR,
+    ELECTRICAL_RECORDS,
+    EVERY_SHAPE,
     FRAME,
     GEO,
     IMAGE,
@@ -38,14 +50,26 @@ import {
     LISTS_PLAIN_TEXT,
     LISTS_RICH_TEXT,
     NOTE,
+    INVERTER,
+    PV_STRING,
     richText,
     SHAPES,
+    TERMINAL_END,
+    TERMINAL_START,
     TEXT,
     WORK_ITEM,
 } from '../../fixtures/canvas/records';
 
-// The editor registers the work item shape (4.2c) with tldraw beside its own shapes.
-const tl = createTLSchema({ shapes: { ...defaultShapeSchemas, [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS } }, bindings: defaultBindingSchemas });
+// The editor registers the work item shape (4.2c) and the electrical shapes and binding (4.6a) with tldraw beside its own.
+const tl = createTLSchema({
+    shapes: {
+        ...defaultShapeSchemas,
+        [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS },
+        [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
+        [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
+    },
+    bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
+});
 /**
  * tldraw's own Tiptap 2 schema (the nested packages tldraw 3.15.6 carries, as
  * its `tipTapDefaultExtensions` configure the starter kit): rich text a shape
@@ -63,18 +87,18 @@ const tiptapCheck = (doc: unknown) => tiptapSchema.nodeFromJSON(doc).check();
 const tlValidate = (record: { typeName: string }) => (tl.types as unknown as Record<string, { validate(r: unknown): unknown }>)[record.typeName]!.validate(record);
 
 describe('the canvas schema', () => {
-    it.each(ALL_RECORDS.map((r) => [r.id, r] as const))('%s is valid under tldraw and under Islestone', (_id, record) => {
+    it.each([...ALL_RECORDS, ...ELECTRICAL_RECORDS.filter((r) => !(ALL_RECORDS as readonly unknown[]).includes(r))].map((r) => [r.id, r] as const))('%s is valid under tldraw and under Islestone', (_id, record) => {
         // tldraw's store holds an asset's `src` in its own `asset:` form (4.4c); the document holds Islestone's.
         expect(() => tlValidate(canvasRecordForStore(record))).not.toThrow();
         expect(parseCanvasRecord(record)).toMatchObject({ ok: true });
     });
 
     it('holds a fixture for every shape kind it knows', () => {
-        expect(SHAPES.map((s) => s.type).sort()).toEqual([...CANVAS_SHAPE_TYPES].sort());
+        expect([...new Set(EVERY_SHAPE.map((s) => s.type))].sort()).toEqual([...CANVAS_SHAPE_TYPES].sort());
     });
 
     it('names each kind tldraw validates with the same props (an extra prop is refused by both)', () => {
-        for (const shape of SHAPES) {
+        for (const shape of EVERY_SHAPE) {
             const extra = { ...shape, props: { ...shape.props, extra: 1 } };
             expect(() => tlValidate(extra)).toThrow();
             expect(parseCanvasRecord(extra)).toEqual({ ok: false, reason: 'invalid' });
@@ -230,6 +254,52 @@ describe('the canvas schema', () => {
     it('reads each shape kind\'s text', () => {
         const texts = Object.fromEntries(SHAPES.map((s) => [s.type, shapeText(parseCanvasRecord(s).ok ? (s as unknown as CanvasShapeRecord) : (null as never))]));
         expect(texts).toEqual({ text: 'Hello', note: 'A sticky', geo: 'Box', frame: 'Plan', arrow: ARROW.props.text, draw: '', line: '', workItem: '', image: '' });
+    });
+
+    it("holds an electrical symbol to its own symbol's fields, each in its bounds, on both sides (4.6a)", () => {
+        const bad = [
+            // A field the inverter does not have (a module's), and one no symbol has.
+            { ...INVERTER, props: { ...INVERTER.props, vocV: 49 } },
+            { ...INVERTER, props: { ...INVERTER.props, colour: 'red' } },
+            // Out of bounds: 33 MPPT inputs, a negative power, an unknown AC system.
+            { ...INVERTER, props: { ...INVERTER.props, mpptInputs: 33 } },
+            { ...INVERTER, props: { ...INVERTER.props, ratedAcPowerKw: -1 } },
+            { ...INVERTER, props: { ...INVERTER.props, acConnection: 'AC2' } },
+            { ...INVERTER, props: { ...INVERTER.props, mpptInputs: 1.5 } },
+            { ...PV_STRING, props: { ...PV_STRING.props, symbol: 'transformer' } },
+            { ...PV_STRING, props: { ...PV_STRING.props, designation: 'x'.repeat(121) } },
+        ];
+        // Islestone refuses each; tldraw refuses what a key-by-key validator can see (the Zod side is the one that knows which symbol holds which field).
+        for (const record of bad) expect({ props: record.props, got: parseCanvasRecord(record) }).toEqual({ props: record.props, got: { ok: false, reason: 'invalid' } });
+        for (const record of bad.slice(1)) expect(() => tlValidate(record)).toThrow();
+        expect(parseCanvasRecord({ ...INVERTER, props: { symbol: 'inverter', designation: '' } })).toMatchObject({ ok: true });
+    });
+
+    it('holds a conductor and a terminal binding to their props on both sides (4.6a)', () => {
+        const bad = [
+            { ...CONDUCTOR, props: { ...CONDUCTOR.props, crossSectionMm2: '7' } },
+            { ...CONDUCTOR, props: { ...CONDUCTOR.props, route: 'curved' } },
+            { ...CONDUCTOR, props: { ...CONDUCTOR.props, end: { x: 0, y: 1e9 } } },
+            { ...CONDUCTOR, props: { ...CONDUCTOR.props, lengthM: 10_001 } },
+        ];
+        for (const record of bad) {
+            expect(() => tlValidate(record)).toThrow();
+            expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+        }
+        for (const binding of [
+            { ...TERMINAL_START, props: { end: 'middle', terminalId: 'dc' } },
+            { ...TERMINAL_START, props: { end: 'start', terminalId: 'DC <b>' } },
+            { ...TERMINAL_START, props: { end: 'start', terminalId: 'dc', extra: 1 } },
+        ]) {
+            expect(() => tlValidate(binding)).toThrow();
+            expect(parseCanvasRecord(binding)).toEqual({ ok: false, reason: 'invalid' });
+        }
+        expect(parseCanvasRecord(TERMINAL_END)).toMatchObject({ ok: true });
+    });
+
+    it("reads an electrical shape's text: its designation and model (4.6a)", () => {
+        expect(shapeText(PV_STRING as unknown as CanvasShapeRecord)).toBe('PV1');
+        expect(shapeText(CONDUCTOR as unknown as CanvasShapeRecord)).toBe('W1');
     });
 
     it('reads tldraw 3.15.6\'s serialised store schema and spells it one way', () => {

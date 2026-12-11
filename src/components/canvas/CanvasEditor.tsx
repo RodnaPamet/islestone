@@ -77,6 +77,20 @@
  * an outline round each added, moved or changed shape (`overlay`, drawn on
  * the canvas by `OnTheCanvas`).
  *
+ * Since 4.6a (decisions 401, 411 and 412; `docs/electrical.md`) a canvas
+ * has a kind (`canvasKind`): a whiteboard keeps the tools above; an
+ * electrical design keeps select, hand, text, frame and the eraser, and
+ * takes no image. The binding admits only the records the kind holds. Every
+ * shape stays registered whatever the kind (decision 411), so any canvas
+ * renders anywhere: the work item shape, and the electrical symbol, the
+ * conductor and its terminal binding and the conductor tool
+ * (`electrical/electrical-tldraw.tsx`, built here on tldraw's runtime). An
+ * electrical design canvas whose workspace has the "Electrical design"
+ * setting on (`electrical`, asked on the server) shows the side panel
+ * (`electrical/ElectricalPanel.tsx`: the palette and the inspector) beside
+ * the canvas, never over it; a new one asked for the "Solar single-line
+ * diagram" draws it as the person's own edit when it opens empty.
+ *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
  * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
  * the options, the tool and action overrides, the toolbar, the empty
@@ -96,6 +110,8 @@ import {
     AssetToolbarItem,
     atom,
     BaseBoxShapeUtil,
+    BindingUtil,
+    createBindingId,
     createShapeId,
     DefaultToolbar,
     defaultHandleExternalTextContent,
@@ -111,9 +127,14 @@ import {
     KeyboardShiftEnterTweakExtension,
     LineToolbarItem,
     NoteToolbarItem,
+    Polyline2d,
     react,
+    Rectangle2d,
     RectangleToolbarItem,
     SelectToolbarItem,
+    ShapeUtil,
+    StateNode,
+    SVGContainer,
     TextToolbarItem,
     tipTapDefaultExtensions,
     type TLAssetStore,
@@ -133,6 +154,7 @@ import {
     useEditor,
     useTldrawUser,
     useValue,
+    Vec,
     type VecLike,
 } from 'tldraw';
 import type * as Y from 'yjs';
@@ -179,12 +201,18 @@ import {
     proposedTitle,
 } from '@/lib/canvas/work-items';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
+import type { CanvasKind } from '@/lib/canvas/kind';
+import { CONDUCTOR_SHAPE_TYPE, defaultElectricalProps, ELECTRICAL_SHAPE_TYPE, electricalSize, type ElectricalSymbolId } from '@/lib/electrical/spec';
+import { solarStarter } from '@/lib/electrical/starter';
+import type { CanvasStarter } from '@/lib/pages/types';
 import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import { useTenantApiUrl, useTenantContext } from '@/lib/tenant-context-provider';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 import { CanvasTools, type TidyUpDirection } from './CanvasTools';
+import { CONDUCTOR_TOOL_ID, createElectricalTldraw, type ConductorShape, type ElectricalShape } from './electrical/electrical-tldraw';
+import { ElectricalPanel, type ElectricalPropsChange, type ElectricalSelection } from './electrical/ElectricalPanel';
 import type { CanvasExportFormat, CanvasExportTheme } from './export/canvas-export';
 import {
     AddWorkItemDialog,
@@ -199,8 +227,15 @@ import {
 /** Module scope: a new object each render would be a new editor option on every pass. */
 const TLDRAW_OPTIONS = { maxPages: 1 } as const;
 const NO_FILE_TYPES: readonly string[] = [];
-/** The whiteboard's tools (decision 388); everything else is deleted, shortcuts included. */
-const KEPT_TOOLS = new Set(['select', 'hand', 'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', 'eraser', 'asset']);
+/**
+ * The tools each canvas kind keeps (decision 388 for a whiteboard; decision
+ * 401 for an electrical design, whose conductor tool the side panel selects);
+ * everything else is deleted, shortcuts included.
+ */
+const KEPT_TOOLS: Record<CanvasKind, ReadonlySet<string>> = {
+    whiteboard: new Set(['select', 'hand', 'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', 'eraser', 'asset']),
+    electricalDesign: new Set(['select', 'hand', 'text', 'frame', 'eraser']),
+};
 /**
  * No embeds and no tldraw groups. "Insert media" stays since 4.4c: it opens
  * a file picker for the accepted image types (none where the person may not
@@ -214,20 +249,37 @@ const IMAGE_FILE_TYPES: readonly string[] = [...CANVAS_IMAGE_CONTENT_TYPES];
 const TAKEN_IMAGE_TYPES = new Set<string>(CANVAS_IMAGE_CONTENT_TYPES);
 /** A placed image is at most this wide or tall on the canvas; the picture keeps its proportions. */
 const IMAGE_PLACED_MAX = 800;
-const TLDRAW_OVERRIDES: TLUiOverrides = {
-    tools(_editor, tools) {
-        for (const id of Object.keys(tools)) {
-            if (!KEPT_TOOLS.has(id)) delete tools[id];
-        }
-        return tools;
-    },
-    actions(_editor, actions) {
-        for (const id of REMOVED_ACTIONS) delete actions[id];
-        return actions;
-    },
-};
+function overridesFor(kind: CanvasKind): TLUiOverrides {
+    return {
+        tools(_editor, tools) {
+            for (const id of Object.keys(tools)) {
+                if (!KEPT_TOOLS[kind].has(id)) delete tools[id];
+            }
+            return tools;
+        },
+        actions(_editor, actions) {
+            for (const id of REMOVED_ACTIONS) delete actions[id];
+            return actions;
+        },
+    };
+}
+const TLDRAW_OVERRIDES: Record<CanvasKind, TLUiOverrides> = { whiteboard: overridesFor('whiteboard'), electricalDesign: overridesFor('electricalDesign') };
+/** The canvas's kind, for the toolbar (module scope holds the components). */
+const CanvasKindContext = createContext<CanvasKind>('whiteboard');
 function CanvasToolbar() {
     const images = useContext(CanvasImagesContext);
+    const kind = useContext(CanvasKindContext);
+    if (kind === 'electricalDesign') {
+        return (
+            <DefaultToolbar>
+                <SelectToolbarItem />
+                <HandToolbarItem />
+                <TextToolbarItem />
+                <FrameToolbarItem />
+                <EraserToolbarItem />
+            </DefaultToolbar>
+        );
+    }
     return (
         <DefaultToolbar>
             <SelectToolbarItem />
@@ -334,7 +386,21 @@ class WorkItemShapeUtil extends BaseBoxShapeUtil<WorkItemShape> {
         );
     }
 }
-const SHAPE_UTILS = [WorkItemShapeUtil];
+/** The electrical symbol, the conductor, its terminal binding and the conductor tool (4.6a), built on tldraw's runtime. */
+const ELECTRICAL = createElectricalTldraw({ ShapeUtil, BindingUtil, StateNode, Rectangle2d, Polyline2d, SVGContainer, Vec, createShapeId, createBindingId });
+/** Every shape is registered whatever the canvas's kind (decision 411), so any canvas renders anywhere. */
+const SHAPE_UTILS = [WorkItemShapeUtil, ...ELECTRICAL.shapeUtils];
+const BINDING_UTILS = ELECTRICAL.bindingUtils;
+const TOOLS = ELECTRICAL.tools;
+
+/** The one selected symbol or conductor, as the electrical inspector reads it. */
+function electricalSelectionOf(editor: Editor): ElectricalSelection | null {
+    const selected = editor.getSelectedShapes();
+    const only = selected.length === 1 ? selected[0] : undefined;
+    if (only?.type === ELECTRICAL_SHAPE_TYPE) return { kind: 'symbol', id: only.id, props: (only as unknown as ElectricalShape).props };
+    if (only?.type === CONDUCTOR_SHAPE_TYPE) return { kind: 'conductor', id: only.id, props: (only as unknown as ConductorShape).props };
+    return null;
+}
 
 /** A tldraw shape's plain text for "Create work items" (stickies, text and geo shapes hold rich text). */
 function convertibleText(shape: TLShape): string {
@@ -568,6 +634,14 @@ export interface CanvasEditorProps {
     files?: { pageId: string; attach: boolean } | null;
     /** With no `items` (a version's preview, 4.2d): read the item shapes' cards anyway, for a reader of work items. */
     readsItems?: boolean;
+    /** The canvas's kind (4.6a, decision 401): what the toolbar offers and the binding admits. Absent: a whiteboard. */
+    canvasKind?: CanvasKind;
+    /**
+     * An electrical design canvas's side panel (4.6a, decision 411: the
+     * workspace's setting on, asked on the server) and a starter to draw when
+     * it opens empty (decision 412); `null` or absent: neither.
+     */
+    electrical?: { tools: boolean; starter: CanvasStarter | null; onStarterPlaced?: () => void } | null;
 }
 
 const NO_SELECTION: CanvasItemsSelection = { convertible: [], connector: null };
@@ -615,6 +689,8 @@ function CanvasEditorBody({
     items,
     tools,
     files,
+    canvasKind = 'whiteboard',
+    electrical = null,
     onItemIds,
 }: CanvasEditorProps & { onItemIds: (ids: string[]) => void }) {
     const tItems = useTranslations('pages.canvas.items');
@@ -640,6 +716,8 @@ function CanvasEditorBody({
     const [itemShapeCount, setItemShapeCount] = useState(0);
     const [selectedShapes, setSelectedShapes] = useState(0);
     const [dialog, setDialog] = useState<Dialog>(null);
+    const [electricalSelection, setElectricalSelection] = useState<ElectricalSelection | null>(null);
+    const [conductorToolActive, setConductorToolActive] = useState(false);
     const refs = useCanvasItemRefs();
     // What an exported item shape shows: the key and title this reader sees (4.2d).
     useEffect(() => {
@@ -662,7 +740,8 @@ function CanvasEditorBody({
         }),
         [apiUrl, filesPageId],
     );
-    const takesImages = variant === 'editor' && files?.attach === true && mode === 'editing';
+    // An electrical design holds no image (decision 401; 4.6e adds the roof underlay).
+    const takesImages = variant === 'editor' && files?.attach === true && mode === 'editing' && canvasKind === 'whiteboard';
     /** Upload each image as the page's embedded attachment, wait for its check, then place its shape. */
     const placeImages = useCallback(
         async (list: readonly File[], point?: VecLike) => {
@@ -881,6 +960,61 @@ function CanvasEditorBody({
         [exportTitle, tTools, toast],
     );
 
+    /** Place a symbol at the middle of the view, selected (the palette). */
+    const placeSymbol = useCallback((symbol: ElectricalSymbolId) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        const props = defaultElectricalProps(symbol);
+        const { w, h } = electricalSize(props);
+        const at = editor.getViewportPageBounds().center;
+        const id = createShapeId();
+        editor.run(() => {
+            editor.createShape<ElectricalShape>({ id, type: ELECTRICAL_SHAPE_TYPE, x: Math.round(at.x - w / 2), y: Math.round(at.y - h / 2), props });
+            editor.setCurrentTool('select');
+            editor.select(id);
+        });
+    }, []);
+    /** The inspector's change: a value set, or taken off the shape (never kept as an empty key). */
+    const changeElectrical = useCallback((id: string, change: ElectricalPropsChange) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        const shape = editor.getShape(id as TLShapeId);
+        if (!shape || (shape.type !== ELECTRICAL_SHAPE_TYPE && shape.type !== CONDUCTOR_SHAPE_TYPE)) return;
+        const props: Record<string, unknown> = { ...(shape.props as Record<string, unknown>) };
+        for (const [key, value] of Object.entries(change)) {
+            if (value === undefined) delete props[key];
+            else props[key] = value;
+        }
+        editor.run(() => editor.store.put([{ ...shape, props } as TLShape]));
+    }, []);
+    /** "Turn": a quarter turn about the symbol's middle, so its terminals stay on the diagram's grid. */
+    const turnSymbol = useCallback((id: string) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        editor.rotateShapesBy([id as TLShapeId], Math.PI / 2);
+    }, []);
+    // The starter (decision 412): drawn once, as the person's own edit, on the empty canvas it was asked for.
+    const starter = electrical?.starter ?? null;
+    const onStarterPlaced = electrical?.onStarterPlaced;
+    const starterDone = useRef(false);
+    useEffect(() => {
+        const editor = editorRef.current;
+        if (!starter || starterDone.current || !editor || mode !== 'editing' || canvasKind !== 'electricalDesign') return;
+        starterDone.current = true;
+        if (editor.getCurrentPageShapeIds().size === 0) {
+            const at = editor.getViewportPageBounds().center;
+            const records = solarStarter({ x: Math.round(at.x), y: Math.round(at.y - 340) }, (kind) => (kind === 'shape' ? createShapeId() : createBindingId()));
+            editor.run(() => {
+                editor.createShapes(records.shapes as unknown as TLShapePartial[]);
+                editor.createBindings(records.bindings as unknown as Parameters<Editor['createBindings']>[0]);
+                editor.selectNone();
+            });
+            editor.zoomToFit();
+        }
+        onStarterPlaced?.();
+    }, [canvasKind, mode, onStarterPlaced, starter]);
+
+    const showElectrical = variant === 'editor' && canvasKind === 'electricalDesign' && electrical?.tools === true;
     const showBar = variant === 'editor' && !!items;
     const showTools = variant === 'editor' && !!tools && (tools.tidyUp || tools.export);
     const room = itemShapeRoom(itemShapeCount);
@@ -913,14 +1047,18 @@ function CanvasEditorBody({
                     )}
                 </div>
             )}
-            <div className="min-h-0 w-full flex-1">
+            <div className="flex min-h-0 w-full flex-1">
+                <div className="min-h-0 min-w-0 flex-1">
+                <CanvasKindContext.Provider value={canvasKind}>
                 <CanvasImagesContext.Provider value={takesImages}>
                 <Tldraw
                     user={user}
                     options={TLDRAW_OPTIONS}
-                    overrides={TLDRAW_OVERRIDES}
+                    overrides={TLDRAW_OVERRIDES[canvasKind]}
                     components={TLDRAW_COMPONENTS}
                     shapeUtils={SHAPE_UTILS}
+                    bindingUtils={BINDING_UTILS}
+                    tools={TOOLS}
                     assetUrls={ASSET_URLS}
                     textOptions={TEXT_OPTIONS}
                     assets={assetStore}
@@ -952,6 +1090,7 @@ function CanvasEditorBody({
                             doc,
                             store: editor.store as unknown as CanvasStoreLike,
                             editable: editableRef.current,
+                            kind: canvasKind,
                             onStatus: (status) => {
                                 editor.updateInstanceState({ isReadonly: status.mode !== 'editing' });
                                 setMode(status.mode);
@@ -1003,6 +1142,17 @@ function CanvasEditorBody({
                                 setSelection(next);
                             }
                         });
+                        // The electrical inspector's selection and whether the conductor tool is on (4.6a).
+                        let electricalKey = '';
+                        const stopElectrical = react('canvas electrical selection', () => {
+                            const next = electricalSelectionOf(editor);
+                            const key = next ? JSON.stringify([next.id, next.props]) : '';
+                            if (key !== electricalKey) {
+                                electricalKey = key;
+                                setElectricalSelection(next);
+                            }
+                            setConductorToolActive(editor.getCurrentToolId() === CONDUCTOR_TOOL_ID);
+                        });
                         if (variant === 'preview') {
                             fitToContent(editor);
                             if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => fitToContent(editor));
@@ -1010,6 +1160,7 @@ function CanvasEditorBody({
                         return () => {
                             stopItems();
                             stopSelection();
+                            stopElectrical();
                             stopOwn();
                             stopPeers();
                             binding.destroy();
@@ -1019,6 +1170,20 @@ function CanvasEditorBody({
                     }}
                 />
                 </CanvasImagesContext.Provider>
+                </CanvasKindContext.Provider>
+                </div>
+                {showElectrical && (
+                    <ElectricalPanel
+                        editable={mode === 'editing'}
+                        selection={electricalSelection}
+                        selectedCount={selectedShapes}
+                        conductorToolActive={conductorToolActive}
+                        onPlace={placeSymbol}
+                        onConductorTool={() => editorRef.current?.setCurrentTool(conductorToolActive ? 'select' : CONDUCTOR_TOOL_ID)}
+                        onChange={changeElectrical}
+                        onTurn={turnSymbol}
+                    />
+                )}
             </div>
             {dialog?.kind === 'add' && <AddWorkItemDialog room={room} onPlace={(ids) => void placeItems(ids)} onClose={() => setDialog(null)} />}
             {dialog?.kind === 'create' && items && (

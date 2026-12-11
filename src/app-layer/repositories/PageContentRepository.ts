@@ -28,7 +28,7 @@
  *
  * Written fresh for Islestone.
  */
-import { Prisma, type PageKind } from '@prisma/client';
+import { Prisma, type CanvasKind, type PageKind } from '@prisma/client';
 
 import { projectRowVisibilityWhere, type ProjectVisibility } from '../policies/project-visibility';
 import type { PrismaTx } from '@/lib/db-context';
@@ -44,6 +44,8 @@ export interface StoredPageContent {
     schemaRevision: number;
     /** The page's kind (4.2b): the store path projects a canvas over the canvas schema. */
     kind: PageKind;
+    /** A canvas's kind (4.6a, decision 401); `null` on a text page. */
+    canvasKind: CanvasKind | null;
 }
 
 export interface PageContentWrite {
@@ -78,9 +80,21 @@ export class PageContentRepository {
     static async read(db: PrismaTx, ctx: Ctx, pageId: string): Promise<StoredPageContent | null> {
         const row = await db.pageContent.findFirst({
             where: { pageId, tenantId: ctx.tenantId },
-            select: { state: true, stateBytes: true, schemaRevision: true, page: { select: { kind: true } } },
+            select: { state: true, stateBytes: true, schemaRevision: true, page: { select: { kind: true, canvasKind: true } } },
         });
-        return row ? { state: row.state, stateBytes: row.stateBytes, schemaRevision: row.schemaRevision, kind: row.page.kind } : null;
+        return row
+            ? { state: row.state, stateBytes: row.stateBytes, schemaRevision: row.schemaRevision, kind: row.page.kind, canvasKind: row.page.canvasKind }
+            : null;
+    }
+
+    /**
+     * A canvas's kind (4.6a, decision 401), `null` for a text page or a page
+     * that is gone. It never changes (`page_canvas_kind_immutable`), so the
+     * store path may read it before it takes the content row's lock.
+     */
+    static async canvasKindOf(db: PrismaTx, ctx: Ctx, pageId: string): Promise<CanvasKind | null> {
+        const row = await db.page.findFirst({ where: { id: pageId, tenantId: ctx.tenantId }, select: { canvasKind: true } });
+        return row?.canvasKind ?? null;
     }
 
     /** The stored projections of a page (4.1e: "Current" in its versions, the export and the print view). */

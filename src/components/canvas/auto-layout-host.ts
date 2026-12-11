@@ -13,10 +13,12 @@
  *     then laid out in its own parent at its new size.
  *   - The scope: the selection when it holds two shapes or more (each
  *     selected shape in its own group), else the whole canvas.
- *   - The nodes: every shape but a connector; a connector follows its ends
- *     (tldraw redraws a bound arrow), and an unbound one stays where it is.
- *   - The edges: each connector bound at both ends, from its start to its
- *     end, lifted to the shapes of the group that hold those ends.
+ *   - The nodes: every shape but a connector or (4.6a) a conductor; each
+ *     follows its ends (tldraw redraws a bound arrow, the terminal binding
+ *     moves a conductor's bound end), and an unbound one stays where it is.
+ *   - The edges: each connector or conductor bound at both ends, from its
+ *     start to its end, lifted to the shapes of the group that hold those
+ *     ends.
  *
  * Loaded with `import()` by the editor, so it and dagre are in no first load.
  * It never imports tldraw (`tests/guards/canvas-editor-single-seam.test.ts`):
@@ -30,6 +32,14 @@
  * layouts and growth are Islestone's.
  */
 import { computeAutoLayout, fitFrameToChildren, type AutoLayoutDirection, type LayoutEdge, type LayoutNode } from '@/lib/canvas/auto-layout';
+import { CONDUCTOR_SHAPE_TYPE, TERMINAL_BINDING_TYPE } from '@/lib/electrical/spec';
+
+/** The line shapes that join two others, each with the binding that holds its ends and the prop naming the end. */
+const LINES: Readonly<Record<string, { binding: 'arrow' | typeof TERMINAL_BINDING_TYPE; end: 'terminal' | 'end' }>> = {
+    arrow: { binding: 'arrow', end: 'terminal' },
+    [CONDUCTOR_SHAPE_TYPE]: { binding: TERMINAL_BINDING_TYPE, end: 'end' },
+};
+const isLine = (s: { type: string }): boolean => Object.prototype.hasOwnProperty.call(LINES, s.type);
 
 interface ShapeLike {
     id: string;
@@ -43,14 +53,14 @@ interface ShapeLike {
 interface BindingLike {
     fromId: string;
     toId: string;
-    props: { terminal?: unknown };
+    props: { terminal?: unknown; end?: unknown };
 }
 /** The editor, as far as "Tidy up" reads and writes it. */
 export interface LayoutEditorLike {
     getCurrentPageShapes(): ShapeLike[];
     getSelectedShapes(): ShapeLike[];
     getShapePageBounds(id: never): { w: number; h: number } | undefined;
-    getBindingsFromShape(shape: never, type: 'arrow'): BindingLike[];
+    getBindingsFromShape(shape: never, type: 'arrow' | typeof TERMINAL_BINDING_TYPE): BindingLike[];
     markHistoryStoppingPoint(name?: string): unknown;
     run(fn: () => void): unknown;
     updateShapes(partials: never): unknown;
@@ -60,7 +70,7 @@ export type TidyUpScope = 'selection' | 'canvas';
 
 /** The selection's shapes to tidy, or the whole canvas when fewer than two are selected (not connectors). */
 export function tidyUpScope(editor: LayoutEditorLike): TidyUpScope {
-    return editor.getSelectedShapes().filter((s) => s.type !== 'arrow').length >= 2 ? 'selection' : 'canvas';
+    return editor.getSelectedShapes().filter((s) => !isLine(s)).length >= 2 ? 'selection' : 'canvas';
 }
 
 /** Lay out the canvas or the selection (module docblock); answers how many shapes moved or grew. */
@@ -68,7 +78,7 @@ export function runTidyUp(editor: LayoutEditorLike, direction: AutoLayoutDirecti
     const all = editor.getCurrentPageShapes();
     const byId = new Map(all.map((s) => [s.id, s] as const));
     const scope = tidyUpScope(editor);
-    const chosen = new Set((scope === 'selection' ? editor.getSelectedShapes() : all).filter((s) => s.type !== 'arrow').map((s) => s.id));
+    const chosen = new Set((scope === 'selection' ? editor.getSelectedShapes() : all).filter((s) => !isLine(s)).map((s) => s.id));
 
     // The groups: each parent's chosen children.
     const groups = new Map<string, ShapeLike[]>();
@@ -92,11 +102,12 @@ export function runTidyUp(editor: LayoutEditorLike, direction: AutoLayoutDirecti
         return n;
     };
     const connectors = all
-        .filter((s) => s.type === 'arrow')
-        .map((arrow) => {
-            const ends = editor.getBindingsFromShape(arrow as never, 'arrow');
-            const start = ends.find((b) => b.props.terminal === 'start')?.toId;
-            const end = ends.find((b) => b.props.terminal === 'end')?.toId;
+        .filter(isLine)
+        .map((line) => {
+            const kind = LINES[line.type]!;
+            const ends = editor.getBindingsFromShape(line as never, kind.binding);
+            const start = ends.find((b) => b.props[kind.end] === 'start')?.toId;
+            const end = ends.find((b) => b.props[kind.end] === 'end')?.toId;
             return start && end ? { start, end } : null;
         })
         .filter((c): c is { start: string; end: string } => c !== null);
@@ -133,7 +144,7 @@ export function runTidyUp(editor: LayoutEditorLike, direction: AutoLayoutDirecti
             // The frame grows to hold its tidied children and never shrinks (decision 522).
             const tidied = nodes.map((n) => ({ ...n, ...(placed.get(n.id) ?? {}) }));
             const others = all
-                .filter((s) => s.parentId === parentId && s.type !== 'arrow' && !members.has(s.id))
+                .filter((s) => s.parentId === parentId && !isLine(s) && !members.has(s.id))
                 .map((s) => ({ id: s.id, ...at(s), ...sizeOf(s) }));
             const frameSize = { w: parent.props?.w ?? sizeOf(parent).w, h: parent.props?.h ?? sizeOf(parent).h };
             const fit = fitFrameToChildren(frameSize, tidied, others);

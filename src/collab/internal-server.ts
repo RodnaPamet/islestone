@@ -37,6 +37,11 @@
  * added, what differs changed, what it does not hold removed), then asks the
  * store for a before-restore version keeping what it replaced, state and all.
  *
+ * Since 4.6a every canvas write is held to the canvas's kind
+ * (`Page.canvasKind`, read by `authorizeServerWrite`; decision 401): an
+ * operation adding a shape or binding the kind does not admit refuses the
+ * set (422 `KIND`), and a restore keeps only what the kind admits.
+ *
  * Written fresh for Islestone.
  */
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
@@ -120,7 +125,7 @@ async function apply(collab: CollabServer, req: IncomingMessage, res: ServerResp
                 result = { ok: false, reason: 'OVER_CAP', cap: 'shapes', count: 0, limit: 0 };
             } else {
                 await connection.transact((doc) => {
-                    result = applyCanvasOperations(doc, kind.operations, null);
+                    result = applyCanvasOperations(doc, kind.operations, null, authorized.canvasKind);
                 });
             }
         } finally {
@@ -149,7 +154,7 @@ async function apply(collab: CollabServer, req: IncomingMessage, res: ServerResp
     if (kind.kind === 'restoreVersion' && canvas) {
         const version = await loadPageVersionForRestore(ctx, pageId, kind.versionId);
         if (!version) return send(res, 404, { error: 'not_found' });
-        const target = canvasVersionRecords(version);
+        const target = canvasVersionRecords(version, authorized.canvasKind);
         if (!target) return send(res, 400, { error: 'content' });
         if (collab.isOverCap(documentName)) return send(res, 422, { error: 'canvas', reason: 'OVER_CAP' });
         const connection = await collab.hocuspocus.openDirectConnection(documentName, context);
@@ -159,7 +164,7 @@ async function apply(collab: CollabServer, req: IncomingMessage, res: ServerResp
             let beforeContentJson = '';
             let beforeState = '';
             await connection.transact((doc) => {
-                beforeContentJson = JSON.stringify(projectCanvasDoc(doc).content);
+                beforeContentJson = JSON.stringify(projectCanvasDoc(doc, authorized.canvasKind).content);
                 beforeState = Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64');
                 applyCanvasRestore(doc, target, null);
             });

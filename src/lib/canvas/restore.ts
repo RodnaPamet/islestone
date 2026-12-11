@@ -23,17 +23,21 @@
 import * as Y from 'yjs';
 
 import { projectCanvasDoc } from './projection';
-import { CANVAS_RECORDS_MAP, parseCanvasRecord, type CanvasRecord } from './schema';
+import { CANVAS_RECORDS_MAP, parseCanvasRecord, type CanvasKind, type CanvasRecord } from './schema';
 import { upgradeCanvasDoc } from './schema-upgrade';
 
-/** A version's records by id, from its state when it has one, else from its stored projection. */
-export function canvasVersionRecords(version: { state: string | null; contentJson: string }): Map<string, CanvasRecord> | null {
+/**
+ * A version's records by id, from its state when it has one, else from its
+ * stored projection. The state is projected over the canvas's own kind
+ * (decision 401, 4.6a): an electrical design's symbols survive its restore.
+ */
+export function canvasVersionRecords(version: { state: string | null; contentJson: string }, kind: CanvasKind = 'whiteboard'): Map<string, CanvasRecord> | null {
     if (version.state) {
         const scratch = new Y.Doc();
         try {
             Y.applyUpdate(scratch, Uint8Array.from(atob(version.state), (c) => c.charCodeAt(0)));
             upgradeCanvasDoc(scratch);
-            const projected = projectCanvasDoc(scratch);
+            const projected = projectCanvasDoc(scratch, kind);
             if (projected.over) return null;
             return new Map(projected.content.records.map((r) => [r.id, r] as const));
         } catch {
@@ -106,15 +110,15 @@ export function applyCanvasRestore(doc: Y.Doc, target: ReadonlyMap<string, Canva
     return counts;
 }
 
-/** The texts of a set of records in reading order, as the store path projects them (`projectCanvasDoc`'s `texts`). */
-export function canvasRecordTexts(records: Iterable<CanvasRecord>): string[] {
+/** The texts of a set of records in reading order, as the store path projects them (`projectCanvasDoc`'s `texts`, over the canvas's kind). */
+export function canvasRecordTexts(records: Iterable<CanvasRecord>, kind: CanvasKind = 'whiteboard'): string[] {
     const scratch = new Y.Doc();
     try {
         const map = scratch.getMap<unknown>(CANVAS_RECORDS_MAP);
         scratch.transact(() => {
             for (const record of records) map.set(record.id, record);
         });
-        return projectCanvasDoc(scratch).texts;
+        return projectCanvasDoc(scratch, kind).texts;
     } finally {
         scratch.destroy();
     }

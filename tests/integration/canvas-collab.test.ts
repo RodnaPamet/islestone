@@ -24,11 +24,19 @@
  *     and selection only;
  *   - (4.2c) the items its item shapes name are recorded on each store
  *     (`PageItemMention`) and listed on the item as canvases, and a document
- *     stored at revision 1 is carried to revision 2 on load.
+ *     stored at revision 1 is carried to the current revision on load;
+ *   - (4.6a) an electrical design canvas: two editors converge on symbols,
+ *     conductors and their terminal bindings; the store keeps what its kind
+ *     admits and drops the rest (a sticky), a whiteboard drops the electrical
+ *     set; a forged symbol (a field outside its symbol, a value out of
+ *     bounds) never reaches the store or another editor; the private port's
+ *     canvas change is held to the canvas's kind; and the setting turned off
+ *     keeps every symbol stored (decision 411).
  */
 import type { PrismaClient } from '@prisma/client';
 
 import type { RequestContext } from '@/app-layer/types';
+import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
 import { createPage } from '@/app-layer/usecases/page';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
@@ -39,6 +47,7 @@ import { mintCollaborationToken } from '@/app-layer/usecases/page-collaboration'
 import { createCollabServer, type CollabServer } from '@/collab/server';
 import { createInternalServer } from '@/collab/internal-server';
 import { verifyAuditChain } from '@/lib/audit';
+import { type CanvasKind } from '@/lib/canvas/kind';
 import { CANVAS_LIMITS, CANVAS_META_MAP, CANVAS_META_REVISION, CANVAS_META_TLDRAW_SCHEMA, CANVAS_RECORDS_MAP, CANVAS_SCHEMA_REVISION } from '@/lib/canvas/schema';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasRecordLike, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import { signInternalRequest } from '@/lib/collab/internal';
@@ -46,7 +55,7 @@ import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARROW, BINDING_END, BINDING_START, DOCUMENT, FRAME, GEO, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, richText, TEXT, WORK_ITEM } from '../fixtures/canvas/records';
+import { ARROW, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, WORK_ITEM } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -121,11 +130,11 @@ describeFn('editing a canvas (4.2b)', () => {
     }
 
     /** A provider with the binding over a headless tldraw store, once synced (the editor mounts after the first sync). */
-    async function canvasClient(name: string, pageId: string, store: HeadlessCanvasStore = headlessCanvasStore()): Promise<CanvasClient> {
+    async function canvasClient(name: string, pageId: string, store: HeadlessCanvasStore = headlessCanvasStore(), kind: CanvasKind = 'whiteboard'): Promise<CanvasClient> {
         const client = raw(name, pageId);
         await waitFor(() => client.provider.isSynced, `${name} synced`);
         let status: CanvasBindingStatus | null = null;
-        const binding = bindCanvas({ doc: client.doc, store: store as CanvasStoreLike, editable: true, onStatus: (s) => (status = s) });
+        const binding = bindCanvas({ doc: client.doc, store: store as CanvasStoreLike, editable: true, kind, onStatus: (s) => (status = s) });
         bindings.push(binding);
         return { ...client, store, binding, status: () => status };
     }
@@ -475,13 +484,108 @@ describeFn('editing a canvas (4.2b)', () => {
         await waitFor(() => !collab.hocuspocus.documents.has(pageDocumentName(tenantId, page.id)), 'the unload');
 
         const a = await canvasClient('mia', page.id);
-        expect(a.doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(3);
+        expect(a.doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(CANVAS_SCHEMA_REVISION);
         await waitFor(() => a.store.has(NOTE.id), 'the records');
         expect(a.status()?.mode).toBe('editing');
         put(a, GEO);
-        await waitFor(async () => (await storedIds(page.id)).includes(GEO.id), 'the store at revision 2');
+        await waitFor(async () => (await storedIds(page.id)).includes(GEO.id), 'the store at the current revision');
         const json = JSON.parse((await content(page.id)).contentJson!) as { revision: number; schema: { sequences: Record<string, number> } };
-        expect(json.revision).toBe(3);
+        expect(json.revision).toBe(CANVAS_SCHEMA_REVISION);
         expect(json.schema.sequences['com.tldraw.shape.workItem']).toBeDefined();
+    });
+    describe('an electrical design canvas (4.6a, decisions 401, 403 and 411)', () => {
+        const electrical = async (title: string) => {
+            await setElectricalDesignSettings(people.olive!.ctx, { enabled: true });
+            const before = await prisma.tenantElectricalDesignSettings.findUnique({ where: { tenantId } });
+            expect(before?.enabled).toBe(true);
+            return createPage(people.olive!.ctx, { projectId: null, title, kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' });
+        };
+        afterEach(async () => {
+            const row = await prisma.tenantElectricalDesignSettings.findUnique({ where: { tenantId } });
+            if (row) await setElectricalDesignSettings(people.olive!.ctx, { enabled: false });
+        });
+
+        it('two editors converge on symbols, a conductor and its terminal bindings; the store keeps them and drops what the kind does not admit', async () => {
+            const page = await electrical('Single line');
+            expect(page.canvasKind).toBe('ELECTRICAL_DESIGN');
+            const a = await canvasClient('max', page.id, headlessCanvasStore(), 'electricalDesign');
+            const b = await canvasClient('mia', page.id, headlessCanvasStore(), 'electricalDesign');
+            put(a, PV_STRING, TEXT);
+            put(b, INVERTER, FRAME);
+            await waitFor(() => a.store.has(INVERTER.id) && b.store.has(PV_STRING.id), 'both symbols');
+            put(a, CONDUCTOR, TERMINAL_START, TERMINAL_END);
+            put(b, { ...INVERTER, x: 0, y: 40, props: { ...INVERTER.props, ratedAcPowerKw: 6 } });
+            await waitFor(
+                () => JSON.stringify(a.store.drawing()) === JSON.stringify(b.store.drawing()) && b.store.has(TERMINAL_END.id) && a.store.drawing().length === 7,
+                'convergence',
+            );
+            expect((a.store.get(INVERTER.id) as unknown as { props: { ratedAcPowerKw: number } }).props.ratedAcPowerKw).toBe(6);
+
+            // A sticky written straight into the document (the editor offers none here) reaches neither the other editor nor the store.
+            const f = raw('max', page.id);
+            await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(INVERTER.id), 'the forger synced');
+            f.doc.transact(() => {
+                const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+                map.set(NOTE.id, NOTE);
+                // A symbol carrying another symbol's field, and one out of its bounds.
+                map.set('shape:pv9', { ...PV_STRING, id: 'shape:pv9', props: { ...PV_STRING.props, mpptInputs: 2 } });
+                map.set('shape:pv8', { ...PV_STRING, id: 'shape:pv8', props: { ...PV_STRING.props, modulesInSeries: 100_000 } });
+            });
+            const expected = ['binding:t1', 'binding:t2', 'document:document', 'page:page', 'shape:frame1', 'shape:inv1', 'shape:pv1', 'shape:text1', 'shape:w1'];
+            await waitFor(async () => JSON.stringify(await storedIds(page.id)) === JSON.stringify(expected), 'the store');
+            expect(a.store.has(NOTE.id as never)).toBe(false);
+            expect(a.store.has('shape:pv9' as never)).toBe(false);
+            expect(a.store.has('shape:pv8' as never)).toBe(false);
+            const row = await content(page.id);
+            expect(row.schemaRevision).toBe(CANVAS_SCHEMA_REVISION);
+            expect(row.plainText).toContain('PV1');
+            expect(row.plainText).toContain('INV1');
+            expect(row.plainText).not.toContain('A sticky');
+        });
+
+        it("a whiteboard stores no electrical symbol, and the private port holds a change to the canvas's kind", async () => {
+            const board = await createPage(people.olive!.ctx, { projectId: null, title: 'Board', kind: 'CANVAS' });
+            expect(board.canvasKind).toBe('WHITEBOARD');
+            const w = await canvasClient('mia', board.id);
+            put(w, NOTE);
+            const f = raw('max', board.id);
+            await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(NOTE.id), 'the forger synced');
+            f.doc.transact(() => f.doc.getMap(CANVAS_RECORDS_MAP).set(PV_STRING.id, PV_STRING));
+            put(w, GEO);
+            await waitFor(async () => (await storedIds(board.id)).includes(GEO.id), 'the store');
+            expect(await storedIds(board.id)).not.toContain(PV_STRING.id);
+            expect(w.store.has(PV_STRING.id as never)).toBe(false);
+
+            const base = { tenantId, actorUserId: people.max!.ctx.userId };
+            const onBoard = await post(board.id, { ...base, pageId: board.id, change: { kind: 'canvas', operations: [{ op: 'add', records: [PV_STRING] }] } });
+            expect(onBoard.status).toBe(422);
+            expect(await onBoard.json()).toMatchObject({ reason: 'KIND' });
+
+            const design = await electrical('Port');
+            const e = await canvasClient('mia', design.id, headlessCanvasStore(), 'electricalDesign');
+            put(e, TEXT);
+            await waitFor(async () => (await storedIds(design.id)).includes(TEXT.id), 'the first store');
+            const sticky = await post(design.id, { ...base, pageId: design.id, change: { kind: 'canvas', operations: [{ op: 'add', records: [NOTE] }] } });
+            expect(sticky.status).toBe(422);
+            expect(await sticky.json()).toMatchObject({ reason: 'KIND' });
+            const ok = await post(design.id, { ...base, pageId: design.id, change: { kind: 'canvas', operations: [{ op: 'add', records: [PV_STRING, INVERTER] }] } });
+            expect(ok.status).toBe(200);
+            await waitFor(() => e.store.has(INVERTER.id), 'the server write reaches the editor');
+            await waitFor(async () => (await storedIds(design.id)).includes(INVERTER.id), 'the server write stored');
+        });
+
+        it('turning the setting off keeps every symbol stored and edited on (decision 411); a new electrical canvas is refused', async () => {
+            const page = await electrical('Kept');
+            const a = await canvasClient('max', page.id, headlessCanvasStore(), 'electricalDesign');
+            put(a, PV_STRING);
+            await waitFor(async () => (await storedIds(page.id)).includes(PV_STRING.id), 'the first store');
+            await setElectricalDesignSettings(people.olive!.ctx, { enabled: false });
+            put(a, INVERTER);
+            await waitFor(async () => (await storedIds(page.id)).includes(INVERTER.id), 'the store with the setting off');
+            expect(await storedIds(page.id)).toContain(PV_STRING.id);
+            await expect(createPage(people.olive!.ctx, { projectId: null, title: 'Refused', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' })).rejects.toMatchObject({
+                details: { reason: 'ELECTRICAL_DESIGN_OFF' },
+            });
+        });
     });
 });

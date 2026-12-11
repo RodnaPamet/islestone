@@ -655,6 +655,7 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'TimeEntryRepository.anyInProject': "an existence probe, one row, on TimeEntry_tenantId_projectId_workDate_idx (the purge's choice of a tombstone, issue #117)",
     // ── Pages (4.1a) ──
     'PageRepository.getAny': 'one page by primary key (the gate of every page read and write)',
+    'PageContentRepository.canvasKindOf': "one page by primary key: a canvas's kind, read by the store path before it projects (4.6a)",
     'PageRepository.lockForWrite': 'the given ids by primary key, locked in id order (decision 173)',
     'PageRepository.siblingKeys': 'at most two named siblings by primary key (a placement)',
     'PageRepository.neighbourKey': 'one row: the nearest live sibling key of one parent, on Page_live_project_tree or Page_live_workspace_tree',

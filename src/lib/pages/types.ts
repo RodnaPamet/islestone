@@ -24,6 +24,21 @@ export const PAGE_CHILDREN_PAGE = 200;
 export const PAGE_KINDS = ['TEXT', 'CANVAS'] as const;
 export type PageKind = (typeof PAGE_KINDS)[number];
 
+/**
+ * What a canvas holds (sub-phase 4.6a; ADR 0016 §10; decision 401): a
+ * whiteboard or an electrical design. Chosen at create and never changed
+ * (the trigger `page_canvas_kind_immutable`); `null` on a text page.
+ */
+export const CANVAS_PAGE_KINDS = ['WHITEBOARD', 'ELECTRICAL_DESIGN'] as const;
+export type CanvasPageKind = (typeof CANVAS_PAGE_KINDS)[number];
+/** The built-in starters "New canvas" offers on an electrical design (decision 412). */
+export const CANVAS_STARTERS = ['solar-sld'] as const;
+export type CanvasStarter = (typeof CANVAS_STARTERS)[number];
+/** A starter named in a page's address (`?starter=`), or `null` for anything else. */
+export function canvasStarterOf(value: unknown): CanvasStarter | null {
+    return typeof value === 'string' && (CANVAS_STARTERS as readonly string[]).includes(value) ? (value as CanvasStarter) : null;
+}
+
 /** Which tree a page is in: a project's, or the workspace's (decision 341). */
 export type PageScope = { kind: 'workspace' } | { kind: 'project'; projectId: string; keyPrefix: string; name: string; archived: boolean };
 
@@ -35,6 +50,8 @@ export interface PageData {
     parentId: string | null;
     /** A text page or a canvas; never changes. */
     kind: PageKind;
+    /** A canvas's kind (4.6a); `null` on a text page; never changes. */
+    canvasKind: CanvasPageKind | null;
     title: string;
     /** The row's title and placement; a rename names it (`If-Match`). */
     version: number;

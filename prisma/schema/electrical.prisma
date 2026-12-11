@@ -1,0 +1,24 @@
+/// Electrical design (sub-phase 4.6; docs/porting/maps/4.6.md; docs/electrical.md;
+/// ADR 0016 §10; ADR 0006 "Electrical design"). An electrical design is a
+/// canvas (`Page.canvasKind`), its symbols, conductors and values in the
+/// canvas's document (decision 413): no table holds a symbol. 4.6b adds the
+/// equipment library.
+///
+/// What Prisma cannot declare lives in migration `20270117120100_canvas_kind`:
+/// the version CHECK, row-level security and the grants.
+
+/// The workspace's "Electrical design" setting (decision 411; ADR 0006
+/// "Electrical design setting"): offers the Electrical design canvas kind,
+/// the "Solar single-line diagram" starter and the electrical tools. Off by
+/// default; no row is off. Changed under `admin.manage`. Whatever it says,
+/// the electrical shapes stay registered and every canvas renders.
+model TenantElectricalDesignSettings {
+  tenantId  String   @id
+  enabled   Boolean  @default(false)
+  /// Optimistic concurrency for the setting (`If-Match`).
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}

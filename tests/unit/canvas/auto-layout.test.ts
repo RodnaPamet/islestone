@@ -100,7 +100,13 @@ describe('runTidyUp, over an editor', () => {
                 const p = shapes.find((s) => s.id === (id as string))?.props;
                 return { w: p?.w ?? 100, h: p?.h ?? 50 };
             },
-            getBindingsFromShape: (shape: never) => (bindings[(shape as Shape).id] ?? []).map((b) => ({ fromId: (shape as Shape).id, toId: b.toId, props: { terminal: b.terminal } })),
+            // An arrow's ends name themselves `terminal`, a conductor's terminal binding `end` (4.6a); each read by its own binding type.
+            getBindingsFromShape: (shape: never, type: string) => {
+                const s = shape as Shape;
+                const own = s.type === 'arrow' ? 'arrow' : s.type === 'islestone-conductor' ? 'islestone-terminal' : null;
+                if (own !== type) return [];
+                return (bindings[s.id] ?? []).map((b) => ({ fromId: s.id, toId: b.toId, props: type === 'arrow' ? { terminal: b.terminal } : { end: b.terminal } }));
+            },
             markHistoryStoppingPoint: () => calls.push('mark'),
             run: (fn: () => void) => {
                 calls.push('run');
@@ -172,6 +178,31 @@ describe('runTidyUp, over an editor', () => {
         expect(Math.min(...kids.map((u) => u.x!))).toBeGreaterThanOrEqual(0);
         expect(Math.min(...kids.map((u) => u.y!))).toBeCloseTo(FRAME_PADDING, 5);
         expect(moved().find((u) => u.id === 'shape:f')?.props).toBeUndefined();
+    });
+
+    it("lays an electrical design's symbols out along its conductors, and never moves a conductor itself (4.6a)", () => {
+        const drawing: Shape[] = [
+            { id: 'shape:grid', type: 'islestone-electrical', x: 0, y: 900, parentId: PAGE },
+            { id: 'shape:inv', type: 'islestone-electrical', x: 0, y: 0, parentId: PAGE },
+            { id: 'shape:pv', type: 'islestone-electrical', x: 0, y: 500, parentId: PAGE },
+            { id: 'shape:w1', type: 'islestone-conductor', x: 50, y: 500, parentId: PAGE },
+            { id: 'shape:w2', type: 'islestone-conductor', x: 50, y: 0, parentId: PAGE },
+        ];
+        const wires = {
+            'shape:w1': [{ toId: 'shape:pv', terminal: 'start' }, { toId: 'shape:inv', terminal: 'end' }],
+            'shape:w2': [{ toId: 'shape:inv', terminal: 'start' }, { toId: 'shape:grid', terminal: 'end' }],
+        };
+        const { editor, moved } = fakeEditor(drawing, wires, ['shape:pv', 'shape:w1']);
+        // A conductor is not counted towards a selection, as a connector is not.
+        expect(tidyUpScope(editor)).toBe('canvas');
+        runTidyUp(editor, 'TB');
+        expect(moved().map((u) => u.id)).not.toEqual(expect.arrayContaining(['shape:w1']));
+        expect(moved().map((u) => u.id)).not.toEqual(expect.arrayContaining(['shape:w2']));
+        const at = new Map(moved().map((u) => [u.id, u] as const));
+        const y = (id: string) => at.get(id)?.y ?? drawing.find((s) => s.id === id)!.y;
+        // Top to bottom along the conductors: the string, then the inverter, then the grid connection.
+        expect(y('shape:inv') - y('shape:pv')).toBeGreaterThanOrEqual(LAYOUT_RANKSEP);
+        expect(y('shape:grid') - y('shape:inv')).toBeGreaterThanOrEqual(LAYOUT_RANKSEP);
     });
 
     it('tidies the selection of two or more shapes only, and writes nothing when nothing moves', () => {

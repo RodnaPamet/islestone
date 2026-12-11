@@ -15,12 +15,17 @@
  * it writes them in ONE Yjs transaction with the caller's origin, so live
  * editors see one change and the next store keeps it. Removing a shape
  * removes what it holds (a frame's children) and every binding touching
- * them, as tldraw's own delete does.
+ * them, as tldraw's own delete does. Since 4.6a a record the canvas's kind
+ * does not admit is refused (`KIND`, decision 401), and a terminal binding
+ * joins a conductor to an electrical symbol, as a connector binding joins
+ * an arrow to a shape.
  *
  * Pure apart from the document it is given. Written fresh for Islestone.
  */
 import { z } from 'zod';
 import type * as Y from 'yjs';
+
+import { CONDUCTOR_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, TERMINAL_BINDING_TYPE } from '@/lib/electrical/spec';
 
 import { canvasOverCap, rawCanvasCounts, type CanvasOverCap } from './projection';
 import {
@@ -29,8 +34,10 @@ import {
     CANVAS_META_REVISION,
     CANVAS_RECORDS_MAP,
     CANVAS_SCHEMA_REVISION,
+    kindAdmits,
     parseCanvasRecord,
     shapeId,
+    type CanvasKind,
     type CanvasRecord,
 } from './schema';
 
@@ -48,6 +55,7 @@ export const CanvasOperationsSchema = z.array(CanvasOperationSchema).min(1).max(
 
 export type CanvasOperationRefusal =
     | { reason: 'INVALID_RECORD'; id: string | null }
+    | { reason: 'KIND'; id: string }
     | { reason: 'EXISTS'; id: string }
     | { reason: 'NOT_FOUND'; id: string }
     | { reason: 'NOT_ON_CANVAS'; id: string }
@@ -62,7 +70,12 @@ export type CanvasOperationResult = { ok: true; changed: number } | ({ ok: false
  * holds, apply them in one transaction with `origin`. Never throws for a
  * refusal; a refused set changes nothing.
  */
-export function applyCanvasOperations(doc: Y.Doc, operations: readonly CanvasOperation[], origin: unknown): CanvasOperationResult {
+export function applyCanvasOperations(
+    doc: Y.Doc,
+    operations: readonly CanvasOperation[],
+    origin: unknown,
+    kind: CanvasKind = 'whiteboard',
+): CanvasOperationResult {
     const map = doc.getMap<unknown>(CANVAS_RECORDS_MAP);
     // The staged canvas: id → the value it will hold (`undefined`: removed).
     const staged = new Map<string, unknown>();
@@ -77,6 +90,7 @@ export function applyCanvasOperations(doc: Y.Doc, operations: readonly CanvasOpe
                 if (!parsed.ok || (parsed.record.typeName !== 'shape' && parsed.record.typeName !== 'binding')) {
                     return { ok: false, reason: 'INVALID_RECORD', id };
                 }
+                if (!kindAdmits(kind, parsed.record)) return { ok: false, reason: 'KIND', id: parsed.record.id };
                 if (current(parsed.record.id) !== undefined) return { ok: false, reason: 'EXISTS', id: parsed.record.id };
                 staged.set(parsed.record.id, parsed.record);
             }
@@ -121,8 +135,12 @@ export function applyCanvasOperations(doc: Y.Doc, operations: readonly CanvasOpe
             if (!parent || (parent.typeName !== 'page' && parent.typeName !== 'shape')) return { ok: false, reason: 'NOT_ON_CANVAS', id };
         } else if (record.typeName === 'binding') {
             const from = current(record.fromId) as { typeName?: string; type?: string } | undefined;
-            const to = current(record.toId) as { typeName?: string } | undefined;
-            if (from?.typeName !== 'shape' || from.type !== 'arrow' || to?.typeName !== 'shape') return { ok: false, reason: 'NOT_ON_CANVAS', id };
+            const to = current(record.toId) as { typeName?: string; type?: string } | undefined;
+            const pair =
+                record.type === TERMINAL_BINDING_TYPE
+                    ? from?.type === CONDUCTOR_SHAPE_TYPE && to?.type === ELECTRICAL_SHAPE_TYPE
+                    : from?.type === 'arrow';
+            if (from?.typeName !== 'shape' || to?.typeName !== 'shape' || !pair) return { ok: false, reason: 'NOT_ON_CANVAS', id };
         }
     }
     const over = canvasOverCap(rawCanvasCounts(allIds().map(current)));

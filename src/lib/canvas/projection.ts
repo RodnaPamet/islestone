@@ -9,8 +9,13 @@
  *     does not hold (`type`), a record the schema refuses (`invalid`), an
  *     entry whose key is not its record's id (`key`), a second page
  *     (`extraPage`), a shape of a kind the canvas's kind does not admit
- *     (`kind`, decision 401), a shape whose parent is not on the canvas
- *     (`orphan`) and a binding whose ends are not both on it (`dangling`).
+ *     (`kind`, decision 401: a whiteboard holds no electrical symbol, an
+ *     electrical design canvas no sticky, and each its own bindings), a shape
+ *     whose parent is not on the canvas (`orphan`) and a binding whose ends
+ *     are not both on it (`dangling`). A connector binding joins an arrow to
+ *     a shape; a terminal binding (4.6a) joins a conductor's end to a
+ *     terminal its symbol has, one binding for each end (the first by id is
+ *     kept; any other is `dangling`).
  *   - The caps (decision 389) are counted over the RAW entries, so a record
  *     the schema refuses still counts against them: past one, the projection
  *     names it (`over`) and the store path refuses the store.
@@ -32,8 +37,10 @@
  */
 import type * as Y from 'yjs';
 
+import { CONDUCTOR_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, electricalTerminals, TERMINAL_BINDING_TYPE, type ElectricalShapeProps } from '@/lib/electrical/spec';
+
 import {
-    CANVAS_KIND_SHAPES,
+    kindAdmits,
     CANVAS_LIMITS,
     CANVAS_META_MAP,
     CANVAS_META_REVISION,
@@ -140,7 +147,6 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
     const drops = emptyCanvasDrops();
     const recordsMap = doc.getMap<unknown>(CANVAS_RECORDS_MAP);
     const counts = rawCanvasCounts(recordsMap.values());
-    const admitted = new Set<string>(CANVAS_KIND_SHAPES[kind]);
 
     let document: CanvasRecord | null = null;
     let page: CanvasRecord | null = null;
@@ -168,11 +174,12 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
                 else page = record;
                 break;
             case 'shape':
-                if (admitted.has(record.type)) shapes.set(record.id, record);
+                if (kindAdmits(kind, record)) shapes.set(record.id, record);
                 else drops.kind += 1;
                 break;
             case 'binding':
-                bindings.push(record);
+                if (kindAdmits(kind, record)) bindings.push(record);
+                else drops.kind += 1;
                 break;
             case 'asset': {
                 // An asset names one embedded attachment of this canvas (4.4c;
@@ -205,8 +212,22 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
         if (reaches(shape, new Set([shape.id]))) kept.set(shape.id, shape);
         else drops.orphan += 1;
     }
+    // Bindings in id order (the records map's keys were sorted), so "the first for an end" is stable.
+    const boundEnds = new Set<string>();
     const keptBindings = bindings.filter((b) => {
-        const ok = kept.has(b.fromId) && kept.has(b.toId) && kept.get(b.fromId)!.type === 'arrow';
+        const from = kept.get(b.fromId);
+        const to = kept.get(b.toId);
+        let ok = !!from && !!to;
+        if (ok && b.type === 'arrow') ok = from!.type === 'arrow';
+        if (ok && b.type === TERMINAL_BINDING_TYPE) {
+            const end = `${b.fromId}:${b.props.end}`;
+            ok =
+                from!.type === CONDUCTOR_SHAPE_TYPE &&
+                to!.type === ELECTRICAL_SHAPE_TYPE &&
+                electricalTerminals(to!.props as ElectricalShapeProps).some((t) => t.id === b.props.terminalId) &&
+                !boundEnds.has(end);
+            if (ok) boundEnds.add(end);
+        }
         if (!ok) drops.dangling += 1;
         return ok;
     });

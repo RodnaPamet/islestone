@@ -12,7 +12,7 @@
  *
  * Written fresh for Islestone.
  */
-import { Prisma, type PageKind } from '@prisma/client';
+import { Prisma, type CanvasKind, type PageKind } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import { SEARCH_ROW_CAP, containsPattern, prefixPattern } from '@/lib/search/query';
@@ -48,6 +48,7 @@ export const pageSelect = {
     parentId: true,
     sortKey: true,
     kind: true,
+    canvasKind: true,
     title: true,
     version: true,
     createdByUserId: true,
@@ -222,7 +223,7 @@ export class PageRepository {
     static async create(
         db: PrismaTx,
         ctx: Pick<RequestContext, 'tenantId' | 'userId'>,
-        data: { projectId: string | null; parentId: string | null; title: string; sortKey: string; kind: PageKind },
+        data: { projectId: string | null; parentId: string | null; title: string; sortKey: string; kind: PageKind; canvasKind: CanvasKind | null },
     ): Promise<PageRow> {
         const page = await db.page.create({ data: { tenantId: ctx.tenantId, createdByUserId: ctx.userId, ...data }, select: pageSelect });
         await db.pageContent.create({ data: { pageId: page.id, tenantId: ctx.tenantId } });

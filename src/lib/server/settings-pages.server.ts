@@ -10,6 +10,7 @@
  *
  * Written fresh for Islestone.
  */
+import { electricalDesignSettingsAffordances, type ElectricalDesignSettingsAffordances } from '@/app-layer/policies/electrical.policies';
 import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
@@ -45,6 +46,8 @@ export async function settingsPageAccess(
     manageRates: boolean;
     /** Settings → Files' limits and switch (4.4a, `admin.manage`, decision 453). */
     files: FileSettingsAffordances;
+    /** Settings → Electrical design's switch (4.6a, `admin.manage`, decision 411). */
+    electricalDesign: ElectricalDesignSettingsAffordances;
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -79,5 +82,7 @@ export async function settingsPageAccess(
         manageRates: mayManageRates(ctx),
         // Settings → Files (4.4a): the usecase's own predicate.
         files: fileSettingsAffordances(ctx),
+        // Settings → Electrical design (4.6a): the usecase's own predicate.
+        electricalDesign: electricalDesignSettingsAffordances(ctx),
     };
 }

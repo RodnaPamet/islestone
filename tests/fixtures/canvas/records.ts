@@ -120,3 +120,32 @@ export const IMAGE = {
 
 export const SHAPES = [TEXT, NOTE, GEO, FRAME, ARROW, DRAW, LINE, WORK_ITEM, IMAGE] as const;
 export const ALL_RECORDS = [DOCUMENT, PAGE, ASSET, ...SHAPES, BINDING_START, BINDING_END] as const;
+
+/**
+ * An electrical design (4.6a, revision 4): a PV string over an inverter, a
+ * conductor from the string's `dc` terminal to the inverter's `mppt-1`, both
+ * ends bound. The string's terminal is at (50, -120), the inverter's at (50, 0).
+ */
+export const PV_STRING = {
+    ...base, id: 'shape:pv1', typeName: 'shape', type: 'islestone-electrical', x: 0, y: -200, index: 'aB',
+    props: { symbol: 'pv-string', designation: 'PV1', modulesInSeries: 12, vocV: 49.5, manufacturer: 'Example' },
+};
+export const INVERTER = {
+    ...base, id: 'shape:inv1', typeName: 'shape', type: 'islestone-electrical', x: 0, y: 0, index: 'aC',
+    props: { symbol: 'inverter', designation: 'INV1', mpptInputs: 1, acConnection: 'AC1', ratedAcPowerKw: 5 },
+};
+export const CONDUCTOR = {
+    ...base, id: 'shape:w1', typeName: 'shape', type: 'islestone-conductor', x: 50, y: -120, index: 'aD',
+    props: { start: { x: 0, y: 0 }, end: { x: 0, y: 120 }, route: 'straight', system: 'DC', designation: 'W1', crossSectionMm2: '6', material: 'Cu', lengthM: 18 },
+};
+export const TERMINAL_START = {
+    id: 'binding:t1', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:w1', toId: 'shape:pv1', props: { end: 'start', terminalId: 'dc' }, meta: {},
+};
+export const TERMINAL_END = {
+    id: 'binding:t2', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:w1', toId: 'shape:inv1', props: { end: 'end', terminalId: 'mppt-1' }, meta: {},
+};
+export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR] as const;
+/** Every shape kind the schema knows: the whiteboard's and the electrical design's. */
+export const EVERY_SHAPE = [...SHAPES, ...ELECTRICAL_SHAPES] as const;
+/** An electrical design canvas's records: the document, the page, the drawing and its two bindings. */
+export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END] as const;

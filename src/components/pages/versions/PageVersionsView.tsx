@@ -31,6 +31,7 @@ import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { FormField } from '@/components/ui/form-field';
 import { useToast } from '@/components/ui/hooks';
 import { Input } from '@/components/ui/input';
+import { canvasKindOf } from '@/lib/canvas/kind';
 import { CURRENT_VERSION_ID, PAGE_VERSION_NAME_MAX, type PageVersionData, type PageVersionsData } from '@/lib/pages/versions';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 
@@ -96,6 +97,7 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
     const content = usePageVersionContent(pageId, selected);
     const pageHref = tenantHref(`/pages/${encodeURIComponent(pageId)}`);
     const canvas = list.page.kind === 'CANVAS';
+    const canvasKind = canvasKindOf(list.page.canvasKind);
 
     const originLabel = { AUTOMATIC: t('origin.automatic'), SAVED: t('origin.saved'), BEFORE_RESTORE: t('origin.beforeRestore') } as const;
     const labelOf = (v: PageVersionData) => (v.name ? t('namedLabel', { number: v.number, name: v.name }) : t('label', { number: v.number }));
@@ -132,7 +134,7 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
                         <Button variant="secondary" text={t('closeCompare')} onClick={() => setComparing(false)} />
                     </div>
                     {canvas ? (
-                        <CanvasVersionCompare pageId={pageId} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} readsItems={list.readsWorkItems} />
+                        <CanvasVersionCompare pageId={pageId} canvasKind={canvasKind} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} readsItems={list.readsWorkItems} />
                     ) : (
                         <PageVersionDiff pageId={pageId} options={options} fromId={compare.fromId} toId={compare.toId} onChange={setCompare} />
                     )}
@@ -208,6 +210,7 @@ export function PageVersionsView({ initial }: { initial: PageVersionsData }) {
                         content.data.canvas.records.some((r) => r.typeName === 'shape') ? (
                             <CanvasVersionPreview
                                 pageId={pageId}
+                                canvasKind={canvasKind}
                                 records={content.data.canvas.records}
                                 readsItems={list.readsWorkItems}
                                 label={selected === CURRENT_VERSION_ID ? t('current') : chosen ? labelOf(chosen) : t('noneChosen')}
