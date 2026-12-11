@@ -125,11 +125,6 @@ export function pageFileReadPath(pageId: string, attachmentId: string, as: FileR
     return `/pages/${encodeURIComponent(pageId)}/files/${encodeURIComponent(attachmentId)}?as=${as}`;
 }
 
-/** The read route's path for an intake request's file (4.4d: a route under the intake keys), relative to the workspace's API. */
-export function intakeFileReadPath(intakeRequestId: string, attachmentId: string, as: FileReadAs): string {
-    return `/intake/requests/${encodeURIComponent(intakeRequestId)}/files/${encodeURIComponent(attachmentId)}?as=${as}`;
-}
-
 /** The detected types an image in a page's text or on a canvas may have (4.4c): the ones with a stripped preview copy. */
 export const EMBEDDED_IMAGE_CONTENT_TYPES = THUMBNAIL_CONTENT_TYPES;
 

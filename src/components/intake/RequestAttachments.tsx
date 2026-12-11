@@ -19,14 +19,27 @@ import { useMemo } from 'react';
 import { AttachmentList } from '@/components/work-items/attachments/AttachmentList';
 import { FilePathsContext, type FilePaths } from '@/components/work-items/data/file-paths';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
-import { intakeFileReadPath } from '@/lib/files/attachments';
+import type { FileReadAs } from '@/lib/files/attachments';
 
 import { useIntakeRequestAttachments } from './data/intake-data';
+
+/**
+ * The read route's path for an intake request's file, relative to the
+ * workspace's API. Kept here rather than in the shared `attachments.ts`, which
+ * every page with files loads: only the Intake page reads a request's files.
+ */
+function intakeFileBase(requestId: string, attachmentId: string): string {
+    return `/intake/requests/${encodeURIComponent(requestId)}/files/${encodeURIComponent(attachmentId)}`;
+}
+
+export function intakeFileReadPath(requestId: string, attachmentId: string, as: FileReadAs): string {
+    return `${intakeFileBase(requestId, attachmentId)}?as=${as}`;
+}
 
 export function intakeRequestFilePaths(requestId: string): FilePaths {
     return {
         read: (id, as) => intakeFileReadPath(requestId, id, as),
-        base: (id) => `/intake/requests/${encodeURIComponent(requestId)}/files/${encodeURIComponent(id)}`,
+        base: (id) => intakeFileBase(requestId, id),
     };
 }
 
