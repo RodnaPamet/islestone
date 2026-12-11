@@ -97,6 +97,8 @@ export type FixtureName =
     | 'pageAttachment'
     | 'pagePdf'
     | 'pagePdfToken'
+    | 'requestFile'
+    | 'requestFileToken'
     | 'ownPageUpload'
     | 'othersPageUpload'
     | 'ownPageCommentAttachment'
@@ -755,6 +757,10 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'intake/requests/route.ts', method: 'GET', key: 'intake.view', subject: 'the requests', reveals: (s) => s.requestId, expect: INTAKE },
         { route: 'intake/requests/count/route.ts', method: 'GET', key: 'intake.view', subject: 'the pending count', expect: INTAKE },
         { route: 'intake/requests/[requestId]/route.ts', method: 'GET', key: 'intake.view', subject: 'a request', expect: INTAKE },
+        // Sub-phase 4.4d: the files a request holds, read under `intake.view` with the request's own visibility.
+        { route: 'intake/requests/[requestId]/attachments/route.ts', method: 'GET', key: 'intake.view', subject: "a request's files", fixture: 'requestFile', reveals: (s) => s.attachmentId, expect: INTAKE },
+        { route: 'intake/requests/[requestId]/files/[attachmentId]/route.ts', method: 'GET', key: 'intake.view', subject: "a request's available PDF's preview", fixture: 'requestFile', query: () => ({ as: 'preview' }), expect: INTAKE },
+        { route: 'intake/requests/[requestId]/files/[attachmentId]/content/route.ts', method: 'GET', key: 'intake.view', subject: "the local store's download of a request's file, by the caller's own token", fixture: 'requestFileToken', query: (s) => ({ token: s.token! }), expect: INTAKE },
         { route: 'intake/requests/[requestId]/route.ts', method: 'PATCH', key: 'intake.triage', subject: 'a fresh request', fixture: 'freshRequest', ifMatch: (s) => s.version, body: () => ({ title: 'Retitled' }), expect: INTAKE },
         // Accept also needs work_items.create (decision 92), which every intake.triage holder here has.
         { route: 'intake/requests/[requestId]/accept/route.ts', method: 'POST', key: 'intake.triage', subject: 'a fresh request', fixture: 'freshRequest', ifMatch: (s) => s.version, body: (s) => ({ typeId: s.typeId }), expect: INTAKE },

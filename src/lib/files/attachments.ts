@@ -102,6 +102,16 @@ export interface PageAttachmentsData {
     viewer: { attach: boolean; attachToComment: boolean };
 }
 
+/**
+ * An intake request's files (4.4d; decision 455): a verified sender's email
+ * attachments and the copies a merge brought, each with its check's state.
+ * Nobody attaches to or removes from a request by hand; `createdBy` is
+ * `null` for an email's own file (nobody attached it).
+ */
+export interface IntakeRequestAttachmentsData {
+    attachments: AttachmentData[];
+}
+
 /** `as` of the read route. */
 export type FileReadAs = 'download' | 'preview' | 'thumbnail';
 

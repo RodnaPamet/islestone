@@ -73,7 +73,7 @@ import { configuredStorageName, getStorageByName } from '@/lib/storage';
 export type UploadSurface = { kind: 'items' } | { kind: 'page'; pageId: string };
 export const ITEM_UPLOADS: UploadSurface = { kind: 'items' };
 
-/** The parents `POST /uploads` takes (a page's go through `startPageUpload`, 4.4c; intake requests are 4.4d's). */
+/** The parents `POST /uploads` takes (a page's go through `startPageUpload`, 4.4c; an intake request's files come only by email, 4.4d). */
 export const UPLOAD_PARENTS = ['WORK_ITEM', 'COMMENT'] as const;
 export type UploadParent = (typeof UPLOAD_PARENTS)[number];
 /** Evidence of a check result (4.5b): an upload names the result, never an item. */
@@ -555,7 +555,13 @@ export async function readAttachmentFile(ctx: RequestContext, attachmentId: stri
                 entityId: row.id,
                 details: 'A file was downloaded',
                 detailsJson: { category: 'access', event: 'file_downloaded' },
-                metadata: { storedFileId: file.id, workItemId: row.workItemId, pageId: row.pageId, ...(file.check !== 'CLEAN' ? { allowed: true } : {}) },
+                metadata: {
+                    storedFileId: file.id,
+                    workItemId: row.workItemId,
+                    pageId: row.pageId,
+                    ...(row.intakeRequestId ? { intakeRequestId: row.intakeRequestId } : {}),
+                    ...(file.check !== 'CLEAN' ? { allowed: true } : {}),
+                },
             }),
         );
         const signed = await storage.createSignedDownloadUrl(file.storageKey, { downloadFilename: file.fileName, contentType: file.contentType ?? undefined });

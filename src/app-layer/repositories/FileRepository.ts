@@ -157,6 +157,7 @@ export const attachmentReadSelect = {
     commentId: true,
     checkResultId: true,
     checklistRecordId: true,
+    intakeRequestId: true,
     placement: true,
     createdByUserId: true,
     createdAt: true,
@@ -412,6 +413,27 @@ export class FileRepository {
             take: ATTACHMENTS_PER_PARENT,
             select: attachmentReadSelect,
         });
+    }
+
+    // ─── Attachments on intake requests (4.4d) ──────────────────────
+
+    /**
+     * An intake request's live files (decision 455: a verified sender's email
+     * attachments, and the copies a merge brings), oldest first, at most
+     * {@link ATTACHMENTS_PER_PARENT}, on `Attachment_tenantId_intakeRequestId_idx`.
+     */
+    static async listRequestAttachments(db: PrismaTx, ctx: Ctx, intakeRequestId: string): Promise<AttachmentReadRow[]> {
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, intakeRequestId, parent: 'INTAKE_REQUEST', deletedAt: null },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: ATTACHMENTS_PER_PARENT,
+            select: attachmentReadSelect,
+        });
+    }
+
+    /** How many live files an intake request holds (the {@link ATTACHMENTS_PER_PARENT} cap). */
+    static async countRequestAttachments(db: PrismaTx, ctx: Ctx, intakeRequestId: string): Promise<number> {
+        return db.attachment.count({ where: { tenantId: ctx.tenantId, intakeRequestId, parent: 'INTAKE_REQUEST', deletedAt: null } });
     }
 
     /** A check result's live evidence files (4.5b), oldest first, at most `take`. */
@@ -749,19 +771,22 @@ export class FileRepository {
         pageIds: string[];
         /** A checklist record's PDF (4.5c): the record it is filed for. */
         checklistRecordIds: string[];
+        /** An intake request's email file (4.4d): the requests it is on. */
+        intakeRequestIds: string[];
         tenantSlug: string | null;
     } | null> {
         const file = await db.storedFile.findFirst({ where: { id: storedFileId, tenantId: ctx.tenantId }, select: { uploadedByUserId: true, contentType: true } });
         if (!file) return null;
         const [attachments, uploads, tenant] = await Promise.all([
-            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true, pageId: true, checklistRecordId: true }, take: FILE_SWEEP_PAGE }),
+            db.attachment.findMany({ where: { tenantId: ctx.tenantId, storedFileId, deletedAt: null }, select: { workItemId: true, pageId: true, checklistRecordId: true, intakeRequestId: true }, take: FILE_SWEEP_PAGE }),
             db.fileUpload.findMany({ where: { tenantId: ctx.tenantId, storedFileId }, select: { workItemId: true, pageId: true }, take: FILE_SWEEP_PAGE }),
             db.tenant.findFirst({ where: { id: ctx.tenantId }, select: { slug: true } }),
         ]);
         const workItemIds = [...new Set([...attachments, ...uploads].map((r) => r.workItemId).filter((id): id is string => id !== null))];
         const pageIds = [...new Set([...attachments, ...uploads].map((r) => r.pageId).filter((id): id is string => id !== null))];
         const checklistRecordIds = [...new Set(attachments.map((r) => r.checklistRecordId).filter((id): id is string => id !== null))];
-        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, pageIds, checklistRecordIds, tenantSlug: tenant?.slug ?? null };
+        const intakeRequestIds = [...new Set(attachments.map((r) => r.intakeRequestId).filter((id): id is string => id !== null))];
+        return { uploadedByUserId: file.uploadedByUserId, contentType: file.contentType, workItemIds, pageIds, checklistRecordIds, intakeRequestIds, tenantSlug: tenant?.slug ?? null };
     }
 
     // ─── The upload expiry (file-upload-expiry) ─────────────────────

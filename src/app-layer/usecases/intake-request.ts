@@ -70,6 +70,7 @@ import { createIntakeNotifications } from '../notifications/intake';
 import { resolveListRecipients } from '../notifications/recipient-list';
 import { dayKeyInTz } from '../notifications/work-item-due';
 import { blockSenderInTx } from './intake-blocked-senders';
+import { copyRequestAttachmentsInTx } from './intake-attachments';
 import { formIsOpen } from './intake-form';
 import { inProjectSequenceQueue } from './project-sequence-queue';
 import { createWorkItemInTx, emitCreatedItemBells } from './work-item';
@@ -577,6 +578,8 @@ export async function acceptIntakeRequest(ctx: RequestContext, id: string, input
         );
 
         await claim(db, ctx, r, 'accept', { decidedAt: new Date(), decidedByUserId: ctx.userId, workItemId: created.id, snoozedUntil: null, snoozedByUserId: null });
+        // The request's files (4.4d; decision 455) become the item's: new attachments naming the same stored files.
+        const files = await copyRequestAttachmentsInTx(db, ctx, r.id, { workItemId: created.id });
         const merged = await IntakeRepository.listMergedInto(db, ctx, r.id);
         // A public requester who confirmed, and those merged into this request, are told (2.6b).
         await enqueueRequesterNotices(db, ctx, [r.id, ...merged.map((m) => m.id)], { kind: 'ACCEPTED' });
@@ -589,7 +592,12 @@ export async function acceptIntakeRequest(ctx: RequestContext, id: string, input
             // guardrail-allow: n+1 — one watcher row per requester, bounded by the merged requests of one request.
             await WorkItemWatcherRepository.add(db, ctx, created.id, userId);
         }
-        await auditTriage(db, ctx, r, 'accept', { workItemId: created.id, targetProjectId, mergedRequests: merged.length });
+        await auditTriage(db, ctx, r, 'accept', {
+            workItemId: created.id,
+            targetProjectId,
+            mergedRequests: merged.length,
+            ...(files.copied + files.notCopied > 0 ? { attachmentsCopied: files.copied, attachmentsNotCopied: files.notCopied } : {}),
+        });
         const after = (await IntakeRepository.getRequest(db, ctx, v, id))!;
         return { created, after, detail: await detailOf(db, ctx, v, after) };
     }));
@@ -684,12 +692,20 @@ export async function mergeIntakeRequest(ctx: RequestContext, id: string, input:
             patch.mergedIntoRequestId = target.id;
         }
         await claim(db, ctx, r, 'merge', patch);
+        // The request's files (4.4d) go with it to its target: the item, or the request.
+        const files = await copyRequestAttachmentsInTx(
+            db,
+            ctx,
+            r.id,
+            patch.mergedIntoWorkItemId ? { workItemId: patch.mergedIntoWorkItemId } : { intakeRequestId: patch.mergedIntoRequestId! },
+        );
         // A confirmed public requester is told their request is handled with another (2.6b).
         await enqueueRequesterNotices(db, ctx, [r.id], { kind: 'MERGED' });
         // Requests merged into this one now follow its target.
         await IntakeRepository.repointMerged(db, ctx, r.id, patch.mergedIntoWorkItemId ? { workItemId: patch.mergedIntoWorkItemId } : { requestId: patch.mergedIntoRequestId! });
         await auditTriage(db, ctx, r, 'merge', {
             ...(patch.mergedIntoWorkItemId ? { mergedIntoWorkItemId: patch.mergedIntoWorkItemId } : { mergedIntoRequestId: patch.mergedIntoRequestId }),
+            ...(files.copied + files.notCopied > 0 ? { attachmentsCopied: files.copied, attachmentsNotCopied: files.notCopied } : {}),
         });
         const after = (await IntakeRepository.getRequest(db, ctx, v, id))!;
         return { after, detail: await detailOf(db, ctx, v, after) };

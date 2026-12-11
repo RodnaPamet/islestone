@@ -34,6 +34,7 @@ import { setProjectIntake } from '@/app-layer/usecases/intake-settings';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
 import { listWorkItemTypes } from '@/app-layer/usecases/work-item-type';
+import { createDownloadToken } from '@/lib/files/download-token';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { gitFiles } from '../helpers/git-files';
@@ -55,12 +56,14 @@ interface Ids {
     request: string;
     type: string;
     blocked: string;
+    tenant: string;
 }
 
 interface Call {
     file: string;
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
-    path: (i: Ids) => string;
+    /** The path; `userId` is the caller's (a download token is the person's). */
+    path: (i: Ids, userId: string) => string;
     params: (i: Ids) => Record<string, string>;
     body?: (i: Ids) => unknown;
     key: string;
@@ -73,6 +76,22 @@ const CALLS: Call[] = [
     { file: `${I}/requests/count/route.ts`, method: 'GET', path: () => '/intake/requests/count', params: () => P(), key: 'intake.view' },
     { file: `${I}/requests/[requestId]/route.ts`, method: 'GET', path: (i) => `/intake/requests/${i.request}`, params: R, key: 'intake.view' },
     { file: `${I}/requests/[requestId]/route.ts`, method: 'PATCH', path: (i) => `/intake/requests/${i.request}`, params: R, body: () => ({ title: 'x' }), key: 'intake.triage' },
+    // Sub-phase 4.4d: a request's files. No file is named, so an admitted caller is answered 404, never 403 or 500.
+    { file: `${I}/requests/[requestId]/attachments/route.ts`, method: 'GET', path: (i) => `/intake/requests/${i.request}/attachments`, params: R, key: 'intake.view' },
+    {
+        file: `${I}/requests/[requestId]/files/[attachmentId]/route.ts`,
+        method: 'GET',
+        path: (i) => `/intake/requests/${i.request}/files/none?as=download`,
+        params: (i) => P({ requestId: i.request, attachmentId: 'none' }),
+        key: 'intake.view',
+    },
+    {
+        file: `${I}/requests/[requestId]/files/[attachmentId]/content/route.ts`,
+        method: 'GET',
+        path: (i, userId) => `/intake/requests/${i.request}/files/none/content?token=${encodeURIComponent(createDownloadToken({ tenantId: i.tenant, attachmentId: 'none', userId }))}`,
+        params: (i) => P({ requestId: i.request, attachmentId: 'none' }),
+        key: 'intake.view',
+    },
     { file: `${I}/requests/[requestId]/accept/route.ts`, method: 'POST', path: (i) => `/intake/requests/${i.request}/accept`, params: R, body: (i) => ({ typeId: i.type }), key: 'intake.triage' },
     { file: `${I}/requests/[requestId]/decline/route.ts`, method: 'POST', path: (i) => `/intake/requests/${i.request}/decline`, params: R, body: () => ({ reason: 'OTHER' }), key: 'intake.triage' },
     { file: `${I}/requests/[requestId]/merge/route.ts`, method: 'POST', path: (i) => `/intake/requests/${i.request}/merge`, params: R, body: () => ({ workItemId: 'none' }), key: 'intake.triage' },
@@ -127,7 +146,7 @@ describeFn('the intake API', () => {
     async function call(role: Role, c: Call) {
         getTenantCtxMock.mockResolvedValue(ctxFor(role));
         const mod = (await import(`../../${c.file}`)) as Record<string, Handler>;
-        const res = await mod[c.method]!(request(c.method, c.path(ids), c.body?.(ids)), { params: Promise.resolve(c.params(ids)) });
+        const res = await mod[c.method]!(request(c.method, c.path(ids, users[role]!), c.body?.(ids)), { params: Promise.resolve(c.params(ids)) });
         return { status: res.status };
     }
 
@@ -147,7 +166,7 @@ describeFn('the intake API', () => {
         const form = await createIntakeForm(owner, { projectId: project.id, name: 'API form', definition: { fields: [] } });
         const req = await sendIntakeRequest(ctxFor('MEMBER'), form.id, { title: 'seeded', answers: {} });
         const blocked = await blockSender(owner, { email: 'spam@example.test', projectId: null });
-        Object.assign(ids, { project: project.id, form: form.id, request: req.id, type: (await listWorkItemTypes(owner))[0]!.id, blocked: blocked.row.id });
+        Object.assign(ids, { project: project.id, form: form.id, request: req.id, type: (await listWorkItemTypes(owner))[0]!.id, blocked: blocked.row.id, tenant: tenantId });
     });
 
     afterAll(async () => {

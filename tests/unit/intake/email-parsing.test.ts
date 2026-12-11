@@ -9,7 +9,7 @@
 import { addressesIn, ADDRESS_TOKEN_LENGTH, mailboxOf, mintAddressToken, mintReplyToken, parseIntakeAddress, replyAddress, TOKEN_ALPHABET } from '@/lib/intake/email/address';
 import { senderCheckFrom } from '@/lib/intake/email/auth-results';
 import { contentFromFields, contentFromRaw, MAX_BODY, NO_SUBJECT } from '@/lib/intake/email/content';
-import { displayHeader, parseEmail } from '@/lib/intake/email/mime';
+import { attachmentName, decodeAttachmentPart, displayHeader, headerParams, MAX_NAME_LENGTH, parseEmail } from '@/lib/intake/email/mime';
 import { downloadUrlAllowed } from '@/lib/intake/email/resend-download';
 import { decodeEncodedWords } from '@/lib/intake/email/rfc2047';
 import { svixSignature, verifySvixSignature } from '@/lib/intake/email/svix';
@@ -128,7 +128,7 @@ describe('the MIME walk', () => {
         expect(parsed.attachments).toBe(1);
         expect(parsed.contentType).toBe('multipart/mixed');
         const content = contentFromRaw(new TextEncoder().encode(raw), { emailId: 'e1' });
-        expect(content).toMatchObject({ title: 'Printer on fire', body: 'It smokes — a lot. Really.', fromAddress: 'ada@example.com', fromName: 'Ada', attachmentsDropped: 1, automated: false, senderCheck: 'NONE' });
+        expect(content).toMatchObject({ title: 'Printer on fire', body: 'It smokes — a lot. Really.', fromAddress: 'ada@example.com', fromName: 'Ada', attachmentCount: 1, automated: false, senderCheck: 'NONE' });
         // One request per message: the Message-ID's hash, the same for the same message.
         expect(content.dedupeHash).toBe(contentFromRaw(new TextEncoder().encode(raw), { emailId: 'other' }).dedupeHash);
     });
@@ -142,7 +142,58 @@ describe('the MIME walk', () => {
 
     it('builds content from the API fields alone, never authenticated', () => {
         const c = contentFromFields({ emailId: 'e3', subject: 'Hi', from: 'Ada <ada@example.com>', text: null, html: '<p>Hello</p>', messageId: null, attachments: 2 });
-        expect(c).toMatchObject({ title: 'Hi', body: 'Hello', fromAddress: 'ada@example.com', attachmentsDropped: 2, automated: false, senderCheck: 'NONE' });
+        expect(c).toMatchObject({ title: 'Hi', body: 'Hello', fromAddress: 'ada@example.com', attachmentCount: 2, automated: false, senderCheck: 'NONE' });
+    });
+});
+
+describe("an attachment's bytes and name (4.4d)", () => {
+    /** One attachment part with these headers and body, in a two-part message. */
+    const withPart = (headers: string[], body: string) =>
+        parseEmail(
+            CRLF(['From: ada@example.com', 'Content-Type: multipart/mixed; boundary=b', '', '--b', 'Content-Type: text/plain', '', 'hi', '--b', ...headers, '', body, '--b--']),
+        );
+    /** The parsed headers of a part, for `attachmentName`. */
+    const headersOf = (lines: string[]) => withPart(lines, 'x').attachmentParts[0]!;
+
+    it('keeps each part with its encoding and decodes base64 and quoted-printable to the bytes sent', () => {
+        const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
+        const parsed = withPart(['Content-Type: image/png', 'Content-Disposition: attachment; filename="a.png"', 'Content-Transfer-Encoding: base64'], png.toString('base64'));
+        expect(parsed.attachments).toBe(1);
+        expect(parsed.attachmentParts).toHaveLength(1);
+        expect(parsed.attachmentParts[0]!.name).toBe('a.png');
+        expect(Buffer.from(decodeAttachmentPart(parsed.attachmentParts[0]!)).equals(png)).toBe(true);
+        const qp = withPart(['Content-Type: text/csv; name=data.csv', 'Content-Transfer-Encoding: quoted-printable'], 'a=2Cb=0D=0A');
+        expect(Buffer.from(decodeAttachmentPart(qp.attachmentParts[0]!)).toString('latin1')).toBe('a,b\r\n');
+        // The body text parts are not attachments.
+        expect(qp.text).toBe('hi');
+    });
+
+    it('reads the disposition filename first, then the type name, and none at all', () => {
+        expect(headersOf(['Content-Type: application/pdf; name="from-type.pdf"', 'Content-Disposition: attachment; filename="from-disposition.pdf"']).name).toBe('from-disposition.pdf');
+        expect(headersOf(['Content-Type: application/pdf; name="from-type.pdf"', 'Content-Disposition: attachment']).name).toBe('from-type.pdf');
+        expect(headersOf(['Content-Type: application/octet-stream', 'Content-Disposition: attachment']).name).toBeNull();
+    });
+
+    it('decodes RFC 2231 extended values and continuations, and RFC 2047 encoded words', () => {
+        expect(headersOf(["Content-Disposition: attachment; filename*=UTF-8''%D0%BE%D1%82%D1%87%D0%B5%D1%82.pdf"]).name).toBe('отчет.pdf');
+        expect(headersOf(["Content-Disposition: attachment; filename*0*=UTF-8''%C3%A9t%C3%A9; filename*1=\"-report\"; filename*2=.txt"]).name).toBe('été-report.txt');
+        expect(headersOf(['Content-Type: application/pdf; name="=?utf-8?B?0L7RgtGH0LXRgi5wZGY=?="', 'Content-Disposition: attachment']).name).toBe('отчет.pdf');
+    });
+
+    it('keeps a quoted ; and escaped quote, and the first of a repeated parameter', () => {
+        expect(headerParams('attachment; filename="a;b\\"c.txt"; filename="second.txt"').get('filename')).toBe('a;b"c.txt');
+        expect(headerParams('attachment').size).toBe(0);
+    });
+
+    it('cuts a path to its last segment and removes controls; a name of nothing is none', () => {
+        expect(headersOf(['Content-Disposition: attachment; filename="../../etc/passwd"']).name).toBe('passwd');
+        expect(headersOf(['Content-Disposition: attachment; filename="C:\\\\Users\\\\x\\\\evil.exe"']).name).toBe('evil.exe');
+        expect(headersOf(["Content-Disposition: attachment; filename*=UTF-8''a%0Ab%00c.txt"]).name).toBe('a b c.txt');
+        expect(headersOf(['Content-Disposition: attachment; filename="dir/"']).name).toBeNull();
+        const long = headersOf([`Content-Disposition: attachment; filename="${'n'.repeat(5000)}.pdf"`]).name!;
+        expect(long.length).toBe(MAX_NAME_LENGTH);
+        // attachmentName takes the parsed headers; the walk hands it each part's.
+        expect(attachmentName({ get: () => null } as unknown as Parameters<typeof attachmentName>[0])).toBeNull();
     });
 });
 

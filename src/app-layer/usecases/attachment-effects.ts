@@ -9,7 +9,10 @@
  *     that has a preview is queued for `file-thumbnail`;
  *   - QUARANTINED or UNCHECKED: the `FILE_QUARANTINED` / `FILE_UNCHECKED`
  *     bell to the uploader, or to the workspace's Owners when the uploader
- *     is no longer an active member. Never the file's name.
+ *     is no longer an active member. Never the file's name. An intake
+ *     email's file (4.4d) was uploaded by the workspace's system user, so
+ *     its bell goes to the Owners, worded as an email's file and linked to
+ *     the request (or to the item it was copied to).
  *   - A checklist record's PDF (4.5c), whatever the outcome: only the
  *     record's continuation (`afterRecordPdf`), never a bell here.
  *
@@ -22,7 +25,9 @@ import { formatKey } from '../domain/work-item-key';
 import { runInTenantContext } from '@/lib/db-context';
 import { previewKindOf } from '@/lib/files/attachments';
 import { logger } from '@/lib/observability/logger';
+import { tenantIntakeRequestPath } from '@/lib/intake/paths';
 import { tenantPagePath } from '@/lib/pages/paths';
+import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import { tenantWorkItemPath } from '@/lib/work-item-paths';
 
 import { createFileHeldNotifications } from '../notifications/file-held';
@@ -92,6 +97,9 @@ export async function afterFileCheck(
             const item = items[0];
             // A page's file (4.4c): the bell links to the page and says "a page".
             const pageId = item ? null : (facts.pageIds[0] ?? null);
+            // An intake email's file (4.4d): nobody attached it; the request is its place until it is copied.
+            const fromIntakeEmail = isTenantSystemUserId(facts.uploadedByUserId) && facts.intakeRequestIds.length > 0;
+            const requestId = item || pageId ? null : (facts.intakeRequestIds[0] ?? null);
             await createFileHeldNotifications(db, {
                 tenantId: ctx.tenantId,
                 type: outcome === 'QUARANTINED' ? 'FILE_QUARANTINED' : 'FILE_UNCHECKED',
@@ -100,7 +108,16 @@ export async function afterFileCheck(
                 toUploader,
                 workItem: item ? { id: item.id, key: formatKey(item.project.keyPrefix, item.number) } : null,
                 onPage: pageId !== null,
-                linkUrl: !slugged.tenantSlug ? null : item ? tenantWorkItemPath(slugged.tenantSlug, item.id) : pageId ? tenantPagePath(slugged.tenantSlug, pageId) : null,
+                fromIntakeEmail,
+                linkUrl: !slugged.tenantSlug
+                    ? null
+                    : item
+                      ? tenantWorkItemPath(slugged.tenantSlug, item.id)
+                      : pageId
+                        ? tenantPagePath(slugged.tenantSlug, pageId)
+                        : requestId
+                          ? tenantIntakeRequestPath(slugged.tenantSlug, requestId)
+                          : null,
             });
         });
     } catch (err) {

@@ -567,6 +567,14 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
             return { pageId: p.id, attachmentId: file.attachmentId, token };
         }
+        case 'requestFile':
+        case 'requestFileToken': {
+            // A request of the shared form with one available file, as a verified sender's email leaves it.
+            const r = await sendIntakeRequest(ctxAs(w, 'ANN'), s.formId!, { title: `with a file ${nextSeq()}`, answers: {} });
+            const file = await availableAttachment(ctxAs(w, 'ANN'), { intakeRequestId: r.id });
+            const token = createDownloadToken({ tenantId: w.tenantId, attachmentId: file.attachmentId, userId: me });
+            return { requestId: r.id, attachmentId: file.attachmentId, token };
+        }
         case 'ownPageUpload':
         case 'othersPageUpload': {
             const p = await createPage(owner, { projectId: null, title: `U ${nextSeq()}` });

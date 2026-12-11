@@ -2407,7 +2407,7 @@
             "attachmentsOn": "Allow new attachments",
             "attachmentsOnHelp": "Off stops new uploads. Everything already stored stays readable.",
             "intakeEmailAttachments": "Keep attachments of intake email",
-            "intakeEmailAttachmentsHelp": "Whether files attached to an email a project's intake receives are kept with its request."
+            "intakeEmailAttachmentsHelp": "Whether files attached to an email a project's intake receives are kept with its request: from a verified sender only, at most 10 an email within the limit per file, each checked for malware and copied onto the work item when the request is accepted."
         }
     },
     "views": {
@@ -2663,6 +2663,12 @@
             "updates": "Email updates",
             "senderCheck": "Sender check",
             "attachmentsDropped": "{count, plural, one {# attachment was not kept.} other {# attachments were not kept.}}",
+            "attachments": "Attachments",
+            "attachmentsList": "Files of this request",
+            "attachmentsLoading": "Loading the files…",
+            "attachmentsFailed": "The files could not be loaded.",
+            "attachmentsHint": "Files from the sender's email. Accepting or merging the request copies them onto the work item.",
+            "fromEmail": "From the email",
             "followUps": "{count, plural, one {# follow-up} other {# follow-ups}}"
         },
         "actions": {

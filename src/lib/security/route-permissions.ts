@@ -1653,6 +1653,25 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'intake.triage',
         note: 'Triage a request; accepting also needs work_items.create, asserted by the usecase.',
     },
+    // ── Intake requests' files (sub-phase 4.4d; owner decisions 455 and 456) ──
+    {
+        path: new RegExp(`^${T}\\/intake\\/requests\\/[^\\/]+\\/attachments$`),
+        methods: ['GET'],
+        permission: 'intake.view',
+        note: "A request's files (a verified sender's email attachments) with their check's state.",
+    },
+    {
+        path: new RegExp(`^${T}\\/intake\\/requests\\/[^\\/]+\\/files\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'intake.view',
+        note: "Read one of a request's files: a five-minute download link (audited) or a sandboxed preview; only an available file.",
+    },
+    {
+        path: new RegExp(`^${T}\\/intake\\/requests\\/[^\\/]+\\/files\\/[^\\/]+\\/content$`),
+        methods: ['GET'],
+        permission: 'intake.view',
+        note: "The local store's token download of a request's file.",
+    },
     {
         path: new RegExp(`^${T}\\/intake\\/forms$`),
         methods: ['GET'],
