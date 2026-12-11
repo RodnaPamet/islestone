@@ -312,8 +312,8 @@ Rows for Phase 2 concepts are fixed by this ADR once signed. Rows for later phas
 | String table | One row per string with its electrical values, computed from the drawing. | No model | String table | String schedule (Schedule is the timeline's), Stringing plan |
 | Bill of materials | Counts of equipment and lengths of conductor, computed from the drawing. | No model | Bill of materials | BOM (in UI text), Parts list, Quote |
 | Equipment library | A workspace's equipment datasheet values, copied onto a symbol when picked (decision 413). | `ElectricalEquipment` (4.6b) | Equipment library; "Update from library" | Catalogue (alone), Inventory, Product database |
-| Array layout | A grid of modules on a plan with a scale (decision 414). | Designed by 4.6e | Array layout | Layout (alone: a list's), Floor plan |
-| Underlay | A roof or site photo or plan placed under an array layout, with its scale set from one measured line (decision 414). | Designed by 4.6e | Underlay; "Set scale" | Background (alone), Backdrop |
+| Array layout | A grid of modules on a plan with a scale (decision 414). | Shape `islestone-array-layout` (4.6e); props `rows`, `columns`, `strings`, `cells`; the scale `meta.scale.unitsPerMetre` | Array layout | Layout (alone: a list's), Floor plan |
+| Underlay | A roof or site photo or plan placed under an array layout, with its scale set from one measured line (decision 414). | No model: an `image` shape on an electrical design canvas, locked at the back (4.6e); the tool `islestone-measure` | Underlay; "Set scale" | Background (alone), Backdrop |
 | Title block | The project, site, designer, revision and date block that exports carry (decision 408). | Designed by 4.6d | Title block | Stamp, Header (alone) |
 | Documentation pack | The IEC 62446-1 hand-over set assembled from a design (decision 408). | Designed by 4.6g | Documentation pack | Report (a view's ban), Dossier |
 

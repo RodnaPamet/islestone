@@ -50,6 +50,15 @@
  *     with it (the title block is one more shape type, one more migration
  *     sequence), so the step removes the stored tldraw schema and writes the
  *     new revision, as 3 → 4 does; the first revision-7 writer states its own.
+ *   - 7 → 8 (4.6e): revision 8 admits the array layout shape, images (the
+ *     underlay) on an electrical design canvas and the drawing's scale in
+ *     the document record's `meta`, and changes nothing else, so every
+ *     revision-7 record is a revision-8 record as it stands (the image shape
+ *     and its asset are 4.4c's, unchanged). tldraw's serialised schema
+ *     changes with it (the array layout is one more shape type, one more
+ *     migration sequence), so the step removes the stored tldraw schema and
+ *     writes the new revision, as 6 → 7 does; the first revision-8 writer
+ *     states its own.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -87,6 +96,10 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     6: (meta) => {
         meta.delete(CANVAS_META_TLDRAW_SCHEMA);
         meta.set(CANVAS_META_REVISION, 7);
+    },
+    7: (meta) => {
+        meta.delete(CANVAS_META_TLDRAW_SCHEMA);
+        meta.set(CANVAS_META_REVISION, 8);
     },
 };
 

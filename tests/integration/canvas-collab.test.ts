@@ -56,7 +56,7 @@ import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARROW, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, TITLE_BLOCK, WORK_ITEM } from '../fixtures/canvas/records';
+import { ARRAY_LAYOUT, ARROW, ASSET, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, IMAGE, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, TITLE_BLOCK, WORK_ITEM } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -169,7 +169,11 @@ describeFn('editing a canvas (4.2b)', () => {
         await person('MEMBER', 'max');
         await person('MEMBER', 'mia');
         await person('VIEWER', 'vic');
-        collab = createCollabServer({ allowedOrigin: ORIGIN, port: 0, debounceMs: 50, maxDebounceMs: 300, sweepMs: 100 });
+        // Every client here connects from 127.0.0.1, and the suite opens more than the
+        // per-address 30 upgrades a minute (4.6e's case passed the bound); the limit is
+        // not what this suite tests (tests/unit/collab/limits.test.ts holds it), so it is
+        // lifted as presence.test.ts and the E2E collaboration server lift it (decision 504).
+        collab = createCollabServer({ allowedOrigin: ORIGIN, port: 0, debounceMs: 50, maxDebounceMs: 300, sweepMs: 100, upgradesPerIpPerMinute: null });
         await collab.server.listen();
         url = `ws://127.0.0.1:${collab.server.address.port}`;
         internal = createInternalServer(collab);
@@ -605,6 +609,35 @@ describeFn('editing a canvas (4.2b)', () => {
             // With the setting off the print view is the canvas's text, as before 4.6d.
             await setElectricalDesignSettings(olive, { enabled: false });
             expect((await printPage(people.mia!.ctx, page.id)).electrical).toBeNull();
+        });
+
+        it("an array layout and the drawing's scale are stored; an underlay naming no image of the page is dropped; the print view reads each string's modules on its layouts (4.6e, decision 414)", async () => {
+            const page = await electrical('Roof');
+            const a = await canvasClient('max', page.id, headlessCanvasStore(), 'electricalDesign');
+            put(a, PV_STRING, ARRAY_LAYOUT);
+            put(a, { ...DOCUMENT, meta: { scale: { unitsPerMetre: 50 } } });
+            // An underlay written straight into the document, its asset naming an attachment of no page here: the store path drops it and its image (4.4c's rule).
+            const f = raw('max', page.id);
+            await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(ARRAY_LAYOUT.id), 'the forger synced');
+            f.doc.transact(() => {
+                const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+                map.set(ASSET.id, ASSET);
+                map.set(IMAGE.id, IMAGE);
+            });
+            await waitFor(
+                async () => (await storedIds(page.id)).includes(ARRAY_LAYOUT.id) && (await content(page.id)).contentJson?.includes('unitsPerMetre') === true,
+                'the layout and the scale stored',
+            );
+            const ids = await storedIds(page.id);
+            expect(ids).not.toContain(ASSET.id);
+            expect(ids).not.toContain(IMAGE.id);
+            const row = await content(page.id);
+            expect(row.schemaRevision).toBe(CANVAS_SCHEMA_REVISION);
+            expect(row.plainText).toContain('Roof A');
+            const printed = await printPage(people.mia!.ctx, page.id);
+            const [string] = printed.electrical!.tables.stringTable;
+            expect(string).toMatchObject({ id: PV_STRING.id, placedModules: 3, layouts: [{ id: ARRAY_LAYOUT.id, designation: 'Roof A', modules: 3 }] });
+            expect(printed.electrical!.records.find((r) => r.id === ARRAY_LAYOUT.id)).toBeDefined();
         });
 
         it('turning the setting off keeps every symbol stored and edited on (decision 411); a new electrical canvas is refused', async () => {

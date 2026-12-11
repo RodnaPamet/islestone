@@ -23,13 +23,17 @@
  *     "Unlink", "Create work item"), and the Tables view
  *     (`ElectricalTables.tsx`: the string table, the bill of materials,
  *     their CSV, the print view and "Create work items").
+ *   - Since 4.6e (decision 414): the Plan section (`PlanSection.tsx`:
+ *     "Array layout", "Add underlay", locking the underlays and the
+ *     drawing's scale, typed or from a measured line) above the palette, and
+ *     the selected array layout's inspector (`ArrayLayoutSection.tsx`).
  *
  * No tldraw here: `CanvasEditor.tsx` hands the selection in and takes the
  * changes out. English only; SI units (decision 403). Written fresh for
  * Islestone.
  */
 import { useTranslations } from 'next-intl';
-import { useId, useMemo, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 import { ToggleGroup } from '@/components/ui/toggle-group';
 import { DatePicker } from '@/components/ui/date-picker/date-picker';
@@ -37,9 +41,7 @@ import { parseYMD, toYMD } from '@/components/ui/date-picker/date-utils';
 import type { ElectricalChecksReport } from '@/lib/electrical/checks/run';
 
 import { Button } from '@inflect/ui/components/ui/button';
-import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { FormField } from '@/components/ui/form-field';
-import { Input } from '@/components/ui/input';
 import {
     CONDUCTOR_FIELDS,
     CONDUCTOR_FIELDS_FOR_CHECKS,
@@ -61,6 +63,7 @@ import {
     type ElectricalShapeProps,
     type ElectricalSymbolId,
 } from '@/lib/electrical/spec';
+import { type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
 
 import { optionKey, parseFieldNumber } from '@/lib/electrical/equipment';
 
@@ -69,15 +72,18 @@ import type { ElectricalTables as Tables } from '@/lib/electrical/tables';
 import { ElectricalChecks } from './ElectricalChecks';
 import { ElectricalTables, type ElectricalItemRow } from './ElectricalTables';
 import { LinkedItemSection } from './LinkedItem';
-import { NumberValue } from './ElectricalFields';
+import { EnumValue, NumberValue, TextValue } from './ElectricalFields';
 import { EquipmentSection } from './EquipmentSection';
+import { ArrayLayoutSection, type ArrayLayoutSectionProps, type LayoutStringChoice } from './ArrayLayoutSection';
+import { PlanSection, type PlanSectionProps } from './PlanSection';
 import { ElectricalSymbolIcon } from './symbols';
 
 /** The one selected electrical shape, as the inspector reads it. */
 export type ElectricalSelection =
     | { kind: 'symbol'; id: string; props: ElectricalShapeProps }
     | { kind: 'conductor'; id: string; props: ConductorShapeProps }
-    | { kind: 'titleBlock'; id: string; props: TitleBlockShapeProps };
+    | { kind: 'titleBlock'; id: string; props: TitleBlockShapeProps }
+    | { kind: 'arrayLayout'; id: string; props: ArrayLayoutShapeProps };
 
 /** A change to a selected shape's props: a value set, or (`undefined`) taken off. */
 export type ElectricalPropsChange = Record<string, string | number | undefined>;
@@ -130,6 +136,18 @@ export interface ElectricalPanelProps {
     /** The canvas's title (the CSV files' names) and its print view's address. */
     title?: string;
     printHref?: string | null;
+    /** Place an array layout at the middle of the view (4.6e). */
+    onPlaceArrayLayout?: () => void;
+    /** The selected array layout's changes (4.6e). */
+    layout?: {
+        onChange: (id: string, change: Parameters<ArrayLayoutSectionProps['onChange']>[0]) => boolean;
+        onAssign: (id: string, indexes: number[], stringId: string | null) => boolean;
+        onApplyFacing: (id: string) => number;
+    };
+    /** The drawing's PV strings and arrays an array layout's modules may belong to (4.6e). */
+    layoutStrings?: readonly LayoutStringChoice[];
+    /** The drawing's scale and underlays (4.6e). */
+    plan?: Omit<PlanSectionProps, 'editable' | 'onPlaceArrayLayout'>;
 }
 
 type PanelView = 'symbols' | 'checks' | 'tables';
@@ -155,6 +173,9 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
             </div>
             {view === 'symbols' ? (
                 <>
+                    {props.plan && (
+                        <PlanSection {...props.plan} editable={props.editable} onPlaceArrayLayout={() => props.onPlaceArrayLayout?.()} />
+                    )}
                     {props.editable && (
                         <ElectricalPalette
                             onPlace={props.onPlace}
@@ -171,6 +192,8 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
                         onTurn={props.onTurn}
                         library={props.library === true}
                         items={props.items ?? null}
+                        layout={props.layout ?? null}
+                        layoutStrings={props.layoutStrings ?? []}
                     />
                 </>
             ) : view === 'tables' ? (
@@ -255,12 +278,19 @@ function ElectricalInspector({
     onTurn,
     library,
     items,
-}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'> & { library: boolean; items: NonNullable<ElectricalPanelProps['items']> | null }) {
+    layout,
+    layoutStrings,
+}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'> & {
+    library: boolean;
+    items: NonNullable<ElectricalPanelProps['items']> | null;
+    layout: NonNullable<ElectricalPanelProps['layout']> | null;
+    layoutStrings: readonly LayoutStringChoice[];
+}) {
     const tInspector = useTranslations('electrical.inspector');
     const tSymbolName = useTranslations('electrical.symbols');
     const headingId = useId();
     const fields = useMemo(() => {
-        if (!selection || selection.kind === 'titleBlock') return [];
+        if (!selection || selection.kind === 'titleBlock' || selection.kind === 'arrayLayout') return [];
         if (selection.kind === 'symbol') return symbolFields(selection.props.symbol).map((f) => ({ name: f.name as string, spec: ELECTRICAL_FIELDS[f.name] as ElectricalFieldSpec, needed: f.neededForChecks === true }));
         return Object.entries(CONDUCTOR_FIELDS).map(([name, spec]) => ({ name, spec: spec as ElectricalFieldSpec, needed: CONDUCTOR_FIELDS_FOR_CHECKS.has(name as keyof typeof CONDUCTOR_FIELDS) }));
     }, [selection]);
@@ -275,13 +305,25 @@ function ElectricalInspector({
                         ? tSymbolName(selection.props.symbol)
                         : selection.kind === 'titleBlock'
                           ? tInspector('titleBlock')
-                          : tInspector('conductor')
+                          : selection.kind === 'arrayLayout'
+                            ? tInspector('arrayLayout')
+                            : tInspector('conductor')
                     : tInspector('heading')}
             </h3>
             {!selection ? (
                 <p className="text-xs text-content-muted">{selectedCount > 1 ? tInspector('selectOne') : tInspector('nothingSelected')}</p>
             ) : selection.kind === 'titleBlock' ? (
                 <TitleBlockFields id={selection.id} props={selection.props} editable={editable} onChange={(change) => onChange(selection.id, change)} />
+            ) : selection.kind === 'arrayLayout' ? (
+                <ArrayLayoutSection
+                    id={selection.id}
+                    props={selection.props}
+                    editable={editable && layout !== null}
+                    strings={layoutStrings}
+                    onChange={(change) => layout?.onChange(selection.id, change) ?? false}
+                    onAssign={(indexes, stringId) => layout?.onAssign(selection.id, indexes, stringId) ?? false}
+                    onApplyFacing={() => layout?.onApplyFacing(selection.id) ?? 0}
+                />
             ) : (
                 <div className="space-y-default" key={selection.id} data-testid="electrical-inspector-fields" data-shape-id={selection.id}>
                     {missing > 0 && (
@@ -418,96 +460,4 @@ function FieldValue({
         return <TextValue id={id} label={label} description={description} value={typeof value === 'string' ? value : ''} max={spec.max} editable={editable} onCommit={onCommit} />;
     }
     return <NumberValue id={id} label={label} description={description} spec={spec} value={typeof value === 'number' ? value : undefined} editable={editable} onCommit={onCommit} />;
-}
-
-const commitOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') e.currentTarget.blur();
-};
-
-function TextValue({
-    id,
-    label,
-    description,
-    value,
-    max,
-    editable,
-    onCommit,
-}: {
-    id: string;
-    label: string;
-    description?: string;
-    value: string;
-    max: number;
-    editable: boolean;
-    onCommit: (value: string | undefined) => void;
-}) {
-    const [draft, setDraft] = useState<string | null>(null);
-    return (
-        <FormField label={label} description={description}>
-            <Input
-                id={id}
-                value={draft ?? value}
-                maxLength={max}
-                disabled={!editable}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={commitOnEnter}
-                onBlur={() => {
-                    if (draft === null) return;
-                    const next = draft.trim().slice(0, max);
-                    setDraft(null);
-                    if (next !== value) onCommit(next === '' ? undefined : next);
-                }}
-            />
-        </FormField>
-    );
-}
-
-function EnumValue({
-    id,
-    field,
-    label,
-    description,
-    options,
-    value,
-    editable,
-    clearable,
-    onCommit,
-}: {
-    id: string;
-    field: string;
-    label: string;
-    description?: string;
-    options: readonly string[];
-    value: string | null;
-    editable: boolean;
-    clearable: boolean;
-    onCommit: (value: string | undefined) => void;
-}) {
-    const tOptions = useTranslations('electrical.options');
-    const tEnum = useTranslations('electrical.inspector');
-    const list = useMemo<ComboboxOption[]>(
-        () =>
-            options.map((option) => {
-                const key = `${field}.${optionKey(option)}`;
-                return { value: option, label: tOptions.has(key) ? tOptions(key) : option };
-            }),
-        [field, options, tOptions],
-    );
-    return (
-        <FormField label={label} description={description}>
-            <Combobox
-                id={id}
-                selected={list.find((o) => o.value === value) ?? null}
-                setSelected={(o) => {
-                    if (!o && !clearable) return;
-                    if ((o?.value ?? null) !== value) onCommit(o?.value);
-                }}
-                options={list}
-                disabled={!editable}
-                placeholder={tEnum('notSet')}
-                hideSearch={list.length <= 8}
-                matchTriggerWidth
-            />
-        </FormField>
-    );
 }

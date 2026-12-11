@@ -4,15 +4,18 @@
  * A typed number field of the electrical side panel (sub-phase 4.6a; moved
  * here in 4.6c so the inspector and the checks' design basis share it): the
  * value with its unit and bounds, parsed with a decimal point or comma,
- * nothing committed until it parses within its bounds. No tldraw here.
+ * nothing committed until it parses within its bounds; and (moved here in
+ * 4.6e, for the array layout's inspector) the text and choice fields. No
+ * tldraw here.
  * Written fresh for Islestone.
  */
 import { useTranslations } from 'next-intl';
-import { useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 
+import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { FormField } from '@/components/ui/form-field';
 import { Input } from '@/components/ui/input';
-import { parseFieldNumber } from '@/lib/electrical/equipment';
+import { optionKey, parseFieldNumber } from '@/lib/electrical/equipment';
 import type { ElectricalFieldSpec } from '@/lib/electrical/spec';
 
 const commitOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -73,6 +76,96 @@ export function NumberValue({
                     setDraft(null);
                     if (parsed.value !== value) onCommit(parsed.value);
                 }}
+            />
+        </FormField>
+    );
+}
+
+/** A typed text field: kept trimmed and within `max`; an emptied field commits `undefined`. */
+export function TextValue({
+    id,
+    label,
+    description,
+    value,
+    max,
+    editable,
+    onCommit,
+}: {
+    id: string;
+    label: string;
+    description?: string;
+    value: string;
+    max: number;
+    editable: boolean;
+    onCommit: (value: string | undefined) => void;
+}) {
+    const [draft, setDraft] = useState<string | null>(null);
+    return (
+        <FormField label={label} description={description}>
+            <Input
+                id={id}
+                value={draft ?? value}
+                maxLength={max}
+                disabled={!editable}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={commitOnEnter}
+                onBlur={() => {
+                    if (draft === null) return;
+                    const next = draft.trim().slice(0, max);
+                    setDraft(null);
+                    if (next !== value) onCommit(next === '' ? undefined : next);
+                }}
+            />
+        </FormField>
+    );
+}
+
+/** A choice among a field's options, each named by `electrical.options.<field>.<option>` where there is one. */
+export function EnumValue({
+    id,
+    field,
+    label,
+    description,
+    options,
+    value,
+    editable,
+    clearable,
+    onCommit,
+}: {
+    id: string;
+    field: string;
+    label: string;
+    description?: string;
+    options: readonly string[];
+    value: string | null;
+    editable: boolean;
+    clearable: boolean;
+    onCommit: (value: string | undefined) => void;
+}) {
+    const tOptions = useTranslations('electrical.options');
+    const tEnum = useTranslations('electrical.inspector');
+    const list = useMemo<ComboboxOption[]>(
+        () =>
+            options.map((option) => {
+                const key = `${field}.${optionKey(option)}`;
+                return { value: option, label: tOptions.has(key) ? tOptions(key) : option };
+            }),
+        [field, options, tOptions],
+    );
+    return (
+        <FormField label={label} description={description}>
+            <Combobox
+                id={id}
+                selected={list.find((o) => o.value === value) ?? null}
+                setSelected={(o) => {
+                    if (!o && !clearable) return;
+                    if ((o?.value ?? null) !== value) onCommit(o?.value);
+                }}
+                options={list}
+                disabled={!editable}
+                placeholder={tEnum('notSet')}
+                hideSearch={list.length <= 8}
+                matchTriggerWidth
             />
         </FormField>
     );

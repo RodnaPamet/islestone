@@ -23,6 +23,7 @@ import {
     TERMINAL_BINDING_PROPS,
     TERMINAL_BINDING_TYPE,
 } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_PROPS, ARRAY_LAYOUT_SHAPE_TYPE } from '@/lib/electrical/array-layout-spec';
 import type { CanvasRecordLike, CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 
 export type HeadlessCanvasStore = CanvasStoreLike & {
@@ -48,6 +49,7 @@ export function headlessCanvasStore(): HeadlessCanvasStore {
             [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
             [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
             [TITLE_BLOCK_SHAPE_TYPE]: { props: TITLE_BLOCK_SHAPE_PROPS as never },
+            [ARRAY_LAYOUT_SHAPE_TYPE]: { props: ARRAY_LAYOUT_SHAPE_PROPS as never },
         },
         bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
     });

@@ -4536,7 +4536,8 @@
                     "SHAPE": "Shape",
                     "ELECTRICAL_SYMBOL": "Electrical symbol",
                     "CONDUCTOR": "Conductor",
-                    "TITLE_BLOCK": "Title block"
+                    "TITLE_BLOCK": "Title block",
+                    "ARRAY_LAYOUT": "Array layout"
                 }
             }
         },
@@ -4936,8 +4937,8 @@
         },
         "inspector": {
             "heading": "Inspector",
-            "nothingSelected": "Select a symbol or a conductor to see its values.",
-            "selectOne": "Select one symbol or conductor to see its values.",
+            "nothingSelected": "Select a symbol, a conductor or an array layout to see its values.",
+            "selectOne": "Select one symbol, conductor or array layout to see its values.",
             "conductor": "Conductor",
             "designation": "Designation",
             "designationHint": "How the drawing names it, such as INV1 or W3.",
@@ -4950,7 +4951,8 @@
             "outOfRange": "Between {min} and {max} {unit}.",
             "wholeNumber": "A whole number.",
             "notANumber": "A number, such as 12.5.",
-            "titleBlock": "Title block"
+            "titleBlock": "Title block",
+            "arrayLayout": "Array layout"
         },
         "equipment": {
             "heading": "Equipment library",
@@ -5100,7 +5102,9 @@
             "lengthM": "Length",
             "cableType": "Cable type",
             "installationMethod": "Installation method",
-            "maxDcAcRatio": "Maximum DC/AC ratio"
+            "maxDcAcRatio": "Maximum DC/AC ratio",
+            "columnGapMm": "Gap between columns",
+            "rowGapMm": "Gap between rows"
         },
         "units": {
             "V": "V",
@@ -5174,6 +5178,10 @@
             "material": {
                 "Cu": "Copper",
                 "Al": "Aluminium"
+            },
+            "orientation": {
+                "portrait": "Portrait",
+                "landscape": "Landscape"
             }
         },
         "designBasis": {
@@ -5398,6 +5406,8 @@
                     "stringsInParallel": "Strings in parallel",
                     "azimuthDeg": "Azimuth (°)",
                     "tiltDeg": "Tilt (°)",
+                    "layouts": "Array layouts",
+                    "placedModules": "Modules placed",
                     "vocMaxV": "Voc,max (V)",
                     "vmpHotV": "Vmp, hottest cell (V)",
                     "vmpColdV": "Vmp, coldest cell (V)",
@@ -5407,7 +5417,11 @@
                     "measuredVocV": "Voc measured (V)",
                     "measuredIscA": "Isc measured (A)",
                     "insulationResistanceMohm": "Insulation resistance (MΩ)"
-                }
+                },
+                "layout": "{name}: {count, plural, one {# module} other {# modules}}",
+                "unnamedLayout": "Unnamed array layout",
+                "placed": "{placed} of {expected} modules placed on array layouts",
+                "placedNoExpected": "{placed, plural, one {# module placed on array layouts} other {# modules placed on array layouts}}"
             },
             "bill": {
                 "heading": "Bill of materials",
@@ -5439,6 +5453,49 @@
                 "noTitleBlock": "This drawing has no title block.",
                 "notice": "The tables are read from the drawing's values. They are not a design verification; a qualified designer must check the design before it is built."
             }
+        },
+        "layout": {
+            "hint": "A grid of modules on the plan. Its size follows the module size and the drawing's scale; without both it is drawn not to scale.",
+            "designation": "Designation",
+            "rows": "Rows",
+            "columns": "Columns",
+            "orientation": "Modules",
+            "tooMany": "An array layout holds at most {max} modules.",
+            "modules": "{count, plural, one {# module} other {# modules}}",
+            "putIn": "Put in",
+            "putInHint": "Then press each module to put it in this string.",
+            "noStrings": "Place a PV string or array symbol first; its modules are put in it here.",
+            "noString": "No string",
+            "unnamedString": "Unnamed string",
+            "removedString": "Removed string",
+            "module": "Row {row}, module {column}: {string}",
+            "allModules": "Put all modules in {string}",
+            "inString": "{string}: {count, plural, one {# module} other {# modules}}",
+            "inNoString": "In no string: {count, plural, one {# module} other {# modules}}",
+            "applyFacing": "Apply tilt and azimuth to its strings",
+            "applyFacingHint": "The checks read a string's own tilt and azimuth; this copies the array layout's onto the strings its modules are in.",
+            "applied": "{count, plural, =0 {No string changed.} one {# string changed.} other {# strings changed.}}",
+            "notToScale": "Not to scale",
+            "tilt": "tilt {value}°",
+            "azimuth": "azimuth {value}°"
+        },
+        "plan": {
+            "heading": "Plan",
+            "arrayLayout": "Array layout",
+            "addUnderlay": "Add underlay",
+            "unlockUnderlay": "{count, plural, one {Unlock underlay} other {Unlock underlays}}",
+            "lockUnderlay": "{count, plural, one {Lock underlay} other {Lock underlays}}",
+            "noScale": "No scale set: array layouts are drawn not to scale.",
+            "scaleIs": "{value} canvas units are one metre.",
+            "setScale": "Set scale",
+            "setScaleHint": "Draw one line across something whose length you know, such as a roof edge on the underlay, then type its length.",
+            "measured": "The line is {units} canvas units long.",
+            "length": "Its real length",
+            "lengthRefused": "That length gives a scale outside what a drawing takes.",
+            "applyScale": "Set scale",
+            "cancelMeasure": "Cancel",
+            "scale": "Scale (canvas units per metre)",
+            "scaleHint": "Set from a measured line, or typed."
         }
     }
 }

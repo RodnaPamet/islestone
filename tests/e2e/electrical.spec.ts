@@ -25,12 +25,27 @@
  * items", the string linked to its item (its key drawn under it, and the item
  * naming the canvas) and the line's item placed as an item shape; and the
  * print view shows the title block and both tables.
+ *
+ * The array layout and the plan (4.6e, decision 414): a layout placed from the
+ * panel is drawn "Not to scale" until the drawing has a scale and the module
+ * its size; its modules put in the starter's string show in the string
+ * table; "Set scale" measures a line dragged on the canvas and sets the scale
+ * from its typed length; "Add underlay" uploads the image as one of the
+ * canvas's embedded images (4.4c's path; no worker runs beside the E2E
+ * server, so it stays "checking" and is not drawn); and a reload shows the
+ * layout and its strings stored.
  */
 import type { Page } from '@playwright/test';
 
 import { expect, test } from './fixtures';
 
 const regionOf = (page: Page) => page.getByRole('region', { name: 'Canvas', exact: true });
+// A one-pixel PNG (4.6e's underlay).
+const PIXEL = {
+    name: 'roof.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAfbLI3wAAAABJRU5ErkJggg==', 'base64'),
+};
 
 test.describe('electrical design', () => {
     test('the setting offers the Solar single-line diagram, which opens drawn, takes a symbol and keeps it', async ({ authedPage: page, isolatedTenant, baseURL }) => {
@@ -256,6 +271,108 @@ test.describe('electrical design', () => {
             await expect(page.getByRole('heading', { name: 'String table' })).toBeVisible();
             await expect(page.getByRole('heading', { name: 'Bill of materials' })).toBeVisible();
             await expect(page.getByTestId('electrical-print-notice')).toContainText('not a design verification');
+        });
+    });
+
+    test('the array layout and the plan: a layout placed, its modules put in a string, the scale measured, and an underlay uploaded', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const on = await page.request.put(`${base}/electrical-design-settings`, { data: { enabled: true } });
+        expect(on.status()).toBe(200);
+        const made = await page.request.post(`${base}/pages`, { data: { projectId: null, title: 'Roof plan', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } });
+        expect(made.status()).toBe(201);
+        const canvasId = ((await made.json()) as { id: string }).id;
+        const panel = page.getByRole('complementary', { name: 'Electrical design' });
+        const plan = panel.getByRole('region', { name: 'Plan' });
+        const layout = regionOf(page).locator('[data-array-layout]');
+
+        await test.step('a layout placed from the panel is drawn not to scale', async () => {
+            await page.goto(`/t/${slug}/pages/${canvasId}?starter=solar-sld`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(9, { timeout: 30_000 });
+            await plan.getByRole('button', { name: 'Array layout', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(10);
+            await expect(layout).toHaveAttribute('data-to-scale', 'no');
+            await expect(layout).toContainText('Not to scale');
+            await expect(layout.locator('[data-module]')).toHaveCount(12);
+        });
+
+        await test.step("its modules are put in the starter's string, and the string table counts them", async () => {
+            const inspector = panel.getByRole('region', { name: 'Array layout' });
+            await inspector.getByLabel('Designation').fill('Roof A');
+            await inspector.getByLabel('Designation').press('Enter');
+            await inspector.getByRole('button', { name: 'Put all modules in PV1' }).click();
+            await expect(layout.locator('[data-module][data-string^="shape:"]')).toHaveCount(12);
+            await expect(inspector.getByRole('grid').getByRole('button', { name: 'Row 1, module 1: PV1' })).toBeVisible();
+            await panel.getByRole('radio', { name: 'Tables' }).click();
+            await expect(panel.getByTestId('electrical-string-layouts')).toContainText('12 of 10 modules placed on array layouts');
+            await panel.getByRole('radio', { name: 'Symbols' }).click();
+        });
+
+        await test.step('"Set scale" measures a dragged line and sets the scale from its length; the module size draws it to scale', async () => {
+            const tool = plan.getByTestId('electrical-measure-tool');
+            await tool.click();
+            await expect(tool).toHaveAttribute('aria-pressed', 'true');
+            const box = (await regionOf(page).locator('.tl-container').boundingBox())!;
+            const y = box.y + 40;
+            await page.mouse.move(box.x + 40, y);
+            await page.mouse.down();
+            await page.mouse.move(box.x + 140, y, { steps: 5 });
+            await page.mouse.move(box.x + 240, y, { steps: 5 });
+            await page.mouse.up();
+            await expect(plan.getByTestId('electrical-measured')).toBeVisible();
+            await expect(tool).toHaveAttribute('aria-pressed', 'false');
+            const length = plan.getByLabel('Its real length (m)');
+            await length.fill('4');
+            await length.press('Enter');
+            await plan.getByTestId('electrical-apply-scale').click();
+            await expect(plan.getByTestId('electrical-scale-status')).toContainText('canvas units are one metre.');
+            // The scale is typed over the measured one, and the module given its size.
+            const scale = plan.getByLabel('Scale (canvas units per metre)');
+            await scale.fill('40');
+            await scale.press('Enter');
+            await expect(plan.getByTestId('electrical-scale-status')).toHaveText('40 canvas units are one metre.');
+            // tldraw's shapes take no pointer events themselves (the canvas hit-tests their geometry),
+            // so the layout is selected by a real click inside it, as a person does.
+            const face = (await regionOf(page).locator('.tl-shape').filter({ has: page.locator('[data-array-layout]') }).boundingBox())!;
+            await page.mouse.click(face.x + 10, face.y + 10);
+            const inspector = panel.getByRole('region', { name: 'Array layout' });
+            for (const [label, value] of [
+                ['Module width (mm)', '1100'],
+                ['Module height (mm)', '1700'],
+            ] as const) {
+                await inspector.getByLabel(label).fill(value);
+                await inspector.getByLabel(label).press('Enter');
+            }
+            await expect(layout).toHaveAttribute('data-to-scale', 'yes');
+            await expect(layout).not.toContainText('Not to scale');
+        });
+
+        await test.step('"Add underlay" uploads the image as one of the canvas\'s embedded images', async () => {
+            const created = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/t/${slug}/pages/${canvasId}/uploads` && r.request().method() === 'POST');
+            const sent = page.waitForResponse((r) => new URL(r.url()).pathname.startsWith(`/api/t/${slug}/pages/${canvasId}/uploads/`) && r.request().method() === 'PATCH');
+            await plan.getByTestId('electrical-underlay-input').setInputFiles(PIXEL);
+            expect((await created).status()).toBe(201);
+            const finished = await sent;
+            expect(finished.status()).toBe(204);
+            const attachmentId = finished.headers()['x-attachment-id'];
+            expect(attachmentId).toBeTruthy();
+            const files = await page.request.get(`${base}/pages/${canvasId}/attachments`);
+            expect(files.status()).toBe(200);
+            const listed = (await files.json()) as { attachments: unknown[]; embedded: Array<{ id: string; state: string }> };
+            expect(listed.embedded).toEqual([expect.objectContaining({ id: attachmentId, state: 'checking' })]);
+            expect(listed.attachments).toEqual([]);
+        });
+
+        await test.step('a reload shows the layout, its strings and the scale stored', async () => {
+            await expect(async () => {
+                await page.reload();
+                await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+                await expect(layout).toHaveAttribute('data-to-scale', 'yes', { timeout: 5_000 });
+                await expect(layout.locator('[data-module][data-string^="shape:"]')).toHaveCount(12, { timeout: 5_000 });
+                await expect(layout).toContainText('Roof A', { timeout: 5_000 });
+            }).toPass({ timeout: 60_000 });
         });
     });
 });

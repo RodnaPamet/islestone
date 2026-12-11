@@ -5,8 +5,10 @@
  * string table and the bill of materials computed again whenever a symbol's,
  * conductor's or title block's values or a terminal binding changes (never
  * when a shape only moves: a move leaves a shape's props object as it was),
- * and the design basis and the conductor margin written to the canvas's
- * document record as the person's own edit (one undo), each beside the other.
+ * and the design basis, the conductor margin and (4.6e) the scale written to
+ * the canvas's document record as the person's own edit (one undo), each
+ * beside the others; the array layouts' modules are read for the string
+ * table's membership.
  *
  * Nothing here is stored but the values the person types; the results live
  * in the editor's memory and are computed again on every change.
@@ -27,11 +29,16 @@ import {
     ELECTRICAL_SHAPE_TYPE,
     TERMINAL_BINDING_TYPE,
     TITLE_BLOCK_SHAPE_TYPE,
+    SCALE_META_KEY,
+    canvasScaleOf,
     type BillOfMaterialsSettings,
+    type CanvasScale,
     type DesignBasis,
     type DesignBasisFieldName,
 } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_TYPE } from '@/lib/electrical/array-layout-spec';
 import { billOfMaterialsOf, stringTableOf, titleBlockOf, type ElectricalTables } from '@/lib/electrical/tables';
+import { layoutPlacements } from '@/lib/electrical/layout';
 
 /** The drawing as the checks read it, and the objects whose identity says whether it changed. */
 function readDrawing(editor: TL.Editor): { shapes: DrawingShape[]; bindings: DrawingBinding[]; meta: unknown; basis: DesignBasis; identity: unknown[] } {
@@ -39,7 +46,7 @@ function readDrawing(editor: TL.Editor): { shapes: DrawingShape[]; bindings: Dra
     const bindings: DrawingBinding[] = [];
     const identity: unknown[] = [];
     for (const shape of editor.store.query.records('shape').get()) {
-        if (shape.type !== ELECTRICAL_SHAPE_TYPE && shape.type !== CONDUCTOR_SHAPE_TYPE && shape.type !== TITLE_BLOCK_SHAPE_TYPE) continue;
+        if (shape.type !== ELECTRICAL_SHAPE_TYPE && shape.type !== CONDUCTOR_SHAPE_TYPE && shape.type !== TITLE_BLOCK_SHAPE_TYPE && shape.type !== ARRAY_LAYOUT_SHAPE_TYPE) continue;
         shapes.push({ id: shape.id, type: shape.type, props: shape.props });
         identity.push(shape.id, shape.props);
     }
@@ -61,6 +68,28 @@ export interface ElectricalReading {
     basis: DesignBasis;
     tables: ElectricalTables;
     billSettings: BillOfMaterialsSettings;
+    /** The drawing's scale (4.6e), from its document record. */
+    scale: CanvasScale;
+    /** The drawing's PV strings and arrays (4.6e): what an array layout's modules may belong to, by id. */
+    strings: LayoutStringOption[];
+}
+
+/** A PV string or array symbol an array layout's modules may belong to (4.6e). */
+export interface LayoutStringOption {
+    id: string;
+    designation: string;
+}
+
+/** The drawing's PV string and array symbols, by id. */
+function layoutStringOptions(shapes: readonly DrawingShape[]): LayoutStringOption[] {
+    return shapes
+        .flatMap((shape) => {
+            if (shape.type !== ELECTRICAL_SHAPE_TYPE) return [];
+            const props = shape.props as { symbol?: unknown; designation?: unknown };
+            if (props.symbol !== 'pv-string' && props.symbol !== 'pv-array') return [];
+            return [{ id: shape.id, designation: typeof props.designation === 'string' ? props.designation.trim() : '' }];
+        })
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /**
@@ -78,8 +107,14 @@ export function watchElectricalChecks(editor: TL.Editor, react: typeof TL.react,
         onReading({
             report: runElectricalChecks(drawing, drawing.basis),
             basis: drawing.basis,
-            tables: { stringTable: stringTableOf(graph, drawing.basis), billOfMaterials: billOfMaterialsOf(graph, billSettings), titleBlock: titleBlockOf(drawing.shapes) },
+            tables: {
+                stringTable: stringTableOf(graph, drawing.basis, layoutPlacements(drawing.shapes)),
+                billOfMaterials: billOfMaterialsOf(graph, billSettings),
+                titleBlock: titleBlockOf(drawing.shapes),
+            },
             billSettings,
+            scale: canvasScaleOf(drawing.meta),
+            strings: layoutStringOptions(drawing.shapes),
         });
     });
 }
@@ -99,6 +134,26 @@ export function writeDesignBasis(editor: TL.Editor, name: DesignBasisFieldName, 
     if (value === undefined) delete basis[name];
     else basis[name] = value;
     writeMetaKey(editor, DESIGN_BASIS_META_KEY, basis);
+}
+
+/**
+ * Set (or, with `undefined`, take off) the drawing's scale (4.6e), and draw
+ * every array layout again at it, as one undoable edit: the person's own.
+ */
+export function writeCanvasScale(editor: TL.Editor, unitsPerMetre: number | undefined, resize: (props: unknown, unitsPerMetre: number | undefined) => unknown): void {
+    const document = editor.getDocumentSettings();
+    const meta: Record<string, unknown> = { ...(document.meta as Record<string, unknown>) };
+    if (unitsPerMetre === undefined) delete meta[SCALE_META_KEY];
+    else meta[SCALE_META_KEY] = { unitsPerMetre };
+    const layouts = editor.getCurrentPageShapes().filter((s) => s.type === ARRAY_LAYOUT_SHAPE_TYPE);
+    editor.run(() => {
+        editor.store.put([{ ...document, meta: meta as TL.JsonObject }]);
+        const changed = layouts.flatMap((shape) => {
+            const props = resize(shape.props, unitsPerMetre);
+            return props === shape.props ? [] : [{ ...shape, props } as TL.TLShape];
+        });
+        if (changed.length > 0) editor.store.put(changed);
+    });
 }
 
 /** Set (or take off) the bill of materials' conductor margin (4.6d), as one undoable edit. */

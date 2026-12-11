@@ -152,6 +152,18 @@ export function ElectricalTables({ tables, billSettings, editable, mayCreate, ro
                                                 .filter(Boolean)
                                                 .join(', ') || tTables('none')}
                                         </dd>
+                                        {row.layouts.length > 0 && (
+                                            <>
+                                                <dt className="text-content-muted">{sWords.header.layouts}</dt>
+                                                <dd data-testid="electrical-string-layouts">
+                                                    {row.layouts.map(sWords.layout).join('; ')}
+                                                    {' · '}
+                                                    {row.modulesInSeries !== undefined
+                                                        ? tTables('strings.placed', { placed: row.placedModules ?? 0, expected: row.modulesInSeries * (row.stringsInParallel ?? 1) })
+                                                        : tTables('strings.placedNoExpected', { placed: row.placedModules ?? 0 })}
+                                                </dd>
+                                            </>
+                                        )}
                                         <dt className="text-content-muted">{sWords.header.vocMaxV}</dt>
                                         <dd>{row.vocMaxV !== undefined ? `${formatTableNumber(row.vocMaxV)} ${t('units.V')}` : tTables('notComputed')}</dd>
                                         <dt className="text-content-muted">{tTables('strings.vmpRange')}</dt>

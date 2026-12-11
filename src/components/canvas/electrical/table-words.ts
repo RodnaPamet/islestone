@@ -72,6 +72,7 @@ export function stringTableWords(t: ElectricalTranslator): StringTableWords {
         fuse: (fuse) => join([fuse.designation, fuse.ratedCurrentA !== undefined ? `${formatTableNumber(fuse.ratedCurrentA)} ${t('units.A')}` : undefined]),
         cable: (cable) => cableText(t, cable),
         module: (row) => join([row.manufacturer, row.model]),
+        layout: (layout) => t('tables.strings.layout', { name: layout.designation || t('tables.strings.unnamedLayout'), count: layout.modules }),
     };
 }
 

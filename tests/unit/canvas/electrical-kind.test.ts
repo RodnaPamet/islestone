@@ -13,7 +13,9 @@ import { projectCanvasDoc } from '@/lib/canvas/projection';
 import { CANVAS_KIND_SHAPES, CANVAS_RECORDS_MAP, kindAdmits } from '@/lib/canvas/schema';
 import { bindCanvas } from '@/lib/canvas/yjs-binding';
 import {
+    ARRAY_LAYOUT,
     ARROW,
+    ASSET,
     BINDING_START,
     CONDUCTOR,
     DOCUMENT,
@@ -21,6 +23,7 @@ import {
     FRAME,
     GEO,
     IMAGE,
+    IMAGE_ATTACHMENT_ID,
     INVERTER,
     NOTE,
     PAGE,
@@ -43,7 +46,9 @@ function docWith(records: ReadonlyArray<Record<string, unknown>>): Y.Doc {
 
 describe('the canvas kinds (decision 401)', () => {
     it('admit the electrical set plus text, Frame and the work item shape, or the generic set', () => {
-        expect([...CANVAS_KIND_SHAPES.electricalDesign].sort()).toEqual(['frame', 'islestone-conductor', 'islestone-electrical', 'islestone-title-block', 'text', 'workItem']);
+        // 4.6e (decision 414): the array layout and images, each an underlay.
+        expect([...CANVAS_KIND_SHAPES.electricalDesign].sort()).toEqual(['frame', 'image', 'islestone-array-layout', 'islestone-conductor', 'islestone-electrical', 'islestone-title-block', 'text', 'workItem']);
+        expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-array-layout');
         expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-title-block');
         expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-electrical');
         expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-conductor');
@@ -61,6 +66,9 @@ describe('the projection by kind', () => {
         expect(Object.values(projection.drops).every((n) => n === 0)).toBe(true);
         // A symbol's designation and model, and a conductor's designation, are the canvas's text.
         expect(projection.texts).toEqual(expect.arrayContaining(['PV1', 'INV1', 'W1', 'Hello', 'Plan']));
+        // An array layout's designation is text too (4.6e).
+        expect(projection.texts).toEqual(expect.arrayContaining(['Roof A']));
+        expect(projection.attachmentIds).toEqual([IMAGE_ATTACHMENT_ID]);
         // The title block's project, site and revision are text too (4.6d); the designer's name is not.
         expect(projection.texts).toEqual(expect.arrayContaining(['House roof Sofia B']));
         expect(projection.texts.join(' ')).not.toContain('Ana');
@@ -68,14 +76,16 @@ describe('the projection by kind', () => {
         expect(projection.workItemIds).toEqual(['cmitem000000000000000001', 'cmitem000000000000000002']);
     });
 
-    it("drops what the kind does not hold: a whiteboard's sticky, connector and image on an electrical design, a symbol on a whiteboard", () => {
-        const electrical = projectCanvasDoc(docWith([...ELECTRICAL_RECORDS, NOTE, GEO, ARROW, IMAGE]), 'electricalDesign');
-        expect(electrical.drops.kind).toBe(4);
+    it("drops what the kind does not hold: a whiteboard's sticky and connector on an electrical design, a symbol or a layout on a whiteboard", () => {
+        const electrical = projectCanvasDoc(docWith([...ELECTRICAL_RECORDS, NOTE, GEO, ARROW]), 'electricalDesign');
+        expect(electrical.drops.kind).toBe(3);
         expect(electrical.content.records.map((r) => r.id)).not.toEqual(expect.arrayContaining([NOTE.id]));
+        // The underlay (4.6e): an image and its asset are kept on an electrical design.
+        expect(electrical.content.records.map((r) => r.id)).toEqual(expect.arrayContaining([IMAGE.id, ASSET.id]));
         const whiteboard = projectCanvasDoc(docWith(ELECTRICAL_RECORDS), 'whiteboard');
-        // Two symbols, the conductor, the title block and the two bindings.
-        expect(whiteboard.drops.kind).toBe(6);
-        expect(whiteboard.content.records.map((r) => r.id).sort()).toEqual([DOCUMENT.id, PAGE.id, FRAME.id, TEXT.id, WORK_ITEM.id].sort());
+        // Two symbols, the conductor, the title block, the array layout and the two bindings.
+        expect(whiteboard.drops.kind).toBe(7);
+        expect(whiteboard.content.records.map((r) => r.id).sort()).toEqual([DOCUMENT.id, PAGE.id, ASSET.id, IMAGE.id, FRAME.id, TEXT.id, WORK_ITEM.id].sort());
     });
 
     it('drops a terminal binding whose terminal the symbol does not have, whose ends are not a conductor and a symbol, or that repeats an end', () => {
@@ -101,7 +111,7 @@ describe('the binding by kind', () => {
         const binding = bindCanvas({ doc, store, editable: true, kind: 'electricalDesign' });
         expect(binding.status().mode).toBe('editing');
         const drawn = store.drawing().map((r) => r.id);
-        expect(drawn).toEqual(expect.arrayContaining([PV_STRING.id, INVERTER.id, CONDUCTOR.id, TERMINAL_START.id, TERMINAL_END.id]));
+        expect(drawn).toEqual(expect.arrayContaining([PV_STRING.id, INVERTER.id, CONDUCTOR.id, TERMINAL_START.id, TERMINAL_END.id, ARRAY_LAYOUT.id, IMAGE.id]));
         expect(drawn).not.toContain(NOTE.id);
         expect(binding.status().refused).toBeGreaterThanOrEqual(1);
         store.put([{ ...GEO } as never]);
@@ -111,13 +121,15 @@ describe('the binding by kind', () => {
         binding.destroy();
     });
 
-    it("refuses a symbol on a whiteboard, the person's own or a peer's", () => {
-        const doc = docWith([DOCUMENT, PAGE, TEXT, PV_STRING]);
+    it("refuses a symbol or an array layout on a whiteboard, the person's own or a peer's", () => {
+        const doc = docWith([DOCUMENT, PAGE, TEXT, PV_STRING, ARRAY_LAYOUT]);
         const store = headlessCanvasStore();
         const binding = bindCanvas({ doc, store, editable: true });
         expect(store.drawing().map((r) => r.id)).toEqual([TEXT.id]);
         store.put([{ ...INVERTER } as never]);
         expect(doc.getMap(CANVAS_RECORDS_MAP).has(INVERTER.id)).toBe(false);
+        store.put([{ ...ARRAY_LAYOUT, id: 'shape:al2' } as never]);
+        expect(doc.getMap(CANVAS_RECORDS_MAP).has('shape:al2')).toBe(false);
         binding.destroy();
     });
 });
@@ -127,7 +139,7 @@ describe('the private port by kind', () => {
 
     it('adds a symbol and a bound conductor to an electrical design, and refuses a sticky there', () => {
         const doc = docWith([DOCUMENT, PAGE]);
-        expect(applyCanvasOperations(doc, ops([PV_STRING, INVERTER, CONDUCTOR, TERMINAL_START, TERMINAL_END]), null, 'electricalDesign')).toEqual({ ok: true, changed: 5 });
+        expect(applyCanvasOperations(doc, ops([PV_STRING, INVERTER, CONDUCTOR, TERMINAL_START, TERMINAL_END, ARRAY_LAYOUT]), null, 'electricalDesign')).toEqual({ ok: true, changed: 6 });
         expect(applyCanvasOperations(doc, ops([NOTE]), null, 'electricalDesign')).toEqual({ ok: false, reason: 'KIND', id: NOTE.id });
     });
 

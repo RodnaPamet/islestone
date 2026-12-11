@@ -213,6 +213,7 @@ import {
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import type { CanvasKind } from '@/lib/canvas/kind';
 import {
+    canvasScaleOf,
     CONDUCTOR_SHAPE_TYPE,
     defaultElectricalProps,
     defaultTitleBlockProps,
@@ -224,8 +225,11 @@ import {
     type BillOfMaterialsSettings,
     type ElectricalShapeProps,
     type ElectricalSymbolId,
+    type CanvasScale,
     type TitleBlockField,
 } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
+import { assignModules, changeArrayLayout, defaultArrayLayoutProps, rescaleArrayLayout, scaleFromLine, type ArrayLayoutChange } from '@/lib/electrical/layout';
 import type { ElectricalTables as ElectricalTablesData } from '@/lib/electrical/tables';
 import { solarStarter } from '@/lib/electrical/starter';
 import type { CanvasStarter } from '@/lib/pages/types';
@@ -235,10 +239,19 @@ import { useTenantApiUrl, useTenantContext } from '@/lib/tenant-context-provider
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 import { CanvasTools, type TidyUpDirection } from './CanvasTools';
-import { CONDUCTOR_TOOL_ID, createElectricalTldraw, type ConductorShape, type ElectricalShape, type TitleBlockShape } from './electrical/electrical-tldraw';
+import {
+    CONDUCTOR_TOOL_ID,
+    createElectricalTldraw,
+    MEASURE_TOOL_ID,
+    type ArrayLayoutShape,
+    type ConductorShape,
+    type ElectricalShape,
+    type MeasuredLine,
+    type TitleBlockShape,
+} from './electrical/electrical-tldraw';
 import { ElectricalPanel, type ElectricalPropsChange, type ElectricalSelection } from './electrical/ElectricalPanel';
 import type { ElectricalItemRow } from './electrical/ElectricalTables';
-import { watchElectricalChecks, writeConductorMargin, writeDesignBasis } from './electrical/electrical-checks-editor';
+import { watchElectricalChecks, writeCanvasScale, writeConductorMargin, writeDesignBasis, type LayoutStringOption } from './electrical/electrical-checks-editor';
 import { LinkWorkItemDialog } from './electrical/LinkedItem';
 import { symbolItemTitle, type ElectricalTranslator } from './electrical/table-words';
 import { warnedShapes, type ElectricalChecksReport } from '@/lib/electrical/checks/run';
@@ -399,11 +412,34 @@ function ElectricalMarkers() {
         </svg>
     );
 }
+/**
+ * The line "Set scale" measures (4.6e): drawn over the canvas while it is
+ * dragged and until the person sets the scale from it or lets it go, the same
+ * width at any zoom. Never exported and hidden from assistive technology: the
+ * side panel says its length in words.
+ */
+const MeasureLineContext = createContext<MeasuredLine | null>(null);
+function MeasureLineOverlay() {
+    const line = useContext(MeasureLineContext);
+    const editor = useEditor();
+    const zoom = useValue('measure zoom', () => editor.getZoomLevel(), [editor]);
+    if (!line) return null;
+    const w = 2 / zoom;
+    const r = 4 / zoom;
+    return (
+        <svg className="isl-measure-line" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true" data-testid="measure-line">
+            <line x1={line.from.x} y1={line.from.y} x2={line.to.x} y2={line.to.y} stroke="var(--color-content-warning, #7a4e06)" strokeWidth={w} strokeDasharray={`${6 / zoom} ${4 / zoom}`} />
+            <circle cx={line.from.x} cy={line.from.y} r={r} fill="var(--color-content-warning, #7a4e06)" />
+            <circle cx={line.to.x} cy={line.to.y} r={r} fill="var(--color-content-warning, #7a4e06)" />
+        </svg>
+    );
+}
 function CanvasOverlays() {
     return (
         <>
             <DiffOutlines />
             <ElectricalMarkers />
+            <MeasureLineOverlay />
         </>
     );
 }
@@ -465,10 +501,19 @@ class WorkItemShapeUtil extends BaseBoxShapeUtil<WorkItemShape> {
 }
 /** The title block's field names in the reader's language (4.6d), written by the mounted editors. */
 const TITLE_BLOCK_LABELS: Record<TitleBlockField, string> = { project: '', site: '', designer: '', revision: '', date: '' };
-/** The electrical symbol, the conductor, its terminal binding, the conductor tool (4.6a) and the title block (4.6d), built on tldraw's runtime. */
+/** The array layout's words in the reader's language (4.6e), written by the mounted editors. */
+const LAYOUT_WORDS: ReturnType<Parameters<typeof createElectricalTldraw>[1]['layoutWords']> = { notToScale: '', facing: () => '' };
+/** Where the measuring tool's line goes (4.6e): the mounted editor's state. */
+const MEASURE_LISTENER: { current: (line: MeasuredLine | null, done: boolean) => void } = { current: () => undefined };
+/** The electrical symbol, the conductor, its terminal binding, the conductor tool (4.6a), the title block (4.6d), the array layout and the measuring tool (4.6e), built on tldraw's runtime. */
 const ELECTRICAL = createElectricalTldraw(
     { ShapeUtil, BindingUtil, StateNode, Rectangle2d, Polyline2d, SVGContainer, Vec, createShapeId, createBindingId },
-    { titleBlockLabels: () => TITLE_BLOCK_LABELS, exportKey: (id) => EXPORT_LABELS.get(id)?.key ?? null },
+    {
+        titleBlockLabels: () => TITLE_BLOCK_LABELS,
+        exportKey: (id) => EXPORT_LABELS.get(id)?.key ?? null,
+        layoutWords: () => LAYOUT_WORDS,
+        onMeasure: (line, done) => MEASURE_LISTENER.current(line, done),
+    },
 );
 /** Every shape is registered whatever the canvas's kind (decision 411), so any canvas renders anywhere. */
 const SHAPE_UTILS = [WorkItemShapeUtil, ...ELECTRICAL.shapeUtils];
@@ -482,6 +527,7 @@ function electricalSelectionOf(editor: Editor): ElectricalSelection | null {
     if (only?.type === ELECTRICAL_SHAPE_TYPE) return { kind: 'symbol', id: only.id, props: (only as unknown as ElectricalShape).props };
     if (only?.type === CONDUCTOR_SHAPE_TYPE) return { kind: 'conductor', id: only.id, props: (only as unknown as ConductorShape).props };
     if (only?.type === TITLE_BLOCK_SHAPE_TYPE) return { kind: 'titleBlock', id: only.id, props: (only as unknown as TitleBlockShape).props };
+    if (only?.type === ARRAY_LAYOUT_SHAPE_TYPE) return { kind: 'arrayLayout', id: only.id, props: (only as unknown as ArrayLayoutShape).props };
     return null;
 }
 
@@ -816,6 +862,25 @@ function CanvasEditorBody({
     const [designBasis, setDesignBasis] = useState<DesignBasis>({});
     const [electricalTables, setElectricalTables] = useState<ElectricalTablesData | null>(null);
     const [billSettings, setBillSettings] = useState<BillOfMaterialsSettings>({});
+    const [scale, setScale] = useState<CanvasScale>({});
+    const [layoutStrings, setLayoutStrings] = useState<LayoutStringOption[]>([]);
+    const [measure, setMeasure] = useState<{ line: MeasuredLine | null; done: boolean }>({ line: null, done: false });
+    const [measureToolActive, setMeasureToolActive] = useState(false);
+    const [underlays, setUnderlays] = useState<{ count: number; locked: boolean }>({ count: 0, locked: true });
+    const tLayout = useTranslations('electrical.layout');
+    // The array layout's words for its face and its export (4.6e).
+    useEffect(() => {
+        LAYOUT_WORDS.notToScale = tLayout('notToScale');
+        LAYOUT_WORDS.facing = (tilt, azimuth) =>
+            [tilt !== undefined ? tLayout('tilt', { value: tilt }) : '', azimuth !== undefined ? tLayout('azimuth', { value: azimuth }) : ''].filter((t) => t !== '').join(', ');
+    }, [tLayout]);
+    // The measuring tool's line (4.6e) comes here while this editor is mounted.
+    useLayoutEffect(() => {
+        MEASURE_LISTENER.current = (line, done) => setMeasure({ line, done });
+        return () => {
+            MEASURE_LISTENER.current = () => undefined;
+        };
+    }, []);
     const tElectrical = useTranslations('electrical') as unknown as ElectricalTranslator;
     const tBlock = useTranslations('electrical.titleBlock');
     // The title block's field names for its face and its export (4.6d).
@@ -849,8 +914,9 @@ function CanvasEditorBody({
         }),
         [apiUrl, filesPageId],
     );
-    // An electrical design holds no image (decision 401; 4.6e adds the roof underlay).
-    const takesImages = variant === 'editor' && files?.attach === true && mode === 'editing' && canvasKind === 'whiteboard';
+    // An electrical design takes images as its underlay (4.6e, decision 414), where its tools are offered.
+    const takesImages = variant === 'editor' && files?.attach === true && mode === 'editing' && (canvasKind === 'whiteboard' || (canvasKind === 'electricalDesign' && electrical?.tools === true));
+    const underlayPlacement = canvasKind === 'electricalDesign';
     /** Upload each image as the page's embedded attachment, wait for its check, then place its shape. */
     const placeImages = useCallback(
         async (list: readonly File[], point?: VecLike) => {
@@ -898,7 +964,15 @@ function CanvasEditorBody({
                             },
                         ]);
                         editor.createShape({ id: shapeId, type: IMAGE_SHAPE_TYPE, x: at.x - w / 2 + offset, y: at.y - h / 2 + offset, props: { w, h, assetId } });
-                        editor.select(shapeId);
+                        if (underlayPlacement) {
+                            // An underlay (4.6e) lies under everything and is locked, so the layouts and symbols over it can be worked on.
+                            editor.sendToBack([shapeId]);
+                            const placed = editor.getShape(shapeId);
+                            if (placed) editor.store.put([{ ...placed, isLocked: true }]);
+                            editor.selectNone();
+                        } else {
+                            editor.select(shapeId);
+                        }
                     });
                     offset += 24;
                 } catch (err) {
@@ -913,7 +987,7 @@ function CanvasEditorBody({
                 }
             }
         },
-        [apiUrl, filesPageId, tImages, toast],
+        [apiUrl, filesPageId, tImages, toast, underlayPlacement],
     );
     const imagesRef = useRef<{ takes: boolean; place: typeof placeImages }>({ takes: false, place: placeImages });
     const resolver = useCanvasItemResolver();
@@ -1200,6 +1274,95 @@ function CanvasEditorBody({
         if (!editor || bindingRef.current?.status().mode !== 'editing') return;
         writeConductorMargin(editor, value);
     }, []);
+    /** "Array layout" (4.6e): a new layout at the middle of the view, at the drawing's scale, selected. */
+    const placeArrayLayout = useCallback(() => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        const props = defaultArrayLayoutProps(canvasScaleOf(editor.getDocumentSettings().meta).unitsPerMetre);
+        const at = editor.getViewportPageBounds().center;
+        const id = createShapeId();
+        editor.run(() => {
+            editor.createShape<ArrayLayoutShape>({ id, type: ARRAY_LAYOUT_SHAPE_TYPE, x: Math.round(at.x - props.w / 2), y: Math.round(at.y - props.h / 2), props });
+            editor.setCurrentTool('select');
+            editor.select(id);
+        });
+    }, []);
+    /** Write a layout's new props, one undo; `false` when there is none to write. */
+    const putLayout = useCallback((id: string, next: (props: ArrayLayoutShapeProps, unitsPerMetre: number | undefined) => ArrayLayoutShapeProps | null): boolean => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return false;
+        const shape = editor.getShape(id as TLShapeId);
+        if (!shape || shape.type !== ARRAY_LAYOUT_SHAPE_TYPE) return false;
+        const props = next(shape.props as unknown as ArrayLayoutShapeProps, canvasScaleOf(editor.getDocumentSettings().meta).unitsPerMetre);
+        if (!props) return false;
+        editor.run(() => editor.store.put([{ ...shape, props } as unknown as TLShape]));
+        return true;
+    }, []);
+    /** The inspector's change to a layout (4.6e): its grid kept by row and column, its size worked out again. */
+    const changeLayout = useCallback((id: string, change: ArrayLayoutChange) => putLayout(id, (props, upm) => changeArrayLayout(props, change, upm)), [putLayout]);
+    /** Modules put in a string, or taken out of one (4.6e). */
+    const assignLayoutModules = useCallback((id: string, indexes: number[], stringId: string | null) => putLayout(id, (props) => assignModules(props, indexes, stringId)), [putLayout]);
+    /** "Apply tilt and azimuth to its strings" (4.6e): the layout's facing written on the strings its modules belong to, one undo. */
+    const applyLayoutFacing = useCallback((id: string): number => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return 0;
+        const layout = editor.getShape(id as TLShapeId);
+        if (!layout || layout.type !== ARRAY_LAYOUT_SHAPE_TYPE) return 0;
+        const props = layout.props as unknown as ArrayLayoutShapeProps;
+        const facing: Record<string, number> = {};
+        if (typeof props.tiltDeg === 'number') facing.tiltDeg = props.tiltDeg;
+        if (typeof props.azimuthDeg === 'number') facing.azimuthDeg = props.azimuthDeg;
+        if (Object.keys(facing).length === 0) return 0;
+        const used = new Set(props.cells.filter((c) => c >= 1).map((c) => props.strings[c - 1]));
+        const changed = props.strings.flatMap((sid) => {
+            const shape = sid && used.has(sid) ? editor.getShape(sid as TLShapeId) : undefined;
+            if (!shape || shape.type !== ELECTRICAL_SHAPE_TYPE) return [];
+            const symbol = (shape.props as ElectricalShapeProps).symbol;
+            // A PV string or array faces one way; a lone module's symbol carries no facing.
+            if (symbol !== 'pv-string' && symbol !== 'pv-array') return [];
+            return [{ ...shape, props: { ...(shape.props as object), ...facing } } as TLShape];
+        });
+        if (changed.length > 0) editor.run(() => editor.store.put(changed));
+        return changed.length;
+    }, []);
+    /** The drawing's scale typed, or set from the measured line (4.6e): every layout drawn again at it, one undo. */
+    const changeScale = useCallback((unitsPerMetre: number | undefined) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        writeCanvasScale(editor, unitsPerMetre, (props, upm) => rescaleArrayLayout(props as ArrayLayoutShapeProps, upm));
+    }, []);
+    const measuredUnits = measure.line ? Math.hypot(measure.line.to.x - measure.line.from.x, measure.line.to.y - measure.line.from.y) : null;
+    /** "Set scale" from the measured line and its length in metres; `false` when they give no scale within bounds. */
+    const setScaleFromLine = useCallback(
+        (metres: number): boolean => {
+            if (measuredUnits === null) return false;
+            const upm = scaleFromLine(measuredUnits, metres);
+            if (upm === null) return false;
+            changeScale(upm);
+            setMeasure({ line: null, done: false });
+            return true;
+        },
+        [changeScale, measuredUnits],
+    );
+    /** "Set scale" (4.6e): the measuring tool on, or off and its line let go. */
+    const toggleMeasureTool = useCallback(() => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        if (editor.getCurrentToolId() === MEASURE_TOOL_ID) {
+            editor.setCurrentTool('select');
+            setMeasure({ line: null, done: false });
+        } else {
+            setMeasure({ line: null, done: false });
+            editor.setCurrentTool(MEASURE_TOOL_ID);
+        }
+    }, []);
+    /** Lock or unlock the drawing's underlays (4.6e): a locked underlay does not move under the layouts. */
+    const lockUnderlays = useCallback((locked: boolean) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        const images = editor.getCurrentPageShapes().filter((sh) => sh.type === IMAGE_SHAPE_TYPE && sh.isLocked !== locked);
+        if (images.length > 0) editor.run(() => editor.store.put(images.map((sh) => ({ ...sh, isLocked: locked }))));
+    }, []);
     /** A check's "Show on the canvas": its shapes selected and in view. */
     const showShapes = useCallback((ids: string[]) => {
         const editor = editorRef.current;
@@ -1254,6 +1417,7 @@ function CanvasEditorBody({
                 <CanvasKindContext.Provider value={canvasKind}>
                 <ElectricalWarningsContext.Provider value={warned}>
                 <CanvasImagesContext.Provider value={takesImages}>
+                <MeasureLineContext.Provider value={showElectrical ? measure.line : null}>
                 <Tldraw
                     user={user}
                     options={TLDRAW_OPTIONS}
@@ -1362,6 +1526,12 @@ function CanvasEditorBody({
                                 setElectricalSelection(next);
                             }
                             setConductorToolActive(editor.getCurrentToolId() === CONDUCTOR_TOOL_ID);
+                            setMeasureToolActive(editor.getCurrentToolId() === MEASURE_TOOL_ID);
+                            // The underlays (4.6e): how many, and whether every one is locked.
+                            const images = canvasKind === 'electricalDesign' ? editor.getCurrentPageShapes().filter((sh) => sh.type === IMAGE_SHAPE_TYPE) : [];
+                            const count = images.length;
+                            const locked = images.every((sh) => sh.isLocked);
+                            setUnderlays((prev) => (prev.count === count && prev.locked === locked ? prev : { count, locked }));
                         });
                         // The electrical checks (4.6c): run again whenever a value or a terminal binding changes, never stored.
                         const stopChecks =
@@ -1371,6 +1541,8 @@ function CanvasEditorBody({
                                       setDesignBasis(reading.basis);
                                       setElectricalTables(reading.tables);
                                       setBillSettings(reading.billSettings);
+                                      setScale(reading.scale);
+                                      setLayoutStrings(reading.strings);
                                   })
                                 : () => undefined;
                         if (variant === 'preview') {
@@ -1390,6 +1562,7 @@ function CanvasEditorBody({
                         };
                     }}
                 />
+                </MeasureLineContext.Provider>
                 </CanvasImagesContext.Provider>
                 </ElectricalWarningsContext.Provider>
                 </CanvasKindContext.Provider>
@@ -1427,6 +1600,26 @@ function CanvasEditorBody({
                         }
                         title={tools?.title ?? ''}
                         printHref={electrical?.printHref ?? null}
+                        onPlaceArrayLayout={placeArrayLayout}
+                        layoutStrings={layoutStrings}
+                        layout={{
+                            onChange: changeLayout,
+                            onAssign: assignLayoutModules,
+                            onApplyFacing: applyLayoutFacing,
+                        }}
+                        plan={{
+                            scale: scale.unitsPerMetre,
+                            onScaleChange: changeScale,
+                            measureToolActive,
+                            onMeasureTool: toggleMeasureTool,
+                            measuredUnits: measure.done ? measuredUnits : null,
+                            onSetScaleFromLine: setScaleFromLine,
+                            onCancelMeasure: () => setMeasure({ line: null, done: false }),
+                            underlays: underlays.count,
+                            underlaysLocked: underlays.locked,
+                            onLockUnderlays: lockUnderlays,
+                            onAddUnderlay: takesImages ? (list: File[]) => void placeImages(list) : null,
+                        }}
                     />
                 )}
             </div>

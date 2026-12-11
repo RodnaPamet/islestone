@@ -62,7 +62,7 @@ describe('the palette', () => {
 describe('the inspector', () => {
     it('asks for one selection', () => {
         panel({ selectedCount: 2 });
-        expect(screen.getByText('Select one symbol or conductor to see its values.')).toBeInTheDocument();
+        expect(screen.getByText('Select one symbol, conductor or array layout to see its values.')).toBeInTheDocument();
     });
 
     it("reads a symbol's fields with their units, and counts the values the checks need that are missing", () => {
