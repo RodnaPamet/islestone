@@ -209,8 +209,8 @@
     "bytes": 1060859
   },
   "/t/[tenantSlug]/(app)/settings/electrical-equipment": {
-    "gzip": 438425,
-    "bytes": 1413339
+    "gzip": 439581,
+    "bytes": 1417282
   },
   "/t/[tenantSlug]/(app)/settings/files": {
     "gzip": 330762,
