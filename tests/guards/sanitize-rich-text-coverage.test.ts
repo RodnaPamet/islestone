@@ -114,6 +114,8 @@ const RICH_TEXT_COVERAGE: Readonly<
     ChecklistCheck: { usecases: ['src/app-layer/usecases/checklist.ts'], sanitizer: 'sanitizePlainText' },
     ChecklistRecord: { usecases: ['src/app-layer/usecases/checklist-record.ts'], sanitizer: 'sanitizePlainText' },
     CheckResult: { usecases: ['src/app-layer/usecases/checklist-record.ts'], sanitizer: 'sanitizePlainText' },
+    // Sub-phase 4.6b (decision 567): an equipment library entry's remark, plain text.
+    ElectricalEquipment: { usecases: ['src/app-layer/usecases/electrical-equipment.ts'], sanitizer: 'sanitizePlainText' },
 };
 
 /**
@@ -228,9 +230,10 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
 
     it('has a population to check, or says why it has none', () => {
         // The population is the two bodies sub-phase 2.2 encrypts and the
-        // two template columns of 2.5c and the intake request of 2.6a; another
+        // two template columns of 2.5c and the intake request of 2.6a (and, from
+        // 4.6b, an equipment entry's remark, decision 567); another
         // encrypted free-text model must be classified before it lands.
-        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
+        expect(coverageEntries.map(([model]) => model).sort()).toEqual(['CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'ElectricalEquipment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
         expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff']);
     });
 

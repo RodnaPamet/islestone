@@ -10,7 +10,12 @@
  *
  * Written fresh for Islestone.
  */
-import { electricalDesignSettingsAffordances, type ElectricalDesignSettingsAffordances } from '@/app-layer/policies/electrical.policies';
+import {
+    electricalDesignSettingsAffordances,
+    equipmentLibraryAffordances,
+    type ElectricalDesignSettingsAffordances,
+    type EquipmentLibraryAffordances,
+} from '@/app-layer/policies/electrical.policies';
 import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
@@ -48,6 +53,8 @@ export async function settingsPageAccess(
     files: FileSettingsAffordances;
     /** Settings → Electrical design's switch (4.6a, `admin.manage`, decision 411). */
     electricalDesign: ElectricalDesignSettingsAffordances;
+    /** Settings → Equipment library's writes (4.6b, `admin.manage`, decision 413). */
+    electricalEquipment: EquipmentLibraryAffordances;
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -84,5 +91,7 @@ export async function settingsPageAccess(
         files: fileSettingsAffordances(ctx),
         // Settings → Electrical design (4.6a): the usecase's own predicate.
         electricalDesign: electricalDesignSettingsAffordances(ctx),
+        // Settings → Equipment library (4.6b): the usecase's own predicate.
+        electricalEquipment: equipmentLibraryAffordances(ctx),
     };
 }

@@ -46,6 +46,9 @@ import {
     type ElectricalSymbolId,
 } from '@/lib/electrical/spec';
 
+import { optionKey, parseFieldNumber } from '@/lib/electrical/equipment';
+
+import { EquipmentSection } from './EquipmentSection';
 import { ElectricalSymbolIcon } from './symbols';
 
 /** The one selected electrical shape, as the inspector reads it. */
@@ -56,23 +59,11 @@ export type ElectricalSelection =
 /** A change to a selected shape's props: a value set, or (`undefined`) taken off. */
 export type ElectricalPropsChange = Record<string, string | number | undefined>;
 
-/** An option value as a message key (`lead-acid` → `leadAcid`, `1+2` → `v1Plus2`). */
-export function optionKey(value: string): string {
-    const word = value.replace(/\+/g, ' plus ').replace(/[^A-Za-z0-9]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : ''));
-    return /^[0-9]/.test(word) ? `v${word}` : word;
-}
+/** An option value as a message key (`lead-acid` → `leadAcid`, `1+2` → `v1Plus2`); shared with Settings → Equipment library. */
+export { optionKey };
 
-/** Parse a typed number against its field: the number, or why it is refused. */
-export function parseFieldNumber(text: string, spec: Extract<ElectricalFieldSpec, { kind: 'number' }>): { ok: true; value: number | undefined } | { ok: false; problem: 'number' | 'whole' | 'range' } {
-    const trimmed = text.trim().replace(',', '.');
-    if (trimmed === '') return { ok: true, value: undefined };
-    if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return { ok: false, problem: 'number' };
-    const value = Number(trimmed);
-    if (!Number.isFinite(value)) return { ok: false, problem: 'number' };
-    if (spec.integer && !Number.isInteger(value)) return { ok: false, problem: 'whole' };
-    if (value < spec.min || value > spec.max) return { ok: false, problem: 'range' };
-    return { ok: true, value };
-}
+/** Parse a typed number against its field (the equipment library's parser, shared with its CSV import). */
+export { parseFieldNumber };
 
 export interface ElectricalPanelProps {
     /** May the person change the canvas now (its binding is editing)? */
@@ -85,6 +76,11 @@ export interface ElectricalPanelProps {
     onConductorTool: () => void;
     onChange: (id: string, change: ElectricalPropsChange) => void;
     onTurn: (id: string) => void;
+    /**
+     * Offer the equipment library (4.6b, decision 413): a symbol a library
+     * kind is picked onto shows its section, read in the workspace's context.
+     */
+    library?: boolean;
 }
 
 export function ElectricalPanel(props: ElectricalPanelProps) {
@@ -92,7 +88,14 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
     return (
         <aside aria-label={tPanel('label')} className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-border-subtle" data-testid="electrical-panel">
             {props.editable && <ElectricalPalette onPlace={props.onPlace} onConductorTool={props.onConductorTool} conductorToolActive={props.conductorToolActive} />}
-            <ElectricalInspector selection={props.selection} selectedCount={props.selectedCount} editable={props.editable} onChange={props.onChange} onTurn={props.onTurn} />
+            <ElectricalInspector
+                selection={props.selection}
+                selectedCount={props.selectedCount}
+                editable={props.editable}
+                onChange={props.onChange}
+                onTurn={props.onTurn}
+                library={props.library === true}
+            />
         </aside>
     );
 }
@@ -150,7 +153,8 @@ function ElectricalInspector({
     editable,
     onChange,
     onTurn,
-}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'>) {
+    library,
+}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'> & { library: boolean }) {
     const tInspector = useTranslations('electrical.inspector');
     const tSymbolName = useTranslations('electrical.symbols');
     const headingId = useId();
@@ -188,6 +192,7 @@ function ElectricalInspector({
                     {selection.kind === 'symbol' && editable && (
                         <Button variant="secondary" size="sm" text={tInspector('turn')} onClick={() => onTurn(selection.id)} data-testid="electrical-turn" />
                     )}
+                    {selection.kind === 'symbol' && library && <EquipmentSection shapeId={selection.id} props={selection.props} editable={editable} onChange={onChange} />}
                     {selection.kind === 'conductor' && (
                         <>
                             <EnumValue

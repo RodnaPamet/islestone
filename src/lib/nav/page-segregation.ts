@@ -134,6 +134,8 @@ export const SUBPAGES: readonly string[] = [
     '/settings/files',
     // Sub-phase 4.6a: the workspace's Electrical design setting.
     '/settings/electrical-design',
+    // Sub-phase 4.6b: the workspace's equipment library.
+    '/settings/electrical-equipment',
     // Sub-phase 3.6d: one dashboard (decision 326).
     '/analytics/dashboards/[dashboardId]',
     // Sub-phase 4.1a: a page (either tree), and a project's Pages.

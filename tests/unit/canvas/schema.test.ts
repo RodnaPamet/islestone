@@ -275,6 +275,25 @@ describe('the canvas schema', () => {
         expect(parseCanvasRecord({ ...INVERTER, props: { symbol: 'inverter', designation: '' } })).toMatchObject({ ok: true });
     });
 
+    it('takes an equipment library id on a symbol a library kind is picked onto, and on no other symbol (4.6b, decision 413)', () => {
+        for (const record of [
+            { ...INVERTER, props: { ...INVERTER.props, equipmentId: 'clx0abc123' } },
+            { ...PV_STRING, props: { ...PV_STRING.props, equipmentId: 'clx0abc123' } },
+        ]) {
+            expect(parseCanvasRecord(record)).toMatchObject({ ok: true });
+            expect(() => tlValidate(record)).not.toThrow();
+        }
+        // A fuse has no kind: Islestone refuses the id there (tldraw's key-by-key validator cannot tell).
+        const fuse = { ...INVERTER, id: 'shape:f1', props: { symbol: 'fuse', designation: 'F1', equipmentId: 'clx0abc123' } };
+        expect(parseCanvasRecord(fuse)).toEqual({ ok: false, reason: 'invalid' });
+        // A malformed id is refused on both sides.
+        for (const equipmentId of ['', 'has space', 'x'.repeat(65), 7]) {
+            const record = { ...INVERTER, props: { ...INVERTER.props, equipmentId } };
+            expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+            expect(() => tlValidate(record)).toThrow();
+        }
+    });
+
     it('holds a conductor and a terminal binding to their props on both sides (4.6a)', () => {
         const bad = [
             { ...CONDUCTOR, props: { ...CONDUCTOR.props, crossSectionMm2: '7' } },

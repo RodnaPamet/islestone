@@ -2,7 +2,7 @@
 /// ADR 0016 §10; ADR 0006 "Electrical design"). An electrical design is a
 /// canvas (`Page.canvasKind`), its symbols, conductors and values in the
 /// canvas's document (decision 413): no table holds a symbol. 4.6b adds the
-/// equipment library.
+/// equipment library, whose values a symbol copies.
 ///
 /// What Prisma cannot declare lives in migration `20270117120100_canvas_kind`:
 /// the version CHECK, row-level security and the grants.
@@ -21,4 +21,48 @@ model TenantElectricalDesignSettings {
   updatedAt DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// The workspace's equipment library (sub-phase 4.6b; decision 413; ADR 0006
+/// "Equipment library"): datasheet values typed once and COPIED onto a symbol
+/// when a person picks the entry in its inspector (the shape keeps the id as
+/// `equipmentId`); a later change to the entry changes no drawing until a
+/// person chooses "Update from library". `kind` is an equipment kind of the
+/// electrical spec (`EQUIPMENT_KINDS`, CHECKed in the migration); `valuesJson`
+/// the kind's values, each within the spec's bounds, validated by the one
+/// spec on every write (a certificate reference its only free text there,
+/// sanitised); an optional encrypted remark beside them (decision 567).
+/// Manufacturer and model are plaintext, as titles are, unique per kind
+/// without regard to case (decision 568). Managed under `admin.manage`, read
+/// under `pages.view` (decision 565); deleted for good (a drawing keeps what
+/// it copied).
+///
+/// What Prisma cannot declare lives in migration
+/// `20270118120000_electrical_equipment`: the CHECKs, the case-folded unique
+/// index, row-level security and the grants.
+model ElectricalEquipment {
+  id           String   @id @default(cuid())
+  tenantId     String
+  kind         String
+  manufacturer String
+  model        String
+  valuesJson   Json
+  /// Plain text about the product (owner decision 567), at most 1,000
+  /// characters, sanitised, ENCRYPTED (src/lib/security/encrypted-fields.ts)
+  /// and CHECKed to a ciphertext shape; never copied onto a drawing, audited
+  /// or logged. ADR 0006 bans "Note" in identifiers: the word is Remark.
+  remark       String?
+  /// Optimistic concurrency for an entry's change (`If-Match`).
+  version      Int      @default(1)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  /// The list and the name checks read a kind's entries. The names' own
+  /// uniqueness is per kind WITHOUT regard to case (owner decision 568): the
+  /// unique index `ElectricalEquipment_names_unique` on
+  /// ("tenantId", "kind", lower("manufacturer"), lower("model")) lives in the
+  /// migration, as Prisma cannot declare an expression index.
+  @@index([tenantId, kind])
 }

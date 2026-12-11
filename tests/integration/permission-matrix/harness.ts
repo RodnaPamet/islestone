@@ -52,6 +52,7 @@ import { archiveRecipientList, createRecipientList } from '@/app-layer/usecases/
 import { setWorkItemRecurrence } from '@/app-layer/usecases/recurrence';
 import { getWorkItemReview, sendWorkItemReview, setWorkItemReviewSteps } from '@/app-layer/usecases/review';
 import { createDashboard } from '@/app-layer/usecases/dashboard';
+import { createEquipment } from '@/app-layer/usecases/electrical-equipment';
 import { createSavedView } from '@/app-layer/usecases/saved-view';
 import { createTeam, updateTeam } from '@/app-layer/usecases/team';
 import { createInviteToken } from '@/app-layer/usecases/tenant-invites';
@@ -644,6 +645,8 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         }
         case 'freshLabel':
             return { labelId: (await createLabel(owner, { name: `L ${nextSeq()}` })).id };
+        case 'freshEquipment':
+            return { equipmentId: (await createEquipment(owner, { kind: 'inverter', manufacturer: 'Matrix', model: `INV ${nextSeq()}`, values: { mpptInputs: 2 } })).id };
         case 'freshCycle': {
             const k = Number(nextSeq());
             const start = new Date(Date.UTC(2060, 0, 1) + k * 2 * 86_400_000).toISOString().slice(0, 10);

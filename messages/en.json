@@ -1802,6 +1802,11 @@
                 "title": "Electrical design",
                 "body": "Whether members can make electrical design canvases, with their symbols, conductors and inspector.",
                 "open": "Open electrical design settings"
+            },
+            "electricalEquipment": {
+                "title": "Equipment library",
+                "body": "Datasheet values of the modules, inverters, batteries and other equipment you install, typed once and copied onto a symbol when picked.",
+                "open": "Open the equipment library"
             }
         },
         "firstProject": {
@@ -2426,6 +2431,81 @@
             "enabled": "Offer electrical design",
             "enabledHelp": "\"New canvas\" offers Electrical design and the Solar single-line diagram, and an electrical design canvas shows its symbols palette and inspector.",
             "offKeeps": "Turning it off makes nothing disappear: electrical design canvases already made still open and keep every symbol and conductor."
+        },
+        "electricalEquipment": {
+            "title": "Equipment library",
+            "description": "Each entry's datasheet values are copied onto a symbol when someone picks it in an electrical design canvas's inspector. Changing or deleting an entry changes no drawing until someone chooses \"Update from library\" on the symbol.",
+            "readOnly": "Only an admin can change the equipment library.",
+            "loadFailed": "The equipment library could not be loaded.",
+            "empty": "No equipment yet. Add an entry, or import a manufacturer's list as a CSV.",
+            "emptyReadOnly": "No equipment yet.",
+            "resource": "entry",
+            "resourcePlural": "entries",
+            "import": "Import CSV",
+            "create": "Equipment",
+            "edit": "Edit",
+            "editNamed": "Edit {name}",
+            "deleted": "{name} removed from the library. Drawings keep the values they copied.",
+            "col": {
+                "kind": "Kind",
+                "manufacturer": "Manufacturer",
+                "model": "Model"
+            },
+            "createTitle": "Add equipment",
+            "editTitle": "Change equipment",
+            "formDescription": "Leave a value empty when the datasheet does not give it. Values are in SI units, as the inspector shows them.",
+            "createSubmit": "Add equipment",
+            "kind": "Kind",
+            "kindFixed": "Kind: {kind}. An entry's kind cannot change.",
+            "namesRequired": "Give it a manufacturer and a model.",
+            "valuesInvalid": "Some values are not valid. Correct the marked fields.",
+            "created": "{name} added to the library.",
+            "saved": "Saved. Symbols copied from it change when someone chooses \"Update from library\".",
+            "conflict": "Someone changed this entry since you opened it. Close and open it again to see their change.",
+            "exists": "The library already holds that manufacturer and model for this kind.",
+            "existsIgnoringCase": "The library already holds {name}, spelled with other capitals. Names are compared without regard to capitals: change that entry instead.",
+            "remark": "Remark",
+            "remarkHint": "Optional, for the library only: never copied onto a drawing.",
+            "notSet": "Not set",
+            "problem": {
+                "number": "not a number, such as 12.5",
+                "whole": "not a whole number",
+                "range": "outside its bounds",
+                "rangeOf": "Between {min} and {max} {unit}.",
+                "option": "not one of the values this column takes",
+                "tooLong": "longer than {chars} characters",
+                "empty": "the file holds no rows",
+                "unterminatedQuote": "a quoted cell is not closed",
+                "missingColumn": "this column is missing",
+                "unknownColumn": "not a column of this kind",
+                "duplicateColumn": "this column appears twice",
+                "extraCells": "more cells than the header names",
+                "required": "a manufacturer and a model are needed",
+                "duplicateRow": "the same manufacturer and model appear on an earlier line",
+                "tooManyRows": "more than {max} rows; split the file"
+            },
+            "importDialog": {
+                "title": "Import CSV",
+                "description": "Import one kind of equipment from a list you typed or exported, such as a manufacturer's datasheet values. A row whose manufacturer and model are already in the library, whatever their capitals, replaces that entry.",
+                "submit": "Import",
+                "kind": "Kind",
+                "header": "The first line names the columns, in any order; manufacturer and model are needed, remark is optional:",
+                "columns": "What each column holds",
+                "manufacturer": "Manufacturer",
+                "model": "Model",
+                "remark": "Remark, for the library only (a file without this column keeps the remarks already there)",
+                "format": "Cells separated by commas, semicolons or tabs; numbers with a decimal point or comma, in the inspector's units; an empty cell is no value. At most {max} rows.",
+                "file": "CSV file",
+                "text": "Or paste the list",
+                "tooLong": "The list is too long to import at once; split it.",
+                "ready": "{count, plural, one {# row ready to import.} other {# rows ready to import.}}",
+                "problems": "{count, plural, one {# problem; nothing will be imported until it is fixed:} other {# problems; nothing will be imported until they are fixed:}}",
+                "problemAtColumn": "Line {line}, {column}: {why}",
+                "problemAtLine": "Line {line}: {why}",
+                "fixFirst": "Fix the listed problems first.",
+                "done": "{created, plural, one {# entry added} other {# entries added}}, {updated, plural, one {# replaced} other {# replaced}}.",
+                "failed": "The list was not imported."
+            }
         }
     },
     "views": {
@@ -4863,6 +4943,23 @@
             "outOfRange": "Between {min} and {max} {unit}.",
             "wholeNumber": "A whole number.",
             "notANumber": "A number, such as 12.5."
+        },
+        "equipment": {
+            "heading": "Equipment library",
+            "copiedFrom": "Values copied from {name}.",
+            "gone": "The library entry these values came from has been removed. The values stay as they are.",
+            "loadFailed": "The library entry could not be read.",
+            "loading": "Reading the library entry…",
+            "differs": "{count, plural, one {# value differs from the library entry.} other {# values differ from the library entry.}}",
+            "update": "Update from library",
+            "pick": "From the library",
+            "pickOther": "Pick another from the library",
+            "pickHint": "Copies the entry's values onto this symbol.",
+            "empty": "The library holds none yet",
+            "choose": "Choose equipment",
+            "search": "Search manufacturers and models…",
+            "noMatch": "No equipment matches.",
+            "failed": "The entry could not be read. Try again."
         },
         "symbols": {
             "pv-module": "PV module",

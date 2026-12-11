@@ -1383,6 +1383,36 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: 'Turn electrical design on or off for the workspace (4.6a, decision 411).',
     },
     {
+        path: new RegExp(`^${T}\\/electrical-equipment$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "The workspace's equipment library, without values: the inspector's picker and Settings (4.6b, decision 413).",
+    },
+    {
+        path: new RegExp(`^${T}\\/electrical-equipment$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note: 'Add an entry to the equipment library (4.6b, decision 413).',
+    },
+    {
+        path: new RegExp(`^${T}\\/electrical-equipment\\/import$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note: "Import one kind's entries from a CSV the person typed (4.6b, decision 413).",
+    },
+    {
+        path: new RegExp(`^${T}\\/electrical-equipment\\/[^/]+$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "One equipment library entry with its values: picking it, \"Update from library\" (4.6b, decision 413).",
+    },
+    {
+        path: new RegExp(`^${T}\\/electrical-equipment\\/[^/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'admin.manage',
+        note: 'Change or delete an equipment library entry; no drawing changes (4.6b, decision 413).',
+    },
+    {
         path: new RegExp(`^${T}\\/file-usage$`),
         methods: ['GET'],
         permission: 'admin.view',

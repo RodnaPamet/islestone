@@ -171,6 +171,12 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // `check_result_frozen`) admit exactly the key rotations' re-wrap.
     ChecklistRecord: ['cancelReason'],
     CheckResult: ['remark'],
+    // Electrical design (sub-phase 4.6b; owner decision 567): an equipment
+    // library entry's remark, free text about a product that can name a
+    // supplier contact or a site; sanitised, never copied onto a drawing,
+    // audited, logged or search-indexed, and CHECKed to a ciphertext shape.
+    // The manufacturer and model stay plaintext (decision 413), like titles.
+    ElectricalEquipment: ['remark'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

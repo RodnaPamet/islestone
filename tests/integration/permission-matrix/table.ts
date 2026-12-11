@@ -146,6 +146,7 @@ export type FixtureName =
     | 'workspaceHoliday'
     | 'freshState'
     | 'freshLabel'
+    | 'freshEquipment'
     | 'freshCycle'
     | 'freshProjectTemplate'
     | 'ownView'
@@ -974,6 +975,22 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: 'electrical-design-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's Electrical design setting, changed",
             body: () => ({ enabled: false }), expect: ADMIN,
         },
+        // The equipment library (4.6b, decision 413): read by whoever reads pages (the inspector's picker), changed under admin.manage.
+        { route: 'electrical-equipment/route.ts', method: 'GET', key: 'pages.view', subject: "the workspace's equipment library", query: () => ({ kind: 'inverter' }), expect: WS_READ },
+        {
+            route: 'electrical-equipment/route.ts', method: 'POST', key: 'admin.manage', subject: 'a new equipment library entry',
+            body: (s) => ({ kind: 'pv-module', manufacturer: 'Matrix', model: `M ${s.seq}`, values: { pmaxWp: 440 } }), expect: ADMIN,
+        },
+        {
+            route: 'electrical-equipment/import/route.ts', method: 'POST', key: 'admin.manage', subject: "one kind's entries imported from a CSV",
+            body: (s) => ({ kind: 'battery', csv: `manufacturer,model,usableEnergyKwh\nMatrix,B ${s.seq},4.8` }), expect: ADMIN,
+        },
+        { route: 'electrical-equipment/[equipmentId]/route.ts', method: 'GET', key: 'pages.view', subject: 'an equipment library entry with its values', fixture: 'freshEquipment', expect: WS_READ },
+        {
+            route: 'electrical-equipment/[equipmentId]/route.ts', method: 'PATCH', key: 'admin.manage', subject: 'an equipment library entry, changed on its version',
+            fixture: 'freshEquipment', ifMatch: () => '1', body: (s) => ({ manufacturer: 'Matrix', model: `Changed ${s.seq}`, values: { mpptInputs: 3 } }), expect: ADMIN,
+        },
+        { route: 'electrical-equipment/[equipmentId]/route.ts', method: 'DELETE', key: 'admin.manage', subject: 'a fresh equipment library entry', fixture: 'freshEquipment', expect: ADMIN },
         { route: 'members/[userId]/capacity/route.ts', method: 'GET', key: 'workload.view', subject: "a member's capacity rows", params: (s) => ({ userId: s.annId! }), expect: WORKLOAD },
         {
             route: 'members/[userId]/capacity/route.ts', method: 'PUT', key: 'workload.manage', subject: "a member's capacity from a Monday",
