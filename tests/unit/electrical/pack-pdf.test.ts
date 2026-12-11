@@ -47,7 +47,7 @@ import { createPdfDocument } from '@/lib/pdf/pdfKitFactory';
 import { writePdfToFile } from '@/lib/pdf/write-to-file';
 import sharp from 'sharp';
 
-import { ASSET, ELECTRICAL_RECORDS, IMAGE, IMAGE_ATTACHMENT_ID, PAGE, DOCUMENT } from '../../fixtures/canvas/records';
+import { ASSET, CONDUCTOR, DOCUMENT, ELECTRICAL_RECORDS, IMAGE, IMAGE_ATTACHMENT_ID, INVERTER, MULTI_LINE_RECORDS, PAGE, PV_STRING, TERMINAL_END, TERMINAL_START } from '../../fixtures/canvas/records';
 import { drawing, MODULE } from '../../helpers/electrical-drawing';
 
 const HELPER = path.resolve(__dirname, '../../helpers/pdf-text.mjs');
@@ -148,6 +148,19 @@ describe('electricalPackOf', () => {
         expect(pack.system.inverterAcPowerPartial).toBe(true);
         expect(pack.devices.earthing.map((x) => x.designation)).toEqual(['E1', 'MET']);
         expect(pack.earthingConductors.map((c) => c.designation)).toEqual(['PE1']);
+    });
+
+    it("reads a multi-line drawing as the single-line drawing it stands for (4.6h): its strings at their inputs, each conductor as drawn", () => {
+        const multi = electricalPackOf(storedRecords(MULTI_LINE_RECORDS));
+        const single = electricalPackOf(storedRecords([DOCUMENT, PAGE, PV_STRING, INVERTER, CONDUCTOR, TERMINAL_START, TERMINAL_END]));
+        expect(multi.system).toEqual(single.system);
+        expect(multi.devices).toEqual(single.devices);
+        const row = multi.tables.stringTable[0]!;
+        expect(row.inputs).toEqual(single.tables.stringTable[0]!.inputs);
+        // The + and − conductors are both the string's cables, and both are counted in the bill.
+        expect(row.cables.map((c) => c.designation)).toEqual(['W1-', 'W1+']);
+        const conductors = multi.tables.billOfMaterials.lines.flatMap((l) => (l.kind === 'conductor' ? [l] : []));
+        expect(conductors.map((l) => [l.lengthM, l.conductorIds])).toEqual([[36, ['shape:wm', 'shape:wp']]]);
     });
 
     it('is the same whatever the records’ order', () => {
@@ -262,6 +275,25 @@ describe('the drawing: what is placed', () => {
         expect(calls[0]).toBe('image');
         expect(calls.filter((c) => c === 'image')).toHaveLength(1);
         doc.end();
+    });
+
+    it("draws a multi-line drawing's cores: each a lead and a circle, more marks than its single-line twin (4.6h)", () => {
+        const count = (records: readonly unknown[]) => {
+            const doc = createPdfDocument({ workspaceName: 'W', title: 'T', generatedAt: '2026-12-02T10:00:00Z', lang: 'en' });
+            let marks = 0;
+            for (const name of ['stroke', 'fill', 'fillAndStroke'] as const) {
+                const original = doc[name].bind(doc) as (...args: unknown[]) => unknown;
+                (doc as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+                    marks += 1;
+                    return original(...args);
+                };
+            }
+            const drawn = drawElectricalDrawing(doc, { records: storedRecords(records), itemRef: () => null, words: drawingWords(electricalPackTranslator()), underlays: new Map() }, { x: 50, y: 80, width: 495, height: 680 });
+            doc.end();
+            expect(drawn).not.toBeNull();
+            return marks;
+        };
+        expect(count(MULTI_LINE_RECORDS)).toBeGreaterThan(count([DOCUMENT, ...MULTI_LINE_RECORDS.slice(1)]));
     });
 
     it('has nothing to draw on an empty canvas', () => {

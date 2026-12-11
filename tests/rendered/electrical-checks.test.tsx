@@ -121,3 +121,29 @@ describe("the panel's view switch", () => {
         expect(screen.queryByRole('region', { name: 'Symbols' })).toBeNull();
     });
 });
+
+describe('the core checks (4.6h)', () => {
+    it('words a reversed polarity with the cores it joins, the terminal named by its core', () => {
+        const multi = runElectricalChecks({
+            ...drawing()
+                .symbol('shape:pv', 'pv-string', MODULE)
+                .symbol('shape:inv', 'inverter', INVERTER)
+                .wire('shape:w', ['shape:pv', 'dc.plus'], ['shape:inv', 'mppt-1.minus'], 'DC')
+                .build(),
+            lineStyle: 'multiLine',
+        });
+        checks({ report: multi });
+        const item = within(screen.getByRole('region', { name: 'Warnings' }))
+            .getAllByRole('listitem')
+            .find((li) => within(li).queryByText('Polarity reversed'))!;
+        expect(within(item).getByText('This conductor joins a + terminal to a − terminal.')).toBeInTheDocument();
+        expect(within(item).getByText('Terminal at the first end')).toBeInTheDocument();
+        expect(within(item).getByText('dc +')).toBeInTheDocument();
+        expect(within(item).getByText('mppt-1 −')).toBeInTheDocument();
+        expect(within(item).getByText('From the drawing\'s connections')).toBeInTheDocument();
+        // A core left free names its core.
+        expect(within(item).getByText('Terminal mppt-1 −')).toBeInTheDocument();
+        expect(screen.getAllByText('Terminal dc −')).toHaveLength(1);
+        expect(screen.getAllByText('Terminal ac L')).toHaveLength(1);
+    });
+});

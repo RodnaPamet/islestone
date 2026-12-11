@@ -25,6 +25,7 @@ import { useId } from 'react';
 import { Button } from '@inflect/ui/components/ui/button';
 import { CHECK_STATUSES, ELECTRICAL_CHECKS, type CheckStatus, type CheckValue, type ElectricalCheckResult } from '@/lib/electrical/checks/catalogue';
 import type { ElectricalChecksReport } from '@/lib/electrical/checks/run';
+import { terminalLabel } from '@/lib/electrical/multi-line';
 import { DESIGN_BASIS_FIELDS, type DesignBasis, type DesignBasisFieldName } from '@/lib/electrical/spec';
 
 import { NumberValue } from './ElectricalFields';
@@ -139,7 +140,7 @@ function ResultItem({ result, report, onShow }: { result: ElectricalCheckResult;
                 <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs font-medium ${STATUS_CLASS[result.status]}`}>{tStatus(result.status)}</span>
             </div>
             <p className="text-content-default">{tItem('about', { names: names.join(', ') })}</p>
-            {result.terminalId && <p className="text-content-muted">{tItem('terminal', { terminal: result.terminalId })}</p>}
+            {result.terminalId && <p className="text-content-muted">{tItem('terminal', { terminal: terminalLabel(result.terminalId) })}</p>}
             {explanation && <p className="text-content-default">{explanation}</p>}
             <Values heading={tItem('inputs')} values={result.inputs} label={label} />
             <Values heading={tItem('computed')} values={result.figures} label={label} />

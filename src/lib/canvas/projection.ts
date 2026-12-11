@@ -14,8 +14,9 @@
  *     whose parent is not on the canvas (`orphan`) and a binding whose ends
  *     are not both on it (`dangling`). A connector binding joins an arrow to
  *     a shape; a terminal binding (4.6a) joins a conductor's end to a
- *     terminal its symbol has, one binding for each end (the first by id is
- *     kept; any other is `dangling`).
+ *     terminal its symbol has on the drawing's line style (4.6h: a core on a
+ *     multi-line drawing, `meta.lineStyle`), one binding for each end (the
+ *     first by id is kept; any other is `dangling`).
  *   - The caps (decision 389) are counted over the RAW entries, so a record
  *     the schema refuses still counts against them: past one, the projection
  *     names it (`over`) and the store path refuses the store.
@@ -38,7 +39,8 @@
  */
 import type * as Y from 'yjs';
 
-import { CONDUCTOR_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, electricalTerminals, TERMINAL_BINDING_TYPE, type ElectricalShapeProps } from '@/lib/electrical/spec';
+import { lineStyleOf, symbolTerminals } from '@/lib/electrical/multi-line';
+import { CONDUCTOR_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, TERMINAL_BINDING_TYPE, type ElectricalShapeProps } from '@/lib/electrical/spec';
 
 import {
     kindAdmits,
@@ -215,6 +217,8 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
         else drops.orphan += 1;
     }
     // Bindings in id order (the records map's keys were sorted), so "the first for an end" is stable.
+    // A terminal is one the symbol has in the drawing's line style (4.6h): its cores on a multi-line drawing.
+    const lineStyle = lineStyleOf(document?.meta);
     const boundEnds = new Set<string>();
     const keptBindings = bindings.filter((b) => {
         const from = kept.get(b.fromId);
@@ -226,7 +230,7 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
             ok =
                 from!.type === CONDUCTOR_SHAPE_TYPE &&
                 to!.type === ELECTRICAL_SHAPE_TYPE &&
-                electricalTerminals(to!.props as ElectricalShapeProps).some((t) => t.id === b.props.terminalId) &&
+                symbolTerminals(to!.props as ElectricalShapeProps, lineStyle).some((t) => t.id === b.props.terminalId) &&
                 !boundEnds.has(end);
             if (ok) boundEnds.add(end);
         }

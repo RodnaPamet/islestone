@@ -25,6 +25,8 @@ import {
     IMAGE,
     IMAGE_ATTACHMENT_ID,
     INVERTER,
+    MULTI_LINE_DOCUMENT,
+    MULTI_LINE_RECORDS,
     NOTE,
     PAGE,
     PV_STRING,
@@ -101,6 +103,21 @@ describe('the projection by kind', () => {
         const wider = { ...INVERTER, props: { ...INVERTER.props, mpptInputs: 2 } };
         const kept = projectCanvasDoc(docWith([DOCUMENT, PAGE, PV_STRING, wider, CONDUCTOR, unknownTerminal]), 'electricalDesign');
         expect(kept.drops.dangling).toBe(0);
+    });
+
+    it("reads a terminal binding by the drawing's line style (4.6h): a core on a multi-line drawing, a whole terminal on a single-line one", () => {
+        const multi = projectCanvasDoc(docWith(MULTI_LINE_RECORDS), 'electricalDesign');
+        expect(multi.drops.dangling).toBe(0);
+        expect(multi.content.records.map((r) => r.id)).toEqual(MULTI_LINE_RECORDS.map((r) => r.id).sort());
+        // The same records on a drawing with no line style (single-line): every core binding names a terminal the symbol does not have.
+        const single = projectCanvasDoc(docWith([DOCUMENT, ...MULTI_LINE_RECORDS.slice(1)]), 'electricalDesign');
+        expect(single.drops.dangling).toBe(4);
+        // A single-line binding on a multi-line drawing is dropped the same way.
+        const mixed = projectCanvasDoc(docWith([MULTI_LINE_DOCUMENT, PAGE, PV_STRING, INVERTER, CONDUCTOR, TERMINAL_START, TERMINAL_END]), 'electricalDesign');
+        expect(mixed.drops.dangling).toBe(2);
+        // A core a terminal of this system does not have (an AC phase on a DC terminal) is dropped too.
+        const wrongCore = { ...TERMINAL_START, props: { end: 'start', terminalId: 'dc.l1' } };
+        expect(projectCanvasDoc(docWith([MULTI_LINE_DOCUMENT, PAGE, PV_STRING, INVERTER, CONDUCTOR, wrongCore]), 'electricalDesign').drops.dangling).toBe(1);
     });
 });
 

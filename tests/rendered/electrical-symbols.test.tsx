@@ -6,11 +6,13 @@
  * fixed colour, so it follows the canvas's colour scheme), a lead and an
  * open circle at every terminal the spec gives it, where the spec puts it,
  * and nothing drawn outside its box but its designation. The palette's icon
- * draws the same body without the terminals.
+ * draws the same body without the terminals. On a multi-line drawing (4.6h)
+ * each live terminal is drawn as its cores, each named.
  */
 import { render } from '@testing-library/react';
 
 import { ElectricalSymbolGlyph, ElectricalSymbolIcon } from '@/components/canvas/electrical/symbols';
+import { CORE_LABELS, coreOf, symbolTerminals } from '@/lib/electrical/multi-line';
 import { ELECTRICAL_SYMBOL_IDS, electricalSize, electricalTerminals } from '@/lib/electrical/spec';
 
 const FIXED_COLOUR = /^(#|rgb|hsl|black|white|red|blue|green)/i;
@@ -78,5 +80,34 @@ describe('a highlighted terminal', () => {
         );
         expect(container.querySelector('[data-terminal="ac"]')!.getAttribute('fill')).toBe('currentColor');
         expect(container.querySelector('[data-terminal="mppt-1"]')!.getAttribute('fill')).not.toBe('currentColor');
+    });
+});
+
+describe('a multi-line drawing (4.6h)', () => {
+    it.each(ELECTRICAL_SYMBOL_IDS)("%s draws each live terminal as its cores, each a lead, a circle and its name; earth and data stay whole; the body is the single-line drawing's", (symbol) => {
+        const props = { symbol, designation: 'X1' };
+        const draw = (lineStyle: 'singleLine' | 'multiLine') =>
+            render(
+                <svg>
+                    <ElectricalSymbolGlyph props={props} lineStyle={lineStyle} />
+                </svg>,
+            ).container.querySelector(`[data-symbol="${symbol}"]`)!;
+        const single = draw('singleLine');
+        const multi = draw('multiLine');
+        expect(multi.getAttribute('data-line-style')).toBe('multiLine');
+        expect(multi.querySelector('[data-part="body"]')!.innerHTML).toBe(single.querySelector('[data-part="body"]')!.innerHTML);
+        const { w, h } = electricalSize(props);
+        const cores = symbolTerminals(props, 'multiLine');
+        const circles = [...multi.querySelectorAll('[data-terminal]')];
+        expect(circles.map((c) => c.getAttribute('data-terminal'))).toEqual(cores.map((t) => t.id));
+        for (const [i, t] of cores.entries()) {
+            expect(Number(circles[i]!.getAttribute('cx'))).toBeCloseTo(t.x * w);
+            expect(Number(circles[i]!.getAttribute('cy'))).toBeCloseTo(t.y * h);
+            expect(circles[i]!.getAttribute('data-core')).toBe(coreOf(t));
+        }
+        expect(multi.querySelectorAll('[data-part="leads"] line')).toHaveLength(cores.length);
+        const named = [...multi.querySelectorAll('[data-part="terminals"] text')];
+        expect(named.map((n) => n.textContent)).toEqual(cores.filter((t) => coreOf(t)).map((t) => CORE_LABELS[coreOf(t)!]));
+        for (const n of named) expect(n.getAttribute('aria-hidden')).toBe('true');
     });
 });

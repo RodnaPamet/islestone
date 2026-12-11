@@ -5291,7 +5291,9 @@
                 "current": "Current",
                 "voltage": "Circuit voltage",
                 "conductorSystem": "Conductor's system",
-                "terminalSystem": "Terminal's system"
+                "terminalSystem": "Terminal's system",
+                "startCore": "Terminal at the first end",
+                "endCore": "Terminal at the second end"
             },
             "check": {
                 "unconnectedSymbol": {
@@ -5327,6 +5329,14 @@
                 "stringOnTwoInputs": {
                     "title": "String on two inputs",
                     "explain": "One string reaches two MPPT inputs."
+                },
+                "polarityReversed": {
+                    "title": "Polarity reversed",
+                    "explain": "This conductor joins a + terminal to a − terminal."
+                },
+                "phaseToNeutral": {
+                    "title": "Phase to neutral",
+                    "explain": "This conductor joins a phase terminal to a neutral terminal."
                 },
                 "mixedStringsOnInput": {
                     "title": "Different strings on one input",
@@ -5542,6 +5552,12 @@
             "notToScale": "Not to scale",
             "tilt": "tilt {value}°",
             "azimuth": "azimuth {value}°"
+        },
+        "lineStyle": {
+            "heading": "Line style",
+            "singleLine": "Single-line",
+            "multiLine": "Multi-line",
+            "locked": "Remove the drawing's conductors to change its line style."
         },
         "plan": {
             "heading": "Plan",

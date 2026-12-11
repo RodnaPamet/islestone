@@ -46,6 +46,7 @@ import { IMAGE_SHAPE_TYPE, richTextPlainText, WORK_ITEM_SHAPE_TYPE, type CanvasR
 import { ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
 import { CONDUCTOR_DASH, CONDUCTOR_WEIGHT, conductorPath, type Point } from '@/lib/electrical/geometry';
 import { arrayLayoutSize, drawnModuleBoxes, STRING_FILL_COLOURS } from '@/lib/electrical/layout';
+import { lineStyleOf } from '@/lib/electrical/multi-line';
 import {
     canvasScaleOf,
     CONDUCTOR_SHAPE_TYPE,
@@ -56,6 +57,7 @@ import {
     TITLE_BLOCK_SIZE,
     type ConductorShapeProps,
     type ElectricalShapeProps,
+    type LineStyle,
     type TerminalSystem,
     type TitleBlockField,
 } from '@/lib/electrical/spec';
@@ -298,8 +300,9 @@ export function drawSvgElements(doc: PDFKit.PDFDocument, node: ReactNode): void 
 
 // ─── The shapes ───────────────────────────────────────────────────────────
 
-function drawSymbol(doc: PDFKit.PDFDocument, props: ElectricalShapeProps, input: ElectricalDrawingInput): void {
-    drawSvgElements(doc, ElectricalSymbolGlyph({ props, terminals: false }));
+function drawSymbol(doc: PDFKit.PDFDocument, props: ElectricalShapeProps, input: ElectricalDrawingInput, lineStyle: LineStyle): void {
+    // A multi-line drawing's symbols are drawn with their cores' leads (4.6h), as the canvas draws them.
+    drawSvgElements(doc, ElectricalSymbolGlyph({ props, terminals: false, lineStyle }));
     drawText(doc, props.designation, { x: 0, y: -4, fontSize: 11, fontWeight: 600 });
     if (props.workItemId) {
         const ref = input.itemRef(props.workItemId);
@@ -531,6 +534,7 @@ export function drawElectricalDrawing(doc: PDFKit.PDFDocument, input: Electrical
     const left = area.x + (area.width - bw * scale) / 2;
     const meta = input.records.find((r) => r.typeName === 'document')?.meta;
     const unitsPerMetre = canvasScaleOf(meta).unitsPerMetre;
+    const lineStyle = lineStyleOf(meta);
     const designations = new Map(
         shapes.filter((p) => p.shape.type === ELECTRICAL_SHAPE_TYPE).map((p) => [p.shape.id, text((p.shape.props as Record<string, unknown>).designation)]),
     );
@@ -562,7 +566,7 @@ export function drawElectricalDrawing(doc: PDFKit.PDFDocument, input: Electrical
                 break;
             }
             case ELECTRICAL_SHAPE_TYPE:
-                drawSymbol(doc, props as unknown as ElectricalShapeProps, input);
+                drawSymbol(doc, props as unknown as ElectricalShapeProps, input, lineStyle);
                 break;
             case CONDUCTOR_SHAPE_TYPE:
                 drawConductor(doc, props as unknown as ConductorShapeProps);

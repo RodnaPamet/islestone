@@ -41,13 +41,14 @@
  */
 import { canvasAttachmentIdOf, IMAGE_SHAPE_TYPE } from '@/lib/canvas/schema';
 
-import { buildElectricalGraph, type GraphSymbol } from './checks/graph';
+import type { GraphSymbol } from './checks/graph';
 import { GENERATORS, stringData } from './checks/run';
 import { ELECTRICAL_FIELDS, symbolFields, type ElectricalFieldName, type ElectricalFieldSpec, type ElectricalSymbolId } from './spec';
 import {
     cableOf,
     compareNamed,
     electricalDrawingOf,
+    electricalTableGraphOf,
     electricalTablesOfGraph,
     type BillOfMaterialsRating,
     type ElectricalSourceRecord,
@@ -310,7 +311,8 @@ const byDesignation = (a: PackDevice, b: PackDevice) => compareNamed({ name: a.d
 /** The pack of a set of canvas records (module docblock). */
 export function electricalPackOf(records: ReadonlyArray<ElectricalSourceRecord>): ElectricalPack {
     const parts = electricalDrawingOf(records);
-    const graph = buildElectricalGraph({ shapes: parts.shapes, bindings: parts.bindings });
+    // A multi-line drawing (4.6h) is read through its single-line reading, as its tables are.
+    const graph = electricalTableGraphOf(parts);
     const tables = electricalTablesOfGraph(parts, graph);
     const symbols = [...graph.symbols.values()];
 

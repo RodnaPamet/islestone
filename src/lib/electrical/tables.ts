@@ -46,6 +46,8 @@ import { neutraliseText, type ExportCell, type ExportTable } from '@/lib/time/ex
 
 import { stringVocMax, voltageAt } from './checks/calculations';
 import { buildElectricalGraph, terminalKey, type DrawingBinding, type DrawingShape, type ElectricalGraph, type GraphSymbol } from './checks/graph';
+import { singleLineReading } from './checks/cores';
+import { lineStyleOf } from './multi-line';
 import { branchFuses, GENERATORS, inputsOf, stringData } from './checks/run';
 import { layoutPlacements, type LayoutPlacement, type StringPlacement } from './layout';
 import {
@@ -485,10 +487,24 @@ export function electricalTablesOfGraph(parts: ElectricalDrawingParts, graph: El
     };
 }
 
+/**
+ * The graph the tables (and 4.6g's pack) read: the drawing's own on a
+ * single-line drawing; on a multi-line one (4.6h) its single-line reading,
+ * every core read as its terminal and every drawn conductor kept (`cores.ts`),
+ * so a string meets its input as 4.6c reads it and the bill of materials
+ * counts each conductor as drawn.
+ */
+export function electricalTableGraphOf(parts: Pick<ElectricalDrawingParts, 'shapes' | 'bindings' | 'meta'>): ElectricalGraph {
+    const lineStyle = lineStyleOf(parts.meta);
+    const drawing = { shapes: parts.shapes, bindings: parts.bindings, lineStyle };
+    const graph = buildElectricalGraph(drawing);
+    return lineStyle === 'multiLine' ? buildElectricalGraph(singleLineReading(graph, drawing, { oneConductorPerCircuit: false })) : graph;
+}
+
 /** The tables of a set of canvas records (the editor's, or a stored projection's): its shapes, bindings and document `meta`. */
 export function electricalTablesOf(records: ReadonlyArray<ElectricalSourceRecord>): ElectricalTables {
     const parts = electricalDrawingOf(records);
-    return electricalTablesOfGraph(parts, buildElectricalGraph({ shapes: parts.shapes, bindings: parts.bindings }));
+    return electricalTablesOfGraph(parts, electricalTableGraphOf(parts));
 }
 
 // ─── CSV ──────────────────────────────────────────────────────────────────

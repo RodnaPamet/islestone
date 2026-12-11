@@ -31,7 +31,9 @@
  *     set; a forged symbol (a field outside its symbol, a value out of
  *     bounds) never reaches the store or another editor; the private port's
  *     canvas change is held to the canvas's kind; and the setting turned off
- *     keeps every symbol stored (decision 411).
+ *     keeps every symbol stored (decision 411); (4.6h) a multi-line
+ *     drawing's line style and core bindings converge and are stored, a
+ *     whole-terminal binding on it dropped.
  */
 import type { PrismaClient } from '@prisma/client';
 
@@ -56,7 +58,7 @@ import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARRAY_LAYOUT, ARROW, ASSET, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, IMAGE, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, TITLE_BLOCK, WORK_ITEM } from '../fixtures/canvas/records';
+import { ARRAY_LAYOUT, ARROW, ASSET, BINDING_END, BINDING_START, CONDUCTOR, CONDUCTOR_MINUS, CONDUCTOR_PLUS, DOCUMENT, IMAGE, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, MULTI_LINE_DOCUMENT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_MINUS_END, TERMINAL_MINUS_START, TERMINAL_PLUS_END, TERMINAL_PLUS_START, TERMINAL_START, TEXT, TITLE_BLOCK, WORK_ITEM } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -638,6 +640,38 @@ describeFn('editing a canvas (4.2b)', () => {
             const [string] = printed.electrical!.tables.stringTable;
             expect(string).toMatchObject({ id: PV_STRING.id, placedModules: 3, layouts: [{ id: ARRAY_LAYOUT.id, designation: 'Roof A', modules: 3 }] });
             expect(printed.electrical!.records.find((r) => r.id === ARRAY_LAYOUT.id)).toBeDefined();
+        });
+
+        it("a multi-line drawing's line style and its core bindings converge and are stored; a whole-terminal binding on it is dropped; the print view reads its strings at their inputs (4.6h, decision 404)", async () => {
+            const page = await electrical('Multi line');
+            const a = await canvasClient('max', page.id, headlessCanvasStore(), 'electricalDesign');
+            const b = await canvasClient('mia', page.id, headlessCanvasStore(), 'electricalDesign');
+            put(a, MULTI_LINE_DOCUMENT, PV_STRING, INVERTER);
+            await waitFor(() => b.store.has(INVERTER.id), 'the symbols');
+            put(b, CONDUCTOR_PLUS, CONDUCTOR_MINUS, TERMINAL_PLUS_START, TERMINAL_PLUS_END, TERMINAL_MINUS_START, TERMINAL_MINUS_END);
+            await waitFor(() => a.store.has(TERMINAL_MINUS_END.id), 'the core bindings');
+            // A single-line binding written straight into the document: the multi-line drawing's symbols have no `dc` terminal.
+            const f = raw('max', page.id);
+            await waitFor(() => f.provider.isSynced && f.doc.getMap(CANVAS_RECORDS_MAP).has(TERMINAL_MINUS_END.id), 'the forger synced');
+            f.doc.transact(() => {
+                const map = f.doc.getMap(CANVAS_RECORDS_MAP);
+                map.set(CONDUCTOR.id, CONDUCTOR);
+                map.set(TERMINAL_START.id, TERMINAL_START);
+            });
+            const bindings = [TERMINAL_MINUS_START.id, TERMINAL_MINUS_END.id, TERMINAL_PLUS_START.id, TERMINAL_PLUS_END.id].sort();
+            await waitFor(async () => {
+                const ids = await storedIds(page.id);
+                return ids.includes(CONDUCTOR.id) && bindings.every((id) => ids.includes(id));
+            }, 'the store');
+            const ids = await storedIds(page.id);
+            expect(ids).not.toContain(TERMINAL_START.id);
+            const row = await content(page.id);
+            expect(row.schemaRevision).toBe(CANVAS_SCHEMA_REVISION);
+            expect(row.contentJson).toContain('"lineStyle":"multiLine"');
+            const printed = await printPage(people.mia!.ctx, page.id);
+            const [string] = printed.electrical!.tables.stringTable;
+            expect(string!.inputs.map((i) => i.terminalId)).toEqual(['mppt-1']);
+            expect(string!.cables.map((c) => c.id).sort()).toEqual([CONDUCTOR_MINUS.id, CONDUCTOR_PLUS.id]);
         });
 
         it('turning the setting off keeps every symbol stored and edited on (decision 411); a new electrical canvas is refused', async () => {

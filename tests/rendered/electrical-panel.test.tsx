@@ -139,3 +139,27 @@ describe('the parsing', () => {
         expect(optionKey('TN-C-S')).toBe('TNCS');
     });
 });
+
+describe('the line style (4.6h)', () => {
+    it('offers single-line and multi-line while the drawing holds no conductor, and changes it on request', () => {
+        const onChange = jest.fn();
+        panel({ lineStyle: { value: 'singleLine', changeable: true, onChange } });
+        const section = screen.getByRole('region', { name: 'Line style' });
+        expect(within(section).getByRole('radio', { name: 'Single-line' })).toHaveAttribute('aria-checked', 'true');
+        fireEvent.click(within(section).getByRole('radio', { name: 'Multi-line' }));
+        expect(onChange).toHaveBeenCalledWith('multiLine');
+    });
+
+    it('says why it cannot change once the drawing holds a conductor, and only reads it to a reader', () => {
+        panel({ lineStyle: { value: 'multiLine', changeable: false, onChange: jest.fn() } });
+        let section = screen.getByRole('region', { name: 'Line style' });
+        expect(within(section).queryByRole('radio')).toBeNull();
+        expect(within(section).getByText('Multi-line')).toBeInTheDocument();
+        expect(within(section).getByText("Remove the drawing's conductors to change its line style.")).toBeInTheDocument();
+        document.body.innerHTML = '';
+        panel({ editable: false, lineStyle: { value: 'multiLine', changeable: true, onChange: jest.fn() } });
+        section = screen.getByRole('region', { name: 'Line style' });
+        expect(within(section).queryByRole('radio')).toBeNull();
+        expect(within(section).queryByText("Remove the drawing's conductors to change its line style.")).toBeNull();
+    });
+});

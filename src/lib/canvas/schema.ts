@@ -104,11 +104,12 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * `workItemId` and the bill of materials' margin on the document record; 8:
  * 4.6e's array layout, images (the underlay) on an electrical design and
  * the scale on the document record; 9: 4.6f's utility-scale MV symbols, the
- * `MV` system and a combiner box's ratings. A stored document at an earlier revision is carried forward by
+ * `MV` system and a combiner box's ratings; 10: 4.6h's line style on the
+ * document record and a terminal binding naming a core (`dc.plus`). A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 9;
+export const CANVAS_SCHEMA_REVISION = 10;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';

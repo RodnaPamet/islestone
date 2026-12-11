@@ -36,6 +36,15 @@ export const IEC_60364_5_52 = 'IEC 60364-5-52, consolidated edition 3.1 (2024), 
 /** IEC 60364-7-712:2025: PV installations (the AC protection, the RCD type, the DC surge protection). */
 export const IEC_60364_7_712 = 'IEC 60364-7-712:2025';
 
+/**
+ * IEC 60445:2021, the identification of equipment terminals and conductors:
+ * where a multi-line drawing's core names come from (`+` and `−` for DC; L1,
+ * L2, L3 and N for AC; 4.6h). Named in `docs/electrical.md`, never on a
+ * result: the polarity and phase-to-neutral checks judge the drawing's own
+ * connections (basis `drawing`), and the standard's text was not read.
+ */
+export const IEC_60445 = 'IEC 60445:2021';
+
 export type CheckBasis = { kind: 'drawing' } | { kind: 'manufacturer' } | { kind: 'standard'; reference: string };
 
 export interface CheckDefinition {
@@ -57,6 +66,12 @@ export const ELECTRICAL_CHECKS = {
     outputsJoined: { group: 'connectivity', basis: DRAWING },
     stringOnTwoInputs: { group: 'connectivity', basis: DRAWING },
     mixedStringsOnInput: { group: 'connectivity', basis: DRAWING },
+    // The multi-line drawing's cores (4.6h; the map's "In a multi-line drawing
+    // only (4.6h; decision 404): polarity reversed (+ to −), and a phase
+    // conductor to a neutral terminal"): the drawing's own connections, the
+    // cores named after IEC 60445 (`IEC_60445`), whose text was not read.
+    polarityReversed: { group: 'connectivity', basis: DRAWING },
+    phaseToNeutral: { group: 'connectivity', basis: DRAWING },
     // Calculations (the map's "Calculations").
     stringVoltageInverter: { group: 'calculation', basis: standard(IEC_62548_1) },
     stringVoltageModule: { group: 'calculation', basis: standard(IEC_62548_1) },

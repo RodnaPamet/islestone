@@ -40,6 +40,16 @@
  *     its checks would need the operator's data (short-circuit levels,
  *     protection coordination), which are out of scope.
  *
+ *   - Multi-line (4.6h; decision 404). A multi-line drawing's terminals are
+ *     its cores: the terminal-level connectivity rules (a symbol or terminal
+ *     not connected, a loose end, the wrong kind of terminal) read them, so a
+ *     core left free is "Terminal not connected", and `cores.ts` adds the
+ *     polarity and phase-to-neutral checks. The circuit-level rules (outputs
+ *     joined, a string on two inputs, different strings on one input) and
+ *     every calculation read the drawing's single-line reading
+ *     (`singleLineReading`: each core read as its terminal, one conductor a
+ *     circuit), so no formula or figure changes.
+ *
  * Client-safe and pure. Written fresh for Islestone.
  */
 import {
@@ -65,6 +75,7 @@ import {
     voltageDropPct,
     type ConductorMaterial,
 } from './calculations';
+import { coreChecks, singleLineReading } from './cores';
 import { compareResults, type CheckStatus, type CheckValue, type ElectricalCheckId, type ElectricalCheckResult } from './catalogue';
 import {
     buildElectricalGraph,
@@ -213,7 +224,8 @@ function compatible(conductor: TerminalSystem, terminal: TerminalSystem): string
     return 'dcAc';
 }
 
-function connectivity(graph: ElectricalGraph, inputs: readonly Input[]): ElectricalCheckResult[] {
+/** The rules about terminals and conductors' ends: on a multi-line drawing, read on its cores (4.6h). */
+function terminalConnectivity(graph: ElectricalGraph): ElectricalCheckResult[] {
     const results: ElectricalCheckResult[] = [];
     for (const s of graph.symbols.values()) {
         const joined = s.terminals.filter((t) => graph.attached.has(terminalKey(s.id, t.id)));
@@ -244,6 +256,12 @@ function connectivity(graph: ElectricalGraph, inputs: readonly Input[]): Electri
             }
         }
     }
+    return results;
+}
+
+/** The rules about circuits (nets and MPPT inputs): on a multi-line drawing, read on its single-line reading (4.6h). */
+function circuitConnectivity(graph: ElectricalGraph, inputs: readonly Input[]): ElectricalCheckResult[] {
+    const results: ElectricalCheckResult[] = [];
     for (const net of graph.nets) {
         const terminals = net.map((key) => terminalAt(graph, key)).filter((t): t is NonNullable<typeof t> => !!t);
         const outputs = terminals.filter((t) => t.terminal.role === 'out');
@@ -810,17 +828,26 @@ function mediumVoltageConductorChecks(graph: ElectricalGraph): ElectricalCheckRe
 /** Every check over a drawing and its design basis: the results in the panel's order, the subjects' names and the counts. */
 export function runElectricalChecks(drawing: ElectricalDrawing, basis: DesignBasis = {}): ElectricalChecksReport {
     const graph = buildElectricalGraph(drawing);
-    const inputs = inputsOf(graph);
+    // 4.6h: on a multi-line drawing the terminal-level rules read its cores
+    // (`graph`) and the core checks are added; the circuit-level rules (outputs
+    // joined, a string's inputs) and the calculations read its single-line
+    // reading (`cores.ts`), so they judge the same circuits with the same
+    // formulas. On a single-line drawing the reading is the graph itself.
+    const multiLine = drawing.lineStyle === 'multiLine';
+    const reading = multiLine ? buildElectricalGraph(singleLineReading(graph, drawing, { oneConductorPerCircuit: true })) : graph;
+    const inputs = inputsOf(reading);
     const results = [
-        ...connectivity(graph, inputs),
-        ...stringChecks(graph, inputs, basis),
-        ...inputCurrentChecks(graph, inputs),
-        ...dcAcRatioChecks(graph, inputs),
-        ...acProtectionChecks(graph),
-        ...spdChecks(graph, basis),
-        ...voltageDropChecks(graph, basis),
-        ...combinerChecks(graph, basis),
-        ...mediumVoltageConductorChecks(graph),
+        ...terminalConnectivity(graph),
+        ...circuitConnectivity(reading, inputs),
+        ...(multiLine ? coreChecks(graph) : []),
+        ...stringChecks(reading, inputs, basis),
+        ...inputCurrentChecks(reading, inputs),
+        ...dcAcRatioChecks(reading, inputs),
+        ...acProtectionChecks(reading),
+        ...spdChecks(reading, basis),
+        ...voltageDropChecks(reading, basis),
+        ...combinerChecks(reading, basis),
+        ...mediumVoltageConductorChecks(reading),
     ].sort(compareResults);
     const names: Record<string, CheckSubjectName> = {};
     for (const s of graph.symbols.values()) names[s.id] = { designation: str(s.values.designation) ?? '', symbol: s.symbol };

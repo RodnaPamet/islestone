@@ -29,6 +29,17 @@ describe('electrical geometry', () => {
         expect(nearestTerminal([inverter], { x: 150, y: 300 - TERMINAL_JOIN_RADIUS })).toMatchObject({ terminalId: 'ac' });
     });
 
+    it("finds a multi-line drawing's cores (4.6h): + and − 3 units either side of the single-line terminal, the nearer one taken", () => {
+        expect(terminalPagePoint(inverter, 'mppt-1.plus', 'multiLine')).toEqual({ x: 147, y: 200 });
+        expect(terminalPagePoint(inverter, 'mppt-1.minus', 'multiLine')).toEqual({ x: 153, y: 200 });
+        expect(terminalPagePoint(inverter, 'mppt-1', 'multiLine')).toBeNull();
+        expect(terminalPagePoint(inverter, 'mppt-1.plus')).toBeNull();
+        expect(nearestTerminal([inverter], { x: 148, y: 202 }, TERMINAL_JOIN_RADIUS, 'multiLine')).toMatchObject({ terminalId: 'mppt-1.plus' });
+        expect(nearestTerminal([inverter], { x: 152, y: 202 }, TERMINAL_JOIN_RADIUS, 'multiLine')).toMatchObject({ terminalId: 'mppt-1.minus' });
+        // The earth stays one terminal.
+        expect(terminalPagePoint(inverter, 'pe', 'multiLine')).toEqual(terminalPagePoint(inverter, 'pe'));
+    });
+
     it('routes a conductor straight, or down, across and down', () => {
         expect(conductorPath({ x: 0, y: 0 }, { x: 10, y: 40 }, 'straight')).toEqual([{ x: 0, y: 0 }, { x: 10, y: 40 }]);
         expect(conductorPath({ x: 0, y: 0 }, { x: 10, y: 40 }, 'orthogonal')).toEqual([{ x: 0, y: 0 }, { x: 0, y: 20 }, { x: 10, y: 20 }, { x: 10, y: 40 }]);

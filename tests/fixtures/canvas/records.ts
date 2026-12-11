@@ -190,3 +190,38 @@ export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK, A
 export const EVERY_SHAPE = [...SHAPES, ...ELECTRICAL_SHAPES] as const;
 /** An electrical design canvas's records: the document, the page, the drawing and its bindings (4.6e: and an underlay; 4.6f: and its MV side). */
 export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, ASSET, IMAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END, TERMINAL_MV_START, TERMINAL_MV_END] as const;
+
+/**
+ * A multi-line drawing (4.6h, revision 10): its document record's line style
+ * `multiLine`, and the PV string's `+` and `−` cores joined by two DC
+ * conductors to the inverter's first MPPT input's, every end bound to a core
+ * (`dc.plus`, `mppt-1.plus`, …). The cores sit 3 canvas units either side
+ * of the single-line terminal: `dc.plus` at (47, -120), `mppt-1.plus` at
+ * (47, 0).
+ */
+export const MULTI_LINE_DOCUMENT = { ...DOCUMENT, meta: { lineStyle: 'multiLine' } };
+export const CONDUCTOR_PLUS = {
+    ...base, id: 'shape:wp', typeName: 'shape', type: 'islestone-conductor', x: 47, y: -120, index: 'aJ',
+    props: { start: { x: 0, y: 0 }, end: { x: 0, y: 120 }, route: 'straight', system: 'DC', designation: 'W1+', crossSectionMm2: '6', material: 'Cu', lengthM: 18 },
+};
+export const CONDUCTOR_MINUS = {
+    ...base, id: 'shape:wm', typeName: 'shape', type: 'islestone-conductor', x: 53, y: -120, index: 'aK',
+    props: { start: { x: 0, y: 0 }, end: { x: 0, y: 120 }, route: 'straight', system: 'DC', designation: 'W1-', crossSectionMm2: '6', material: 'Cu', lengthM: 18 },
+};
+export const TERMINAL_PLUS_START = {
+    id: 'binding:tp1', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:wp', toId: 'shape:pv1', props: { end: 'start', terminalId: 'dc.plus' }, meta: {},
+};
+export const TERMINAL_PLUS_END = {
+    id: 'binding:tp2', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:wp', toId: 'shape:inv1', props: { end: 'end', terminalId: 'mppt-1.plus' }, meta: {},
+};
+export const TERMINAL_MINUS_START = {
+    id: 'binding:tm1', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:wm', toId: 'shape:pv1', props: { end: 'start', terminalId: 'dc.minus' }, meta: {},
+};
+export const TERMINAL_MINUS_END = {
+    id: 'binding:tm2', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:wm', toId: 'shape:inv1', props: { end: 'end', terminalId: 'mppt-1.minus' }, meta: {},
+};
+/** A multi-line electrical design canvas's records (4.6h). */
+export const MULTI_LINE_RECORDS = [
+    MULTI_LINE_DOCUMENT, PAGE, PV_STRING, INVERTER, CONDUCTOR_PLUS, CONDUCTOR_MINUS,
+    TERMINAL_PLUS_START, TERMINAL_PLUS_END, TERMINAL_MINUS_START, TERMINAL_MINUS_END,
+] as const;

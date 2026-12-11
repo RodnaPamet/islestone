@@ -28,6 +28,11 @@
  *     known distance; its length in canvas units goes to the side panel,
  *     where the person types the distance in metres.
  *
+ * Since 4.6h a symbol on a multi-line drawing (`meta.lineStyle`) has its
+ * cores as terminals (`src/lib/electrical/multi-line.ts`): each is drawn,
+ * snapped to and bound by its own id (`dc.plus`), read from the document
+ * record wherever a terminal is looked up (`drawingLineStyle`).
+ *
  * Since 4.6d a symbol linked to a work item (decision 409) shows the item's
  * key under its box, read as this reader may see it (`LinkedItemKey`, the
  * canvas's refs read); an item the reader cannot see shows nothing. An
@@ -61,7 +66,6 @@ import {
     ELECTRICAL_SHAPE_PROPS,
     ELECTRICAL_SHAPE_TYPE,
     electricalSize,
-    electricalTerminals,
     TERMINAL_BINDING_PROPS,
     TERMINAL_BINDING_TYPE,
     TERMINAL_JOIN_RADIUS,
@@ -73,6 +77,7 @@ import {
 import { canvasScaleOf } from '@/lib/electrical/spec';
 import { ARRAY_LAYOUT_SHAPE_PROPS, ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
 import { CONDUCTOR_DASH, CONDUCTOR_WEIGHT, conductorPath, type Point } from '@/lib/electrical/geometry';
+import { lineStyleOf, symbolTerminals } from '@/lib/electrical/multi-line';
 import { arrayLayoutSize, defaultArrayLayoutProps, drawnModuleBoxes, STRING_FILL_COLOURS } from '@/lib/electrical/layout';
 
 import { LinkedItemKey } from './LinkedItem';
@@ -129,9 +134,14 @@ const samePoint = (a: Point, b: Point) => Math.abs(a.x - b.x) < SAME && Math.abs
 const isSymbol = (shape: TL.TLShape | undefined): shape is ElectricalShape => !!shape && shape.type === ELECTRICAL_SHAPE_TYPE;
 const isConductor = (shape: TL.TLShape | undefined): shape is ConductorShape => !!shape && shape.type === CONDUCTOR_SHAPE_TYPE;
 
+/** The drawing's line style (4.6h), from its document record: a multi-line drawing's symbols have their cores as terminals. */
+export function drawingLineStyle(editor: TL.Editor) {
+    return lineStyleOf(editor.getDocumentSettings().meta);
+}
+
 /** A terminal's point on the canvas, through the symbol's page transform (a frame's child too); `null` when it has none. */
 export function terminalOnPage(editor: TL.Editor, symbol: ElectricalShape, terminalId: string): Point | null {
-    const terminal = electricalTerminals(symbol.props).find((t) => t.id === terminalId);
+    const terminal = symbolTerminals(symbol.props, drawingLineStyle(editor)).find((t) => t.id === terminalId);
     if (!terminal) return null;
     const { w, h } = electricalSize(symbol.props);
     const transform = editor.getShapePageTransform(symbol);
@@ -147,9 +157,10 @@ export function nearestTerminalOnPage(
     radius: number = TERMINAL_JOIN_RADIUS,
 ): { symbol: ElectricalShape; terminalId: string; system: TerminalSystem; page: Point } | null {
     let best: { symbol: ElectricalShape; terminalId: string; system: TerminalSystem; page: Point; distance: number } | null = null;
+    const lineStyle = drawingLineStyle(editor);
     for (const shape of editor.getCurrentPageShapesSorted()) {
         if (!isSymbol(shape)) continue;
-        for (const terminal of electricalTerminals(shape.props)) {
+        for (const terminal of symbolTerminals(shape.props, lineStyle)) {
             const at = terminalOnPage(editor, shape, terminal.id);
             if (!at) continue;
             const distance = Math.hypot(at.x - page.x, at.y - page.y);
@@ -357,7 +368,7 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime, parts: Elect
         override component(shape: ElectricalShape) {
             return (
                 <tl.SVGContainer style={{ color: 'var(--color-text-1)', overflow: 'visible' }}>
-                    <ElectricalSymbolGlyph props={shape.props} />
+                    <ElectricalSymbolGlyph props={shape.props} lineStyle={drawingLineStyle(this.editor)} />
                     <Designation x={0} y={-4} text={shape.props.designation} />
                     {shape.props.workItemId && <LinkedItemKey workItemId={shape.props.workItemId} x={0} y={electricalSize(shape.props).h + 13} />}
                 </tl.SVGContainer>
@@ -371,7 +382,7 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime, parts: Elect
         override toSvg(shape: ElectricalShape) {
             return (
                 <g style={{ color: 'var(--color-text-1, #1d1d1d)' }}>
-                    <ElectricalSymbolGlyph props={shape.props} terminals={false} />
+                    <ElectricalSymbolGlyph props={shape.props} terminals={false} lineStyle={drawingLineStyle(this.editor)} />
                     <Designation x={0} y={-4} text={shape.props.designation} />
                     {shape.props.workItemId && <Designation x={0} y={electricalSize(shape.props).h + 13} text={parts.exportKey(shape.props.workItemId) ?? ''} />}
                 </g>

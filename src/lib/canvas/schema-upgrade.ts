@@ -68,6 +68,16 @@
  *     no migration sequence, and no shape or binding type is added), so the
  *     stored one is kept and the step writes the new revision alone, as
  *     5 → 6 does.
+ *   - 9 → 10 (4.6h): revision 10 admits the drawing's line style in the
+ *     document record's `meta` (`lineStyle`, single-line or multi-line) and
+ *     a terminal binding naming one of a terminal's cores (`dc.plus`,
+ *     `ac.l1`), and changes nothing else. A stored drawing has no line
+ *     style, which reads as single-line: it is converted by being left as it
+ *     is, every revision-9 record a revision-10 record as it stands, every
+ *     binding naming a single-line terminal its symbol has. tldraw's
+ *     serialised schema does not change (a document's `meta` is free JSON to
+ *     tldraw, and a binding's props keep their keys), so the stored one is
+ *     kept and the step writes the new revision alone, as 8 → 9 does.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -112,6 +122,9 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     },
     8: (meta) => {
         meta.set(CANVAS_META_REVISION, 9);
+    },
+    9: (meta) => {
+        meta.set(CANVAS_META_REVISION, 10);
     },
 };
 
