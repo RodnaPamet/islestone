@@ -29,6 +29,16 @@
  *     while the other side holds the input (DC) or the grid connection (AC),
  *     is upstream. Anything else (a loop, a load circuit, an off-grid AC
  *     circuit) is "Not checked".
+ *   - Utility scale (4.6f; decision 400). A combiner box's rated DC voltage
+ *     is judged against the highest Voc,max on its DC circuit and its rated
+ *     current against the design current of the strings feeding it: the
+ *     map's own formulas on new limits. A medium-voltage symbol takes the
+ *     connectivity rules (an `MV` terminal or conductor meeting an LV one is
+ *     a "voltageLevel" mismatch; a ring main unit's or switchgear's busbar
+ *     joins outputs) and no calculation, and an MV conductor's voltage drop
+ *     is "Not checked": no formula of the map's applies to the MV side, and
+ *     its checks would need the operator's data (short-circuit levels,
+ *     protection coordination), which are out of scope.
  *
  * Client-safe and pure. Written fresh for Islestone.
  */
@@ -73,8 +83,8 @@ import {
 const SERIES: ReadonlySet<ElectricalSymbolId> = new Set(['fuse', 'isolator', 'breaker', 'rcd', 'rcbo', 'contactor', 'meter', 'current-transformer']);
 export const GENERATORS: ReadonlySet<ElectricalSymbolId> = new Set(['pv-module', 'pv-string', 'pv-array']);
 const INVERTERS: ReadonlySet<ElectricalSymbolId> = new Set(['inverter', 'hybrid-inverter']);
-/** Where outputs may be joined: a combiner box, a board, a busbar. */
-const JUNCTIONS: ReadonlySet<ElectricalSymbolId> = new Set(['combiner-box', 'distribution-board', 'busbar']);
+/** Where outputs may be joined: a combiner box, a board, a busbar, and (4.6f) the busbar inside a ring main unit or MV switchgear. */
+const JUNCTIONS: ReadonlySet<ElectricalSymbolId> = new Set(['combiner-box', 'distribution-board', 'busbar', 'ring-main-unit', 'mv-switchgear']);
 const AC_JUNCTIONS: ReadonlySet<ElectricalSymbolId> = new Set(['distribution-board', 'busbar', 'changeover-switch']);
 
 const dcCrosses = (s: GraphSymbol) => SERIES.has(s.symbol) || s.symbol === 'combiner-box';
@@ -197,6 +207,8 @@ function compatible(conductor: TerminalSystem, terminal: TerminalSystem): string
     if (conductor === 'AC1' && terminal === 'AC3') return null;
     if (conductor === 'PE' || terminal === 'PE') return 'earth';
     if (conductor === 'DATA' || terminal === 'DATA') return 'data';
+    // 4.6f: a low-voltage circuit (DC, or AC up to 1 kV) meets a medium-voltage one, or the reverse.
+    if (conductor === 'MV' || terminal === 'MV') return 'voltageLevel';
     if (conductor === 'AC3' && terminal === 'AC1') return 'threePhase';
     return 'dcAc';
 }
@@ -698,6 +710,101 @@ function voltageDropChecks(graph: ElectricalGraph, basis: DesignBasis): Electric
     return results;
 }
 
+// ─── Utility scale (4.6f) ─────────────────────────────────────────────────
+
+/**
+ * A combiner box's ratings (decision 400's "combiner boxes at scale"):
+ *
+ *   - its rated DC voltage against the highest Voc,max of the strings on its
+ *     DC circuit: the strings its terminals reach through series devices and
+ *     combiner boxes, itself included, as a DC SPD's line reaches them (every
+ *     string in parallel on that circuit puts its open-circuit voltage
+ *     across the box);
+ *   - its rated current against the design current `1.25 × Σ Np × Isc` of
+ *     the strings feeding it: those its inputs reach without crossing it, up
+ *     to an MPPT input, as an MPPT input's short-circuit current is read.
+ *
+ * The formulas are 4.6c's (`stringVocMax`, `designShortCircuitCurrent`),
+ * never restated. Strings behind an optimiser make it "Not checked" (4.6c's
+ * rule 7).
+ */
+function combinerChecks(graph: ElectricalGraph, basis: DesignBasis): ElectricalCheckResult[] {
+    const results: ElectricalCheckResult[] = [];
+    for (const box of graph.symbols.values()) {
+        if (box.symbol !== 'combiner-box') continue;
+        const attached = box.terminals.map((t) => terminalKey(box.id, t.id)).filter((key) => graph.attached.has(key));
+        if (attached.length === 0) continue;
+        const stringsIn = (reached: Set<TerminalKey>) => symbolsOf(graph, reached).filter((s) => GENERATORS.has(s.symbol) && reached.has(terminalKey(s.id, 'dc')));
+        const optimisedIn = (reached: Set<TerminalKey>) => symbolsOf(graph, reached).some((s) => s.symbol === 'optimiser');
+        // Its rated DC voltage against the circuit's highest Voc,max.
+        {
+            const reached = walk(graph, attached, { crosses: dcCrosses });
+            const strings = stringsIn(reached);
+            const subjects = [box.id, ...strings.map((s) => s.id)];
+            if (optimisedIn(reached)) results.push(makeResult('combinerVoltage', subjects, { status: 'notChecked', reason: 'optimiser' }));
+            else {
+                const missing = new Set<string>();
+                if (strings.length === 0) missing.add('strings');
+                const vocs = strings.map((s) => vocMaxOf(stringData(s), basis, missing));
+                const rating = take(box.values, 'ratedDcVoltageV', missing);
+                if (missing.size > 0 || rating === undefined || vocs.some((v) => v === null)) results.push(makeResult('combinerVoltage', subjects, { status: 'notChecked', missing }));
+                else {
+                    const highest = Math.max(...vocs.map((v) => v!.vocMax));
+                    results.push(
+                        makeResult('combinerVoltage', subjects, {
+                            status: judged(highest <= rating),
+                            inputs: [basisInput('minDesignTempC', num(basis.minDesignTempC)!)],
+                            figures: [value('vocMax', round(highest), 'V')],
+                            limits: [value('ratedDcVoltageV', rating, 'V')],
+                        }),
+                    );
+                }
+            }
+        }
+        // Its rated current against the design current of the strings feeding it.
+        {
+            const inputs = box.terminals.filter((t) => t.id.startsWith('in-')).map((t) => terminalKey(box.id, t.id)).filter((key) => graph.attached.has(key));
+            const reached = walk(graph, inputs, { crosses: (s) => dcCrosses(s) && s.id !== box.id, stops: (key) => isDcInput(graph, key) });
+            const strings = inputs.length === 0 ? [] : stringsIn(reached);
+            const subjects = [box.id, ...strings.map((s) => s.id)];
+            if (optimisedIn(reached)) results.push(makeResult('combinerCurrent', subjects, { status: 'notChecked', reason: 'optimiser' }));
+            else {
+                const missing = new Set<string>();
+                if (strings.length === 0) missing.add('strings');
+                const rows = strings.map((s) => {
+                    const st = stringData(s);
+                    st.npMissing.forEach((m) => missing.add(m));
+                    return { np: st.np, iscA: take(s.values, 'iscA', missing) };
+                });
+                const rating = take(box.values, 'ratedCurrentA', missing);
+                if (missing.size > 0 || rating === undefined) results.push(makeResult('combinerCurrent', subjects, { status: 'notChecked', missing }));
+                else {
+                    const design = designShortCircuitCurrent(rows.map((r) => ({ np: r.np!, iscA: r.iscA! })));
+                    results.push(
+                        makeResult('combinerCurrent', subjects, {
+                            status: judged(design <= rating),
+                            inputs: [value('strings', rows.reduce((n, r) => n + r.np!, 0)), value('iscA', Math.max(...rows.map((r) => r.iscA!)), 'A')],
+                            figures: [value('designCurrent', round(design), 'A')],
+                            limits: [value('ratedCurrentA', rating, 'A')],
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    return results;
+}
+
+/**
+ * A medium-voltage conductor (4.6f): its voltage drop is "Not checked", by
+ * name, so the drawing never reads as if it had been. The map's voltage drop
+ * follows IEC 60364-5-52, an LV installation standard, and its current rule
+ * reads LV sources at 230 or 400 V; neither applies past a transformer.
+ */
+function mediumVoltageConductorChecks(graph: ElectricalGraph): ElectricalCheckResult[] {
+    return [...graph.conductors.values()].filter((c) => c.system === 'MV').map((c) => makeResult('voltageDrop', [c.id], { status: 'notChecked', reason: 'mediumVoltage' }));
+}
+
 // ─── The run ──────────────────────────────────────────────────────────────
 
 /** Every check over a drawing and its design basis: the results in the panel's order, the subjects' names and the counts. */
@@ -712,6 +819,8 @@ export function runElectricalChecks(drawing: ElectricalDrawing, basis: DesignBas
         ...acProtectionChecks(graph),
         ...spdChecks(graph, basis),
         ...voltageDropChecks(graph, basis),
+        ...combinerChecks(graph, basis),
+        ...mediumVoltageConductorChecks(graph),
     ].sort(compareResults);
     const names: Record<string, CheckSubjectName> = {};
     for (const s of graph.symbols.values()) names[s.id] = { designation: str(s.values.designation) ?? '', symbol: s.symbol };

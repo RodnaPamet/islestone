@@ -161,8 +161,32 @@ export const ARRAY_LAYOUT = {
         w: 167, h: 171, moduleWidthMm: 1100, moduleHeightMm: 1700, columnGapMm: 20, rowGapMm: 20, tiltDeg: 30, azimuthDeg: 180, manufacturer: 'Example', model: 'M400',
     },
 };
-export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK, ARRAY_LAYOUT] as const;
+/**
+ * The utility scale (4.6f, revision 9): an MV transformer whose `mv`
+ * terminal is joined by an MV conductor to a ring main unit's first
+ * transformer feeder, both ends bound. The transformer's `mv` terminal is at
+ * (840, 120), the ring main unit's `feeder-1` at (860, 280).
+ */
+export const MV_TRANSFORMER = {
+    ...base, id: 'shape:tr1', typeName: 'shape', type: 'islestone-electrical', x: 800, y: 0, index: 'aG',
+    props: { symbol: 'mv-transformer', designation: 'T1', ratedPowerKva: 2500, lvWindingVoltageV: 800, mvWindingVoltageKv: 20, vectorGroup: 'Dyn11', impedancePct: 6, transformerInsulation: 'liquid' },
+};
+export const RING_MAIN_UNIT = {
+    ...base, id: 'shape:rmu1', typeName: 'shape', type: 'islestone-electrical', x: 800, y: 200, index: 'aH',
+    props: { symbol: 'ring-main-unit', designation: 'Q1', ratedVoltageKv: 24, ratedCurrentA: 630, ringSwitches: 2, transformerFeeders: 1, feederProtection: 'breaker', switchgearInsulation: 'gas' },
+};
+export const MV_CONDUCTOR = {
+    ...base, id: 'shape:w2', typeName: 'shape', type: 'islestone-conductor', x: 840, y: 120, index: 'aI',
+    props: { start: { x: 0, y: 0 }, end: { x: 20, y: 160 }, route: 'orthogonal', system: 'MV', designation: 'W2', crossSectionMm2: '95', material: 'Al', lengthM: 40 },
+};
+export const TERMINAL_MV_START = {
+    id: 'binding:t3', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:w2', toId: 'shape:tr1', props: { end: 'start', terminalId: 'mv' }, meta: {},
+};
+export const TERMINAL_MV_END = {
+    id: 'binding:t4', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:w2', toId: 'shape:rmu1', props: { end: 'end', terminalId: 'feeder-1' }, meta: {},
+};
+export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK, ARRAY_LAYOUT, MV_TRANSFORMER, RING_MAIN_UNIT, MV_CONDUCTOR] as const;
 /** Every shape kind the schema knows: the whiteboard's and the electrical design's. */
 export const EVERY_SHAPE = [...SHAPES, ...ELECTRICAL_SHAPES] as const;
-/** An electrical design canvas's records: the document, the page, the drawing and its two bindings (4.6e: and an underlay). */
-export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, ASSET, IMAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END] as const;
+/** An electrical design canvas's records: the document, the page, the drawing and its bindings (4.6e: and an underlay; 4.6f: and its MV side). */
+export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, ASSET, IMAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END, TERMINAL_MV_START, TERMINAL_MV_END] as const;

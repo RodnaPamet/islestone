@@ -16,7 +16,11 @@
  * The editions are the current ones the 4.6 map lists ("Standard editions").
  * The formulas are the map's ("Calculations"), from secondary sources: the
  * standards' own text was not read when they were written (`docs/electrical.md`,
- * "Checks", says so).
+ * "Checks", says so). 4.6f's two combiner box checks apply the map's own
+ * Voc,max and design current to a combiner box's ratings, after the same
+ * edition of IEC 62548-1, likewise not read against its text; no check
+ * judges a medium-voltage symbol (decision 400: no operator data,
+ * short-circuit level or protection coordination).
  *
  * Client-safe and pure. Written fresh for Islestone.
  */
@@ -65,6 +69,10 @@ export const ELECTRICAL_CHECKS = {
     breakerInverter: { group: 'calculation', basis: standard(IEC_60364_7_712) },
     rcdType: { group: 'calculation', basis: standard(IEC_60364_7_712) },
     spdVoltage: { group: 'calculation', basis: standard(IEC_60364_7_712) },
+    // Utility scale (4.6f; decision 400: "combiner boxes at scale"): the map's
+    // own Voc,max and design current, judged against a combiner box's ratings.
+    combinerVoltage: { group: 'calculation', basis: standard(IEC_62548_1) },
+    combinerCurrent: { group: 'calculation', basis: standard(IEC_62548_1) },
 } as const satisfies Record<string, CheckDefinition>;
 export type ElectricalCheckId = keyof typeof ELECTRICAL_CHECKS;
 export const ELECTRICAL_CHECK_IDS = Object.keys(ELECTRICAL_CHECKS) as ElectricalCheckId[];

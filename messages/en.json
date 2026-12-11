@@ -4995,6 +4995,13 @@
             "current-transformer": "Current transformer",
             "monitoring-device": "Monitoring device",
             "grid-connection": "Grid connection point",
+            "mv-transformer": "MV transformer",
+            "ring-main-unit": "Ring main unit",
+            "mv-switchgear": "MV switchgear",
+            "mv-circuit-breaker": "MV circuit breaker",
+            "mv-current-transformer": "MV current transformer",
+            "protection-relay": "Protection relay",
+            "mv-grid-connection": "MV grid connection point",
             "generator": "Generator",
             "load": "Load",
             "ev-charger": "EV charger",
@@ -5009,6 +5016,7 @@
             "acSide": "AC side",
             "metering": "Metering",
             "grid": "Grid",
+            "mediumVoltage": "Medium voltage",
             "earthing": "Earthing",
             "other": "Other sources and loads"
         },
@@ -5104,10 +5112,28 @@
             "installationMethod": "Installation method",
             "maxDcAcRatio": "Maximum DC/AC ratio",
             "columnGapMm": "Gap between columns",
-            "rowGapMm": "Gap between rows"
+            "rowGapMm": "Gap between rows",
+            "ratedVoltageKv": "Rated voltage",
+            "networkVoltageKv": "Network voltage",
+            "mvWindingVoltageKv": "MV winding voltage",
+            "lvWindingVoltageV": "LV winding voltage",
+            "vectorGroup": "Vector group",
+            "impedancePct": "Short-circuit impedance",
+            "transformerInsulation": "Insulation",
+            "switchgearInsulation": "Insulation",
+            "interruptingMedium": "Interrupting medium",
+            "ringSwitches": "Ring switches",
+            "transformerFeeders": "Transformer feeders",
+            "feederProtection": "Feeder protection",
+            "metering": "Metering unit",
+            "incomingFeeders": "Incoming feeders",
+            "outgoingFeeders": "Outgoing feeders",
+            "protectionFunctions": "Protection functions",
+            "auxiliarySupplyV": "Auxiliary supply voltage"
         },
         "units": {
             "V": "V",
+            "kV": "kV",
             "A": "A",
             "Wp": "Wp",
             "W": "W",
@@ -5131,7 +5157,8 @@
                 "AC1": "AC single-phase",
                 "AC3": "AC three-phase",
                 "PE": "Protective earth",
-                "DATA": "Data"
+                "DATA": "Data",
+                "MV": "Medium voltage"
             },
             "acSystem": {
                 "AC1": "Single-phase",
@@ -5182,6 +5209,27 @@
             "orientation": {
                 "portrait": "Portrait",
                 "landscape": "Landscape"
+            },
+            "transformerInsulation": {
+                "liquid": "Liquid-immersed",
+                "dry": "Dry-type"
+            },
+            "switchgearInsulation": {
+                "air": "Air-insulated",
+                "gas": "Gas-insulated",
+                "solid": "Solid-insulated"
+            },
+            "interruptingMedium": {
+                "vacuum": "Vacuum",
+                "gas": "Gas"
+            },
+            "feederProtection": {
+                "breaker": "Circuit breaker",
+                "fuse": "Fuse-switch"
+            },
+            "metering": {
+                "yes": "Yes",
+                "no": "No"
             }
         },
         "designBasis": {
@@ -5268,7 +5316,8 @@
                         "dcAc": "A DC conductor meets an AC terminal, or an AC conductor a DC one.",
                         "earth": "A protective earth conductor meets a live terminal, or a live conductor an earth terminal.",
                         "data": "A data conductor meets a power terminal, or a power conductor a data one.",
-                        "threePhase": "A three-phase conductor meets a single-phase terminal."
+                        "threePhase": "A three-phase conductor meets a single-phase terminal.",
+                        "voltageLevel": "A medium-voltage conductor meets a low-voltage terminal, or a low-voltage conductor a medium-voltage one."
                     }
                 },
                 "outputsJoined": {
@@ -5331,7 +5380,8 @@
                         "looseEnd": "The conductor has a loose end.",
                         "loop": "The circuit closes on itself, so the current cannot be told.",
                         "noSource": "What feeds this conductor cannot be told from the drawing (a load circuit, or no grid connection or input on the other side).",
-                        "optimiser": "Optimisers set this circuit's current."
+                        "optimiser": "Optimisers set this circuit's current.",
+                        "mediumVoltage": "A medium-voltage conductor: these checks do not judge voltage drop on the medium-voltage side."
                     }
                 },
                 "breakerInverter": {
@@ -5349,6 +5399,20 @@
                 "spdVoltage": {
                     "title": "DC surge protective device voltage",
                     "formula": "The SPD's Ucpv ≥ the highest Voc,max of the strings on its circuit"
+                },
+                "combinerVoltage": {
+                    "title": "Combiner box's rated voltage",
+                    "formula": "Voc,max = Ns × Voc × (1 + βVoc × (Tmin − 25 °C)), the highest on its DC circuit, ≤ the combiner box's rated DC voltage",
+                    "reason": {
+                        "optimiser": "Optimisers set the string voltage on this circuit, so it is not checked here."
+                    }
+                },
+                "combinerCurrent": {
+                    "title": "Combiner box's rated current",
+                    "formula": "1.25 × Σ (Np × Isc) of the strings feeding it ≤ the combiner box's rated current",
+                    "reason": {
+                        "optimiser": "Optimisers set the current on this circuit, so it is not checked here."
+                    }
                 }
             }
         },

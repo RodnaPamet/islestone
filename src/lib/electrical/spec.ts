@@ -4,9 +4,11 @@
  * "Conductors and their binding"; ADR 0016 §10; ADR 0006 "Electrical design";
  * owner decisions 401 to 405 and 413).
  *
- * ONE table says everything about the low-voltage symbols an electrical
- * design canvas offers (about thirty, decision 400's LV scope; 4.6f adds the
- * utility-scale ones): each symbol's group, size, typed fields with their
+ * ONE table says everything about the symbols an electrical design canvas
+ * offers (about thirty LV ones, decision 400's first scope, and since 4.6f
+ * the utility-scale ones: an MV transformer, a ring main unit, MV
+ * switchgear, an MV circuit breaker and current transformer, a protection
+ * relay and the MV grid connection point): each symbol's group, size, typed fields with their
  * units, bounds and whether a check needs them (4.6c), and its terminals
  * (some generated from a count: an inverter's MPPT inputs, a combiner box's
  * inputs, a distribution board's ways). It also says the conductor's props
@@ -78,8 +80,14 @@ export const TERMINAL_JOIN_RADIUS = 12;
 
 // ─── Terminals ────────────────────────────────────────────────────────────
 
-/** What a terminal carries: DC, single- or three-phase AC, protective earth, data. */
-export const TERMINAL_SYSTEMS = ['DC', 'AC1', 'AC3', 'PE', 'DATA'] as const;
+/**
+ * What a terminal carries: DC, single- or three-phase AC, protective earth,
+ * data, and (4.6f) a medium-voltage three-phase AC circuit, above 1 kV: the
+ * MV side of a transformer, a ring main unit, switchgear and the MV grid
+ * connection. LV and MV are told apart because a conductor joining them is a
+ * mistake the drawing can show (4.6f's "voltageLevel").
+ */
+export const TERMINAL_SYSTEMS = ['DC', 'AC1', 'AC3', 'PE', 'DATA', 'MV'] as const;
 export type TerminalSystem = (typeof TERMINAL_SYSTEMS)[number];
 export const TERMINAL_ROLES = ['in', 'out', 'both'] as const;
 export type TerminalRole = (typeof TERMINAL_ROLES)[number];
@@ -105,7 +113,7 @@ export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
 // ─── Fields ───────────────────────────────────────────────────────────────
 
 /** The units a field is shown in (SI, decision 403); `count` and `ratio` have none. */
-export const ELECTRICAL_UNITS = ['V', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'degC', 'pct', 'ohm', 'count', 'ratio'] as const;
+export const ELECTRICAL_UNITS = ['V', 'kV', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'degC', 'pct', 'ohm', 'count', 'ratio'] as const;
 export type ElectricalUnit = (typeof ELECTRICAL_UNITS)[number];
 
 /**
@@ -131,6 +139,15 @@ const KA = { kind: 'number', unit: 'kA', min: 0, max: 200 } as const;
 const AC_SYSTEM = { kind: 'enum', options: ['AC1', 'AC3'] } as const;
 const ANY_SYSTEM = { kind: 'enum', options: ['DC', 'AC1', 'AC3'] } as const;
 const POLES = { kind: 'number', unit: 'count', min: 1, max: 4, integer: true } as const;
+/**
+ * A medium voltage (4.6f; the map's "the MV symbols' bounds set by 4.6f"):
+ * above the LV Directive's 1 kV AC and at most 52 kV, the highest of IEC
+ * 62271-1's medium-voltage ratings for equipment (series I). A plant on a
+ * transmission network (110 kV and above) is out of 4.6f's scope.
+ */
+const MV_KV = { kind: 'number', unit: 'kV', min: 1, max: 52 } as const;
+/** How many of one kind of functional unit a ring main unit or switchgear holds. */
+const UNITS_OF = (max: number) => ({ kind: 'number', unit: 'count', min: 1, max, integer: true }) as const;
 
 /**
  * Every field a symbol may hold, by name: one meaning, one unit and one
@@ -236,13 +253,36 @@ export const ELECTRICAL_FIELDS = {
     connections: { kind: 'number', unit: 'count', min: 1, max: 24, integer: true },
     lightningProtection: { kind: 'enum', options: ['yes', 'no'] },
     dataPorts: { kind: 'number', unit: 'count', min: 1, max: 8, integer: true },
+    // Medium voltage (4.6f; the map's component table: a transformer's rated
+    // power, voltages, vector group and impedance; switchgear's rated voltage
+    // and functions). Ratings only: no field holds operator data, a
+    // short-circuit level or a protection setting (decision 400).
+    ratedVoltageKv: MV_KV,
+    networkVoltageKv: MV_KV,
+    mvWindingVoltageKv: MV_KV,
+    lvWindingVoltageV: LV_AC_V,
+    vectorGroup: { kind: 'enum', options: ['Dyn11', 'Dyn5', 'Dyn1', 'Yyn0', 'Yzn11', 'Yzn5', 'YNd11', 'YNd5', 'YNd1', 'Yd11', 'Dd0', 'Yy0'] },
+    impedancePct: { kind: 'number', unit: 'pct', min: 0, max: 30 },
+    transformerInsulation: { kind: 'enum', options: ['liquid', 'dry'] },
+    switchgearInsulation: { kind: 'enum', options: ['air', 'gas', 'solid'] },
+    interruptingMedium: { kind: 'enum', options: ['vacuum', 'gas'] },
+    ringSwitches: UNITS_OF(8),
+    transformerFeeders: UNITS_OF(8),
+    feederProtection: { kind: 'enum', options: ['breaker', 'fuse'] },
+    metering: { kind: 'enum', options: ['yes', 'no'] },
+    incomingFeeders: UNITS_OF(16),
+    outgoingFeeders: UNITS_OF(32),
+    protectionFunctions: TEXT,
+    auxiliarySupplyV: LV_AC_V,
 } as const satisfies Record<string, ElectricalFieldSpec>;
 export type ElectricalFieldName = keyof typeof ELECTRICAL_FIELDS;
 
 // ─── Symbols ──────────────────────────────────────────────────────────────
 
 /** Where a symbol sits in a system (the 4.6 map's component table), the palette's groups. */
-export const ELECTRICAL_SYMBOL_GROUPS = ['generator', 'dcSide', 'conversion', 'storage', 'acSide', 'metering', 'grid', 'earthing', 'other'] as const;
+export const ELECTRICAL_SYMBOL_GROUPS = ['generator', 'dcSide', 'conversion', 'storage', 'acSide', 'metering', 'grid', 'mediumVoltage', 'earthing', 'other'] as const;
+/** The utility-scale symbols' group (4.6f; decision 400): everything on the MV side of a plant. */
+export const MEDIUM_VOLTAGE_GROUP: ElectricalSymbolGroup = 'mediumVoltage';
 export type ElectricalSymbolGroup = (typeof ELECTRICAL_SYMBOL_GROUPS)[number];
 
 /** A field on a symbol, and whether one of 4.6c's checks reads it ("Needed for checks"). */
@@ -365,12 +405,25 @@ const BUSBAR_TERMINALS = (values: ElectricalValues) => [
     needed(t('in', 0, 0.5, acOf(values, 'acSystem'), 'both')),
     ...row('tap', count(values, 'taps', 3), 'bottom', acOf(values, 'acSystem'), 'both'),
 ];
+/** A ring main unit's ring switches along its top and its transformer feeders along its bottom (4.6f), all on its busbar. */
+const RMU_TERMINALS = (values: ElectricalValues) => [
+    ...row('ring', count(values, 'ringSwitches', 2), 'top', 'MV', 'both'),
+    ...row('feeder', count(values, 'transformerFeeders', 1), 'bottom', 'MV', 'both'),
+    PE_RIGHT(0.25),
+];
+/** MV switchgear's incoming feeders along its top and outgoing ones along its bottom (4.6f), all on its busbar. */
+const SWITCHGEAR_TERMINALS = (values: ElectricalValues) => [
+    ...row('in', count(values, 'incomingFeeders', 1), 'top', 'MV', 'both'),
+    ...row('out', count(values, 'outgoingFeeders', 2), 'bottom', 'MV', 'both'),
+    PE_RIGHT(0.25),
+];
 const MPPT_INPUTS = (values: ElectricalValues) => row('mppt', count(values, 'mpptInputs', 1), 'top', 'DC', 'in');
 const inverterWidth = (values: ElectricalValues) => wideFor(count(values, 'mpptInputs', 1), 100);
 
 /**
  * The LV symbols (decision 400's first scope: grid-tied, hybrid and off-grid,
- * single-line, IEC conventions). The drawings are `src/components/canvas/electrical/symbols.tsx`.
+ * single-line, IEC conventions) and, since 4.6f, the utility-scale MV ones
+ * (the `mediumVoltage` group). The drawings are `src/components/canvas/electrical/symbols.tsx`.
  * Single-line terminals: power flows down the page, a generator's output
  * at its bottom, a load's or a device's input at its top; protective earth on
  * the right, data on the left.
@@ -411,7 +464,17 @@ export const ELECTRICAL_SYMBOLS = {
     // DC side
     'combiner-box': {
         group: 'dcSide',
-        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'inputs', neededForChecks: true }, { name: 'ipRating' }, { name: 'location' }],
+        // Since 4.6f ("combiner boxes at scale") its rated DC voltage and rated
+        // output current, which the combiner box checks read.
+        fields: [
+            { name: 'manufacturer' },
+            { name: 'model' },
+            { name: 'inputs', neededForChecks: true },
+            { name: 'ratedDcVoltageV', neededForChecks: true },
+            { name: 'ratedCurrentA', neededForChecks: true },
+            { name: 'ipRating' },
+            { name: 'location' },
+        ],
         size: (values) => ({ w: wideFor(count(values, 'inputs', 2), 100), h: 80 }),
         terminals: (values) => [...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in'), needed(t('out', 0.5, 1, 'DC', 'out')), PE_RIGHT()],
         joins: (values) => [[...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in').map((tm) => tm.id), 'out']],
@@ -589,6 +652,91 @@ export const ELECTRICAL_SYMBOLS = {
         ],
         size: fixed(100, 80),
         terminals: (values) => [needed(t('supply', 0.5, 0, acOf(values, 'acSystem', 'AC3'), 'both')), PE_RIGHT()],
+    },
+    // Medium voltage (4.6f; decision 400's utility scale). The MV side of a
+    // plant, drawn single-line as the LV symbols are: power flows down the
+    // page, so a step-up transformer takes the inverters' LV at its top and
+    // gives MV at its bottom. Ratings only; no manufacturer or model (they
+    // have no equipment library kind, as a protective device has none).
+    'mv-transformer': {
+        group: 'mediumVoltage',
+        fields: [
+            { name: 'ratedPowerKva' },
+            { name: 'lvWindingVoltageV' },
+            { name: 'mvWindingVoltageKv' },
+            { name: 'vectorGroup' },
+            { name: 'impedancePct' },
+            { name: 'transformerInsulation' },
+            { name: 'location' },
+        ],
+        size: fixed(80, 120),
+        // Its windings do not conduct to each other (it turns one voltage into another, as an inverter turns DC into AC).
+        terminals: () => [needed(t('lv', 0.5, 0, 'AC3', 'in')), needed(t('mv', 0.5, 1, 'MV', 'out')), PE_RIGHT()],
+    },
+    'ring-main-unit': {
+        group: 'mediumVoltage',
+        fields: [
+            { name: 'ratedVoltageKv' },
+            { name: 'ratedCurrentA' },
+            { name: 'ringSwitches' },
+            { name: 'transformerFeeders' },
+            { name: 'feederProtection' },
+            { name: 'breakingCapacityKa' },
+            { name: 'metering' },
+            { name: 'switchgearInsulation' },
+            { name: 'location' },
+        ],
+        size: (values) => ({ w: wideFor(Math.max(count(values, 'ringSwitches', 2), count(values, 'transformerFeeders', 1)), 120), h: 80 }),
+        terminals: (values) => RMU_TERMINALS(values),
+        joins: liveJoined((values) => RMU_TERMINALS(values)),
+    },
+    'mv-switchgear': {
+        group: 'mediumVoltage',
+        fields: [
+            { name: 'ratedVoltageKv' },
+            { name: 'busbarRatingA' },
+            { name: 'incomingFeeders' },
+            { name: 'outgoingFeeders' },
+            { name: 'breakingCapacityKa' },
+            { name: 'metering' },
+            { name: 'switchgearInsulation' },
+            { name: 'location' },
+        ],
+        size: (values) => ({ w: wideFor(Math.max(count(values, 'incomingFeeders', 1), count(values, 'outgoingFeeders', 2)), 160), h: 80 }),
+        terminals: (values) => SWITCHGEAR_TERMINALS(values),
+        joins: liveJoined((values) => SWITCHGEAR_TERMINALS(values)),
+    },
+    'mv-circuit-breaker': {
+        group: 'mediumVoltage',
+        fields: [{ name: 'ratedVoltageKv' }, { name: 'ratedCurrentA' }, { name: 'breakingCapacityKa' }, { name: 'interruptingMedium' }],
+        size: fixed(40, 80),
+        // Its trip input takes a protection relay's trip output.
+        terminals: () => [needed(t('a', 0.5, 0, 'MV', 'both')), needed(t('b', 0.5, 1, 'MV', 'both')), t('trip', 0, 0.5, 'DATA', 'in')],
+        joins: () => [['a', 'b']],
+    },
+    'mv-current-transformer': {
+        group: 'mediumVoltage',
+        fields: [{ name: 'ratedVoltageKv' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }],
+        size: fixed(60, 80),
+        terminals: () => [needed(t('a', 0.5, 0, 'MV', 'both')), needed(t('b', 0.5, 1, 'MV', 'both')), t('data', 1, 0.5, 'DATA', 'out')],
+        joins: () => [['a', 'b']],
+    },
+    'protection-relay': {
+        group: 'mediumVoltage',
+        // Its functions as typed (IEC 60255's, such as "I>, I>>, U<, f<"); never a setting (decision 400: no coordination).
+        fields: [{ name: 'protectionFunctions' }, { name: 'auxiliarySupplyV' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }, { name: 'location' }],
+        size: fixed(80, 60),
+        // Data terminals only. Its measuring and trip terminals are required (owner decision 585, the one exception to 4.6c's rule that no
+        // data terminal is required): a relay that measures nothing or trips nothing protects nothing. Its communication port is not.
+        terminals: () => [needed(t('measuring', 0.5, 0, 'DATA', 'in')), needed(t('trip', 0.5, 1, 'DATA', 'out')), t('comms', 1, 0.5, 'DATA', 'both')],
+    },
+    'mv-grid-connection': {
+        group: 'mediumVoltage',
+        procured: false,
+        // The operator's MV network: its nominal voltage, the operator and the export the connection allows; never operator data a check would need (decision 400).
+        fields: [{ name: 'networkVoltageKv' }, { name: 'networkOperator' }, { name: 'maxExportKw' }],
+        size: fixed(100, 80),
+        terminals: () => [needed(t('supply', 0.5, 0, 'MV', 'both')), PE_RIGHT()],
     },
     // Other sources and loads (off-grid and hybrid systems)
     generator: {

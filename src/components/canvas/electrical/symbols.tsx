@@ -4,7 +4,10 @@
  * here following the conventions of IEC 60617 (a PV generator's box with its
  * diagonal and incoming light, a converter's diagonal with "=" and "~", a
  * switch's blade with a cross for a circuit breaker and a half circle for a
- * contactor, the earth's three falling bars, a meter's circle): pattern
+ * contactor, the earth's three falling bars, a meter's circle, and since
+ * 4.6f a transformer's two overlapping windings, switchgear's busbar with a
+ * switching device on each way, a relay's box with its measured quantity and
+ * a dashed line for a mechanical link): pattern
  * only, no symbol set copied (decision 402; `PROVENANCE.md`).
  *
  * One drawing per symbol of `ELECTRICAL_SYMBOLS` (`src/lib/electrical/spec.ts`),
@@ -25,7 +28,7 @@ import type { ReactNode } from 'react';
 import { electricalSize, electricalTerminals, type ElectricalSymbolId, type ElectricalValues, type TerminalSpec } from '@/lib/electrical/spec';
 
 /** The qualifying symbols a drawing writes (IEC 60617's letters and unit, not English). */
-const GLYPHS = { energy: 'kWh', generator: 'G', vehicle: 'EV', residual: 'I∆' } as const;
+const GLYPHS = { energy: 'kWh', generator: 'G', vehicle: 'EV', residual: 'I∆', relay: 'I>' } as const;
 
 /** How far the body sits inside the box: the leads cross this margin. */
 export const SYMBOL_INSET = 12;
@@ -304,6 +307,102 @@ const DRAWINGS: Record<ElectricalSymbolId, (b: Box, v: ElectricalValues, termina
             {C(b.cx + 3.5, b.cy + 9, 1.5)}
         </>
     ),
+    // Medium voltage (4.6f).
+    'mv-transformer': (b) => {
+        const r = Math.min(b.x1 - b.x0, b.y1 - b.y0) / 2 - 8;
+        const top = b.cy - r * 0.6;
+        const bottom = b.cy + r * 0.6;
+        return (
+            <>
+                {L(b.cx, b.y0, b.cx, top - r)}
+                {C(b.cx, top, r, 'lv')}
+                {C(b.cx, bottom, r, 'mv')}
+                {L(b.cx, bottom + r, b.cx, b.y1)}
+            </>
+        );
+    },
+    'ring-main-unit': (b, v, terminals) => (
+        <>
+            {R(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0)}
+            <line x1={b.x0 + 6} y1={b.cy} x2={b.x1 - 6} y2={b.cy} {...stroke} strokeWidth={4} />
+            {terminals
+                .filter((t) => t.y === 0)
+                .map((t) => (
+                    <g key={t.id}>
+                        {L(t.x * b.w, b.y0, t.x * b.w, b.y0 + 6)}
+                        {L(t.x * b.w, b.cy - 6, t.x * b.w - 7, b.y0 + 8)}
+                        {L(t.x * b.w, b.cy - 6, t.x * b.w, b.cy)}
+                    </g>
+                ))}
+            {terminals
+                .filter((t) => t.y === 1)
+                .map((t) => (
+                    <g key={t.id}>
+                        {L(t.x * b.w, b.cy, t.x * b.w, b.y1)}
+                        {v.feederProtection === 'fuse'
+                            ? R(t.x * b.w - 4, b.cy + 6, 8, b.y1 - b.cy - 12)
+                            : (
+                                  <>
+                                      {L(t.x * b.w - 4, b.cy + 8, t.x * b.w + 4, b.cy + 16)}
+                                      {L(t.x * b.w - 4, b.cy + 16, t.x * b.w + 4, b.cy + 8)}
+                                  </>
+                              )}
+                    </g>
+                ))}
+        </>
+    ),
+    'mv-switchgear': (b, _v, terminals) => (
+        <>
+            {R(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0)}
+            <line x1={b.x0 + 6} y1={b.cy - 2} x2={b.x1 - 6} y2={b.cy - 2} {...stroke} strokeWidth={3} />
+            <line x1={b.x0 + 6} y1={b.cy + 2} x2={b.x1 - 6} y2={b.cy + 2} {...stroke} strokeWidth={3} />
+            {terminals
+                .filter((t) => t.y === 0 || t.y === 1)
+                .map((t) => {
+                    const x = t.x * b.w;
+                    const near = t.y === 0 ? b.y0 : b.y1;
+                    const mid = (near + b.cy) / 2;
+                    return (
+                        <g key={t.id}>
+                            {L(x, near, x, b.cy)}
+                            {L(x - 4, mid - 4, x + 4, mid + 4)}
+                            {L(x - 4, mid + 4, x + 4, mid - 4)}
+                        </g>
+                    );
+                })}
+        </>
+    ),
+    'mv-circuit-breaker': (b) => (
+        <>
+            {blade(b, 'breaker')}
+            <line x1={b.x0} y1={b.cy} x2={b.cx - 7} y2={b.cy} {...stroke} strokeDasharray="3 3" />
+        </>
+    ),
+    'mv-current-transformer': (b) => (
+        <>
+            <line x1={b.cx} y1={b.y0} x2={b.cx} y2={b.y1} {...stroke} strokeWidth={3} />
+            {C(b.cx, b.cy - 6, 10)}
+            {C(b.cx, b.cy + 6, 10)}
+            {L(b.cx + 10, b.cy, b.x1, b.cy)}
+        </>
+    ),
+    'protection-relay': (b) => (
+        <>
+            {R(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0)}
+            {T(b.cx, b.cy, GLYPHS.relay, 12)}
+        </>
+    ),
+    'mv-grid-connection': (b) => {
+        const r = Math.min(b.x1 - b.x0, b.y1 - b.y0) / 2;
+        return (
+            <>
+                {C(b.cx, b.cy, r)}
+                {P(`M ${b.cx - 12} ${b.cy - 5} q 6 -10 12 0 t 12 0`)}
+                {P(`M ${b.cx - 12} ${b.cy + 5} q 6 -10 12 0 t 12 0`)}
+                <line x1={b.cx} y1={b.y0} x2={b.cx} y2={b.cy - r} {...stroke} strokeWidth={4} />
+            </>
+        );
+    },
     'earth-electrode': (b) => (
         <>
             {L(b.cx, b.y0, b.cx, b.cy)}

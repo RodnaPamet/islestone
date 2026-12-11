@@ -59,6 +59,15 @@
  *     migration sequence), so the step removes the stored tldraw schema and
  *     writes the new revision, as 6 → 7 does; the first revision-8 writer
  *     states its own.
+ *   - 8 → 9 (4.6f): revision 9 admits the utility-scale MV symbols (new
+ *     `symbol` values of the electrical shape and their fields), the `MV`
+ *     system on a terminal and a conductor, and a combiner box's rated DC
+ *     voltage and rated current, and changes nothing else, so every
+ *     revision-8 record is a revision-9 record as it stands. tldraw's
+ *     serialised schema does not change (a prop's values and a new prop add
+ *     no migration sequence, and no shape or binding type is added), so the
+ *     stored one is kept and the step writes the new revision alone, as
+ *     5 → 6 does.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -100,6 +109,9 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     7: (meta) => {
         meta.delete(CANVAS_META_TLDRAW_SCHEMA);
         meta.set(CANVAS_META_REVISION, 8);
+    },
+    8: (meta) => {
+        meta.set(CANVAS_META_REVISION, 9);
     },
 };
 

@@ -83,8 +83,8 @@ describe('the projection by kind', () => {
         // The underlay (4.6e): an image and its asset are kept on an electrical design.
         expect(electrical.content.records.map((r) => r.id)).toEqual(expect.arrayContaining([IMAGE.id, ASSET.id]));
         const whiteboard = projectCanvasDoc(docWith(ELECTRICAL_RECORDS), 'whiteboard');
-        // Two symbols, the conductor, the title block, the array layout and the two bindings.
-        expect(whiteboard.drops.kind).toBe(7);
+        // Two LV symbols, the conductor, the title block, the array layout and the two bindings; 4.6f's two MV symbols, their conductor and its two bindings.
+        expect(whiteboard.drops.kind).toBe(12);
         expect(whiteboard.content.records.map((r) => r.id).sort()).toEqual([DOCUMENT.id, PAGE.id, ASSET.id, IMAGE.id, FRAME.id, TEXT.id, WORK_ITEM.id].sort());
     });
 

@@ -57,7 +57,14 @@
  * canvas may hold array layouts (`islestone-array-layout`: a grid of modules
  * and the strings they belong to) and images, each an underlay (decision
  * 414; 4.4c's image shape and asset, unchanged), and the document record's
- * `meta` may hold the drawing's scale (canvas units per metre).
+ * `meta` may hold the drawing's scale (canvas units per metre). Since 4.6f
+ * (revision 9) an electrical symbol may be one of the utility-scale MV
+ * symbols (an MV transformer, a ring main unit, MV switchgear, an MV circuit
+ * breaker and current transformer, a protection relay, the MV grid
+ * connection point), a terminal and a conductor may carry the `MV` system,
+ * and a combiner box may hold its rated DC voltage and rated current: the
+ * same shape, conductor and binding types, so tldraw's store schema is
+ * unchanged.
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -96,11 +103,12 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * an inverter's `maxDcAcRatio`; 7: 4.6d's title block, a symbol's linked
  * `workItemId` and the bill of materials' margin on the document record; 8:
  * 4.6e's array layout, images (the underlay) on an electrical design and
- * the scale on the document record. A stored document at an earlier revision is carried forward by
+ * the scale on the document record; 9: 4.6f's utility-scale MV symbols, the
+ * `MV` system and a combiner box's ratings. A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 8;
+export const CANVAS_SCHEMA_REVISION = 9;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';

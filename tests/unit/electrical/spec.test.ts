@@ -23,6 +23,7 @@ import {
     ELECTRICAL_SYMBOLS,
     ELECTRICAL_TERMINALS_MAX,
     electricalPropsSchema,
+    MEDIUM_VOLTAGE_GROUP,
     electricalSize,
     electricalTerminals,
     symbolFields,
@@ -54,9 +55,55 @@ function largest(spec: ElectricalFieldSpec): number | string {
 }
 
 describe('the electrical symbols', () => {
-    it('are the LV set of decision 400, about thirty', () => {
-        expect(ELECTRICAL_SYMBOL_IDS.length).toBeGreaterThanOrEqual(25);
-        expect(ELECTRICAL_SYMBOL_IDS.length).toBeLessThanOrEqual(32);
+    it('are the LV set of decision 400, about thirty, and the utility-scale MV set of 4.6f', () => {
+        const lv = ELECTRICAL_SYMBOL_IDS.filter((id) => ELECTRICAL_SYMBOLS[id].group !== MEDIUM_VOLTAGE_GROUP);
+        expect(lv.length).toBeGreaterThanOrEqual(25);
+        expect(lv.length).toBeLessThanOrEqual(32);
+        expect(ELECTRICAL_SYMBOL_IDS.filter((id) => ELECTRICAL_SYMBOLS[id].group === MEDIUM_VOLTAGE_GROUP)).toEqual([
+            'mv-transformer',
+            'ring-main-unit',
+            'mv-switchgear',
+            'mv-circuit-breaker',
+            'mv-current-transformer',
+            'protection-relay',
+            'mv-grid-connection',
+        ]);
+    });
+
+    it("gives the MV symbols MV terminals and LV voltages none of them: a transformer's LV side is AC3, its MV side MV, and its windings do not conduct to each other", () => {
+        const terminals = (symbol: (typeof ELECTRICAL_SYMBOL_IDS)[number]) => electricalTerminals({ symbol }).map((tm) => [tm.id, tm.system, tm.role]);
+        expect(terminals('mv-transformer')).toEqual([
+            ['lv', 'AC3', 'in'],
+            ['mv', 'MV', 'out'],
+            ['pe', 'PE', 'both'],
+        ]);
+        expect(ELECTRICAL_SYMBOLS['mv-transformer']).not.toHaveProperty('joins');
+        expect(terminals('ring-main-unit')).toEqual([
+            ['ring-1', 'MV', 'both'],
+            ['ring-2', 'MV', 'both'],
+            ['feeder-1', 'MV', 'both'],
+            ['pe', 'PE', 'both'],
+        ]);
+        expect(electricalTerminals({ symbol: 'mv-switchgear', incomingFeeders: 16, outgoingFeeders: 32 })).toHaveLength(49);
+        expect(terminals('mv-circuit-breaker').map(([id]) => id)).toEqual(['a', 'b', 'trip']);
+        expect(terminals('mv-grid-connection')[0]).toEqual(['supply', 'MV', 'both']);
+        expect(ELECTRICAL_SYMBOLS['mv-grid-connection'].procured).toBe(false);
+        // No MV symbol carries a manufacturer or a model (so none needs an equipment library kind), or a field holding operator data.
+        for (const id of ELECTRICAL_SYMBOL_IDS.filter((s) => ELECTRICAL_SYMBOLS[s].group === MEDIUM_VOLTAGE_GROUP)) {
+            const names = symbolFields(id).map((f) => f.name);
+            expect(names).not.toContain('manufacturer');
+            expect(names).not.toContain('prospectiveShortCircuitKa');
+        }
+    });
+
+    it('bounds a medium voltage above 1 kV and at most 52 kV, on both sides', () => {
+        for (const [v, ok] of [[0.4, false], [1, true], [20, true], [52, true], [110, false]] as const) {
+            const props = { symbol: 'ring-main-unit', designation: '', ratedVoltageKv: v };
+            expect(electricalPropsSchema.safeParse(props).success).toBe(ok);
+            expect(tldrawAccepts(ELECTRICAL_SHAPE_PROPS, props)).toBe(ok);
+        }
+        expect(conductorPropsSchema.safeParse({ ...defaultConductorProps(), system: 'MV' }).success).toBe(true);
+        expect(tldrawAccepts(CONDUCTOR_SHAPE_PROPS, { ...defaultConductorProps(), system: 'MV' })).toBe(true);
     });
 
     it.each(ELECTRICAL_SYMBOL_IDS)('%s: its fields are declared, once each, and its terminals sit on its outline with unique ids', (symbol) => {
@@ -188,7 +235,7 @@ describe('what the checks read from the spec (4.6c)', () => {
         );
     });
 
-    it('requires the terminals a single-line diagram cannot leave free, and no earth or data terminal but an earth\'s own', () => {
+    it('requires the terminals a single-line diagram cannot leave free, no earth terminal but an earth\'s own, and no data terminal but a protection relay\'s measuring and trip (decision 585)', () => {
         const required = (symbol: (typeof ELECTRICAL_SYMBOL_IDS)[number]) =>
             electricalTerminals({ symbol })
                 .filter((tm) => tm.required)
@@ -199,10 +246,12 @@ describe('what the checks read from the spec (4.6c)', () => {
         expect(required('hybrid-inverter')).toEqual([]);
         expect(required('spd')).toEqual(['line', 'pe']);
         expect(required('earth-electrode')).toEqual(['pe']);
+        expect(required('protection-relay')).toEqual(['measuring', 'trip']);
         for (const symbol of ELECTRICAL_SYMBOL_IDS) {
             for (const tm of electricalTerminals({ symbol })) {
-                if (tm.required && (tm.system === 'PE' || tm.system === 'DATA')) expect(['spd', 'earth-electrode']).toContain(symbol);
-                if (tm.system === 'DATA') expect(tm.required).toBeFalsy();
+                if (tm.required && tm.system === 'PE') expect(['spd', 'earth-electrode']).toContain(symbol);
+                // The one decided exception to 4.6c's rule 5 (decision 585): a relay's measuring and trip terminals.
+                if (tm.system === 'DATA') expect(tm.required === true).toBe(symbol === 'protection-relay' && (tm.id === 'measuring' || tm.id === 'trip'));
             }
         }
     });
