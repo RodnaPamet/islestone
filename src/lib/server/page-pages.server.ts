@@ -120,13 +120,13 @@ export async function pageVersionsPageContext(tenantSlug: string, pageId: string
 
 /**
  * The print view's data (4.1e, decision 365): the sanitised HTML of the
- * stored content, and an electrical design's drawing and tables (4.6d); the
- * read is audited. `readsItems`: whether linked symbols' item keys are read.
+ * stored content, and an electrical design's drawing and tables (4.6d), or
+ * its documentation pack (`pack`, 4.6g); the read is audited. `readsItems`: whether linked symbols' item keys are read.
  */
-export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<Awaited<ReturnType<typeof printPage>> & { readsItems: boolean }> {
+export async function pagePrintContext(tenantSlug: string, pageId: string, options: { pack?: boolean } = {}): Promise<Awaited<ReturnType<typeof printPage>> & { readsItems: boolean }> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
-        return { ...(await printPage(ctx, pageId)), readsItems: mayReadWorkItems(ctx) };
+        return { ...(await printPage(ctx, pageId, options)), readsItems: mayReadWorkItems(ctx) };
     });
 }

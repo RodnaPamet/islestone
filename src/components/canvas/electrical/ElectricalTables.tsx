@@ -34,6 +34,7 @@ import { toCsv } from '@/lib/time/export';
 
 import { useCanvasItemRefs } from '../CanvasItems';
 import { NumberValue } from './ElectricalFields';
+import { ElectricalPackPanel } from './ElectricalPackPanel';
 import { billOfMaterialsWords, formatTableNumber, lineItemTitle, stringItemTitle, stringTableWords, type ElectricalTranslator } from './table-words';
 
 /** One row "Create work items" makes: a string's symbol (linked) or a line (placed). */
@@ -52,6 +53,8 @@ export interface ElectricalTablesProps {
     title: string;
     /** The print view's address, where the person may print it. */
     printHref?: string | null;
+    /** The documentation pack (4.6g): the canvas's page, for its print view and its server PDF; `null` where there is none. */
+    pack?: { pageId: string; printHref: string } | null;
     onMarginChange: (value: number | undefined) => void;
     onCreate: (rows: ElectricalItemRow[]) => void;
     onShow: (shapeIds: string[]) => void;
@@ -79,7 +82,7 @@ function downloadCsv(csv: string, filename: string): void {
     document.body.removeChild(a);
 }
 
-export function ElectricalTables({ tables, billSettings, editable, mayCreate, room, title, printHref, onMarginChange, onCreate, onShow }: ElectricalTablesProps) {
+export function ElectricalTables({ tables, billSettings, editable, mayCreate, room, title, printHref, pack = null, onMarginChange, onCreate, onShow }: ElectricalTablesProps) {
     const tTables = useTranslations('electrical.tables');
     const t = useTranslations('electrical') as unknown as ElectricalTranslator;
     const refs = useCanvasItemRefs();
@@ -255,6 +258,7 @@ export function ElectricalTables({ tables, billSettings, editable, mayCreate, ro
                     {tTables('print')}
                 </Link>
             )}
+            {pack && <ElectricalPackPanel pageId={pack.pageId} printHref={pack.printHref} />}
         </div>
     );
 }

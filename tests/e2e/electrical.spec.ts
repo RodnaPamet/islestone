@@ -278,6 +278,27 @@ test.describe('electrical design', () => {
             await expect(page.getByRole('heading', { name: 'Bill of materials' })).toBeVisible();
             await expect(page.getByTestId('electrical-print-notice')).toContainText('not a design verification');
         });
+
+        await test.step('the documentation pack: its print view, and the PDF asked for from the Tables view (4.6g)', async () => {
+            await page.goto(`/t/${slug}/pages/${canvasId}/print?view=pack`);
+            const pack = page.getByTestId('electrical-pack');
+            await expect(pack.getByTestId('electrical-pack-notice')).toContainText('It is not a declaration that the design');
+            await expect(pack.getByRole('heading', { name: 'System data' })).toBeVisible();
+            await expect(pack.getByTestId('electrical-pack-system')).toContainText('PV modules');
+            await expect(pack.getByTestId('electrical-pack-missing')).toBeVisible();
+
+            await page.goto(`/t/${slug}/pages/${canvasId}`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            await panel.getByRole('radio', { name: 'Tables' }).click();
+            const packPanel = panel.getByRole('region', { name: 'Documentation pack' });
+            await expect(packPanel.getByTestId('electrical-pack-pdf-state')).toContainText('No PDF yet.');
+            await expect(packPanel.getByRole('link', { name: "Open the pack's print view" })).toHaveAttribute('href', `/t/${slug}/pages/${canvasId}/print?view=pack`);
+            const asked = page.waitForResponse((r) => r.url().endsWith(`/pages/${canvasId}/electrical-pdf`) && r.request().method() === 'POST');
+            await packPanel.getByRole('button', { name: 'Make PDF' }).click();
+            expect((await asked).status()).toBe(202);
+            // No worker runs beside the E2E server: the PDF stays in preparation.
+            await expect(packPanel.getByTestId('electrical-pack-pdf-state')).toContainText('Preparing the PDF');
+        });
     });
 
     test('the array layout and the plan: a layout placed, its modules put in a string, the scale measured, and an underlay uploaded', async ({ authedPage: page, isolatedTenant }) => {

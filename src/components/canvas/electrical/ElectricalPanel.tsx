@@ -136,6 +136,8 @@ export interface ElectricalPanelProps {
     /** The canvas's title (the CSV files' names) and its print view's address. */
     title?: string;
     printHref?: string | null;
+    /** The documentation pack (4.6g): its print view and its server PDF. */
+    pack?: { pageId: string; printHref: string } | null;
     /** Place an array layout at the middle of the view (4.6e). */
     onPlaceArrayLayout?: () => void;
     /** The selected array layout's changes (4.6e). */
@@ -205,6 +207,7 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
                     room={props.items?.room ?? 0}
                     title={props.title ?? ''}
                     printHref={props.printHref ?? null}
+                    pack={props.pack ?? null}
                     onMarginChange={(value) => props.onMarginChange?.(value)}
                     onCreate={(rows) => props.items?.onCreate(rows)}
                     onShow={(ids) => props.onShowShapes?.(ids)}

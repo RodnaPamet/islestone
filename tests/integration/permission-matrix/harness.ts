@@ -53,6 +53,7 @@ import { setWorkItemRecurrence } from '@/app-layer/usecases/recurrence';
 import { getWorkItemReview, sendWorkItemReview, setWorkItemReviewSteps } from '@/app-layer/usecases/review';
 import { createDashboard } from '@/app-layer/usecases/dashboard';
 import { createEquipment } from '@/app-layer/usecases/electrical-equipment';
+import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
 import { createSavedView } from '@/app-layer/usecases/saved-view';
 import { createTeam, updateTeam } from '@/app-layer/usecases/team';
 import { createInviteToken } from '@/app-layer/usecases/tenant-invites';
@@ -554,6 +555,10 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         }
         case 'canvasPage':
             return { pageId: (await createPage(owner, { projectId: null, title: `Canvas ${nextSeq()}`, kind: 'CANVAS' })).id };
+        case 'electricalCanvas':
+            // 4.6g: the workspace's setting on (decision 401), then a fresh electrical design canvas.
+            await setElectricalDesignSettings(owner, { enabled: true });
+            return { pageId: (await createPage(owner, { projectId: null, title: `SLD ${nextSeq()}`, kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' })).id };
         // 4.4c: files of a fresh workspace page and of its comments, and held files.
         case 'heldItemFile': {
             const workItemId = await freshItem(w);

@@ -65,6 +65,9 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'checklist-record-pdf':
         "One completed checklist record's PDF (sub-phase 4.5c, decision 474): dispatched by completeChecklistRecord after its commit, " +
         "by the render's own retry, by processChecklistRecordPdfSweep every quarter hour, and as the one re-render after an UNCHECKED check.",
+    'electrical-pack-pdf':
+        "One electrical design canvas's documentation pack PDF (sub-phase 4.6g, decisions 408 and 417): enqueued by " +
+        'POST /pages/:pageId/electrical-pdf when a person who may change the canvas asks for it.',
     'checklist-record-send':
         "One completed checklist record's bells and emails (sub-phase 4.5c, decision 475): dispatched by the file check's " +
         "continuation once the record's PDF check ended (afterChecklistRecordPdfCheck).",

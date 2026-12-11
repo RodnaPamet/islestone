@@ -232,6 +232,10 @@ export async function removePageAttachment(ctx: RequestContext, pageId: string, 
         if (!(await FileRepository.lockAttachment(db, ctx, attachmentId))) throw notFound('Attachment not found');
         const row = await FileRepository.findAttachment(db, ctx, attachmentId);
         if (!row || row.pageId !== page.id || row.commentId !== null || row.parent !== 'PAGE') throw notFound('Attachment not found');
+        if (row.placement === 'GENERATED') {
+            // An electrical design's pack PDF (4.6g): replaced when it is made again, never removed by hand.
+            throw new ConflictError("The documentation pack's PDF is replaced when it is made again, not removed.", { reason: 'ATTACHMENT_GENERATED' });
+        }
         if (row.placement !== 'LISTED') {
             // An image in the text or on the canvas goes with the page: a version may bring it back.
             throw new ConflictError('An image in the page is removed from the page itself, not from its files.', { reason: 'ATTACHMENT_EMBEDDED' });

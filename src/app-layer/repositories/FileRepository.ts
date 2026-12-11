@@ -341,7 +341,7 @@ export class FileRepository {
     static async createAttachment(
         db: PrismaTx,
         ctx: Ctx,
-        data: FileParentColumns & { storedFileId: string; createdByUserId: string },
+        data: FileParentColumns & { storedFileId: string; createdByUserId: string; packUnderlaysJson?: Prisma.InputJsonObject },
     ): Promise<{ id: string }> {
         const row = await db.attachment.create({ data: { tenantId: ctx.tenantId, ...data }, select: { id: true } });
         recordNotice(db, ctx.tenantId, ...parentNotices([data]));
@@ -590,6 +590,59 @@ export class FileRepository {
             select: { id: true },
         });
         return rows.map((r) => r.id);
+    }
+
+    // ─── An electrical design's pack PDF (4.6g) ─────────────────────
+
+    /**
+     * The pack's datasheets: a page's live LISTED files with what the PDF
+     * says of each (name, byte count, SHA-256 once hashed, check). One past
+     * {@link ATTACHMENTS_PER_PARENT}, so a reader can say more are attached.
+     */
+    static async pagePackFiles(db: PrismaTx, ctx: Ctx, pageId: string) {
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, pageId, commentId: null, parent: 'PAGE', placement: 'LISTED', deletedAt: null },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: ATTACHMENTS_PER_PARENT + 1,
+            select: { id: true, storedFile: { select: { fileName: true, byteCount: true, sha256: true, check: true, allowedAt: true } } },
+        });
+    }
+
+    /** A page's live GENERATED attachment, its pack PDF (at most one, `Attachment_one_live_generated_per_page`); `null` when none. */
+    static async livePagePdf(db: PrismaTx, ctx: Ctx, pageId: string): Promise<(AttachmentReadRow & { packUnderlaysJson: Prisma.JsonValue }) | null> {
+        return db.attachment.findFirst({
+            where: { tenantId: ctx.tenantId, pageId, commentId: null, parent: 'PAGE', placement: 'GENERATED', deletedAt: null },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { ...attachmentReadSelect, packUnderlaysJson: true },
+        });
+    }
+
+    /**
+     * The files of a canvas's underlays (owner decision 593): the page's own
+     * live EMBEDDED attachments among `attachmentIds`, by primary key, with
+     * what the pack asks of each (its name, its original's SHA-256, its check,
+     * an allowance, its preview copy and the provider that wrote it). At most
+     * {@link EMBEDDED_PER_PAGE}; an id that is not such an attachment of this
+     * page is not answered.
+     */
+    static async pageUnderlayFiles(db: PrismaTx, ctx: Ctx, pageId: string, attachmentIds: readonly string[]) {
+        const ids = [...new Set(attachmentIds)].slice(0, EMBEDDED_PER_PAGE);
+        if (ids.length === 0) return [];
+        return db.attachment.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: ids }, pageId, commentId: null, parent: 'PAGE', placement: 'EMBEDDED', deletedAt: null },
+            orderBy: { id: 'asc' },
+            take: EMBEDDED_PER_PAGE,
+            select: { id: true, storedFile: { select: { id: true, fileName: true, sha256: true, check: true, allowedAt: true, previewKey: true, provider: true } } },
+        });
+    }
+
+    /**
+     * Serialise the filing of one page's pack PDF (4.6g): a transaction-scoped
+     * advisory lock on the page, taken before the live PDF is read and
+     * replaced, so two runs for one page never both insert one.
+     */
+    static async lockPagePdf(db: PrismaTx, ctx: Ctx, pageId: string): Promise<void> {
+        await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`page-pdf:${ctx.tenantId}:${pageId}`}))`;
     }
 
     /** A page comment's delete takes its attachments with it, under one group. */

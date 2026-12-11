@@ -63,12 +63,22 @@ export async function makePendingFileInTx(
 export async function bindUploadInTx(
     db: PrismaTx,
     ctx: RequestContext,
-    input: { storedFileId: string; createdByUserId: string; fileName: string; parent: FileParentColumns; fileCheck: StoredFileRow['check']; byteCount: bigint },
+    input: {
+        storedFileId: string;
+        createdByUserId: string;
+        fileName: string;
+        parent: FileParentColumns;
+        fileCheck: StoredFileRow['check'];
+        byteCount: bigint;
+        /** A page's pack PDF (4.6g, owner decision 593): the underlays it drew and those it could not draw yet. */
+        packUnderlays?: { drawn: string[]; waiting: string[] };
+    },
 ): Promise<{ id: string }> {
     const row = await FileRepository.createAttachment(db, ctx, {
         storedFileId: input.storedFileId,
         createdByUserId: input.createdByUserId,
         ...input.parent,
+        ...(input.packUnderlays ? { packUnderlaysJson: { drawn: input.packUnderlays.drawn, waiting: input.packUnderlays.waiting } } : {}),
     });
     // A listed attachment of an item, a page (4.4c) or a comment of either is
     // found by its name; an embedded image and an intake request's file never.

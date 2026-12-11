@@ -902,3 +902,14 @@ executorRegistry.register('checklist-record-send', async (payload) => {
     const outcome = await processChecklistRecordSend(forwarded);
     return makeResult('checklist-record-send', startedAt, startMs, 1, 1, 0, { outcome });
 });
+
+// ── An electrical design's documentation pack PDF (sub-phase 4.6g) ──
+
+executorRegistry.register('electrical-pack-pdf', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processElectricalPackPdf } = await import('./electrical-pack');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, pageId: payload.pageId, requestedByUserId: payload.requestedByUserId };
+    const outcome = await processElectricalPackPdf(forwarded);
+    return makeResult('electrical-pack-pdf', startedAt, startMs, 1, outcome === 'FILED' ? 1 : 0, 0, { outcome });
+});

@@ -407,6 +407,19 @@ export interface ChecklistRecordPdfPayload {
     fromSweep?: boolean;
 }
 
+/**
+ * An electrical design's documentation pack PDF (sub-phase 4.6g; decisions
+ * 408 and 417): rendered in the worker as the person who asked, re-resolved
+ * when it runs, and filed on the canvas's page through 4.4's file path.
+ * Enqueued by `POST /pages/:pageId/electrical-pdf`, at most once a page a
+ * minute.
+ */
+export interface ElectricalPackPdfPayload {
+    tenantId: string;
+    pageId: string;
+    requestedByUserId: string;
+}
+
 /** Every 15 minutes: completed records with no PDF after 10 minutes, and PDFs that could not be checked (4.5c). No `tenantId` sweeps every live workspace. */
 export interface ChecklistRecordPdfSweepPayload {
     tenantId?: string;
@@ -487,6 +500,7 @@ export interface JobPayloadMap {
     'checklist-record-pdf': ChecklistRecordPdfPayload;
     'checklist-record-pdf-sweep': ChecklistRecordPdfSweepPayload;
     'checklist-record-send': ChecklistRecordSendPayload;
+    'electrical-pack-pdf': ElectricalPackPdfPayload;
 }
 
 /** Union of all valid job names */
@@ -807,6 +821,14 @@ export const JOB_DEFAULTS: Record<JobName, {
         // (`CHECKLIST_RECORD_SENT`) and never runs twice.
         attempts: 3,
         backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 200,
+        removeOnFail: 500,
+    },
+    'electrical-pack-pdf': {
+        // One attempt: a failed render files nothing, and the person may ask
+        // again (the panel says the PDF was not made).
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
         removeOnComplete: 200,
         removeOnFail: 500,
     },

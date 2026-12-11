@@ -47,6 +47,7 @@ import { assertActingAsPerson } from '../policies/person-only.policies';
 import { mayReadWorkItems } from '../policies/work-item.policies';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { ElectricalDesignSettingsRepository } from '../repositories/ElectricalDesignSettingsRepository';
+import { FileRepository } from '../repositories/FileRepository';
 import { PageContentRepository } from '../repositories/PageContentRepository';
 import { PageRepository, type PageRow } from '../repositories/PageRepository';
 import { PageVersionRepository, PAGE_VERSIONS_TAKE } from '../repositories/PageVersionRepository';
@@ -64,6 +65,8 @@ import { pageTextLabels } from '@/lib/pages/text-labels';
 import { canvasContentRecords, canvasRecordTexts } from '@/lib/canvas/restore';
 import type { CanvasRecord } from '@/lib/canvas/schema';
 import { electricalTablesOf, type ElectricalTables } from '@/lib/electrical/tables';
+import { electricalPackOf, planPackUnderlays, type ElectricalPack, type PackUnderlayLine } from '@/lib/electrical/pack';
+import { ATTACHMENTS_PER_PARENT } from '@/lib/files/attachments';
 import { canvasKindOf } from '@/lib/canvas/kind';
 import type { PageScope } from '@/lib/pages/types';
 import {
@@ -276,13 +279,13 @@ function refusedAsNotFound(err: unknown): never {
 
 // ─── Export and print ─────────────────────────────────────────────────────
 
-async function auditExport(ctx: RequestContext, page: PageRow, format: 'md' | 'print'): Promise<void> {
+async function auditExport(ctx: RequestContext, page: PageRow, format: 'md' | 'print' | 'pack'): Promise<void> {
     await runInTenantContext(ctx, (db) =>
         logEvent(db, ctx, {
             action: 'PAGE_EXPORTED',
             entityType: 'Page',
             entityId: page.id,
-            details: format === 'md' ? 'Exported the page as Markdown' : 'Opened the page to print',
+            details: format === 'md' ? 'Exported the page as Markdown' : format === 'pack' ? "Opened the electrical design's documentation pack to print" : 'Opened the page to print',
             detailsJson: { category: 'data_lifecycle', operation: 'exported', recordCount: 1, model: 'Page', reason: format },
             metadata: { format },
         }),
@@ -317,6 +320,22 @@ export async function exportPageMarkdown(ctx: RequestContext, pageId: string): P
 export interface ElectricalPrintData {
     records: CanvasRecord[];
     tables: ElectricalTables;
+    /**
+     * The documentation pack (4.6g, decision 408), when the print view was
+     * opened as the pack (`?view=pack`): what `electricalPackOf` reads from the
+     * same records, and the canvas's own listed files, its datasheets, and its
+     * underlays with whether the drawing draws each (owner decision 593: the
+     * browser draws an underlay from its file's checked preview copy, so only
+     * one whose file is available with that copy; the rest are named).
+     */
+    pack: { model: ElectricalPack; datasheets: ElectricalPackDatasheet[]; datasheetsNotListed: number; underlays: PackUnderlayLine[] } | null;
+}
+
+/** A file on an electrical design canvas, as its pack lists it. */
+export interface ElectricalPackDatasheet {
+    name: string;
+    bytes: number;
+    state: 'available' | 'checking' | 'held';
 }
 
 /**
@@ -327,6 +346,7 @@ export interface ElectricalPrintData {
 export async function printPage(
     ctx: RequestContext,
     pageId: string,
+    options: { pack?: boolean } = {},
 ): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null; electrical: ElectricalPrintData | null }> {
     assertCanReadPages(ctx);
     const labels = pageTextLabels();
@@ -339,11 +359,34 @@ export async function printPage(
         let electrical: ElectricalPrintData | null = null;
         if (page.kind === 'CANVAS' && page.canvasKind === 'ELECTRICAL_DESIGN' && (await ElectricalDesignSettingsRepository.enabled(db, ctx))) {
             const records = [...(stored?.contentJson ? (canvasContentRecords(stored.contentJson) ?? new Map<string, CanvasRecord>()) : new Map<string, CanvasRecord>()).values()];
-            electrical = { records, tables: electricalTablesOf(records) };
+            let pack: ElectricalPrintData['pack'] = null;
+            if (options.pack) {
+                const model = electricalPackOf(records);
+                const files = await FileRepository.pagePackFiles(db, ctx, page.id);
+                const underlayRows = await FileRepository.pageUnderlayFiles(db, ctx, page.id, model.underlays.flatMap((u) => (u.attachmentId ? [u.attachmentId] : [])));
+                const underlayFiles = new Map(
+                    underlayRows.map((r) => [
+                        r.id,
+                        { name: r.storedFile.fileName, sha256: r.storedFile.sha256, check: r.storedFile.check, allowed: r.storedFile.allowedAt !== null, preview: r.storedFile.previewKey !== null },
+                    ]),
+                );
+                pack = {
+                    model,
+                    datasheets: files.slice(0, ATTACHMENTS_PER_PARENT).map((r) => {
+                        const f = r.storedFile;
+                        const state: ElectricalPackDatasheet['state'] = f.check === 'CLEAN' || (f.check === 'UNCHECKED' && f.allowedAt !== null) ? 'available' : f.check === 'PENDING' ? 'checking' : 'held';
+                        return { name: f.fileName, bytes: Number(f.byteCount), state };
+                    }),
+                    datasheetsNotListed: Math.max(0, files.length - ATTACHMENTS_PER_PARENT),
+                    // The print view's browser draws every drawable underlay: no PDF limit applies.
+                    underlays: planPackUnderlays(model.underlays, underlayFiles),
+                };
+                electrical = { records, tables: model.tables, pack };
+            } else electrical = { records, tables: electricalTablesOf(records), pack: null };
         }
         return { page, html: pageToHtml(doc, refs, labels), electrical };
     });
-    await auditExport(ctx, out.page, 'print');
+    await auditExport(ctx, out.page, out.electrical?.pack ? 'pack' : 'print');
     return { title: out.page.title, html: out.html, contentUpdatedAt: out.page.contentUpdatedAt ? out.page.contentUpdatedAt.toISOString() : null, electrical: out.electrical };
 }
 

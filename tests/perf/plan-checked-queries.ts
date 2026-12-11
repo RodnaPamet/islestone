@@ -437,7 +437,8 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     },
     {
         name: "attachments: a page's and its comments'",
-        methods: ['FileRepository.listPageFiles', 'FileRepository.listPageCommentAttachments', 'FileRepository.embeddedIdsOfPage', 'FileRepository.countPageAttachments'],
+        // 4.6g's `pagePackFiles` is `listPageFiles`' LISTED half (the same predicate and order, one row more), read for the pack's datasheets.
+        methods: ['FileRepository.listPageFiles', 'FileRepository.listPageCommentAttachments', 'FileRepository.embeddedIdsOfPage', 'FileRepository.countPageAttachments', 'FileRepository.pagePackFiles'],
         indexes: ['Attachment_tenantId_pageId_placement_idx'],
         maxBuffers: 200,
         // Owner decision 555 (issue #166): set from its first 100k measurement, 250 buffers (the nightly of
@@ -686,6 +687,8 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     // ── 4.4b attachments (the Attachment table joined the guarded set with 4.4b's list reads) ──
     'ChecklistRecordRepository.generatedPdfsOf': "one record's PDFs on Attachment_tenantId_checklistRecordId_idx: at most two exist, the first and its one re-render, read at most 10 (the PDF job and its send, 4.5c)",
     'FileRepository.recordPdf': "one record's live PDF on the partial unique Attachment_one_live_generated_per_record (a completed record's view, 4.5c)",
+    'FileRepository.livePagePdf': "one electrical design canvas's live pack PDF on the partial unique Attachment_one_live_generated_per_page (the panel's read and the filing's replacement, 4.6g)",
+    'FileRepository.pageUnderlayFiles': "one electrical design canvas's underlays' files by primary key, narrowed to the page's live EMBEDDED attachments, at most EMBEDDED_PER_PAGE (the pack's render and print view, and the PDF's stale note, 4.6g, owner decision 593)",
     'ChecklistRecordRepository.pdfSweepPage':
         "the PDF sweep across workspaces, outside row-level security (the plan checks run under it): each half on its own partial index (ChecklistRecord_pdf_sweep, Attachment_generated_pdfs) over a day and an hour, at most PDF_SWEEP_PAGE rows each, each probing one record's PDFs on Attachment_tenantId_checklistRecordId_idx (4.5c)",
     'ChecklistRecordRepository.sendWithoutPdfPage':

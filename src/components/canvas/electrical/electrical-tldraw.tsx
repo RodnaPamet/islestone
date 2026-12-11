@@ -72,8 +72,8 @@ import {
 } from '@/lib/electrical/spec';
 import { canvasScaleOf } from '@/lib/electrical/spec';
 import { ARRAY_LAYOUT_SHAPE_PROPS, ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
-import { conductorPath, type Point } from '@/lib/electrical/geometry';
-import { arrayLayoutSize, defaultArrayLayoutProps, drawnModuleBoxes } from '@/lib/electrical/layout';
+import { CONDUCTOR_DASH, CONDUCTOR_WEIGHT, conductorPath, type Point } from '@/lib/electrical/geometry';
+import { arrayLayoutSize, defaultArrayLayoutProps, drawnModuleBoxes, STRING_FILL_COLOURS } from '@/lib/electrical/layout';
 
 import { LinkedItemKey } from './LinkedItem';
 import { ElectricalSymbolGlyph } from './symbols';
@@ -216,9 +216,9 @@ function Designation({ x, y, text, anchor = 'start' }: { x: number; y: number; t
     );
 }
 
-const SYSTEM_DASH: Record<TerminalSystem, string | undefined> = { DC: undefined, AC1: undefined, AC3: undefined, PE: '6 4', DATA: '2 4', MV: undefined };
-/** A conductor's line weight: a three-phase LV circuit heavier than DC or single-phase, an MV circuit (4.6f) heavier still. */
-const SYSTEM_WEIGHT: Record<TerminalSystem, number> = { DC: 2, AC1: 2, AC3: 3, PE: 2, DATA: 2, MV: 4 };
+/** A conductor's dash and line weight by what it carries (`geometry.ts`, shared with the pack's PDF). */
+const SYSTEM_DASH: Record<TerminalSystem, string | undefined> = CONDUCTOR_DASH;
+const SYSTEM_WEIGHT: Record<TerminalSystem, number> = CONDUCTOR_WEIGHT;
 
 function ConductorPath({ props }: { props: ConductorShapeProps }) {
     const points = conductorPath(props.start, props.end, props.route);
@@ -269,7 +269,7 @@ export function TitleBlockFace({ props, labels }: { props: TitleBlockShapeProps;
  * A string's fill in an array layout: the chart series' colours, which each
  * theme defines, in the order the layout names its strings, then again.
  */
-const STRING_FILLS = [1, 2, 3, 4, 5, 6].map((n, i) => `var(--chart-series-${n}-start, ${['#3a6ea5', '#0f766e', '#7c3aed', '#be185d', '#15803d', '#b45309'][i]})`);
+const STRING_FILLS = [1, 2, 3, 4, 5, 6].map((n, i) => `var(--chart-series-${n}-start, ${STRING_FILL_COLOURS[i]})`);
 export const stringFill = (n: number): string => STRING_FILLS[(n - 1) % STRING_FILLS.length]!;
 
 /** The array layout's face (4.6e): its modules, each in its string's colour and named by its designation, and its designation and facing above. */
