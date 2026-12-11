@@ -19,6 +19,14 @@
  *   - `TitleBlockShapeUtil` (`islestone-title-block`, 4.6d, decision 408):
  *     the drawing's project, site, designer, revision and date in a fixed
  *     box, edited in the inspector, never in place, never resized.
+ *   - `ArrayLayoutShapeUtil` (`islestone-array-layout`, 4.6e, decision 414):
+ *     a grid of modules on the plan, each module coloured by the string it
+ *     belongs to and named by that string's designation; its size is the
+ *     grid's at the drawing's scale (`src/lib/electrical/layout.ts`), so it is
+ *     never resized by hand, and it turns freely to lie along a roof.
+ *   - `MeasureTool` (4.6e, "Set scale"): press and drag a line across a
+ *     known distance; its length in canvas units goes to the side panel,
+ *     where the person types the distance in metres.
  *
  * Since 4.6d a symbol linked to a work item (decision 409) shows the item's
  * key under its box, read as this reader may see it (`LinkedItemKey`, the
@@ -62,18 +70,30 @@ import {
     type TerminalBindingProps,
     type TerminalSystem,
 } from '@/lib/electrical/spec';
+import { canvasScaleOf } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_PROPS, ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
 import { conductorPath, type Point } from '@/lib/electrical/geometry';
+import { arrayLayoutSize, defaultArrayLayoutProps, drawnModuleBoxes } from '@/lib/electrical/layout';
 
 import { LinkedItemKey } from './LinkedItem';
 import { ElectricalSymbolGlyph } from './symbols';
 
 /** The conductor tool's id (the palette's "Conductor" button selects it). */
 export const CONDUCTOR_TOOL_ID = 'islestone-conductor';
+/** The measuring tool's id (4.6e: the panel's "Set scale" selects it). */
+export const MEASURE_TOOL_ID = 'islestone-measure';
 
 export type ElectricalShape = TL.TLBaseShape<typeof ELECTRICAL_SHAPE_TYPE, ElectricalShapeProps>;
 export type ConductorShape = TL.TLBaseShape<typeof CONDUCTOR_SHAPE_TYPE, ConductorShapeProps>;
 export type TerminalBinding = TL.TLBaseBinding<typeof TERMINAL_BINDING_TYPE, TerminalBindingProps>;
 export type TitleBlockShape = TL.TLBaseShape<typeof TITLE_BLOCK_SHAPE_TYPE, TitleBlockShapeProps>;
+export type ArrayLayoutShape = TL.TLBaseShape<typeof ARRAY_LAYOUT_SHAPE_TYPE, ArrayLayoutShapeProps>;
+
+/** A line being measured, or measured (4.6e): its two ends on the canvas. */
+export interface MeasuredLine {
+    from: Point;
+    to: Point;
+}
 
 /**
  * What the editor hands the shapes beyond tldraw's runtime (4.6d): the title
@@ -84,6 +104,10 @@ export type TitleBlockShape = TL.TLBaseShape<typeof TITLE_BLOCK_SHAPE_TYPE, Titl
 export interface ElectricalCanvasParts {
     titleBlockLabels: () => Record<TitleBlockField, string>;
     exportKey: (workItemId: string) => string | null;
+    /** The array layout's words (4.6e): "Not to scale", and its tilt and azimuth as a line. */
+    layoutWords: () => { notToScale: string; facing: (tiltDeg: number | undefined, azimuthDeg: number | undefined) => string };
+    /** The measuring tool's line as it is drawn (`done` false) and when it is let go (`done` true); `null` when cancelled. */
+    onMeasure: (line: MeasuredLine | null, done: boolean) => void;
 }
 type ConductorEnd = 'start' | 'end';
 
@@ -235,6 +259,68 @@ export function TitleBlockFace({ props, labels }: { props: TitleBlockShapeProps;
                     </g>
                 );
             })}
+        </g>
+    );
+}
+
+/**
+ * A string's fill in an array layout: the chart series' colours, which each
+ * theme defines, in the order the layout names its strings, then again.
+ */
+const STRING_FILLS = [1, 2, 3, 4, 5, 6].map((n, i) => `var(--chart-series-${n}-start, ${['#3a6ea5', '#0f766e', '#7c3aed', '#be185d', '#15803d', '#b45309'][i]})`);
+export const stringFill = (n: number): string => STRING_FILLS[(n - 1) % STRING_FILLS.length]!;
+
+/** The array layout's face (4.6e): its modules, each in its string's colour and named by its designation, and its designation and facing above. */
+export function ArrayLayoutFace({
+    props,
+    unitsPerMetre,
+    stringName,
+    words,
+}: {
+    props: ArrayLayoutShapeProps;
+    unitsPerMetre: number | undefined;
+    stringName: (shapeId: string) => string;
+    words: ReturnType<ElectricalCanvasParts['layoutWords']>;
+}) {
+    const boxes = drawnModuleBoxes(props, unitsPerMetre);
+    const toScale = arrayLayoutSize(props, unitsPerMetre).toScale;
+    const tilt = typeof props.tiltDeg === 'number' ? props.tiltDeg : undefined;
+    const azimuth = typeof props.azimuthDeg === 'number' ? props.azimuthDeg : undefined;
+    const facing = words.facing(tilt, azimuth);
+    const heading = [props.designation, facing].filter((t) => t !== '').join(' · ');
+    return (
+        <g data-array-layout="" data-to-scale={toScale ? 'yes' : 'no'}>
+            {boxes.map((b) => {
+                const n = props.cells[b.index] ?? 0;
+                const stringId = n >= 1 ? props.strings[n - 1] : undefined;
+                const name = stringId ? stringName(stringId) : '';
+                const size = Math.min(12, b.w * 0.32, b.h * 0.32);
+                return (
+                    <g key={b.index} data-module={b.index} data-string={stringId ?? ''}>
+                        <rect
+                            x={b.x}
+                            y={b.y}
+                            width={b.w}
+                            height={b.h}
+                            fill={stringId ? stringFill(n) : 'var(--color-background, #ffffff)'}
+                            fillOpacity={stringId ? 0.55 : 0.7}
+                            stroke="currentColor"
+                            strokeWidth={Math.max(0.25, Math.min(1, b.w / 40))}
+                        />
+                        {name && size >= 3 && (
+                            <text x={b.x + b.w / 2} y={b.y + b.h / 2 + size / 3} fontSize={size} textAnchor="middle" fill="currentColor" fontFamily="inherit">
+                                {name}
+                            </text>
+                        )}
+                    </g>
+                );
+            })}
+            <Designation x={0} y={-4} text={heading} />
+            {!toScale && (
+                <text x={0} y={props.h + 13} fontSize={11} fill="currentColor" fontFamily="inherit" fontStyle="italic">
+                    {words.notToScale}
+                </text>
+            )}
         </g>
     );
 }
@@ -514,9 +600,104 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime, parts: Elect
         }
     }
 
+    class ArrayLayoutShapeUtil extends tl.ShapeUtil<ArrayLayoutShape> {
+        static override type = ARRAY_LAYOUT_SHAPE_TYPE;
+        static override props = ARRAY_LAYOUT_SHAPE_PROPS as unknown as TL.RecordProps<ArrayLayoutShape>;
+        override canEdit() {
+            return false;
+        }
+        // Its size is the grid's at the drawing's scale (the inspector's rows, columns and module), never dragged.
+        override canResize() {
+            return false;
+        }
+        override hideResizeHandles() {
+            return true;
+        }
+        override getDefaultProps(): ArrayLayoutShapeProps {
+            return defaultArrayLayoutProps();
+        }
+        override getGeometry(shape: ArrayLayoutShape) {
+            return new tl.Rectangle2d({ width: shape.props.w, height: shape.props.h, isFilled: true });
+        }
+        private face(shape: ArrayLayoutShape) {
+            const editor = this.editor;
+            const stringName = (id: string) => {
+                const s = editor.getShape(id as TL.TLShapeId);
+                return isSymbol(s) ? s.props.designation : '';
+            };
+            return <ArrayLayoutFace props={shape.props} unitsPerMetre={canvasScaleOf(editor.getDocumentSettings().meta).unitsPerMetre} stringName={stringName} words={parts.layoutWords()} />;
+        }
+        override component(shape: ArrayLayoutShape) {
+            return <tl.SVGContainer style={{ color: 'var(--color-text-1)', overflow: 'visible' }}>{this.face(shape)}</tl.SVGContainer>;
+        }
+        override indicator(shape: ArrayLayoutShape) {
+            return <rect width={shape.props.w} height={shape.props.h} />;
+        }
+        override toSvg(shape: ArrayLayoutShape) {
+            return <g style={{ color: 'var(--color-text-1, #1d1d1d)' }}>{this.face(shape)}</g>;
+        }
+    }
+
+    class MeasureIdle extends tl.StateNode {
+        static override id = 'idle';
+        override onEnter() {
+            this.editor.setCursor({ type: 'cross', rotation: 0 });
+        }
+        override onPointerDown() {
+            this.parent.transition('measuring');
+        }
+        override onCancel() {
+            parts.onMeasure(null, true);
+            this.editor.setCurrentTool('select');
+        }
+    }
+
+    class Measuring extends tl.StateNode {
+        static override id = 'measuring';
+        private from: Point | null = null;
+        override onEnter() {
+            const at = this.editor.inputs.currentPagePoint;
+            this.from = { x: at.x, y: at.y };
+            parts.onMeasure({ from: this.from, to: this.from }, false);
+        }
+        override onPointerMove() {
+            if (!this.from) return;
+            const at = this.editor.inputs.currentPagePoint;
+            parts.onMeasure({ from: this.from, to: { x: at.x, y: at.y } }, false);
+        }
+        /** The line let go: its length goes to the panel, and the select tool comes back. */
+        override onPointerUp() {
+            const from = this.from;
+            this.from = null;
+            if (!from) return;
+            const at = this.editor.inputs.currentPagePoint;
+            parts.onMeasure({ from, to: { x: at.x, y: at.y } }, true);
+            this.editor.setCurrentTool('select');
+        }
+        override onCancel() {
+            this.cancel();
+        }
+        override onInterrupt() {
+            this.cancel();
+        }
+        private cancel() {
+            this.from = null;
+            parts.onMeasure(null, true);
+            this.parent.transition('idle');
+        }
+    }
+
+    class MeasureTool extends tl.StateNode {
+        static override id = MEASURE_TOOL_ID;
+        static override initial = 'idle';
+        static override children(): TL.TLStateNodeConstructor[] {
+            return [MeasureIdle, Measuring];
+        }
+    }
+
     return {
-        shapeUtils: [ElectricalShapeUtil, ConductorShapeUtil, TitleBlockShapeUtil],
+        shapeUtils: [ElectricalShapeUtil, ConductorShapeUtil, TitleBlockShapeUtil, ArrayLayoutShapeUtil],
         bindingUtils: [TerminalBindingUtil],
-        tools: [ConductorTool],
+        tools: [ConductorTool, MeasureTool],
     };
 }

@@ -88,7 +88,7 @@ describe('fitFrameToChildren (decision 522)', () => {
 });
 
 describe('runTidyUp, over an editor', () => {
-    type Shape = { id: string; type: string; x: number; y: number; parentId: string; props?: { w?: number; h?: number } };
+    type Shape = { id: string; type: string; x: number; y: number; parentId: string; isLocked?: boolean; props?: { w?: number; h?: number } };
     const PAGE = 'page:p';
     function fakeEditor(shapes: Shape[], bindings: Record<string, Array<{ toId: string; terminal: string }>>, selected: string[] = []) {
         const calls: string[] = [];
@@ -215,5 +215,17 @@ describe('runTidyUp, over an editor', () => {
         const lone = fakeEditor([shapes[0]!], {});
         expect(runTidyUp(lone.editor, 'LR')).toBe(0);
         expect(lone.calls).toEqual([]);
+    });
+
+    it('leaves a locked shape (4.6e: an underlay) out: it neither moves nor counts towards the group', () => {
+        const underlay: Shape = { id: 'shape:under', type: 'image', x: -500, y: -500, parentId: PAGE, isLocked: true, props: { w: 2000, h: 1500 } };
+        const withUnderlay = fakeEditor([...shapes, underlay], bindings);
+        const without = fakeEditor(shapes, bindings);
+        runTidyUp(withUnderlay.editor, 'LR');
+        runTidyUp(without.editor, 'LR');
+        expect(withUnderlay.moved().some((u) => u.id === 'shape:under')).toBe(false);
+        expect(withUnderlay.moved()).toEqual(without.moved());
+        // Selected with one other shape, the locked one is not counted: one shape is the whole canvas.
+        expect(tidyUpScope(fakeEditor([...shapes, underlay], bindings, ['shape:a', 'shape:under']).editor)).toBe('canvas');
     });
 });

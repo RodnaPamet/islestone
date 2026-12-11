@@ -18,7 +18,11 @@
  *     module's short-circuit current, the fuses on its own branch (4.6c's
  *     `branchFuses`) and the conductors on its output. A figure whose inputs
  *     the drawing lacks is left empty. The commissioning columns (IEC
- *     62446-1's tests) are written empty for the person to fill in.
+ *     62446-1's tests) are written empty for the person to fill in. Since
+ *     4.6e (decision 414) a row also says how many modules the drawing's
+ *     array layouts place in the string and in which layouts (the map's
+ *     "the string table then reads membership from the layout",
+ *     `layout.ts`'s `layoutPlacements`).
  *   - **The bill of materials**: counts by symbol and product (manufacturer
  *     and model) or, for a symbol drawn with neither, by its rating (every
  *     value it carries that describes the equipment: the spec's fields less
@@ -43,6 +47,7 @@ import { neutraliseText, type ExportCell, type ExportTable } from '@/lib/time/ex
 import { stringVocMax, voltageAt } from './checks/calculations';
 import { buildElectricalGraph, terminalKey, type DrawingBinding, type DrawingShape, type ElectricalGraph, type GraphSymbol } from './checks/graph';
 import { branchFuses, GENERATORS, inputsOf, stringData } from './checks/run';
+import { layoutPlacements, type LayoutPlacement, type StringPlacement } from './layout';
 import {
     BILL_OF_MATERIALS_LINE_KEY_PATTERN,
     BILL_OF_MATERIALS_META_KEY,
@@ -67,6 +72,7 @@ import {
     type TerminalSystem,
     type TitleBlockShapeProps,
 } from './spec';
+import { ARRAY_LAYOUT_SHAPE_TYPE } from './array-layout-spec';
 
 export { BILL_OF_MATERIALS_LINE_KEY_PATTERN, BILL_OF_MATERIALS_META_KEY };
 
@@ -126,6 +132,10 @@ export interface StringTableRow {
     iscA?: number;
     fuses: StringTableFuse[];
     cables: StringTableCable[];
+    /** The array layouts that place modules in this string (4.6e), by designation then id; empty when none. */
+    layouts: LayoutPlacement[];
+    /** How many modules the layouts place in this string (4.6e); absent when none does. */
+    placedModules?: number;
     /** The work item the string's symbol is linked to (decision 409). */
     workItemId?: string;
 }
@@ -167,8 +177,12 @@ function cableOf(graph: ElectricalGraph, id: string): StringTableCable | null {
     };
 }
 
-/** The string table of a drawing's graph and design basis (module docblock). */
-export function stringTableOf(graph: ElectricalGraph, basis: DesignBasis): StringTableRow[] {
+/**
+ * The string table of a drawing's graph and design basis (module docblock),
+ * with each string's modules in the drawing's array layouts (4.6e;
+ * `layoutPlacements`), none when no placements are given.
+ */
+export function stringTableOf(graph: ElectricalGraph, basis: DesignBasis, placements: ReadonlyMap<string, StringPlacement> = new Map()): StringTableRow[] {
     const inputsOfString = new Map<string, StringTableInput[]>();
     for (const input of inputsOf(graph)) {
         for (const st of input.strings) {
@@ -205,6 +219,8 @@ export function stringTableOf(graph: ElectricalGraph, basis: DesignBasis): Strin
             ...(num(v.iscA) !== undefined ? { iscA: num(v.iscA) } : {}),
             fuses,
             cables,
+            layouts: [...(placements.get(s.id)?.layouts ?? [])].sort((a, b) => compareNamed({ name: a.designation, id: a.id }, { name: b.designation, id: b.id })),
+            ...(placements.get(s.id)?.modules ? { placedModules: placements.get(s.id)!.modules } : {}),
             ...(str(v.workItemId) ? { workItemId: str(v.workItemId) } : {}),
         });
     }
@@ -441,7 +457,7 @@ export function electricalTablesOf(records: ReadonlyArray<{ typeName?: unknown; 
             if (r && r.typeName === 'document') meta = r.meta;
             continue;
         }
-        if (r.typeName === 'shape' && (r.type === ELECTRICAL_SHAPE_TYPE || r.type === CONDUCTOR_SHAPE_TYPE || r.type === TITLE_BLOCK_SHAPE_TYPE)) {
+        if (r.typeName === 'shape' && (r.type === ELECTRICAL_SHAPE_TYPE || r.type === CONDUCTOR_SHAPE_TYPE || r.type === TITLE_BLOCK_SHAPE_TYPE || r.type === ARRAY_LAYOUT_SHAPE_TYPE)) {
             shapes.push({ id: r.id, type: r.type, props: r.props });
         } else if (r.typeName === 'binding' && r.type === TERMINAL_BINDING_TYPE && typeof r.fromId === 'string' && typeof r.toId === 'string') {
             bindings.push({ id: r.id, type: r.type, fromId: r.fromId, toId: r.toId, props: r.props });
@@ -449,7 +465,7 @@ export function electricalTablesOf(records: ReadonlyArray<{ typeName?: unknown; 
     }
     const graph = buildElectricalGraph({ shapes, bindings });
     return {
-        stringTable: stringTableOf(graph, designBasisOf(meta)),
+        stringTable: stringTableOf(graph, designBasisOf(meta), layoutPlacements(shapes)),
         billOfMaterials: billOfMaterialsOf(graph, billOfMaterialsSettingsOf(meta)),
         titleBlock: titleBlockOf(shapes),
     };
@@ -466,6 +482,8 @@ export const STRING_TABLE_COLUMNS = [
     'stringsInParallel',
     'azimuthDeg',
     'tiltDeg',
+    'layouts',
+    'placedModules',
     'vocMaxV',
     'vmpHotV',
     'vmpColdV',
@@ -489,6 +507,8 @@ export interface StringTableWords {
     fuse: (fuse: StringTableFuse) => string;
     cable: (cable: StringTableCable) => string;
     module: (row: StringTableRow) => string;
+    /** One layout a string has modules in (4.6e). */
+    layout: (layout: LayoutPlacement) => string;
 }
 export interface BillOfMaterialsWords {
     header: Record<BillOfMaterialsColumn, string>;
@@ -533,6 +553,8 @@ export function stringTableExport(rows: readonly StringTableRow[], words: String
                 stringsInParallel: numberCell(row.stringsInParallel, 0),
                 azimuthDeg: numberCell(row.azimuthDeg),
                 tiltDeg: numberCell(row.tiltDeg),
+                layouts: textCell_(row.layouts.map(words.layout).join('; ')),
+                placedModules: numberCell(row.placedModules, 0),
                 vocMaxV: numberCell(row.vocMaxV),
                 vmpHotV: numberCell(row.vmpHotV),
                 vmpColdV: numberCell(row.vmpColdV),

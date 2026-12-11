@@ -44,6 +44,12 @@
  * voltage drop limits, held on the canvas's document record), all read by
  * the checks in `src/lib/electrical/checks/`.
  *
+ * Since 4.6e it also says the drawing's scale (`meta.scale`: canvas units
+ * per metre, from one measured line) on the document record; the array
+ * layout's own table and validators are its part of the spec,
+ * `array-layout-spec.ts`, a module of their own so a page that reads only
+ * this one does not carry them.
+ *
  * Since 4.6b the table also says which symbols the equipment library's
  * kinds are picked onto (`EQUIPMENT_KINDS`), which fields describe a design
  * rather than a product (`perDesign`, never in the library), and lets such a
@@ -824,13 +830,32 @@ export function titleBlockText(props: Partial<TitleBlockShapeProps>): string {
     return [props.project, props.site, props.revision].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(' ');
 }
 
+// ─── The array layout and the scale (4.6e) ────────────────────────────────
+
+
+/**
+ * The drawing's scale (the map's "a scale set per canvas (pixels per metre,
+ * from one measured line)"): how many canvas units are one metre, held on the
+ * document record (`meta.scale`) beside the design basis. "Set scale" (ADR
+ * 0006 "Underlay") measures one line, usually across the underlay, and the
+ * person types its real length. No default: without one an array layout is
+ * drawn "Not to scale".
+ */
+export const SCALE_FIELDS = {
+    unitsPerMetre: { kind: 'number', unit: 'ratio', min: 0.01, max: 10_000 },
+} as const satisfies Record<string, ElectricalFieldSpec>;
+export type ScaleFieldName = keyof typeof SCALE_FIELDS;
+export type CanvasScale = Partial<Record<ScaleFieldName, number>>;
+/** The document record's `meta` key the scale is held under. */
+export const SCALE_META_KEY = 'scale';
+
 // ─── Validators: Zod (Islestone's) ────────────────────────────────────────
 
-const BOUND = 10_000_000;
+export const BOUND = 10_000_000;
 const point = z.object({ x: z.number().gte(-BOUND).lte(BOUND), y: z.number().gte(-BOUND).lte(BOUND) }).strict();
-const designation = z.string().max(ELECTRICAL_TEXT_MAX);
+export const designation = z.string().max(ELECTRICAL_TEXT_MAX);
 
-function zodOf(spec: ElectricalFieldSpec): z.ZodType<number | string> {
+export function zodOf(spec: ElectricalFieldSpec): z.ZodType<number | string> {
     switch (spec.kind) {
         case 'number': {
             const n = z.number().gte(spec.min).lte(spec.max);
@@ -890,9 +915,19 @@ export const billOfMaterialsSettingsSchema = z
     )
     .strict();
 
-/** A document record's `meta`: empty, the design basis (4.6c), the bill of materials' settings (4.6d), nothing else. */
+/** The drawing's scale as the document record holds it (4.6e): canvas units per metre, nothing else. */
+export const scaleSchema = z
+    .object(Object.fromEntries(Object.entries(SCALE_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])) as Record<ScaleFieldName, z.ZodOptional<z.ZodNumber>>)
+    .strict();
+
+/** A document record's `meta`: empty, the design basis (4.6c), the bill of materials' settings (4.6d), the scale (4.6e), nothing else. */
 export const canvasDocumentMetaSchema = z
-    .object({ [DESIGN_BASIS_META_KEY]: designBasisSchema.optional(), [BILL_OF_MATERIALS_META_KEY]: billOfMaterialsSettingsSchema.optional() })
+    .object({
+        [DESIGN_BASIS_META_KEY]: designBasisSchema.optional(),
+        [BILL_OF_MATERIALS_META_KEY]: billOfMaterialsSettingsSchema.optional(),
+        // The drawing's scale (4.6e): canvas units per metre.
+        [SCALE_META_KEY]: scaleSchema.optional(),
+    })
     .strict();
 
 /** A document record's design basis, read leniently: `{}` for none or for one the schema refuses. */
@@ -905,6 +940,12 @@ export function designBasisOf(meta: unknown): DesignBasis {
 export function billOfMaterialsSettingsOf(meta: unknown): BillOfMaterialsSettings {
     const parsed = canvasDocumentMetaSchema.safeParse(meta);
     return parsed.success ? ((parsed.data[BILL_OF_MATERIALS_META_KEY] ?? {}) as BillOfMaterialsSettings) : {};
+}
+
+/** A document record's scale, read leniently: `{}` for none or for one the schema refuses. */
+export function canvasScaleOf(meta: unknown): CanvasScale {
+    const parsed = canvasDocumentMetaSchema.safeParse(meta);
+    return parsed.success ? ((parsed.data[SCALE_META_KEY] ?? {}) as CanvasScale) : {};
 }
 
 /** A conductor's props (Islestone's side). */
@@ -933,6 +974,7 @@ export const titleBlockPropsSchema = z
     })
     .strict();
 
+
 // ─── Validators: tldraw's (structural, generated from the same table) ─────
 
 /** A tldraw validator (`T.Validatable`): structural, so this module holds no tldraw code. */
@@ -941,7 +983,7 @@ export interface ElectricalPropValidator<T> {
 }
 
 /** A plain check made a validator that throws, as tldraw's own do. */
-function check<T>(what: string, ok: (value: unknown) => boolean): ElectricalPropValidator<T> {
+export function check<T>(what: string, ok: (value: unknown) => boolean): ElectricalPropValidator<T> {
     return {
         validate(value: unknown): T {
             if (!ok(value)) throw new Error(`Expected ${what}`);
@@ -949,7 +991,7 @@ function check<T>(what: string, ok: (value: unknown) => boolean): ElectricalProp
         },
     };
 }
-function fieldCheck(spec: ElectricalFieldSpec): (value: unknown) => boolean {
+export function fieldCheck(spec: ElectricalFieldSpec): (value: unknown) => boolean {
     switch (spec.kind) {
         case 'number':
             return (v) => typeof v === 'number' && Number.isFinite(v) && v >= spec.min && v <= spec.max && (!spec.integer || Number.isInteger(v));
@@ -959,13 +1001,13 @@ function fieldCheck(spec: ElectricalFieldSpec): (value: unknown) => boolean {
             return (v) => typeof v === 'string' && v.length <= spec.max;
     }
 }
-const optional = (ok: (value: unknown) => boolean) => (value: unknown) => value === undefined || ok(value);
+export const optional = (ok: (value: unknown) => boolean) => (value: unknown) => value === undefined || ok(value);
 const isPoint = (v: unknown) => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
     const p = v as Record<string, unknown>;
     return Object.keys(p).every((k) => k === 'x' || k === 'y') && [p.x, p.y].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= -BOUND && n <= BOUND);
 };
-const isDesignation = (v: unknown) => typeof v === 'string' && v.length <= ELECTRICAL_TEXT_MAX;
+export const isDesignation = (v: unknown) => typeof v === 'string' && v.length <= ELECTRICAL_TEXT_MAX;
 
 /**
  * The electrical shape's props as tldraw validates them: the symbol and the
@@ -1005,6 +1047,7 @@ export const TERMINAL_BINDING_PROPS: Record<string, ElectricalPropValidator<unkn
     end: check('a conductor end', (v) => v === 'start' || v === 'end'),
     terminalId: check('a terminal id', (v) => typeof v === 'string' && TERMINAL_ID_PATTERN.test(v)),
 };
+
 
 /** The props a new symbol starts with: its designation empty, no value typed yet. */
 export function defaultElectricalProps(symbol: ElectricalSymbolId): ElectricalShapeProps {

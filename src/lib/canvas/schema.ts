@@ -53,7 +53,11 @@
  * may hold a title block (`islestone-title-block`: project, site, designer,
  * revision and date), any symbol may name the work item it is linked to
  * (`workItemId`), and the document record's `meta` may hold the bill of
- * materials' conductor margin.
+ * materials' conductor margin. Since 4.6e (revision 8) an electrical design
+ * canvas may hold array layouts (`islestone-array-layout`: a grid of modules
+ * and the strings they belong to) and images, each an underlay (decision
+ * 414; 4.4c's image shape and asset, unchanged), and the document record's
+ * `meta` may hold the drawing's scale (canvas units per metre).
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -79,6 +83,7 @@ import {
     type ElectricalShapeProps,
     type TitleBlockShapeProps,
 } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_TYPE, arrayLayoutPropsSchema, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
 
@@ -89,11 +94,13 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * bindings; 5: 4.6b's `equipmentId` on the symbols the equipment library's
  * entries are picked onto; 6: 4.6c's design basis on the document record and
  * an inverter's `maxDcAcRatio`; 7: 4.6d's title block, a symbol's linked
- * `workItemId` and the bill of materials' margin on the document record. A stored document at an earlier revision is carried forward by
+ * `workItemId` and the bill of materials' margin on the document record; 8:
+ * 4.6e's array layout, images (the underlay) on an electrical design and
+ * the scale on the document record. A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 7;
+export const CANVAS_SCHEMA_REVISION = 8;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';
@@ -149,6 +156,7 @@ export const CANVAS_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif
 /** The tldraw shape types the schema knows (all registered whatever the kind, decision 401). */
 export const CANVAS_SHAPE_TYPES = [
     'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE, TITLE_BLOCK_SHAPE_TYPE,
+    ARRAY_LAYOUT_SHAPE_TYPE,
 ] as const;
 export type CanvasShapeType = (typeof CANVAS_SHAPE_TYPES)[number];
 /** The binding types the schema knows: a connector's (`arrow`) and a conductor end's (`islestone-terminal`, 4.6a). */
@@ -160,11 +168,12 @@ export type CanvasBindingType = (typeof CANVAS_BINDING_TYPES)[number];
  * and offers on its toolbar (decision 401): a whiteboard the generic set
  * (decision 388, images since 4.4c); an electrical design canvas the
  * electrical symbols and conductors with text, frames and work item shapes,
- * and (4.6d) its title block.
+ * (4.6d) its title block and (4.6e, decision 414) its array layouts and
+ * images, every image on it an underlay.
  */
 export const CANVAS_KIND_SHAPES: Record<CanvasKind, readonly CanvasShapeType[]> = {
     whiteboard: ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE],
-    electricalDesign: ['text', 'frame', WORK_ITEM_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE, TITLE_BLOCK_SHAPE_TYPE],
+    electricalDesign: ['text', 'frame', WORK_ITEM_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE, TITLE_BLOCK_SHAPE_TYPE, ARRAY_LAYOUT_SHAPE_TYPE, IMAGE_SHAPE_TYPE],
 };
 /** The bindings each kind admits: a whiteboard's connectors, an electrical design's conductor ends. */
 export const CANVAS_KIND_BINDINGS: Record<CanvasKind, readonly CanvasBindingType[]> = {
@@ -192,6 +201,7 @@ export const CANVAS_SHAPE_KIND = {
     [ELECTRICAL_SHAPE_TYPE]: 'ELECTRICAL_SYMBOL',
     [CONDUCTOR_SHAPE_TYPE]: 'CONDUCTOR',
     [TITLE_BLOCK_SHAPE_TYPE]: 'TITLE_BLOCK',
+    [ARRAY_LAYOUT_SHAPE_TYPE]: 'ARRAY_LAYOUT',
 } as const satisfies Record<CanvasShapeType, string>;
 export type CanvasShapeKind = (typeof CANVAS_SHAPE_KIND)[CanvasShapeType];
 
@@ -427,6 +437,8 @@ const shapeProps = {
     [CONDUCTOR_SHAPE_TYPE]: conductorPropsSchema,
     // The title block (4.6d, decision 408): five texts the person types, from the electrical spec.
     [TITLE_BLOCK_SHAPE_TYPE]: titleBlockPropsSchema,
+    // The array layout (4.6e, decision 414): its grid, its values and its modules' strings, from the electrical spec.
+    [ARRAY_LAYOUT_SHAPE_TYPE]: arrayLayoutPropsSchema,
 } as const satisfies Record<CanvasShapeType, z.ZodType>;
 
 const shapeRecord = z.discriminatedUnion('type', [
@@ -442,6 +454,7 @@ const shapeRecord = z.discriminatedUnion('type', [
     z.object({ ...shapeBase, type: z.literal(ELECTRICAL_SHAPE_TYPE), props: shapeProps[ELECTRICAL_SHAPE_TYPE] }).strict(),
     z.object({ ...shapeBase, type: z.literal(CONDUCTOR_SHAPE_TYPE), props: shapeProps[CONDUCTOR_SHAPE_TYPE] }).strict(),
     z.object({ ...shapeBase, type: z.literal(TITLE_BLOCK_SHAPE_TYPE), props: shapeProps[TITLE_BLOCK_SHAPE_TYPE] }).strict(),
+    z.object({ ...shapeBase, type: z.literal(ARRAY_LAYOUT_SHAPE_TYPE), props: shapeProps[ARRAY_LAYOUT_SHAPE_TYPE] }).strict(),
 ]);
 
 /**
@@ -509,7 +522,7 @@ const documentRecord = z.object({
     typeName: z.literal('document'),
     gridSize: z.number().gt(0).lte(1_000),
     name: z.string().max(200),
-    // Empty, or (4.6c) an electrical design's design basis.
+    // Empty, or an electrical design's design basis (4.6c), bill of materials margin (4.6d) and scale (4.6e).
     meta: canvasDocumentMetaSchema,
 }).strict();
 
@@ -593,6 +606,9 @@ export function shapeText(record: CanvasShapeRecord): string {
         // A title block's project, site and revision (4.6d); never the designer's name.
         case TITLE_BLOCK_SHAPE_TYPE:
             return titleBlockText(record.props as TitleBlockShapeProps);
+        // An array layout's designation (4.6e).
+        case ARRAY_LAYOUT_SHAPE_TYPE:
+            return (record.props as ArrayLayoutShapeProps).designation;
         // A work item shape holds no text: its title is the item's, read for each viewer.
         default:
             return '';

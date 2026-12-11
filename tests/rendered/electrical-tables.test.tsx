@@ -40,6 +40,13 @@ function records() {
         { typeName: 'document', id: 'document:document', meta: { designBasis: BASIS, billOfMaterials: { conductorMarginPct: 10 } } },
         ...d.shapes.map((s) => ({ typeName: 'shape', ...s })),
         ...d.bindings.map((b) => ({ typeName: 'binding', ...b })),
+        // An array layout (4.6e) placing four of S1's ten modules.
+        {
+            typeName: 'shape',
+            id: 'shape:al1',
+            type: 'islestone-array-layout',
+            props: { designation: 'Roof A', rows: 1, columns: 4, orientation: 'portrait', strings: ['shape:s1'], cells: [1, 1, 1, 1], w: 172, h: 64 },
+        },
     ];
 }
 
@@ -101,6 +108,10 @@ describe('the Tables view', () => {
         expect(strings.getAllByTestId('electrical-string-row').map((r) => r.getAttribute('data-shape-id'))).toEqual(['shape:s1', 'shape:s2']);
         expect(strings.getAllByText('INV1 MPPT 1')).toHaveLength(1);
         expect(strings.getByText('ISL-7')).toBeInTheDocument();
+        // S1's modules on the array layout (4.6e), against the string's ten.
+        const [s1, s2] = strings.getAllByTestId('electrical-string-row');
+        expect(within(s1!).getByTestId('electrical-string-layouts')).toHaveTextContent('4 of 10 modules placed on array layouts');
+        expect(within(s2!).queryByTestId('electrical-string-layouts')).toBeNull();
         const bill = within(screen.getByRole('region', { name: 'Bill of materials' }));
         expect(bill.getByText('20 × PV module')).toBeInTheDocument();
         expect(bill.getByText('44 m × Cable, DC')).toBeInTheDocument();

@@ -149,8 +149,20 @@ export const TITLE_BLOCK = {
     ...base, id: 'shape:tb1', typeName: 'shape', type: 'islestone-title-block', x: 400, y: 200, index: 'aE',
     props: { project: 'House roof', site: 'Sofia', designer: 'Ana', revision: 'B', date: '2026-03-01' },
 };
-export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK] as const;
+/**
+ * An array layout (4.6e, revision 8): two rows of three portrait modules, the
+ * first row's three in the PV string above (`strings[0]`), the second row's
+ * none; 1,700 × 1,100 mm modules with 20 mm gaps drawn at 50 units per metre.
+ */
+export const ARRAY_LAYOUT = {
+    ...base, id: 'shape:al1', typeName: 'shape', type: 'islestone-array-layout', x: -400, y: -400, index: 'aF',
+    props: {
+        designation: 'Roof A', rows: 2, columns: 3, orientation: 'portrait', strings: ['shape:pv1'], cells: [1, 1, 1, 0, 0, 0],
+        w: 167, h: 171, moduleWidthMm: 1100, moduleHeightMm: 1700, columnGapMm: 20, rowGapMm: 20, tiltDeg: 30, azimuthDeg: 180, manufacturer: 'Example', model: 'M400',
+    },
+};
+export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK, ARRAY_LAYOUT] as const;
 /** Every shape kind the schema knows: the whiteboard's and the electrical design's. */
 export const EVERY_SHAPE = [...SHAPES, ...ELECTRICAL_SHAPES] as const;
-/** An electrical design canvas's records: the document, the page, the drawing and its two bindings. */
-export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END] as const;
+/** An electrical design canvas's records: the document, the page, the drawing and its two bindings (4.6e: and an underlay). */
+export const ELECTRICAL_RECORDS = [DOCUMENT, PAGE, ASSET, IMAGE, TEXT, FRAME, WORK_ITEM, ...ELECTRICAL_SHAPES, TERMINAL_START, TERMINAL_END] as const;

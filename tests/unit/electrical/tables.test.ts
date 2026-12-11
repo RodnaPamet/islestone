@@ -12,7 +12,12 @@ import { stringVocMax, voltageAt } from '@/lib/electrical/checks/calculations';
 import { buildElectricalGraph } from '@/lib/electrical/checks/graph';
 import { runElectricalChecks } from '@/lib/electrical/checks/run';
 import { solarStarter } from '@/lib/electrical/starter';
-import { DESIGN_BASIS_META_KEY, TITLE_BLOCK_SHAPE_TYPE } from '@/lib/electrical/spec';
+import {
+    DESIGN_BASIS_META_KEY,
+    TITLE_BLOCK_SHAPE_TYPE,
+} from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_TYPE } from '@/lib/electrical/array-layout-spec';
+import { layoutPlacements } from '@/lib/electrical/layout';
 import {
     BILL_OF_MATERIALS_LINE_KEY_PATTERN,
     billOfMaterialsExport,
@@ -60,6 +65,8 @@ const STRING_WORDS: StringTableWords = {
         stringsInParallel: 'Np',
         azimuthDeg: 'Azimuth',
         tiltDeg: 'Tilt',
+        layouts: 'Layouts',
+        placedModules: 'Placed',
         vocMaxV: 'Voc max',
         vmpHotV: 'Vmp hot',
         vmpColdV: 'Vmp cold',
@@ -74,6 +81,7 @@ const STRING_WORDS: StringTableWords = {
     fuse: (f) => f.designation,
     cable: (c) => c.designation,
     module: (r) => [r.manufacturer, r.model].filter(Boolean).join(' '),
+    layout: (l) => `${l.designation} ${l.modules}`,
 };
 const BILL_WORDS: BillOfMaterialsWords = {
     header: { item: 'Item', description: 'Description', quantity: 'Quantity', unit: 'Unit', drawnLengthM: 'Drawn', note: 'Note' },
@@ -116,7 +124,7 @@ describe('stringTableOf', () => {
         const rows = stringTableOf(buildElectricalGraph(design().build()), {});
         expect(rows.every((r) => r.vocMaxV === undefined && r.vmpHotV === undefined && r.vmpColdV === undefined)).toBe(true);
         const bare = stringTableOf(buildElectricalGraph(drawing().symbol('shape:s', 'pv-string', {}).build()), BASIS);
-        expect(bare).toEqual([{ id: 'shape:s', designation: 'S', symbol: 'pv-string', inputs: [], stringsInParallel: 1, fuses: [], cables: [] }]);
+        expect(bare).toEqual([{ id: 'shape:s', designation: 'S', symbol: 'pv-string', inputs: [], stringsInParallel: 1, fuses: [], cables: [], layouts: [] }]);
     });
 
     it('keeps the starter drawing readable', () => {
@@ -190,6 +198,38 @@ describe('billOfMaterialsOf', () => {
             }),
         );
     });
+
+    it('reads which modules the array layouts place in each string (4.6e, decision 414)', () => {
+        const d = design().build();
+        const layout = (id: string, designation: string, strings: string[], cells: number[]) => ({
+            typeName: 'shape',
+            id,
+            type: ARRAY_LAYOUT_SHAPE_TYPE,
+            props: { designation, rows: 1, columns: cells.length, orientation: 'portrait', strings, cells, w: 100, h: 64 },
+        });
+        const records = [
+            ...d.shapes.map((s) => ({ typeName: 'shape', ...s })),
+            ...d.bindings.map((b) => ({ typeName: 'binding', ...b })),
+            layout('shape:lb', 'Roof B', ['shape:s10'], [1, 1, 0]),
+            layout('shape:la', 'Roof A', ['shape:s10', 'shape:arr', 'shape:gone'], [1, 2, 2, 3]),
+            // A layout the schema refuses (its cells do not fill its grid) places nothing.
+            { ...layout('shape:lx', 'Broken', ['shape:s2'], [1]), props: { ...layout('shape:lx', 'Broken', ['shape:s2'], [1]).props, columns: 3 } },
+        ];
+        const t = electricalTablesOf(records);
+        const byName = Object.fromEntries(t.stringTable.map((r) => [r.designation, r]));
+        expect(byName.S10).toMatchObject({ placedModules: 3, layouts: [{ id: 'shape:la', designation: 'Roof A', modules: 1 }, { id: 'shape:lb', designation: 'Roof B', modules: 2 }] });
+        expect(byName.A1).toMatchObject({ placedModules: 2, layouts: [{ id: 'shape:la', designation: 'Roof A', modules: 2 }] });
+        expect(byName.S2!.placedModules).toBeUndefined();
+        expect(byName.S2!.layouts).toEqual([]);
+        // A string no symbol has is counted by the placements and shown in no row.
+        expect(layoutPlacements(records.map((r) => ({ id: r.id as string, type: (r as { type: string }).type, props: (r as { props: unknown }).props }))).get('shape:gone')).toMatchObject({ modules: 1 });
+        // The layouts change no other figure.
+        const without = electricalTablesOf(records.filter((r) => r.type !== ARRAY_LAYOUT_SHAPE_TYPE));
+        expect(t.stringTable.map(({ layouts: _l, placedModules: _p, ...rest }) => rest)).toEqual(without.stringTable.map(({ layouts: _l, placedModules: _p, ...rest }) => rest));
+        expect(t.billOfMaterials).toEqual(without.billOfMaterials);
+        const csv = toCsv(stringTableExport(t.stringTable, STRING_WORDS)).replace(/^\uFEFF/, '');
+        expect(csv).toContain('Roof A 1; Roof B 2,3,');
+    });
 });
 
 describe('titleBlockOf and electricalTablesOf', () => {
@@ -226,7 +266,7 @@ describe('the CSV', () => {
         expect(csv).toContain(`'+cmd`);
         expect(csv).not.toMatch(/(^|,)=HYPERLINK/m);
         const lines = csv.replace(/^﻿/, '').trim().split('\r\n');
-        expect(lines[0]).toBe('Designation,Input,Module,Ns,Np,Azimuth,Tilt,Voc max,Vmp hot,Vmp cold,Isc,Fuses,Cables,Voc measured,Isc measured,Insulation');
+        expect(lines[0]).toBe('Designation,Input,Module,Ns,Np,Azimuth,Tilt,Layouts,Placed,Voc max,Vmp hot,Vmp cold,Isc,Fuses,Cables,Voc measured,Isc measured,Insulation');
         expect(lines).toHaveLength(rows.length + 1);
         for (const l of lines.slice(1)) expect(l.endsWith(',,,')).toBe(true);
         const bill = billOfMaterialsOf(buildElectricalGraph(d), { conductorMarginPct: 10 });

@@ -18,6 +18,7 @@ import {
     TITLE_BLOCK_SHAPE_PROPS,
     TITLE_BLOCK_SHAPE_TYPE,
 } from '@/lib/electrical/spec';
+import { ARRAY_LAYOUT_SHAPE_PROPS, ARRAY_LAYOUT_SHAPE_TYPE } from '@/lib/electrical/array-layout-spec';
 
 import {
     CANVAS_LIMITS,
@@ -45,6 +46,7 @@ import {
     DOCUMENT,
     ELECTRICAL_RECORDS,
     TITLE_BLOCK,
+    ARRAY_LAYOUT,
     EVERY_SHAPE,
     FRAME,
     GEO,
@@ -64,7 +66,7 @@ import {
     WORK_ITEM,
 } from '../../fixtures/canvas/records';
 
-// The editor registers the work item shape (4.2c), the electrical shapes and binding (4.6a) and the title block (4.6d) with tldraw beside its own.
+// The editor registers the work item shape (4.2c), the electrical shapes and binding (4.6a), the title block (4.6d) and the array layout (4.6e) with tldraw beside its own.
 const tl = createTLSchema({
     shapes: {
         ...defaultShapeSchemas,
@@ -72,6 +74,7 @@ const tl = createTLSchema({
         [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
         [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
         [TITLE_BLOCK_SHAPE_TYPE]: { props: TITLE_BLOCK_SHAPE_PROPS as never },
+        [ARRAY_LAYOUT_SHAPE_TYPE]: { props: ARRAY_LAYOUT_SHAPE_PROPS as never },
     },
     bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
 });
@@ -132,6 +135,48 @@ describe('the canvas schema', () => {
         for (const bad of [{ conductorMarginPct: -1 }, { conductorMarginPct: 101 }, { conductorMarginPct: '5' }, { price: 3 }]) {
             expect(parseCanvasRecord(withMeta({ billOfMaterials: bad }))).toEqual({ ok: false, reason: 'invalid' });
         }
+    });
+
+    it("holds the drawing's scale beside the design basis and the margin (4.6e), strict and bounded, and tldraw takes it", () => {
+        const withMeta = (meta: unknown) => ({ ...DOCUMENT, meta });
+        const all = { designBasis: { minDesignTempC: -15 }, billOfMaterials: { conductorMarginPct: 10 }, scale: { unitsPerMetre: 42.5 } };
+        expect(parseCanvasRecord(withMeta(all))).toMatchObject({ ok: true });
+        expect(() => tlValidate(withMeta(all))).not.toThrow();
+        expect(parseCanvasRecord(withMeta({ scale: {} }))).toMatchObject({ ok: true });
+        for (const bad of [{ unitsPerMetre: 0 }, { unitsPerMetre: 0.001 }, { unitsPerMetre: 10_001 }, { unitsPerMetre: '40' }, { metres: 3 }]) {
+            expect(parseCanvasRecord(withMeta({ scale: bad }))).toEqual({ ok: false, reason: 'invalid' });
+        }
+    });
+
+    it('holds an array layout to a whole grid on both sides (4.6e, decision 414)', () => {
+        expect(parseCanvasRecord(ARRAY_LAYOUT)).toMatchObject({ ok: true });
+        expect(shapeText(ARRAY_LAYOUT as unknown as CanvasShapeRecord)).toBe('Roof A');
+        const p = ARRAY_LAYOUT.props;
+        // Islestone refuses each; tldraw, key by key, refuses what one prop shows alone.
+        const zodOnly = [
+            { ...ARRAY_LAYOUT, props: { ...p, cells: [1, 1, 1, 0, 0] } },
+            { ...ARRAY_LAYOUT, props: { ...p, cells: [1, 1, 2, 0, 0, 0] } },
+            { ...ARRAY_LAYOUT, props: { ...p, strings: ['shape:pv1', 'shape:pv1'] } },
+            { ...ARRAY_LAYOUT, props: { ...p, rows: 50, columns: 50, cells: new Array(2_500).fill(0) } },
+            { ...ARRAY_LAYOUT, props: { ...p, symbol: 'pv-string' } },
+        ];
+        const both = [
+            { ...ARRAY_LAYOUT, props: { ...p, rows: 0 } },
+            { ...ARRAY_LAYOUT, props: { ...p, columns: 101 } },
+            { ...ARRAY_LAYOUT, props: { ...p, orientation: 'diagonal' } },
+            { ...ARRAY_LAYOUT, props: { ...p, strings: ['PV1'] } },
+            { ...ARRAY_LAYOUT, props: { ...p, cells: [1, 1, 1, 0, 0, -1] } },
+            { ...ARRAY_LAYOUT, props: { ...p, tiltDeg: 91 } },
+            { ...ARRAY_LAYOUT, props: { ...p, columnGapMm: -1 } },
+            { ...ARRAY_LAYOUT, props: { ...p, w: 0 } },
+            { ...ARRAY_LAYOUT, props: { ...p, designation: 'x'.repeat(121) } },
+        ];
+        for (const record of [...zodOnly, ...both]) expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+        for (const record of both) expect(() => tlValidate(record)).toThrow();
+        // No value is required to draw: the grid and its size alone.
+        const bare = { ...ARRAY_LAYOUT, props: { designation: '', rows: 1, columns: 1, orientation: 'landscape', strings: [], cells: [0], w: 64, h: 40 } };
+        expect(parseCanvasRecord(bare)).toMatchObject({ ok: true });
+        expect(() => tlValidate(bare)).not.toThrow();
     });
 
     it('refuses record types and shape kinds it does not hold', () => {

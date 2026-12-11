@@ -13,7 +13,8 @@
  *     then laid out in its own parent at its new size.
  *   - The scope: the selection when it holds two shapes or more (each
  *     selected shape in its own group), else the whole canvas.
- *   - The nodes: every shape but a connector or (4.6a) a conductor; each
+ *   - The nodes: every shape but a connector, (4.6a) a conductor or (4.6e)
+ *     a locked shape, such as an electrical design's underlay; each
  *     follows its ends (tldraw redraws a bound arrow, the terminal binding
  *     moves a conductor's bound end), and an unbound one stays where it is.
  *   - The edges: each connector or conductor bound at both ends, from its
@@ -47,6 +48,8 @@ interface ShapeLike {
     x: number;
     y: number;
     parentId: string;
+    /** A locked shape (4.6e: an underlay) is never tidied: it neither moves nor counts. */
+    isLocked?: boolean;
     /** A frame's own size (`props.w`, `props.h`); other shapes are read by their bounds. */
     props?: { w?: number; h?: number };
 }
@@ -70,7 +73,7 @@ export type TidyUpScope = 'selection' | 'canvas';
 
 /** The selection's shapes to tidy, or the whole canvas when fewer than two are selected (not connectors). */
 export function tidyUpScope(editor: LayoutEditorLike): TidyUpScope {
-    return editor.getSelectedShapes().filter((s) => !isLine(s)).length >= 2 ? 'selection' : 'canvas';
+    return editor.getSelectedShapes().filter((s) => !isLine(s) && s.isLocked !== true).length >= 2 ? 'selection' : 'canvas';
 }
 
 /** Lay out the canvas or the selection (module docblock); answers how many shapes moved or grew. */
@@ -78,7 +81,7 @@ export function runTidyUp(editor: LayoutEditorLike, direction: AutoLayoutDirecti
     const all = editor.getCurrentPageShapes();
     const byId = new Map(all.map((s) => [s.id, s] as const));
     const scope = tidyUpScope(editor);
-    const chosen = new Set((scope === 'selection' ? editor.getSelectedShapes() : all).filter((s) => !isLine(s)).map((s) => s.id));
+    const chosen = new Set((scope === 'selection' ? editor.getSelectedShapes() : all).filter((s) => !isLine(s) && s.isLocked !== true).map((s) => s.id));
 
     // The groups: each parent's chosen children.
     const groups = new Map<string, ShapeLike[]>();
