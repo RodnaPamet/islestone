@@ -98,12 +98,22 @@ jobs:
       # which Jest's projects do not match.
       - run: npm run test:scripts
 
-  integration:
-    name: Integration
+  integration-shard:
+    name: Integration (shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
+    # Owner decision 569 (2026-12-11): the suites run as two parallel shards
+    # (jest --shard), each against its own Postgres, PgBouncer, Redis and
+    # clamd, because one runner took up to 17.7 minutes of its 20 and was
+    # cancelled at 20 on #195. Each shard keeps the 20-minute timeout; the
+    # `integration` job below, named "Integration", passes only when both do,
+    # so branch protection's required check is unchanged.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # The DB-backed suites (tests/integration) against a real Postgres, the
     # image docker-compose.yml builds (deploy/postgres/Dockerfile, sub-phase
     # 2.7f: built here from this pull request, so the Dockerfile is tested
@@ -180,8 +190,27 @@ jobs:
       - run: npm run migrate:deploy
       # A database built only from prisma/migrations must reproduce
       # prisma/schema, both ways (scripts/check-fresh-db-schema-drift.mjs).
-      - run: npm run db:check-schema-drift
-      - run: npm run test:integration -- --ci
+      # Once is enough: both shards build the same database.
+      - if: matrix.shard == 1
+        run: npm run db:check-schema-drift
+      - run: npm run test:integration -- --ci --shard=${{ matrix.shard }}/2
+
+  # The required check (decision 569): green only when every shard passed.
+  # `if: always()` so a failed or cancelled shard reports a red Integration
+  # rather than a skipped one, which branch protection would not count.
+  integration:
+    name: Integration
+    needs: integration-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Both shards passed
+        run: |
+          result='${{ needs.integration-shard.result }}'
+          echo "integration-shard: $result"
+          test "$result" = success
 
   # Hardening H2a (owner decisions 166, 168, 170 to 172; docs/performance.md):
   # the deterministic performance checks on the 10k seed, blocking. The seed
