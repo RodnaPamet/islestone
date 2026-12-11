@@ -1797,6 +1797,11 @@
                 "title": "Files",
                 "body": "Storage used, the File limits for one file and for the workspace, and whether files can be attached.",
                 "open": "Open file settings"
+            },
+            "electricalDesign": {
+                "title": "Electrical design",
+                "body": "Whether members can make electrical design canvases, with their symbols, conductors and inspector.",
+                "open": "Open electrical design settings"
             }
         },
         "firstProject": {
@@ -2408,6 +2413,19 @@
             "attachmentsOnHelp": "Off stops new uploads. Everything already stored stays readable.",
             "intakeEmailAttachments": "Keep attachments of intake email",
             "intakeEmailAttachmentsHelp": "Whether files attached to an email a project's intake receives are kept with its request: from a verified sender only, at most 10 an email within the limit per file, each checked for malware and copied onto the work item when the request is accepted."
+        },
+        "electricalDesign": {
+            "title": "Electrical design",
+            "description": "Electrical design canvases: single-line diagrams of solar and other low-voltage installations.",
+            "readOnly": "Only an admin can change this setting.",
+            "loadFailed": "The setting could not be loaded.",
+            "failed": "The setting was not saved.",
+            "turnedOn": "Electrical design is on.",
+            "turnedOff": "Electrical design is off.",
+            "switchHeading": "Electrical design",
+            "enabled": "Offer electrical design",
+            "enabledHelp": "\"New canvas\" offers Electrical design and the Solar single-line diagram, and an electrical design canvas shows its symbols palette and inspector.",
+            "offKeeps": "Turning it off makes nothing disappear: electrical design canvases already made still open and keep every symbol and conductor."
         }
     },
     "views": {
@@ -4073,7 +4091,22 @@
             "created": "Page created",
             "canvasCreated": "Canvas created",
             "renamed": "Page renamed",
-            "failed": "That did not work. Try again."
+            "failed": "That did not work. Try again.",
+            "canvasKind": "Canvas kind",
+            "canvasKinds": {
+                "whiteboard": {
+                    "label": "Whiteboard",
+                    "hint": "Stickies, shapes, connectors, freehand drawing and work items."
+                },
+                "electricalDesign": {
+                    "label": "Electrical design",
+                    "hint": "Electrical symbols, conductors, text, frames and work items."
+                },
+                "solar-sld": {
+                    "label": "Solar single-line diagram",
+                    "hint": "An electrical design that starts with a grid connection point, a bidirectional meter, a distribution board, one inverter and one string, connected."
+                }
+            }
         },
         "move": {
             "title": "Move {title}",
@@ -4419,7 +4452,9 @@
                     "LINE": "Line",
                     "WORK_ITEM": "Work item",
                     "IMAGE": "Image",
-                    "SHAPE": "Shape"
+                    "SHAPE": "Shape",
+                    "ELECTRICAL_SYMBOL": "Electrical symbol",
+                    "CONDUCTOR": "Conductor"
                 }
             }
         },
@@ -4803,6 +4838,235 @@
             "footerHash": "Content hash {hash}",
             "page": "Page {page} of {pages}",
             "fileName": "{checklist} – {name}.pdf"
+        }
+    },
+    "electrical": {
+        "panel": {
+            "label": "Electrical design",
+            "paletteHeading": "Symbols",
+            "conductorTool": "Conductor",
+            "conductorHint": "Drag from one terminal to another to draw a conductor; an end dropped on a terminal is joined to it."
+        },
+        "inspector": {
+            "heading": "Inspector",
+            "nothingSelected": "Select a symbol or a conductor to see its values.",
+            "selectOne": "Select one symbol or conductor to see its values.",
+            "conductor": "Conductor",
+            "designation": "Designation",
+            "designationHint": "How the drawing names it, such as INV1 or W3.",
+            "turn": "Turn a quarter",
+            "route": "Route",
+            "system": "System",
+            "neededForChecks": "Needed for checks",
+            "missingForChecks": "{count, plural, one {# value the checks need is not filled in.} other {# values the checks need are not filled in.}}",
+            "notSet": "Not set",
+            "outOfRange": "Between {min} and {max} {unit}.",
+            "wholeNumber": "A whole number.",
+            "notANumber": "A number, such as 12.5."
+        },
+        "symbols": {
+            "pv-module": "PV module",
+            "pv-string": "PV string",
+            "pv-array": "PV array",
+            "optimiser": "Optimiser",
+            "combiner-box": "Combiner box",
+            "fuse": "Fuse",
+            "isolator": "Isolator",
+            "spd": "Surge protective device",
+            "inverter": "Inverter",
+            "hybrid-inverter": "Hybrid inverter",
+            "charge-controller": "Charge controller",
+            "battery": "Battery",
+            "breaker": "Circuit breaker",
+            "rcd": "Residual current device",
+            "rcbo": "RCBO",
+            "contactor": "Contactor",
+            "changeover-switch": "Changeover switch",
+            "distribution-board": "Distribution board",
+            "busbar": "Busbar",
+            "meter": "Meter",
+            "current-transformer": "Current transformer",
+            "monitoring-device": "Monitoring device",
+            "grid-connection": "Grid connection point",
+            "generator": "Generator",
+            "load": "Load",
+            "ev-charger": "EV charger",
+            "earth-electrode": "Earth electrode",
+            "earthing-terminal": "Main earthing terminal"
+        },
+        "groups": {
+            "generator": "PV generator",
+            "dcSide": "DC side",
+            "conversion": "Conversion",
+            "storage": "Storage",
+            "acSide": "AC side",
+            "metering": "Metering",
+            "grid": "Grid",
+            "earthing": "Earthing",
+            "other": "Other sources and loads"
+        },
+        "fields": {
+            "manufacturer": "Manufacturer",
+            "model": "Model",
+            "location": "Location",
+            "pmaxWp": "Maximum power (STC)",
+            "vocV": "Open-circuit voltage",
+            "iscA": "Short-circuit current",
+            "vmpV": "Voltage at maximum power",
+            "impA": "Current at maximum power",
+            "tempCoeffVocPctPerK": "Temperature coefficient of Voc",
+            "tempCoeffIscPctPerK": "Temperature coefficient of Isc",
+            "tempCoeffPmaxPctPerK": "Temperature coefficient of Pmax",
+            "maxSystemVoltageV": "Maximum system voltage",
+            "maxSeriesFuseA": "Maximum series fuse rating",
+            "bifacialFactor": "Bifaciality factor",
+            "moduleWidthMm": "Module width",
+            "moduleHeightMm": "Module height",
+            "modulesInSeries": "Modules in series",
+            "stringsInParallel": "Strings in parallel",
+            "azimuthDeg": "Azimuth",
+            "tiltDeg": "Tilt",
+            "ratedInputPowerW": "Rated input power",
+            "inputVoltageMinV": "Minimum input voltage",
+            "inputVoltageMaxV": "Maximum input voltage",
+            "outputCurrentA": "Output current",
+            "inputs": "Inputs",
+            "ipRating": "IP rating",
+            "system": "System",
+            "acSystem": "AC system",
+            "ratedCurrentA": "Rated current",
+            "ratedDcVoltageV": "Rated DC voltage",
+            "ratedVoltageV": "Rated voltage",
+            "fuseClass": "Fuse class",
+            "poles": "Poles",
+            "curve": "Tripping curve",
+            "breakingCapacityKa": "Breaking capacity",
+            "rcdType": "RCD type",
+            "residualCurrentMa": "Rated residual current",
+            "spdType": "SPD type",
+            "maxContinuousVoltageV": "Maximum continuous voltage (Uc)",
+            "nominalDischargeKa": "Nominal discharge current (In)",
+            "maxDischargeKa": "Maximum discharge current (Imax)",
+            "changeoverKind": "Changeover",
+            "coilVoltageV": "Coil voltage",
+            "inverterKind": "Inverter kind",
+            "ratedAcPowerKw": "Rated AC power",
+            "maxAcCurrentA": "Maximum AC current",
+            "acConnection": "AC connection",
+            "maxDcVoltageV": "Maximum DC voltage",
+            "mpptMinV": "MPPT range minimum",
+            "mpptMaxV": "MPPT range maximum",
+            "startVoltageV": "Start voltage",
+            "mpptInputs": "MPPT inputs",
+            "maxInputCurrentA": "Maximum input current per MPPT",
+            "maxShortCircuitCurrentA": "Maximum short-circuit current per MPPT",
+            "stringsPerMppt": "Strings per MPPT",
+            "requiredRcdType": "RCD type required",
+            "certificates": "Certificates",
+            "batteryVoltageMinV": "Battery voltage minimum",
+            "batteryVoltageMaxV": "Battery voltage maximum",
+            "maxChargeCurrentA": "Maximum charge current",
+            "maxDischargeCurrentA": "Maximum discharge current",
+            "backupOutputKw": "Backup output power",
+            "chemistry": "Chemistry",
+            "usableEnergyKwh": "Usable energy",
+            "nominalVoltageV": "Nominal voltage",
+            "modulesInParallel": "Modules in parallel",
+            "ways": "Ways",
+            "busbarRatingA": "Busbar rating",
+            "taps": "Taps",
+            "meterRole": "Meter role",
+            "ctPrimaryA": "CT primary current",
+            "ctSecondaryA": "CT secondary current",
+            "earthingSystem": "Earthing system",
+            "networkOperator": "Network operator",
+            "maxExportKw": "Maximum export power",
+            "prospectiveShortCircuitKa": "Prospective short-circuit current",
+            "ratedPowerKva": "Rated apparent power",
+            "ratedPowerKw": "Rated power",
+            "electrodeKind": "Electrode kind",
+            "resistanceOhm": "Earth resistance",
+            "connections": "Connections",
+            "lightningProtection": "Lightning protection",
+            "dataPorts": "Data ports",
+            "cores": "Cores",
+            "crossSectionMm2": "Cross-section",
+            "material": "Conductor material",
+            "lengthM": "Length",
+            "cableType": "Cable type",
+            "installationMethod": "Installation method"
+        },
+        "units": {
+            "V": "V",
+            "A": "A",
+            "Wp": "Wp",
+            "W": "W",
+            "kW": "kW",
+            "kWh": "kWh",
+            "kVA": "kVA",
+            "kA": "kA",
+            "mA": "mA",
+            "mm": "mm",
+            "m": "m",
+            "mm2": "mm²",
+            "pctPerK": "%/K",
+            "deg": "°",
+            "ohm": "Ω"
+        },
+        "options": {
+            "system": {
+                "DC": "DC",
+                "AC1": "AC single-phase",
+                "AC3": "AC three-phase",
+                "PE": "Protective earth",
+                "DATA": "Data"
+            },
+            "acSystem": {
+                "AC1": "Single-phase",
+                "AC3": "Three-phase"
+            },
+            "acConnection": {
+                "AC1": "Single-phase",
+                "AC3": "Three-phase"
+            },
+            "route": {
+                "straight": "Straight",
+                "orthogonal": "Right angles"
+            },
+            "changeoverKind": {
+                "manual": "Manual",
+                "automatic": "Automatic"
+            },
+            "inverterKind": {
+                "string": "String",
+                "central": "Central",
+                "micro": "Micro"
+            },
+            "requiredRcdType": {
+                "none": "None"
+            },
+            "chemistry": {
+                "leadAcid": "Lead-acid",
+                "other": "Other"
+            },
+            "meterRole": {
+                "generation": "Generation",
+                "bidirectional": "Bidirectional (import and export)",
+                "operator": "Network operator's"
+            },
+            "electrodeKind": {
+                "rod": "Rod",
+                "tape": "Tape",
+                "foundation": "Foundation"
+            },
+            "lightningProtection": {
+                "yes": "Yes",
+                "no": "No"
+            },
+            "material": {
+                "Cu": "Copper",
+                "Al": "Aluminium"
+            }
         }
     }
 }

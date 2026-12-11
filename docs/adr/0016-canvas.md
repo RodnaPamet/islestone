@@ -31,6 +31,10 @@ ADR 0005 (Accepted, 2026-11-19) already chose the architecture: the stored Yjs s
 
 Decision 457 amends this ADR: the canvas schema gains a revision admitting `asset` records of type `image` and the `image` shape, whose `src` is `islestone-file:<attachmentId>`, an embedded attachment of the same canvas. `acceptedImageMimeTypes` becomes PNG, JPEG, GIF and WebP. Video, embeds and bookmarks stay off. Decision 388's "no images until 4.4" ends.
 
+## As built in 4.6a (decisions 401, 411 and 412; no new decision)
+
+§10's kind is stored as `Page.canvasKind` (`WHITEBOARD`, `ELECTRICAL_DESIGN`), set when a canvas is made and never changed, by trigger, as `Page.kind` is; every canvas made before is a whiteboard. The canvas schema's revision 4 adds the symbol and conductor shapes and the terminal binding, all registered for every canvas; what a kind holds is one table in the schema (`CANVAS_KIND_SHAPES`, `CANVAS_KIND_BINDINGS`), read by the browser's binding, the private port and the store path alike, so §3's "Islestone's own schema on both sides" now includes the kind. The workspace setting (`TenantElectricalDesignSettings`, `admin.manage`) gates making an electrical design canvas and its palette and inspector, never what is stored: an electrical design canvas made while it was on keeps and edits its symbols after it is turned off. The starter is drawn by the creating person's own editor on the canvas's first editable open, as their own edit, so no server-side write is added. `docs/electrical.md` describes it.
+
 ## Consequences
 
 - A canvas is reached, moved, deleted, restored, watched, versioned and searched exactly as a page; there is no second copy of any of 4.1's machinery, and no SQL over shapes.

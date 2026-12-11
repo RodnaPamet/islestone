@@ -27,6 +27,7 @@ import type { RequestContext } from '../../src/app-layer/types';
 import { resolveMemberContext } from '../../src/app-layer/context-system';
 import { verifyAuditChain } from '../../src/lib/audit';
 import { runInTenantContext } from '../../src/lib/db-context';
+import { CANVAS_SCHEMA_REVISION } from '../../src/lib/canvas/schema';
 import { prisma } from '../../src/lib/prisma';
 
 import { PAGE_RATIOS } from './pages';
@@ -209,7 +210,7 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     const canvases = await q(`SELECT count(*) AS n FROM "Page" WHERE "tenantId" = $1 AND "kind" = 'CANVAS'`);
     const storedCanvases = await q(
         `SELECT count(*) AS n FROM "PageContent" c JOIN "Page" p ON p."id" = c."pageId"
-          WHERE c."tenantId" = $1 AND p."kind" = 'CANVAS' AND c."state" LIKE 'v2:%' AND c."contentJson" LIKE 'v2:%' AND c."plainText" LIKE 'v2:%' AND c."schemaRevision" = 3`,
+          WHERE c."tenantId" = $1 AND p."kind" = 'CANVAS' AND c."state" LIKE 'v2:%' AND c."contentJson" LIKE 'v2:%' AND c."plainText" LIKE 'v2:%' AND c."schemaRevision" = ${CANVAS_SCHEMA_REVISION}`,
     );
     const canvasItemRefs = await q(
         `SELECT count(*) AS n FROM "PageItemMention" m JOIN "Page" p ON p."id" = m."pageId" WHERE m."tenantId" = $1 AND p."kind" = 'CANVAS'`,

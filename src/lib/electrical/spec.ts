@@ -1,0 +1,734 @@
+/**
+ * The electrical design spec (sub-phase 4.6a; `docs/electrical.md`;
+ * `docs/porting/maps/4.6.md`, "Shapes and validation", "Terminals" and
+ * "Conductors and their binding"; ADR 0016 §10; ADR 0006 "Electrical design";
+ * owner decisions 401 to 405 and 413).
+ *
+ * ONE table says everything about the low-voltage symbols an electrical
+ * design canvas offers (about thirty, decision 400's LV scope; 4.6f adds the
+ * utility-scale ones): each symbol's group, size, typed fields with their
+ * units, bounds and whether a check needs them (4.6c), and its terminals
+ * (some generated from a count: an inverter's MPPT inputs, a combiner box's
+ * inputs, a distribution board's ways). It also says the conductor's props
+ * and the terminal binding's. From it two validators are generated, so the
+ * two sides cannot drift:
+ *
+ *   - tldraw's (`ELECTRICAL_SHAPE_PROPS`, `CONDUCTOR_SHAPE_PROPS`,
+ *     `TERMINAL_BINDING_PROPS`): one validator per prop, which the editor
+ *     registers on its shape and binding utils and the tests' headless store
+ *     on its schema. Structural (`{ validate }`), as the work item shape's
+ *     are, so this module holds no tldraw code (the canvas schema is shared
+ *     with the collaboration server, `tests/guards/canvas-editor-single-seam.test.ts`).
+ *     tldraw validates a shape's props key by key, so its validator holds
+ *     every field of every symbol, each optional and bounded; a field is
+ *     declared once (`ELECTRICAL_FIELDS`), so it means one thing on every
+ *     symbol that has it.
+ *   - Islestone's Zod (`electricalPropsSchema`, `conductorPropsSchema`,
+ *     `terminalBindingPropsSchema`), which the canvas schema parses every
+ *     record through on both sides (the browser's binding and the server's
+ *     store path): discriminated on `symbol`, strict, so a symbol holds its
+ *     own fields and no other, with the same bounds, and at most
+ *     `ELECTRICAL_TERMINALS_MAX` terminals.
+ *
+ * A symbol's values live on its shape (decision 413); none is required to
+ * draw it: a value a check needs and the drawing lacks makes that check
+ * "Not checked" (4.6c), and the inspector marks those fields "Needed for
+ * checks". Single-line only (decision 404): one terminal stands for a
+ * circuit's conductors (`+`/`−`, `L1`–`L3`, `N`), and polarity and phase are
+ * 4.6h's. IEC conventions and SI units only (decision 403).
+ *
+ * Client-safe and pure. Written fresh for Islestone; the table's pattern is
+ * `CUSTOM_FIELD_TYPE_SPECS`'s (`src/lib/work-items/custom-fields.ts`).
+ */
+import { z } from 'zod';
+
+/** The electrical symbol's tldraw shape type (ADR 0006 "Electrical symbol"). */
+export const ELECTRICAL_SHAPE_TYPE = 'islestone-electrical';
+/** The conductor's tldraw shape type (ADR 0006 "Conductor"). */
+export const CONDUCTOR_SHAPE_TYPE = 'islestone-conductor';
+/** The binding of a conductor's end to a symbol's terminal (ADR 0006 "Terminal"). */
+export const TERMINAL_BINDING_TYPE = 'islestone-terminal';
+
+/** At most this many terminals a symbol has (the 4.6 map's caps: an inverter with 32 MPPT inputs). */
+export const ELECTRICAL_TERMINALS_MAX = 64;
+/** A distribution board draws one outgoing terminal per way, at most this many (the cap less its incoming and PE). */
+export const BOARD_WAY_TERMINALS_MAX = ELECTRICAL_TERMINALS_MAX - 2;
+/** Text fields (manufacturer, model, a designation): at most 120 characters. */
+export const ELECTRICAL_TEXT_MAX = 120;
+/** A conductor end within this many canvas units of a terminal joins it. */
+export const TERMINAL_JOIN_RADIUS = 12;
+
+// ─── Terminals ────────────────────────────────────────────────────────────
+
+/** What a terminal carries: DC, single- or three-phase AC, protective earth, data. */
+export const TERMINAL_SYSTEMS = ['DC', 'AC1', 'AC3', 'PE', 'DATA'] as const;
+export type TerminalSystem = (typeof TERMINAL_SYSTEMS)[number];
+export const TERMINAL_ROLES = ['in', 'out', 'both'] as const;
+export type TerminalRole = (typeof TERMINAL_ROLES)[number];
+
+/** A terminal: its id and its place in the symbol's box (0 to 1 each way, on the box's outline). */
+export interface TerminalSpec {
+    id: string;
+    x: number;
+    y: number;
+    system: TerminalSystem;
+    role: TerminalRole;
+}
+/** A terminal id: lower case letters, digits and hyphens. */
+export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+
+// ─── Fields ───────────────────────────────────────────────────────────────
+
+/** The units a field is shown in (SI, decision 403); `count` and `ratio` have none. */
+export const ELECTRICAL_UNITS = ['V', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'ohm', 'count', 'ratio'] as const;
+export type ElectricalUnit = (typeof ELECTRICAL_UNITS)[number];
+
+export type ElectricalFieldSpec =
+    | { kind: 'number'; unit: ElectricalUnit; min: number; max: number; integer?: boolean }
+    | { kind: 'enum'; options: readonly string[] }
+    | { kind: 'text'; max: number };
+
+const LV_DC_V = { kind: 'number', unit: 'V', min: 0, max: 1_500 } as const;
+const LV_AC_V = { kind: 'number', unit: 'V', min: 0, max: 1_000 } as const;
+const CURRENT = { kind: 'number', unit: 'A', min: 0, max: 10_000 } as const;
+const POWER_KW = { kind: 'number', unit: 'kW', min: 0, max: 100_000 } as const;
+const TEMP_COEFF = { kind: 'number', unit: 'pctPerK', min: -2, max: 2 } as const;
+const TEXT = { kind: 'text', max: ELECTRICAL_TEXT_MAX } as const;
+const KA = { kind: 'number', unit: 'kA', min: 0, max: 200 } as const;
+const AC_SYSTEM = { kind: 'enum', options: ['AC1', 'AC3'] } as const;
+const ANY_SYSTEM = { kind: 'enum', options: ['DC', 'AC1', 'AC3'] } as const;
+const POLES = { kind: 'number', unit: 'count', min: 1, max: 4, integer: true } as const;
+
+/**
+ * Every field a symbol may hold, by name: one meaning, one unit and one
+ * bound wherever it appears (the 4.6 map's "Bounds": 1,500 V DC and 1,000 V
+ * AC for the LV symbols, currents to 10,000 A, powers to 100,000 kW, lengths
+ * to 10,000 m, temperature coefficients ±2 %/K, counts capped).
+ */
+export const ELECTRICAL_FIELDS = {
+    manufacturer: TEXT,
+    model: TEXT,
+    location: TEXT,
+    // A PV module's datasheet at STC (on a module, a string and an array).
+    pmaxWp: { kind: 'number', unit: 'Wp', min: 0, max: 2_000 },
+    vocV: LV_DC_V,
+    iscA: CURRENT,
+    vmpV: LV_DC_V,
+    impA: CURRENT,
+    tempCoeffVocPctPerK: TEMP_COEFF,
+    tempCoeffIscPctPerK: TEMP_COEFF,
+    tempCoeffPmaxPctPerK: TEMP_COEFF,
+    maxSystemVoltageV: LV_DC_V,
+    maxSeriesFuseA: CURRENT,
+    bifacialFactor: { kind: 'number', unit: 'ratio', min: 0, max: 1 },
+    moduleWidthMm: { kind: 'number', unit: 'mm', min: 0, max: 10_000 },
+    moduleHeightMm: { kind: 'number', unit: 'mm', min: 0, max: 10_000 },
+    modulesInSeries: { kind: 'number', unit: 'count', min: 1, max: 100, integer: true },
+    stringsInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true },
+    azimuthDeg: { kind: 'number', unit: 'deg', min: 0, max: 360 },
+    tiltDeg: { kind: 'number', unit: 'deg', min: 0, max: 90 },
+    // Module-level power electronics.
+    ratedInputPowerW: { kind: 'number', unit: 'W', min: 0, max: 10_000 },
+    inputVoltageMinV: LV_DC_V,
+    inputVoltageMaxV: LV_DC_V,
+    outputCurrentA: CURRENT,
+    // Enclosures.
+    inputs: { kind: 'number', unit: 'count', min: 1, max: 48, integer: true },
+    ipRating: { kind: 'enum', options: ['IP20', 'IP44', 'IP54', 'IP55', 'IP65', 'IP66', 'IP67'] },
+    // Protective devices.
+    system: ANY_SYSTEM,
+    acSystem: AC_SYSTEM,
+    ratedCurrentA: CURRENT,
+    ratedDcVoltageV: LV_DC_V,
+    ratedVoltageV: LV_AC_V,
+    fuseClass: { kind: 'enum', options: ['gPV', 'gG', 'aM'] },
+    poles: POLES,
+    curve: { kind: 'enum', options: ['B', 'C', 'D', 'K', 'Z'] },
+    breakingCapacityKa: KA,
+    rcdType: { kind: 'enum', options: ['AC', 'A', 'F', 'B'] },
+    residualCurrentMa: { kind: 'number', unit: 'mA', min: 1, max: 3_000 },
+    spdType: { kind: 'enum', options: ['1', '2', '1+2'] },
+    maxContinuousVoltageV: LV_DC_V,
+    nominalDischargeKa: KA,
+    maxDischargeKa: KA,
+    changeoverKind: { kind: 'enum', options: ['manual', 'automatic'] },
+    coilVoltageV: LV_AC_V,
+    // Conversion.
+    inverterKind: { kind: 'enum', options: ['string', 'central', 'micro'] },
+    ratedAcPowerKw: POWER_KW,
+    maxAcCurrentA: CURRENT,
+    acConnection: AC_SYSTEM,
+    maxDcVoltageV: LV_DC_V,
+    mpptMinV: LV_DC_V,
+    mpptMaxV: LV_DC_V,
+    startVoltageV: LV_DC_V,
+    mpptInputs: { kind: 'number', unit: 'count', min: 1, max: 32, integer: true },
+    maxInputCurrentA: CURRENT,
+    maxShortCircuitCurrentA: CURRENT,
+    stringsPerMppt: { kind: 'number', unit: 'count', min: 1, max: 20, integer: true },
+    requiredRcdType: { kind: 'enum', options: ['none', 'A', 'B'] },
+    certificates: TEXT,
+    batteryVoltageMinV: LV_DC_V,
+    batteryVoltageMaxV: LV_DC_V,
+    maxChargeCurrentA: CURRENT,
+    maxDischargeCurrentA: CURRENT,
+    backupOutputKw: POWER_KW,
+    // Storage.
+    chemistry: { kind: 'enum', options: ['LFP', 'NMC', 'lead-acid', 'other'] },
+    usableEnergyKwh: { kind: 'number', unit: 'kWh', min: 0, max: 1_000_000 },
+    nominalVoltageV: LV_DC_V,
+    modulesInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true },
+    // Boards and busbars.
+    ways: { kind: 'number', unit: 'count', min: 1, max: 96, integer: true },
+    busbarRatingA: CURRENT,
+    taps: { kind: 'number', unit: 'count', min: 1, max: 24, integer: true },
+    // Metering.
+    meterRole: { kind: 'enum', options: ['generation', 'bidirectional', 'operator'] },
+    ctPrimaryA: CURRENT,
+    ctSecondaryA: { kind: 'enum', options: ['1', '5'] },
+    // The grid.
+    earthingSystem: { kind: 'enum', options: ['TN-S', 'TN-C-S', 'TT', 'IT'] },
+    networkOperator: TEXT,
+    maxExportKw: POWER_KW,
+    prospectiveShortCircuitKa: KA,
+    // Other sources and loads.
+    ratedPowerKva: { kind: 'number', unit: 'kVA', min: 0, max: 100_000 },
+    ratedPowerKw: POWER_KW,
+    // Earthing.
+    electrodeKind: { kind: 'enum', options: ['rod', 'tape', 'foundation'] },
+    resistanceOhm: { kind: 'number', unit: 'ohm', min: 0, max: 10_000 },
+    connections: { kind: 'number', unit: 'count', min: 1, max: 24, integer: true },
+    lightningProtection: { kind: 'enum', options: ['yes', 'no'] },
+    dataPorts: { kind: 'number', unit: 'count', min: 1, max: 8, integer: true },
+} as const satisfies Record<string, ElectricalFieldSpec>;
+export type ElectricalFieldName = keyof typeof ELECTRICAL_FIELDS;
+
+// ─── Symbols ──────────────────────────────────────────────────────────────
+
+/** Where a symbol sits in a system (the 4.6 map's component table), the palette's groups. */
+export const ELECTRICAL_SYMBOL_GROUPS = ['generator', 'dcSide', 'conversion', 'storage', 'acSide', 'metering', 'grid', 'earthing', 'other'] as const;
+export type ElectricalSymbolGroup = (typeof ELECTRICAL_SYMBOL_GROUPS)[number];
+
+/** A field on a symbol, and whether one of 4.6c's checks reads it ("Needed for checks"). */
+export interface SymbolField {
+    name: ElectricalFieldName;
+    neededForChecks?: boolean;
+}
+
+/** The values a symbol's terminals and size are computed from (its props as stored). */
+export type ElectricalValues = Readonly<Record<string, unknown>>;
+
+export interface ElectricalSymbolSpec {
+    group: ElectricalSymbolGroup;
+    fields: readonly SymbolField[];
+    /** Its size in canvas units; fixed for a symbol, wider where a count adds terminals. */
+    size(values: ElectricalValues): { w: number; h: number };
+    /** Its terminals, in a stable order. */
+    terminals(values: ElectricalValues): TerminalSpec[];
+}
+
+const UNIT = 20;
+/**
+ * A count field's value within its own bounds, else the fallback: the
+ * terminals and the size are drawn from it before (and whether or not) the
+ * validators refuse an out-of-bounds value, so it must never draw a row of
+ * 10^15 terminals (the fuzzing found `Invalid array length`).
+ */
+const count = (values: ElectricalValues, field: ElectricalFieldName, fallback: number): number => {
+    const v = values[field];
+    const spec = ELECTRICAL_FIELDS[field] as ElectricalFieldSpec;
+    const max = spec.kind === 'number' ? spec.max : 1;
+    return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max ? v : fallback;
+};
+const acOf = (values: ElectricalValues, field: 'acSystem' | 'acConnection', fallback: TerminalSystem = 'AC1'): TerminalSystem => {
+    const v = values[field];
+    return v === 'AC1' || v === 'AC3' ? v : fallback;
+};
+const systemOf = (values: ElectricalValues, fallback: TerminalSystem): TerminalSystem => {
+    const v = values.system;
+    return v === 'DC' || v === 'AC1' || v === 'AC3' ? v : fallback;
+};
+/** `n` terminals spread along one edge of the box. */
+function row(prefix: string, n: number, edge: 'top' | 'bottom', system: TerminalSystem, role: TerminalRole): TerminalSpec[] {
+    return Array.from({ length: n }, (_, i) => {
+        const along = (i + 0.5) / n;
+        return { id: `${prefix}-${i + 1}`, x: along, y: edge === 'top' ? 0 : 1, system, role };
+    });
+}
+const t = (id: string, x: number, y: number, system: TerminalSystem, role: TerminalRole): TerminalSpec => ({ id, x, y, system, role });
+const fixed = (w: number, h: number) => () => ({ w, h });
+/** A box at least `min` wide, wide enough for `n` terminals along an edge. */
+const wideFor = (n: number, min: number) => Math.max(min, n * UNIT + UNIT);
+
+const MODULE_DATASHEET: readonly SymbolField[] = [
+    { name: 'manufacturer' },
+    { name: 'model' },
+    { name: 'pmaxWp', neededForChecks: true },
+    { name: 'vocV', neededForChecks: true },
+    { name: 'iscA', neededForChecks: true },
+    { name: 'vmpV', neededForChecks: true },
+    { name: 'impA', neededForChecks: true },
+    { name: 'tempCoeffVocPctPerK', neededForChecks: true },
+    { name: 'tempCoeffIscPctPerK' },
+    { name: 'tempCoeffPmaxPctPerK' },
+    { name: 'maxSystemVoltageV', neededForChecks: true },
+    { name: 'maxSeriesFuseA', neededForChecks: true },
+    { name: 'bifacialFactor' },
+];
+const INVERTER_FIELDS: readonly SymbolField[] = [
+    { name: 'manufacturer' },
+    { name: 'model' },
+    { name: 'inverterKind' },
+    { name: 'ratedAcPowerKw', neededForChecks: true },
+    { name: 'maxAcCurrentA', neededForChecks: true },
+    { name: 'acConnection', neededForChecks: true },
+    { name: 'maxDcVoltageV', neededForChecks: true },
+    { name: 'mpptMinV', neededForChecks: true },
+    { name: 'mpptMaxV', neededForChecks: true },
+    { name: 'startVoltageV' },
+    { name: 'mpptInputs', neededForChecks: true },
+    { name: 'maxInputCurrentA', neededForChecks: true },
+    { name: 'maxShortCircuitCurrentA', neededForChecks: true },
+    { name: 'stringsPerMppt' },
+    { name: 'requiredRcdType', neededForChecks: true },
+    { name: 'certificates' },
+];
+const BATTERY_PORT: readonly SymbolField[] = [
+    { name: 'batteryVoltageMinV' },
+    { name: 'batteryVoltageMaxV' },
+    { name: 'maxChargeCurrentA' },
+    { name: 'maxDischargeCurrentA' },
+];
+const PE_RIGHT = (y = 0.5) => t('pe', 1, y, 'PE', 'both');
+const MPPT_INPUTS = (values: ElectricalValues) => row('mppt', count(values, 'mpptInputs', 1), 'top', 'DC', 'in');
+const inverterWidth = (values: ElectricalValues) => wideFor(count(values, 'mpptInputs', 1), 100);
+
+/**
+ * The LV symbols (decision 400's first scope: grid-tied, hybrid and off-grid,
+ * single-line, IEC conventions). The drawings are `src/components/canvas/electrical/symbols.tsx`.
+ * Single-line terminals: power flows down the page, a generator's output
+ * at its bottom, a load's or a device's input at its top; protective earth on
+ * the right, data on the left.
+ */
+export const ELECTRICAL_SYMBOLS = {
+    // Generator
+    'pv-module': {
+        group: 'generator',
+        fields: [...MODULE_DATASHEET, { name: 'moduleWidthMm' }, { name: 'moduleHeightMm' }],
+        size: fixed(80, 80),
+        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+    },
+    'pv-string': {
+        group: 'generator',
+        fields: [...MODULE_DATASHEET, { name: 'modulesInSeries', neededForChecks: true }, { name: 'azimuthDeg' }, { name: 'tiltDeg' }],
+        size: fixed(100, 80),
+        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+    },
+    'pv-array': {
+        group: 'generator',
+        fields: [
+            ...MODULE_DATASHEET,
+            { name: 'modulesInSeries', neededForChecks: true },
+            { name: 'stringsInParallel', neededForChecks: true },
+            { name: 'azimuthDeg' },
+            { name: 'tiltDeg' },
+        ],
+        size: fixed(120, 100),
+        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+    },
+    optimiser: {
+        group: 'generator',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedInputPowerW' }, { name: 'inputVoltageMinV' }, { name: 'inputVoltageMaxV' }, { name: 'outputCurrentA' }],
+        size: fixed(60, 60),
+        terminals: () => [t('dc-in', 0.5, 0, 'DC', 'in'), t('dc-out', 0.5, 1, 'DC', 'out')],
+    },
+    // DC side
+    'combiner-box': {
+        group: 'dcSide',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'inputs', neededForChecks: true }, { name: 'ipRating' }, { name: 'location' }],
+        size: (values) => ({ w: wideFor(count(values, 'inputs', 2), 100), h: 80 }),
+        terminals: (values) => [...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in'), t('out', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+    },
+    fuse: {
+        group: 'dcSide',
+        fields: [{ name: 'system' }, { name: 'fuseClass' }, { name: 'ratedCurrentA', neededForChecks: true }, { name: 'ratedDcVoltageV' }, { name: 'ratedVoltageV' }],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'DC'), 'both'), t('b', 0.5, 1, systemOf(values, 'DC'), 'both')],
+    },
+    isolator: {
+        group: 'dcSide',
+        fields: [{ name: 'system' }, { name: 'ratedCurrentA' }, { name: 'ratedDcVoltageV' }, { name: 'ratedVoltageV' }, { name: 'poles' }, { name: 'location' }],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'DC'), 'both'), t('b', 0.5, 1, systemOf(values, 'DC'), 'both')],
+    },
+    spd: {
+        group: 'dcSide',
+        fields: [
+            { name: 'system' },
+            { name: 'spdType' },
+            { name: 'maxContinuousVoltageV', neededForChecks: true },
+            { name: 'nominalDischargeKa' },
+            { name: 'maxDischargeKa' },
+        ],
+        size: fixed(40, 80),
+        terminals: (values) => [t('line', 0.5, 0, systemOf(values, 'DC'), 'both'), t('pe', 0.5, 1, 'PE', 'both')],
+    },
+    // Conversion
+    inverter: {
+        group: 'conversion',
+        fields: INVERTER_FIELDS,
+        size: (values) => ({ w: inverterWidth(values), h: 100 }),
+        terminals: (values) => [...MPPT_INPUTS(values), t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+    },
+    'hybrid-inverter': {
+        group: 'conversion',
+        fields: [...INVERTER_FIELDS, ...BATTERY_PORT, { name: 'backupOutputKw' }],
+        size: (values) => ({ w: inverterWidth(values), h: 120 }),
+        terminals: (values) => [
+            ...MPPT_INPUTS(values),
+            t('battery', 0, 0.75, 'DC', 'both'),
+            t('ac', 0.25, 1, acOf(values, 'acConnection'), 'both'),
+            t('backup', 0.75, 1, acOf(values, 'acConnection'), 'out'),
+            PE_RIGHT(),
+            t('data', 0, 0.35, 'DATA', 'both'),
+        ],
+    },
+    'charge-controller': {
+        group: 'conversion',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'maxDcVoltageV' }, ...BATTERY_PORT],
+        size: fixed(80, 80),
+        terminals: () => [t('pv', 0.5, 0, 'DC', 'in'), t('battery', 0.5, 1, 'DC', 'both'), PE_RIGHT()],
+    },
+    // Storage
+    battery: {
+        group: 'storage',
+        fields: [
+            { name: 'manufacturer' },
+            { name: 'model' },
+            { name: 'chemistry' },
+            { name: 'usableEnergyKwh' },
+            { name: 'nominalVoltageV' },
+            { name: 'maxChargeCurrentA' },
+            { name: 'maxDischargeCurrentA' },
+            { name: 'modulesInSeries' },
+            { name: 'modulesInParallel' },
+        ],
+        size: fixed(80, 80),
+        terminals: () => [t('dc', 0.5, 0, 'DC', 'both'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+    },
+    // AC side
+    breaker: {
+        group: 'acSide',
+        fields: [
+            { name: 'system' },
+            { name: 'ratedCurrentA', neededForChecks: true },
+            { name: 'curve' },
+            { name: 'breakingCapacityKa' },
+            { name: 'poles' },
+            { name: 'ratedVoltageV' },
+        ],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'AC1'), 'both'), t('b', 0.5, 1, systemOf(values, 'AC1'), 'both')],
+    },
+    rcd: {
+        group: 'acSide',
+        fields: [{ name: 'acSystem' }, { name: 'rcdType', neededForChecks: true }, { name: 'residualCurrentMa' }, { name: 'ratedCurrentA' }, { name: 'poles' }],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+    },
+    rcbo: {
+        group: 'acSide',
+        fields: [
+            { name: 'acSystem' },
+            { name: 'rcdType', neededForChecks: true },
+            { name: 'residualCurrentMa' },
+            { name: 'ratedCurrentA', neededForChecks: true },
+            { name: 'curve' },
+            { name: 'breakingCapacityKa' },
+            { name: 'poles' },
+        ],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+    },
+    contactor: {
+        group: 'acSide',
+        fields: [{ name: 'acSystem' }, { name: 'ratedCurrentA' }, { name: 'poles' }, { name: 'coilVoltageV' }],
+        size: fixed(40, 80),
+        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+    },
+    'changeover-switch': {
+        group: 'acSide',
+        fields: [{ name: 'acSystem' }, { name: 'changeoverKind' }, { name: 'ratedCurrentA' }, { name: 'poles' }],
+        size: fixed(80, 80),
+        terminals: (values) => [
+            t('source-1', 0.25, 0, acOf(values, 'acSystem'), 'in'),
+            t('source-2', 0.75, 0, acOf(values, 'acSystem'), 'in'),
+            t('common', 0.5, 1, acOf(values, 'acSystem'), 'out'),
+        ],
+    },
+    'distribution-board': {
+        group: 'acSide',
+        fields: [{ name: 'acSystem' }, { name: 'ways', neededForChecks: true }, { name: 'busbarRatingA' }, { name: 'location' }],
+        // One outgoing terminal per way, up to the cap less the incoming and PE terminals.
+        size: (values) => ({ w: wideFor(Math.min(count(values, 'ways', 4), BOARD_WAY_TERMINALS_MAX), 160), h: 80 }),
+        terminals: (values) => [
+            t('in', 0.5, 0, acOf(values, 'acSystem'), 'both'),
+            ...row('way', Math.min(count(values, 'ways', 4), BOARD_WAY_TERMINALS_MAX), 'bottom', acOf(values, 'acSystem'), 'both'),
+            PE_RIGHT(0.25),
+        ],
+    },
+    busbar: {
+        group: 'acSide',
+        fields: [{ name: 'acSystem' }, { name: 'ratedCurrentA' }, { name: 'taps' }],
+        size: (values) => ({ w: wideFor(count(values, 'taps', 3), 120), h: 40 }),
+        terminals: (values) => [t('in', 0, 0.5, acOf(values, 'acSystem'), 'both'), ...row('tap', count(values, 'taps', 3), 'bottom', acOf(values, 'acSystem'), 'both')],
+    },
+    // Metering
+    meter: {
+        group: 'metering',
+        fields: [{ name: 'meterRole' }, { name: 'acSystem' }, { name: 'manufacturer' }, { name: 'model' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }],
+        size: fixed(80, 80),
+        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'), t('data', 1, 0.5, 'DATA', 'both')],
+    },
+    'current-transformer': {
+        group: 'metering',
+        fields: [{ name: 'acSystem' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }],
+        size: fixed(60, 80),
+        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'), t('data', 1, 0.5, 'DATA', 'out')],
+    },
+    'monitoring-device': {
+        group: 'metering',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'dataPorts' }],
+        size: (values) => ({ w: wideFor(count(values, 'dataPorts', 2), 80), h: 60 }),
+        terminals: (values) => [...row('data', count(values, 'dataPorts', 2), 'top', 'DATA', 'both'), t('ac', 0.5, 1, 'AC1', 'in')],
+    },
+    // Grid
+    'grid-connection': {
+        group: 'grid',
+        fields: [
+            { name: 'acSystem' },
+            { name: 'earthingSystem' },
+            { name: 'networkOperator' },
+            { name: 'maxExportKw' },
+            { name: 'prospectiveShortCircuitKa' },
+        ],
+        size: fixed(100, 80),
+        terminals: (values) => [t('supply', 0.5, 0, acOf(values, 'acSystem', 'AC3'), 'both'), PE_RIGHT()],
+    },
+    // Other sources and loads (off-grid and hybrid systems)
+    generator: {
+        group: 'other',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedPowerKva' }, { name: 'acConnection' }],
+        size: fixed(80, 80),
+        terminals: (values) => [t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out'), PE_RIGHT()],
+    },
+    load: {
+        group: 'other',
+        fields: [{ name: 'ratedPowerKw' }, { name: 'acConnection' }],
+        size: fixed(80, 60),
+        terminals: (values) => [t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in'), PE_RIGHT()],
+    },
+    'ev-charger': {
+        group: 'other',
+        fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedPowerKw' }, { name: 'ratedCurrentA' }, { name: 'acConnection' }],
+        size: fixed(80, 80),
+        terminals: (values) => [t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+    },
+    // Earthing
+    'earth-electrode': {
+        group: 'earthing',
+        fields: [{ name: 'electrodeKind' }, { name: 'resistanceOhm' }],
+        size: fixed(60, 60),
+        terminals: () => [t('pe', 0.5, 0, 'PE', 'both')],
+    },
+    'earthing-terminal': {
+        group: 'earthing',
+        fields: [{ name: 'connections' }, { name: 'lightningProtection' }, { name: 'location' }],
+        size: (values) => ({ w: wideFor(count(values, 'connections', 4), 100), h: 40 }),
+        terminals: (values) => row('pe', count(values, 'connections', 4), 'top', 'PE', 'both'),
+    },
+} as const satisfies Record<string, ElectricalSymbolSpec>;
+
+export type ElectricalSymbolId = keyof typeof ELECTRICAL_SYMBOLS;
+export const ELECTRICAL_SYMBOL_IDS = Object.keys(ELECTRICAL_SYMBOLS) as ElectricalSymbolId[];
+
+export function isElectricalSymbolId(value: unknown): value is ElectricalSymbolId {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ELECTRICAL_SYMBOLS, value);
+}
+
+/** The electrical shape's props as stored: the symbol, its designation, and the symbol's own fields (each optional). */
+export type ElectricalShapeProps = { symbol: ElectricalSymbolId; designation: string } & Partial<Record<ElectricalFieldName, number | string>>;
+
+/** A symbol's terminals for its props (`[]` for an unknown symbol). */
+export function electricalTerminals(props: { symbol: string } & ElectricalValues): TerminalSpec[] {
+    if (!isElectricalSymbolId(props.symbol)) return [];
+    return (ELECTRICAL_SYMBOLS[props.symbol] as ElectricalSymbolSpec).terminals(props);
+}
+/** A symbol's size in canvas units (a 40-unit square for an unknown symbol). */
+export function electricalSize(props: { symbol: string } & ElectricalValues): { w: number; h: number } {
+    if (!isElectricalSymbolId(props.symbol)) return { w: 40, h: 40 };
+    return (ELECTRICAL_SYMBOLS[props.symbol] as ElectricalSymbolSpec).size(props);
+}
+/** The fields a symbol holds, in the inspector's order. */
+export function symbolFields(symbol: ElectricalSymbolId): readonly SymbolField[] {
+    return (ELECTRICAL_SYMBOLS[symbol] as ElectricalSymbolSpec).fields;
+}
+/** A symbol's text for search and the fallback (decision 396): its designation and model. */
+export function electricalText(props: ElectricalValues): string {
+    return [props.designation, props.model].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(' ');
+}
+
+// ─── Conductors ───────────────────────────────────────────────────────────
+
+/** IEC 60228's nominal cross-sections (mm²), a closed list. */
+export const CONDUCTOR_CROSS_SECTIONS = [0.5, 0.75, 1, 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240, 300, 400, 500, 630, 800, 1000] as const;
+/** IEC 60364-5-52's reference installation methods. */
+export const INSTALLATION_METHODS = ['A1', 'A2', 'B1', 'B2', 'C', 'D1', 'D2', 'E', 'F', 'G'] as const;
+export const CONDUCTOR_ROUTES = ['straight', 'orthogonal'] as const;
+
+/** A conductor's fields beyond its ends, route and system (the inspector's, with their bounds). */
+export const CONDUCTOR_FIELDS = {
+    cores: { kind: 'number', unit: 'count', min: 1, max: 12, integer: true },
+    crossSectionMm2: { kind: 'enum', options: CONDUCTOR_CROSS_SECTIONS.map(String) },
+    material: { kind: 'enum', options: ['Cu', 'Al'] },
+    lengthM: { kind: 'number', unit: 'm', min: 0, max: 10_000 },
+    cableType: TEXT,
+    installationMethod: { kind: 'enum', options: INSTALLATION_METHODS },
+} as const satisfies Record<string, ElectricalFieldSpec>;
+export type ConductorFieldName = keyof typeof CONDUCTOR_FIELDS;
+/** Which conductor fields a check reads (4.6c's voltage drop). */
+export const CONDUCTOR_FIELDS_FOR_CHECKS: ReadonlySet<ConductorFieldName> = new Set(['crossSectionMm2', 'material', 'lengthM']);
+
+export type ConductorShapeProps = {
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+    route: (typeof CONDUCTOR_ROUTES)[number];
+    system: TerminalSystem;
+    designation: string;
+} & Partial<Record<ConductorFieldName, number | string>>;
+
+export type TerminalBindingProps = { end: 'start' | 'end'; terminalId: string };
+
+// ─── Validators: Zod (Islestone's) ────────────────────────────────────────
+
+const BOUND = 10_000_000;
+const point = z.object({ x: z.number().gte(-BOUND).lte(BOUND), y: z.number().gte(-BOUND).lte(BOUND) }).strict();
+const designation = z.string().max(ELECTRICAL_TEXT_MAX);
+
+function zodOf(spec: ElectricalFieldSpec): z.ZodType<number | string> {
+    switch (spec.kind) {
+        case 'number': {
+            const n = z.number().gte(spec.min).lte(spec.max);
+            return spec.integer ? n.int() : n;
+        }
+        case 'enum':
+            return z.enum(spec.options as [string, ...string[]]);
+        case 'text':
+            return z.string().max(spec.max);
+    }
+}
+
+const symbolSchemas = ELECTRICAL_SYMBOL_IDS.map((symbol) =>
+    z
+        .object({
+            symbol: z.literal(symbol),
+            designation,
+            ...Object.fromEntries(symbolFields(symbol).map((f) => [f.name, zodOf(ELECTRICAL_FIELDS[f.name]).optional()])),
+        })
+        .strict(),
+);
+
+/**
+ * An electrical symbol's props (Islestone's side): the symbol, its
+ * designation and its own fields only, each within its bounds, and at most
+ * `ELECTRICAL_TERMINALS_MAX` terminals.
+ */
+export const electricalPropsSchema = z
+    .discriminatedUnion('symbol', symbolSchemas as unknown as [z.ZodObject, ...z.ZodObject[]])
+    .refine((props) => electricalTerminals(props as ElectricalShapeProps).length <= ELECTRICAL_TERMINALS_MAX);
+
+/** A conductor's props (Islestone's side). */
+export const conductorPropsSchema = z
+    .object({
+        start: point,
+        end: point,
+        route: z.enum(CONDUCTOR_ROUTES),
+        system: z.enum(TERMINAL_SYSTEMS),
+        designation,
+        ...Object.fromEntries(Object.entries(CONDUCTOR_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])),
+    })
+    .strict();
+
+/** A terminal binding's props (Islestone's side). */
+export const terminalBindingPropsSchema = z.object({ end: z.enum(['start', 'end']), terminalId: z.string().regex(TERMINAL_ID_PATTERN) }).strict();
+
+// ─── Validators: tldraw's (structural, generated from the same table) ─────
+
+/** A tldraw validator (`T.Validatable`): structural, so this module holds no tldraw code. */
+export interface ElectricalPropValidator<T> {
+    validate(value: unknown): T;
+}
+
+/** A plain check made a validator that throws, as tldraw's own do. */
+function check<T>(what: string, ok: (value: unknown) => boolean): ElectricalPropValidator<T> {
+    return {
+        validate(value: unknown): T {
+            if (!ok(value)) throw new Error(`Expected ${what}`);
+            return value as T;
+        },
+    };
+}
+function fieldCheck(spec: ElectricalFieldSpec): (value: unknown) => boolean {
+    switch (spec.kind) {
+        case 'number':
+            return (v) => typeof v === 'number' && Number.isFinite(v) && v >= spec.min && v <= spec.max && (!spec.integer || Number.isInteger(v));
+        case 'enum':
+            return (v) => typeof v === 'string' && spec.options.includes(v);
+        case 'text':
+            return (v) => typeof v === 'string' && v.length <= spec.max;
+    }
+}
+const optional = (ok: (value: unknown) => boolean) => (value: unknown) => value === undefined || ok(value);
+const isPoint = (v: unknown) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+    const p = v as Record<string, unknown>;
+    return Object.keys(p).every((k) => k === 'x' || k === 'y') && [p.x, p.y].every((n) => typeof n === 'number' && Number.isFinite(n) && n >= -BOUND && n <= BOUND);
+};
+const isDesignation = (v: unknown) => typeof v === 'string' && v.length <= ELECTRICAL_TEXT_MAX;
+
+/**
+ * The electrical shape's props as tldraw validates them: the symbol and the
+ * designation, and every field of every symbol, each optional and bounded
+ * (tldraw validates props key by key; which fields belong to which symbol is
+ * the Zod side's, which the binding applies to every local and remote record).
+ */
+export const ELECTRICAL_SHAPE_PROPS: Record<string, ElectricalPropValidator<unknown>> = {
+    symbol: check('an electrical symbol', isElectricalSymbolId),
+    designation: check('a designation', isDesignation),
+    ...Object.fromEntries(Object.entries(ELECTRICAL_FIELDS).map(([name, spec]) => [name, check(`a valid ${name}`, optional(fieldCheck(spec)))])),
+};
+
+/** The conductor's props as tldraw validates them. */
+export const CONDUCTOR_SHAPE_PROPS: Record<string, ElectricalPropValidator<unknown>> = {
+    start: check('a point', isPoint),
+    end: check('a point', isPoint),
+    route: check('a route', (v) => (CONDUCTOR_ROUTES as readonly unknown[]).includes(v)),
+    system: check('a terminal system', (v) => (TERMINAL_SYSTEMS as readonly unknown[]).includes(v)),
+    designation: check('a designation', isDesignation),
+    ...Object.fromEntries(Object.entries(CONDUCTOR_FIELDS).map(([name, spec]) => [name, check(`a valid ${name}`, optional(fieldCheck(spec)))])),
+};
+
+/** The terminal binding's props as tldraw validates them. */
+export const TERMINAL_BINDING_PROPS: Record<string, ElectricalPropValidator<unknown>> = {
+    end: check('a conductor end', (v) => v === 'start' || v === 'end'),
+    terminalId: check('a terminal id', (v) => typeof v === 'string' && TERMINAL_ID_PATTERN.test(v)),
+};
+
+/** The props a new symbol starts with: its designation empty, no value typed yet. */
+export function defaultElectricalProps(symbol: ElectricalSymbolId): ElectricalShapeProps {
+    return { symbol, designation: '' };
+}
+/** The props a new conductor starts with: a straight DC conductor between its two ends. */
+export function defaultConductorProps(end: { x: number; y: number } = { x: 120, y: 0 }): ConductorShapeProps {
+    return { start: { x: 0, y: 0 }, end, route: 'straight', system: 'DC', designation: '' };
+}

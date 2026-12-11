@@ -18,6 +18,7 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { Plus } from '@inflect/ui/components/ui/icons/nucleo';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
+import type { CanvasKindOffer } from '@/lib/electrical/types';
 import type { PageAffordances, PageChildren, PageData, PageScope } from '@/lib/pages/types';
 
 import { MovePageDialog, type PageTreeOption } from './MovePageDialog';
@@ -34,11 +35,14 @@ export function PageTreeView({
     initialChildren,
     affordances,
     trees,
+    canvasKinds = { electricalDesign: false },
 }: {
     scope: PageScope;
     initialChildren: PageChildren;
     affordances: PageAffordances;
     trees: readonly PageTreeOption[];
+    /** What "New canvas" offers (4.6a, decision 401), asked on the server. */
+    canvasKinds?: CanvasKindOffer;
 }) {
     const t = useTranslations('pages');
     const router = useRouter();
@@ -61,7 +65,7 @@ export function PageTreeView({
                             variant="secondary"
                             icon={<Plus />}
                             text={t('newCanvas')}
-                            onClick={() => setTitleTarget({ mode: 'create', tree, parentId: null, kind: 'CANVAS' })}
+                            onClick={() => setTitleTarget({ mode: 'create', tree, parentId: null, kind: 'CANVAS', canvasKinds })}
                         />
                     </span>
                 ) : undefined,
@@ -96,7 +100,7 @@ export function PageTreeView({
                     {showDeleted && <DeletedPages tree={tree} />}
                 </section>
             )}
-            <PageTitleDialog target={titleTarget} onClose={() => setTitleTarget(null)} onCreated={(page) => router.push(tenantHref(`/pages/${page.id}`))} />
+            <PageTitleDialog target={titleTarget} onClose={() => setTitleTarget(null)} onCreated={(page, starter) => router.push(tenantHref(`/pages/${page.id}${starter ? `?starter=${starter}` : ''}`))} />
             <MovePageDialog page={moving} trees={trees} onClose={() => setMoving(null)} />
         </DashboardLayout>
     );

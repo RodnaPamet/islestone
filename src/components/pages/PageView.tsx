@@ -33,7 +33,7 @@ import { useToast } from '@/components/ui/hooks';
 import { EntityDetailLayout } from '@/components/layout/EntityDetailLayout';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 import type { CanvasAffordances } from '@/lib/canvas/work-items';
-import type { PageData, PageDetail } from '@/lib/pages/types';
+import type { CanvasStarter, PageData, PageDetail } from '@/lib/pages/types';
 
 import { CanvasBody } from '@/components/canvas/CanvasBody';
 import { LazyPageHereNow } from '@/components/presence/lazy-here-now';
@@ -93,6 +93,8 @@ export function PageView({
     trees,
     work,
     canvas = null,
+    electrical = false,
+    starter = null,
     documentLinks,
 }: {
     initialDetail: PageDetail;
@@ -100,6 +102,10 @@ export function PageView({
     work: PageViewWork | null;
     /** What a canvas offers (4.2c's work-item acts, 4.2d's Tidy up and export), asked on the server; `null` on a text page. */
     canvas?: CanvasAffordances | null;
+    /** An electrical design canvas's tool group and inspector (4.6a, decision 411), asked on the server. */
+    electrical?: boolean;
+    /** A starter the person's editor draws on this new, empty canvas (4.6a, decision 412). */
+    starter?: CanvasStarter | null;
     /** A text page's links to its versions, export and print view (4.1e), rendered on the server. */
     documentLinks?: ReactNode;
 }) {
@@ -162,7 +168,17 @@ export function PageView({
                     {t('bodyHeading')}
                 </h2>
                 {page.kind === 'CANVAS' ? (
-                    <CanvasBody pageId={page.id} title={page.title} onProvider={setProvider} work={work} affordances={canvas} projectId={page.projectId} />
+                    <CanvasBody
+                        pageId={page.id}
+                        title={page.title}
+                        onProvider={setProvider}
+                        work={work}
+                        affordances={canvas}
+                        projectId={page.projectId}
+                        canvasKind={page.canvasKind}
+                        electrical={electrical}
+                        starter={starter}
+                    />
                 ) : <PageBody pageId={page.id} work={work} comments={bridge} onProvider={setProvider} />}
             </section>
             <section aria-labelledby="page-subpages-heading" className="space-y-default">

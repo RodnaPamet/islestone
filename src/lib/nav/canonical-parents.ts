@@ -86,6 +86,8 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     '/pages/[pageId]/versions': { href: '/pages/[pageId]', label: 'Page' },
     '/settings/workload': { href: '/settings', label: 'Settings' },
     '/settings/files': { href: '/settings', label: 'Settings' },
+    // Sub-phase 4.6a: the workspace's Electrical design setting.
+    '/settings/electrical-design': { href: '/settings', label: 'Settings' },
     '/settings/working-calendars/[teamId]': { href: '/settings/working-calendars', label: 'Working calendars' },
     // Sub-phase 3.6d: a dashboard falls back to the Analytics page.
     '/analytics/dashboards/[dashboardId]': { href: '/analytics', label: 'Analytics' },

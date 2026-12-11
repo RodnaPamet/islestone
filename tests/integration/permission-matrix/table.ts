@@ -969,6 +969,11 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'file-settings/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file settings", expect: ADMIN },
         { route: 'file-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's file settings, changed", body: () => ({ maxFileBytes: null, maxWorkspaceBytes: null, attachmentsOn: true, intakeEmailAttachments: true }), expect: ADMIN },
         { route: 'file-usage/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's file usage", expect: ADMIN },
+        { route: 'electrical-design-settings/route.ts', method: 'GET', key: 'admin.view', subject: "the workspace's Electrical design setting", expect: ADMIN },
+        {
+            route: 'electrical-design-settings/route.ts', method: 'PUT', key: 'admin.manage', subject: "the workspace's Electrical design setting, changed",
+            body: () => ({ enabled: false }), expect: ADMIN,
+        },
         { route: 'members/[userId]/capacity/route.ts', method: 'GET', key: 'workload.view', subject: "a member's capacity rows", params: (s) => ({ userId: s.annId! }), expect: WORKLOAD },
         {
             route: 'members/[userId]/capacity/route.ts', method: 'PUT', key: 'workload.manage', subject: "a member's capacity from a Monday",

@@ -18,6 +18,8 @@
 /// Migration `20270107120000_page_search_vectors` (4.1f) adds
 /// `PageSearchVector`, `search_page_contents`, `Page_search_live_ids`,
 /// `Comment_page_search_live_ids` and `PageContent`'s `(tenantId, pageId)` index.
+/// Migrations `20270117120000_canvas_kind_enum` and `20270117120100_canvas_kind`
+/// (4.6a) add `canvasKind`, its CHECK and its two triggers.
 
 /// A page (ADR 0006 "Page"; never Doc, Document, Wiki, Note or Article).
 /// Nested at most ten levels (decision 341), held by the usecases under the
@@ -39,6 +41,12 @@ model Page {
   /// A text page or a canvas (sub-phase 4.2a, decision 376); write-once by
   /// the trigger `page_kind_immutable`. Every page made before 4.2 is TEXT.
   kind             PageKind  @default(TEXT)
+  /// A canvas's kind (sub-phase 4.6a, decision 401): a whiteboard or an
+  /// electrical design; NULL exactly on a text page (CHECK
+  /// `Page_canvas_kind_on_canvas`; a canvas inserted without one is made a
+  /// whiteboard by the trigger `page_canvas_kind_default`). Write-once by the
+  /// trigger `page_canvas_kind_immutable`.
+  canvasKind       CanvasKind?
   /// The row's title and placement, not the body: a rename names it (`If-Match`).
   version          Int       @default(1)
   /// An actor stamp, like an audit row's user id: a plain column, no FK.

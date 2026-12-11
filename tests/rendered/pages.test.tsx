@@ -7,7 +7,10 @@
  * delete, the reorder by neighbour, the create dialog, the rename sending its
  * version, and a page's breadcrumb, header and body slot; since 4.2a, "New
  * canvas" sending `kind: 'CANVAS'` and a canvas page opening the canvas body
- * read-only in place of the text editor.
+ * read-only in place of the text editor; since 4.6a, "New canvas" offering
+ * Whiteboard, Electrical design or the Solar single-line diagram only where
+ * the server offers electrical design, and an electrical design canvas
+ * handing its editor the kind, its tools and the starter to draw.
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
@@ -39,8 +42,37 @@ jest.mock('@/components/pages/comments/PageCommentsPanel', () => ({
 // test sets.
 jest.mock('@/components/canvas/CanvasEditor', () => ({
     __esModule: true,
-    default: ({ theme, editable, variant, userId }: { theme: string; editable: boolean; variant: string; userId: string }) => (
-        <div data-testid="canvas-editor" data-theme-name={theme} data-editable={String(editable)} data-variant={variant} data-user-id={userId} />
+    default: ({
+        theme,
+        editable,
+        variant,
+        userId,
+        canvasKind,
+        electrical,
+    }: {
+        theme: string;
+        editable: boolean;
+        variant: string;
+        userId: string;
+        canvasKind?: string;
+        electrical?: { tools: boolean; starter: string | null; onStarterPlaced?: () => void } | null;
+    }) => (
+        <div
+            data-testid="canvas-editor"
+            data-theme-name={theme}
+            data-editable={String(editable)}
+            data-variant={variant}
+            data-user-id={userId}
+            data-canvas-kind={canvasKind}
+            data-electrical-tools={electrical ? String(electrical.tools) : 'none'}
+            data-starter={electrical?.starter ?? ''}
+        >
+            {electrical?.starter && (
+                <button type="button" onClick={() => electrical.onStarterPlaced?.()}>
+                    Starter drawn
+                </button>
+            )}
+        </div>
     ),
 }));
 const canvasCollab: { current: Record<string, unknown> } = { current: {} };
@@ -63,6 +95,7 @@ const node = (id: string, title: string, childCount = 0, parentId: string | null
     parentId,
     title,
     kind: 'TEXT',
+    canvasKind: null,
     version: 1,
     createdByUserId: 'u-ada',
     createdAt: at,
@@ -168,6 +201,53 @@ describe('a canvas (4.2a, 4.2b)', () => {
         expect(calls.find((c) => c.method === 'POST' && c.path === '/pages')?.body).toEqual({ projectId: null, parentId: null, kind: 'CANVAS', title: 'Board' });
     });
 
+    it('offers no kind choice where electrical design is off: "New canvas" makes a whiteboard (4.6a)', async () => {
+        installFetch({ [TREE_GET]: { body: TOP } });
+        renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={ALL} trees={TREES} canvasKinds={{ electricalDesign: false }} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+        const dialog = await screen.findByRole('dialog', { name: 'New canvas' });
+        expect(within(dialog).queryByRole('radio')).toBeNull();
+    });
+
+    it('offers Whiteboard, Electrical design and the Solar single-line diagram where it is on, and opens the starter (4.6a, decisions 401 and 412)', async () => {
+        const { calls } = installFetch({
+            [TREE_GET]: { body: TOP },
+            'POST /pages': { status: 201, body: { ...node('pg-7', 'Roof'), kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } },
+        });
+        renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={ALL} trees={TREES} canvasKinds={{ electricalDesign: true }} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+        const dialog = await screen.findByRole('dialog', { name: 'New canvas' });
+        // The choice is loaded on demand (`CanvasKindChoice.tsx`), so the page tree's first load does not carry it.
+        const choices = await within(dialog).findAllByRole('radio');
+        expect(choices).toHaveLength(3);
+        expect(within(dialog).getByRole('radio', { name: /^Whiteboard/ })).toBeChecked();
+        fireEvent.click(within(dialog).getByRole('radio', { name: /^Solar single-line diagram/ }));
+        fireEvent.change(within(dialog).getByLabelText(/Title/), { target: { value: 'Roof' } });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Create canvas' }));
+        await waitFor(() => expect(push).toHaveBeenCalledWith('/t/acme/pages/pg-7?starter=solar-sld'));
+        expect(calls.find((c) => c.method === 'POST' && c.path === '/pages')?.body).toEqual({
+            projectId: null,
+            parentId: null,
+            kind: 'CANVAS',
+            canvasKind: 'ELECTRICAL_DESIGN',
+            title: 'Roof',
+        });
+    });
+
+    it('sends Electrical design with no starter, and a whiteboard with no kind named (4.6a)', async () => {
+        const { calls } = installFetch({
+            [TREE_GET]: { body: TOP },
+            'POST /pages': { status: 201, body: { ...node('pg-6', 'Plan'), kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } },
+        });
+        renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={ALL} trees={TREES} canvasKinds={{ electricalDesign: true }} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Canvas' }));
+        const dialog = await screen.findByRole('dialog', { name: 'New canvas' });
+        fireEvent.click(await within(dialog).findByRole('radio', { name: /^Electrical design/ }));
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Create canvas' }));
+        await waitFor(() => expect(push).toHaveBeenCalledWith('/t/acme/pages/pg-6'));
+        expect(calls.find((c) => c.method === 'POST' && c.path === '/pages')?.body).toEqual({ projectId: null, parentId: null, kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' });
+    });
+
     it('offers no canvas create to a reader', () => {
         installFetch({ [TREE_GET]: { body: TOP } });
         renderWorkspace(<PageTreeView scope={{ kind: 'workspace' }} initialChildren={TOP} affordances={READ} trees={TREES} />, { role: 'VIEWER' });
@@ -223,6 +303,40 @@ describe('a canvas (4.2a, 4.2b)', () => {
         expect(editor).toHaveAttribute('data-editable', 'true');
         expect(editor).toHaveAttribute('data-variant', 'editor');
         expect(screen.queryByTestId('canvas-body-status')).toBeNull();
+    });
+
+    it("hands an electrical design canvas's editor its kind, its tools and the starter to draw (4.6a)", async () => {
+        setWide(true);
+        setCollab();
+        const SLD: PageDetail = { ...CANVAS, page: { ...CANVAS.page, canvasKind: 'ELECTRICAL_DESIGN' } };
+        installFetch({ 'GET /pages/pg-8': { body: SLD } });
+        renderWorkspace(<PageView initialDetail={SLD} trees={TREES} work={null} electrical starter="solar-sld" />);
+        const editor = await screen.findByTestId('canvas-editor');
+        expect(editor).toHaveAttribute('data-canvas-kind', 'electricalDesign');
+        expect(editor).toHaveAttribute('data-electrical-tools', 'true');
+        expect(editor).toHaveAttribute('data-starter', 'solar-sld');
+        // Once the editor has drawn it, the starter leaves the address, so a reload never asks again.
+        window.history.replaceState(null, '', '/t/acme/pages?starter=solar-sld');
+        fireEvent.click(screen.getByRole('button', { name: 'Starter drawn' }));
+        expect(window.location.search).toBe('');
+        expect(window.location.pathname).toBe('/t/acme/pages');
+    });
+
+    it('offers no electrical tools where the setting is off, and none on a whiteboard (decision 411)', async () => {
+        setWide(true);
+        setCollab();
+        const SLD: PageDetail = { ...CANVAS, page: { ...CANVAS.page, canvasKind: 'ELECTRICAL_DESIGN' } };
+        installFetch({ 'GET /pages/pg-8': { body: SLD } });
+        const { unmount } = renderWorkspace(<PageView initialDetail={SLD} trees={TREES} work={null} electrical={false} />);
+        const off = await screen.findByTestId('canvas-editor');
+        expect(off).toHaveAttribute('data-canvas-kind', 'electricalDesign');
+        expect(off).toHaveAttribute('data-electrical-tools', 'false');
+        unmount();
+        installFetch({ 'GET /pages/pg-8': { body: CANVAS } });
+        renderWorkspace(<PageView initialDetail={CANVAS} trees={TREES} work={null} electrical starter="solar-sld" />);
+        const board = await screen.findByTestId('canvas-editor');
+        expect(board).toHaveAttribute('data-canvas-kind', 'whiteboard');
+        expect(board).toHaveAttribute('data-electrical-tools', 'none');
     });
 
     it('says read only when the server grants read access, and the editor does not edit', async () => {

@@ -11,6 +11,6 @@ import { pageTreePageContext } from '@/lib/server/page-pages.server';
 export default async function WorkspacePagesPage({ params }: { params: Promise<{ tenantSlug: string }> }) {
     const { tenantSlug } = await params;
     const t = await getTranslations('pages');
-    const { scope, children, affordances, trees } = await pageTreePageContext(tenantSlug, null, t('workspaceTitle'));
-    return <PageTreeView scope={scope} initialChildren={children} affordances={affordances} trees={trees} />;
+    const { scope, children, affordances, trees, canvasKinds } = await pageTreePageContext(tenantSlug, null, t('workspaceTitle'));
+    return <PageTreeView scope={scope} initialChildren={children} affordances={affordances} trees={trees} canvasKinds={canvasKinds} />;
 }

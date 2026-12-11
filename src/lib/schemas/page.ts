@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import { COMMENT_ANCHOR_MAX, COMMENT_ANCHOR_PATTERN } from '@/lib/pages/comments';
-import { PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
+import { CANVAS_PAGE_KINDS, PAGE_KINDS, PAGE_TITLE_MAX } from '@/lib/pages/types';
 import { PAGE_VERSION_NAME_MAX } from '@/lib/pages/versions';
 
 const id = z.string().min(1).max(64);
@@ -43,9 +43,12 @@ export const CreatePageSchema = z
         title: z.string().max(PAGE_TITLE_MAX * 2).optional(),
         /** A text page (the default) or a canvas (sub-phase 4.2a, decision 376); never changed after. */
         kind: z.enum(PAGE_KINDS).optional(),
+        /** A canvas's kind (sub-phase 4.6a, decision 401): a whiteboard (the default) or an electrical design; only on a canvas. */
+        canvasKind: z.enum(CANVAS_PAGE_KINDS).optional(),
         ...placement,
     })
-    .strict();
+    .strict()
+    .refine((b) => b.canvasKind === undefined || b.kind === 'CANVAS', { message: 'A canvas kind names a canvas.', path: ['canvasKind'] });
 
 export const RenamePageSchema = z.object({ title: z.string().max(PAGE_TITLE_MAX * 2) }).strict();
 

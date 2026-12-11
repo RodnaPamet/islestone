@@ -23,6 +23,14 @@
  *     image shape and the asset sequences were always part of it; the canvas
  *     schema refused their records), so the stored one is kept and the step
  *     writes the new revision alone.
+ *   - 3 → 4 (4.6a): revision 4 admits the electrical symbol, the conductor
+ *     and the terminal binding and changes nothing else, so every revision-3
+ *     record is a revision-4 record as it stands. tldraw's serialised schema
+ *     changes with it (two shape types and a binding type are three more
+ *     migration sequences), so the step removes the stored tldraw schema and
+ *     writes the new revision, as 1 → 2 does; the first revision-4 writer
+ *     states its own. Every canvas stored before 4.6a is a whiteboard
+ *     (`Page.canvasKind`), so none holds an electrical record to carry.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -46,6 +54,10 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     },
     2: (meta) => {
         meta.set(CANVAS_META_REVISION, 3);
+    },
+    3: (meta) => {
+        meta.delete(CANVAS_META_TLDRAW_SCHEMA);
+        meta.set(CANVAS_META_REVISION, 4);
     },
 };
 

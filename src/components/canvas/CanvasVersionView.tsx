@@ -32,6 +32,7 @@ import { Skeleton } from '@inflect/ui/components/ui/skeleton';
 import { usePageVersionContent } from '@/components/pages/versions/use-page-versions';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
+import type { CanvasKind } from '@/lib/canvas/kind';
 import { computeCanvasDiff, type DiffClass } from '@/lib/canvas/diff';
 import { CANVAS_RECORDS_MAP, type CanvasRecord } from '@/lib/canvas/schema';
 import { useCurrentUserId } from '@/lib/tenant-context-provider';
@@ -62,9 +63,12 @@ export function CanvasVersionPreview({
     overlay = null,
     label,
     pageId,
+    canvasKind = 'whiteboard',
 }: {
     /** The canvas's page: its images are drawn from the page's preview route (4.4c). */
     pageId?: string;
+    /** The canvas's kind (4.6a): the records it admits, so an electrical design's symbols are drawn. */
+    canvasKind?: CanvasKind;
     records: readonly CanvasRecord[];
     readsItems: boolean;
     overlay?: ReadonlyMap<string, DiffClass> | null;
@@ -99,6 +103,7 @@ export function CanvasVersionPreview({
                     readsItems={readsItems}
                     files={pageId ? { pageId, attach: false } : null}
                     overlay={overlay}
+                    canvasKind={canvasKind}
                 />
             </PreviewBoundary>
         </section>
@@ -118,8 +123,10 @@ export function CanvasVersionCompare({
     toId,
     onChange,
     readsItems,
+    canvasKind = 'whiteboard',
 }: {
     pageId: string;
+    canvasKind?: CanvasKind;
     options: ReadonlyArray<CanvasVersionOption>;
     fromId: string;
     toId: string;
@@ -175,7 +182,7 @@ export function CanvasVersionCompare({
                 </div>
             ) : (
                 <div className="grid gap-default p-3 lg:grid-cols-[1fr_minmax(16rem,22rem)]">
-                    <CanvasVersionPreview pageId={pageId} records={next} readsItems={readsItems} overlay={diff.shapes} label={tCanvas('compareDrawing', { to: labelOf(toId) })} />
+                    <CanvasVersionPreview pageId={pageId} canvasKind={canvasKind} records={next} readsItems={readsItems} overlay={diff.shapes} label={tCanvas('compareDrawing', { to: labelOf(toId) })} />
                     <CanvasDiffOverlay diff={diff} base={base} next={next} />
                 </div>
             )}

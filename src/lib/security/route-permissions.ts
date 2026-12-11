@@ -1371,6 +1371,18 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Change the workspace's file limits and switch, each under the deployment's ceiling (decision 453).",
     },
     {
+        path: new RegExp(`^${T}\\/electrical-design-settings$`),
+        methods: ['GET'],
+        permission: 'admin.view',
+        note: 'Settings → Electrical design: whether the workspace offers electrical design canvases (4.6a, decision 411).',
+    },
+    {
+        path: new RegExp(`^${T}\\/electrical-design-settings$`),
+        methods: ['PUT'],
+        permission: 'admin.manage',
+        note: 'Turn electrical design on or off for the workspace (4.6a, decision 411).',
+    },
+    {
         path: new RegExp(`^${T}\\/file-usage$`),
         methods: ['GET'],
         permission: 'admin.view',

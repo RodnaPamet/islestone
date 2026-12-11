@@ -32,6 +32,10 @@
  *     (`schema-upgrade.ts`, 4.2c): the first writer states its schema.
  *   - Read-only (`readOnly`): the connection's access is `read`. A change
  *     the person makes anyway is put back from the document.
+ *   - The canvas kind (decision 401, 4.6a): a shape or binding the kind does
+ *     not admit (`kindAdmits`: a sticky on an electrical design canvas, an
+ *     electrical symbol on a whiteboard) is refused like a record the
+ *     schema refuses, locally and remotely, as the store path drops it.
  *
  * The binding never writes the store to IndexedDB or anywhere else: the
  * editor gets no `persistenceKey`. It depends on tldraw's store only through
@@ -53,8 +57,10 @@ import {
     canvasRecordForDoc,
     canvasRecordForStore,
     parseCanvasRecord,
+    kindAdmits,
     TldrawStoreSchemaSchema,
     tldrawSchemaKey,
+    type CanvasKind,
 } from './schema';
 
 /** A tldraw record, as far as the binding reads it. */
@@ -119,9 +125,12 @@ export function bindCanvas(options: {
     doc: Y.Doc;
     store: CanvasStoreLike;
     editable: boolean;
+    /** The canvas's kind (`Page.canvasKind`, decision 401); a whiteboard when absent. */
+    kind?: CanvasKind;
     onStatus?: (status: CanvasBindingStatus) => void;
 }): CanvasBinding {
     const { doc, store } = options;
+    const kind: CanvasKind = options.kind ?? 'whiteboard';
     const records = doc.getMap<unknown>(CANVAS_RECORDS_MAP);
     const meta = doc.getMap<unknown>(CANVAS_META_MAP);
     /** This binding's origin: its own transactions are not applied back. */
@@ -170,7 +179,7 @@ export function bindCanvas(options: {
     /** A remote value the canvas schema and tldraw's own both accept, or `null`. */
     const accept = (key: string, value: unknown): CanvasRecordLike | null => {
         const parsed = parseCanvasRecord(value);
-        if (!parsed.ok || parsed.record.id !== key) return null;
+        if (!parsed.ok || parsed.record.id !== key || !kindAdmits(kind, parsed.record)) return null;
         // An asset's file reference in the form tldraw's own validator takes (4.4c).
         const record = canvasRecordForStore(parsed.record) as unknown as CanvasRecordLike;
         try {
@@ -272,7 +281,7 @@ export function bindCanvas(options: {
         const stage = (id: string, record: CanvasRecordLike) => {
             if (!SYNCED_TYPES.has(record.typeName)) return;
             const parsed = parseCanvasRecord(canvasRecordForDoc(record));
-            if (parsed.ok) writes.set(id, parsed.record as unknown as CanvasRecordLike);
+            if (parsed.ok && kindAdmits(kind, parsed.record)) writes.set(id, parsed.record as unknown as CanvasRecordLike);
             else {
                 refusedNow += 1;
                 putBack.push(id);

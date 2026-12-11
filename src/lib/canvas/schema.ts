@@ -37,8 +37,13 @@
  *
  * Shape sets per canvas kind (decision 401): every shape stays registered
  * whatever the kind, so a canvas renders anywhere; a kind decides what the
- * toolbar offers and what the store path admits. 4.2 builds the whiteboard
- * only (`CANVAS_KINDS`); 4.6a adds the electrical design kind and stores it.
+ * toolbar offers and what the store path and the browser's binding admit
+ * (`CANVAS_KIND_SHAPES`, `CANVAS_KIND_BINDINGS`). 4.2 built the whiteboard;
+ * since 4.6a (revision 4) an electrical design canvas holds the electrical
+ * symbols (`islestone-electrical`), conductors (`islestone-conductor`) and
+ * the terminal bindings joining them (`islestone-terminal`), with text,
+ * frames and work item shapes; their props come from one table
+ * (`src/lib/electrical/spec.ts`), and the kind is `Page.canvasKind`.
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -48,15 +53,29 @@
  */
 import { z } from 'zod';
 
+import {
+    CONDUCTOR_SHAPE_TYPE,
+    conductorPropsSchema,
+    ELECTRICAL_SHAPE_TYPE,
+    electricalPropsSchema,
+    electricalText,
+    TERMINAL_BINDING_TYPE,
+    terminalBindingPropsSchema,
+    type ConductorShapeProps,
+    type ElectricalShapeProps,
+} from '@/lib/electrical/spec';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
+import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
 
 /**
  * Islestone's canvas schema revision (`PageContent.schemaRevision` of a
- * canvas). 1: 4.2b's whiteboard shapes; 2: 4.2c's work item shape. A stored
- * document at revision 1 is carried to 2 by the collaboration server when it
- * loads it (`upgradeCanvasDoc`, `schema-upgrade.ts`).
+ * canvas). 1: 4.2b's whiteboard shapes; 2: 4.2c's work item shape; 3:
+ * 4.4c's images; 4: 4.6a's electrical symbols, conductors and terminal
+ * bindings. A stored document at an earlier revision is carried forward by
+ * the collaboration server when it loads it (`upgradeCanvasDoc`,
+ * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 3;
+export const CANVAS_SCHEMA_REVISION = 4;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';
@@ -80,9 +99,12 @@ export const CANVAS_LIMITS = {
 export const CANVAS_LIST_DEPTH = 3;
 export type CanvasCap = 'shapes' | 'bindings' | 'workItemShapes';
 
-/** The canvas kinds (decision 401). 4.6a adds `electricalDesign`. */
-export const CANVAS_KINDS = ['whiteboard'] as const;
-export type CanvasKind = (typeof CANVAS_KINDS)[number];
+/**
+ * The canvas kinds (decision 401): a whiteboard, or an electrical design
+ * (4.6a). Stored as `Page.canvasKind` (`WHITEBOARD`, `ELECTRICAL_DESIGN`),
+ * chosen when the canvas is made and never changed.
+ */
+export { CANVAS_KINDS, canvasKindOf, type CanvasKind };
 
 /** The Work item shape's tldraw type (4.2c; ADR 0006 "Work item shape"). */
 export const WORK_ITEM_SHAPE_TYPE = 'workItem';
@@ -107,13 +129,35 @@ export const CANVAS_ATTACHMENT_ID_PATTERN = /^[a-z0-9]{20,40}$/;
 export const CANVAS_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
 
 /** The tldraw shape types the schema knows (all registered whatever the kind, decision 401). */
-export const CANVAS_SHAPE_TYPES = ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE] as const;
+export const CANVAS_SHAPE_TYPES = [
+    'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE,
+] as const;
 export type CanvasShapeType = (typeof CANVAS_SHAPE_TYPES)[number];
+/** The binding types the schema knows: a connector's (`arrow`) and a conductor end's (`islestone-terminal`, 4.6a). */
+export const CANVAS_BINDING_TYPES = ['arrow', TERMINAL_BINDING_TYPE] as const;
+export type CanvasBindingType = (typeof CANVAS_BINDING_TYPES)[number];
 
-/** The shapes each canvas kind admits on store and offers on its toolbar (decision 401). */
+/**
+ * The shapes each canvas kind admits on store and in the browser's binding,
+ * and offers on its toolbar (decision 401): a whiteboard the generic set
+ * (decision 388, images since 4.4c); an electrical design canvas the
+ * electrical symbols and conductors with text, frames and work item shapes.
+ */
 export const CANVAS_KIND_SHAPES: Record<CanvasKind, readonly CanvasShapeType[]> = {
-    whiteboard: CANVAS_SHAPE_TYPES,
+    whiteboard: ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE],
+    electricalDesign: ['text', 'frame', WORK_ITEM_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE],
 };
+/** The bindings each kind admits: a whiteboard's connectors, an electrical design's conductor ends. */
+export const CANVAS_KIND_BINDINGS: Record<CanvasKind, readonly CanvasBindingType[]> = {
+    whiteboard: ['arrow'],
+    electricalDesign: [TERMINAL_BINDING_TYPE],
+};
+/** Whether `kind` admits a shape or binding record (by its `typeName` and `type`); other records are every kind's. */
+export function kindAdmits(kind: CanvasKind, record: { typeName?: unknown; type?: unknown }): boolean {
+    if (record.typeName === 'shape') return (CANVAS_KIND_SHAPES[kind] as readonly unknown[]).includes(record.type);
+    if (record.typeName === 'binding') return (CANVAS_KIND_BINDINGS[kind] as readonly unknown[]).includes(record.type);
+    return true;
+}
 
 /** A shape's kind in Islestone's words (ADR 0006, "Canvas words of sub-phase 4.2"). */
 export const CANVAS_SHAPE_KIND = {
@@ -126,6 +170,8 @@ export const CANVAS_SHAPE_KIND = {
     line: 'LINE',
     workItem: 'WORK_ITEM',
     image: 'IMAGE',
+    [ELECTRICAL_SHAPE_TYPE]: 'ELECTRICAL_SYMBOL',
+    [CONDUCTOR_SHAPE_TYPE]: 'CONDUCTOR',
 } as const satisfies Record<CanvasShapeType, string>;
 export type CanvasShapeKind = (typeof CANVAS_SHAPE_KIND)[CanvasShapeType];
 
@@ -356,6 +402,9 @@ const shapeProps = {
         crop: z.object({ topLeft: vec, bottomRight: vec, isCircle: z.boolean().optional() }).strict().nullable(),
         flipX: z.boolean(), flipY: z.boolean(), altText: z.string().max(500),
     }).strict(),
+    // An electrical symbol and a conductor (4.6a): their props from the electrical spec's one table.
+    [ELECTRICAL_SHAPE_TYPE]: electricalPropsSchema,
+    [CONDUCTOR_SHAPE_TYPE]: conductorPropsSchema,
 } as const satisfies Record<CanvasShapeType, z.ZodType>;
 
 const shapeRecord = z.discriminatedUnion('type', [
@@ -368,6 +417,8 @@ const shapeRecord = z.discriminatedUnion('type', [
     z.object({ ...shapeBase, type: z.literal('line'), props: shapeProps.line }).strict(),
     z.object({ ...shapeBase, type: z.literal(WORK_ITEM_SHAPE_TYPE), props: shapeProps.workItem }).strict(),
     z.object({ ...shapeBase, type: z.literal(IMAGE_SHAPE_TYPE), props: shapeProps.image }).strict(),
+    z.object({ ...shapeBase, type: z.literal(ELECTRICAL_SHAPE_TYPE), props: shapeProps[ELECTRICAL_SHAPE_TYPE] }).strict(),
+    z.object({ ...shapeBase, type: z.literal(CONDUCTOR_SHAPE_TYPE), props: shapeProps[CONDUCTOR_SHAPE_TYPE] }).strict(),
 ]);
 
 /**
@@ -413,21 +464,22 @@ export function canvasRecordForDoc<T>(record: T): T {
     return withSrc(record, CANVAS_STORE_SRC_PREFIX, CANVAS_FILE_SRC_PREFIX);
 }
 
-const bindingRecord = z.object({
-    id: bindingId,
-    typeName: z.literal('binding'),
-    type: z.literal('arrow'),
-    fromId: shapeId,
-    toId: shapeId,
-    props: z.object({
-        terminal: z.enum(['start', 'end']),
-        normalizedAnchor: vec,
-        isExact: z.boolean(),
-        isPrecise: z.boolean(),
-        snap: z.enum(['center', 'edge-point', 'edge', 'none']),
+const bindingBase = { id: bindingId, typeName: z.literal('binding'), fromId: shapeId, toId: shapeId, meta: emptyMeta };
+const bindingRecord = z.discriminatedUnion('type', [
+    z.object({
+        ...bindingBase,
+        type: z.literal('arrow'),
+        props: z.object({
+            terminal: z.enum(['start', 'end']),
+            normalizedAnchor: vec,
+            isExact: z.boolean(),
+            isPrecise: z.boolean(),
+            snap: z.enum(['center', 'edge-point', 'edge', 'none']),
+        }).strict(),
     }).strict(),
-    meta: emptyMeta,
-}).strict();
+    // A conductor's end on a symbol's terminal (4.6a): which end, which terminal, nothing else.
+    z.object({ ...bindingBase, type: z.literal(TERMINAL_BINDING_TYPE), props: terminalBindingPropsSchema }).strict(),
+]);
 
 const documentRecord = z.object({
     id: z.literal('document:document'),
@@ -480,10 +532,12 @@ export function parseCanvasRecord(value: unknown): { ok: true; record: CanvasRec
             if ((value as { type?: unknown }).type !== 'image') return { ok: false, reason: 'type' };
             parsed = assetRecord.safeParse(value);
             break;
-        case 'binding':
-            if ((value as { type?: unknown }).type !== 'arrow') return { ok: false, reason: 'type' };
+        case 'binding': {
+            const type = (value as { type?: unknown }).type;
+            if (typeof type !== 'string' || !(CANVAS_BINDING_TYPES as readonly string[]).includes(type)) return { ok: false, reason: 'type' };
             parsed = bindingRecord.safeParse(value);
             break;
+        }
         case 'shape': {
             const type = (value as { type?: unknown }).type;
             if (typeof type !== 'string' || !(CANVAS_SHAPE_TYPES as readonly string[]).includes(type)) return { ok: false, reason: 'type' };
@@ -507,6 +561,11 @@ export function shapeText(record: CanvasShapeRecord): string {
             return record.props.name;
         case 'arrow':
             return record.props.text;
+        // An electrical symbol's designation and model (4.6a), a conductor's designation.
+        case ELECTRICAL_SHAPE_TYPE:
+            return electricalText(record.props as ElectricalShapeProps);
+        case CONDUCTOR_SHAPE_TYPE:
+            return (record.props as ConductorShapeProps).designation;
         // A work item shape holds no text: its title is the item's, read for each viewer.
         default:
             return '';

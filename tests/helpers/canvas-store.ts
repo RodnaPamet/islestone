@@ -2,7 +2,9 @@
  * A headless tldraw store for the canvas binding's tests (sub-phase 4.2b;
  * `docs/porting/maps/4.2.md`, "Concurrent saves"): `@tldraw/store` over
  * tldraw 3.15.6's own default shape and binding schemas (`@tldraw/tlschema`)
- * and the work item shape the editor registers (4.2c),
+ * and the shapes the editor registers beside them: the work item shape
+ * (4.2c), the electrical symbol, the conductor and its terminal binding
+ * (4.6a, the spec's generated tldraw validators),
  * no editor and no DOM, so the binding is driven exactly as the editor's
  * store drives it. A `put` outside `mergeRemoteChanges` is the person's own
  * change (`source: 'user'`).
@@ -11,6 +13,14 @@ import { Store } from '@tldraw/store';
 import { createTLSchema, defaultBindingSchemas, defaultShapeSchemas } from '@tldraw/tlschema';
 
 import { WORK_ITEM_SHAPE_PROPS, WORK_ITEM_SHAPE_TYPE } from '@/lib/canvas/schema';
+import {
+    CONDUCTOR_SHAPE_PROPS,
+    CONDUCTOR_SHAPE_TYPE,
+    ELECTRICAL_SHAPE_PROPS,
+    ELECTRICAL_SHAPE_TYPE,
+    TERMINAL_BINDING_PROPS,
+    TERMINAL_BINDING_TYPE,
+} from '@/lib/electrical/spec';
 import type { CanvasRecordLike, CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 
 export type HeadlessCanvasStore = CanvasStoreLike & {
@@ -28,8 +38,16 @@ function sortKeys(value: unknown): unknown {
 }
 
 export function headlessCanvasStore(): HeadlessCanvasStore {
-    // The editor registers the work item shape (4.2c) beside tldraw's own, as here.
-    const schema = createTLSchema({ shapes: { ...defaultShapeSchemas, [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS } }, bindings: defaultBindingSchemas });
+    // The editor registers the work item shape (4.2c) and the electrical ones (4.6a) beside tldraw's own, as here.
+    const schema = createTLSchema({
+        shapes: {
+            ...defaultShapeSchemas,
+            [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS },
+            [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
+            [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
+        },
+        bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
+    });
     const store = new Store({ schema, props: { defaultName: '', assets: {} as never, onMount() {} } });
     (store as unknown as { ensureStoreIsUsable(): void }).ensureStoreIsUsable();
     const like = store as unknown as HeadlessCanvasStore;

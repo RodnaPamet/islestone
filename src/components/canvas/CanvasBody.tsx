@@ -45,8 +45,9 @@
  */
 import type { HocuspocusProvider } from '@hocuspocus/provider';
 import dynamic from 'next/dynamic';
+import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
 import type * as Y from 'yjs';
 
 import Link from 'next/link';
@@ -57,6 +58,8 @@ import { usePageCollaboration } from '@/components/pages/editor/use-page-collabo
 import { usePageAttachments } from '@/components/pages/use-page-attachments';
 import type { CanvasAffordances } from '@/lib/canvas/work-items';
 import type { CanvasBindingStatus } from '@/lib/canvas/yjs-binding';
+import { canvasKindOf, type CanvasKind } from '@/lib/canvas/kind';
+import type { CanvasPageKind, CanvasStarter } from '@/lib/pages/types';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 import { useCurrentUserId, useTenantHref } from '@/lib/tenant-context-provider';
 
@@ -80,18 +83,18 @@ class CanvasBoundary extends Component<{ fallback: ReactNode; children: ReactNod
  * live document, its shapes' text in reading order (the store path's own
  * projection, loaded on demand so it is not in the route's first load).
  */
-function CanvasTextFallback({ doc, versionsHref }: { doc: Y.Doc; versionsHref: string }) {
+function CanvasTextFallback({ doc, versionsHref, kind }: { doc: Y.Doc; versionsHref: string; kind: CanvasKind }) {
     const tFallback = useTranslations('pages.canvas');
     const [texts, setTexts] = useState<string[]>([]);
     useEffect(() => {
         let gone = false;
         void import('@/lib/canvas/projection').then(({ projectCanvasDoc }) => {
-            if (!gone) setTexts(projectCanvasDoc(doc).texts);
+            if (!gone) setTexts(projectCanvasDoc(doc, kind).texts);
         });
         return () => {
             gone = true;
         };
-    }, [doc]);
+    }, [doc, kind]);
     return (
         <div className="space-y-tight p-6 text-sm text-content-muted" data-testid="canvas-failed">
             <p>{tFallback('failedToLoad')}</p>
@@ -138,6 +141,9 @@ export function CanvasBody({
     affordances,
     projectId = null,
     title = '',
+    canvasKind = null,
+    electrical = false,
+    starter = null,
 }: {
     pageId: string;
     /** The canvas's title: an export's file name (4.2d). */
@@ -149,12 +155,23 @@ export function CanvasBody({
     affordances?: CanvasAffordances | null;
     /** A project canvas's project. */
     projectId?: string | null;
+    /** The canvas's kind as stored (4.6a, decision 401); `null` reads as a whiteboard. */
+    canvasKind?: CanvasPageKind | null;
+    /** An electrical design canvas's side panel (4.6a, decision 411), asked on the server. */
+    electrical?: boolean;
+    /** A starter to draw when the canvas opens empty (4.6a, decision 412); the address's `?starter=` is dropped after. */
+    starter?: CanvasStarter | null;
 }) {
     const t = useTranslations('pages.canvas');
     const { theme } = useTheme();
     const userId = useCurrentUserId();
     const tenantHref = useTenantHref();
     const wide = useAtLeastMd();
+    const kind = canvasKindOf(canvasKind);
+    const pathname = usePathname();
+    // Once drawn (or found not wanted), the starter leaves the address, so a reload never asks again.
+    // Through the history API, which Next.js's router follows (no server round trip, nothing re-rendered).
+    const onStarterPlaced = useCallback(() => window.history.replaceState(null, '', pathname), [pathname]);
     const { doc, provider, status, access, full: refusedFull } = usePageCollaboration(pageId);
     // Whether the person may add images here (4.4c), asked on the server with the page's files.
     const files = usePageAttachments(pageId);
@@ -192,7 +209,7 @@ export function CanvasBody({
             {status === 'forbidden' ? null : (
                 <section aria-label={t('label')} className="h-[65vh] min-h-[24rem] w-full rounded-md border border-border-default">
                     {synced && doc && provider ? (
-                        <CanvasBoundary fallback={<CanvasTextFallback doc={doc} versionsHref={tenantHref(`/pages/${encodeURIComponent(pageId)}/versions`)} />}>
+                        <CanvasBoundary fallback={<CanvasTextFallback doc={doc} kind={kind} versionsHref={tenantHref(`/pages/${encodeURIComponent(pageId)}/versions`)} />}>
                             <CanvasEditor
                                 theme={theme === 'dark' ? 'dark' : 'light'}
                                 doc={doc}
@@ -204,6 +221,8 @@ export function CanvasBody({
                                 items={work && affordances ? { config: work.config, affordances, pageId, projectId } : null}
                                 tools={affordances ? { tidyUp: affordances.tidyUp, export: affordances.export, title } : null}
                                 files={{ pageId, attach: files.data?.viewer.attach === true }}
+                                canvasKind={kind}
+                                electrical={kind === 'electricalDesign' ? { tools: electrical, starter, onStarterPlaced } : null}
                             />
                         </CanvasBoundary>
                     ) : (

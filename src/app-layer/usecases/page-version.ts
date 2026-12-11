@@ -61,6 +61,7 @@ import { pageToHtml } from '@/lib/pages/page-html';
 import { pagePath } from '@/lib/pages/paths';
 import { pageTextLabels } from '@/lib/pages/text-labels';
 import { canvasContentRecords, canvasRecordTexts } from '@/lib/canvas/restore';
+import { canvasKindOf } from '@/lib/canvas/kind';
 import type { PageScope } from '@/lib/pages/types';
 import {
     CURRENT_VERSION_ID,
@@ -209,7 +210,7 @@ export async function getPageVersionContent(ctx: RequestContext, pageId: string,
         if (page.kind === 'CANVAS') {
             // The stored projection's records (decision 395); its texts in reading order, as the store wrote them.
             const records = [...(canvasContentRecords(version.contentJson) ?? new Map()).values()];
-            const doc = canvasDoc(canvasRecordTexts(records).map((text) => sanitizePlainText(text)).join('\n'));
+            const doc = canvasDoc(canvasRecordTexts(records, canvasKindOf(page.canvasKind)).map((text) => sanitizePlainText(text)).join('\n'));
             const refs = await resolveReferences(db, ctx, v, doc, false);
             return { id: version.id, number: version.number, markdown: pageToMarkdown(doc, refs, labels), html: pageToHtml(doc, refs, labels), canvas: { records } };
         }

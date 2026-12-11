@@ -536,6 +536,15 @@ enum PageKind {
   CANVAS
 }
 
+/// What a canvas holds (sub-phase 4.6a; ADR 0016 §10; ADR 0006 "Canvas kind";
+/// owner decision 401): the generic whiteboard shapes, or the electrical
+/// design symbols with text, frames and work item shapes. Chosen when the
+/// canvas is made and never changed (`page_canvas_kind_immutable`).
+enum CanvasKind {
+  WHITEBOARD
+  ELECTRICAL_DESIGN
+}
+
 /// How a page version was made (sub-phase 4.1e; ADR 0006 "Page version"; ADR
 /// 0015 §4; owner decision 349): automatically, when an editing session went
 /// quiet or after an hour of continued editing; saved by a person, with an

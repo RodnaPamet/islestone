@@ -19,17 +19,20 @@ import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
 import { canvasAffordances } from '@/app-layer/policies/canvas.policies';
+import { canvasKindOffer, electricalCanvasTools } from '@/app-layer/policies/electrical.policies';
 import { mayReadPages } from '@/app-layer/policies/page.policies';
 import { mayCreateWorkItems } from '@/app-layer/policies/recurrence.policies';
 import { mayReadWorkItems } from '@/app-layer/policies/work-item.policies';
 import { mayReadWorkConfig } from '@/app-layer/policies/work-config.policies';
 import type { RequestContext } from '@/app-layer/types';
+import { electricalDesignOn } from '@/app-layer/usecases/electrical-design-settings';
 import { getPage, getPageTree } from '@/app-layer/usecases/page';
 import { listPageVersions, printPage } from '@/app-layer/usecases/page-version';
 import { listProjects } from '@/app-layer/usecases/project';
 import { getWorkItemViewConfig } from '@/app-layer/usecases/work-item-views';
 import { isAppError } from '@/lib/errors/types';
 import type { CanvasAffordances } from '@/lib/canvas/work-items';
+import type { CanvasKindOffer } from '@/lib/electrical/types';
 import type { PageAffordances, PageChildren, PageDetail, PageScope, PageTreeOption } from '@/lib/pages/types';
 import type { PageVersionsData } from '@/lib/pages/versions';
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
@@ -57,6 +60,8 @@ export interface PageTreePageData {
     children: PageChildren;
     affordances: PageAffordances;
     trees: PageTreeOption[];
+    /** What "New canvas" offers (decision 401): an electrical design and the starter while the setting is on. */
+    canvasKinds: CanvasKindOffer;
 }
 
 /** Workspace pages (`keyPrefix` absent) or a project's Pages, by its key prefix. */
@@ -72,7 +77,8 @@ export async function pageTreePageContext(tenantSlug: string, keyPrefix: string 
             ref = { kind: 'project', projectId: project.id };
         }
         const tree = await getPageTree(ctx, ref);
-        return { ...tree, trees: await moveTrees(ctx, workspaceLabel) };
+        const canvasKinds = canvasKindOffer(ctx, tree.affordances.create && (await electricalDesignOn(ctx)));
+        return { ...tree, trees: await moveTrees(ctx, workspaceLabel), canvasKinds };
     });
 }
 
@@ -87,7 +93,7 @@ export async function pagePageContext(
     tenantSlug: string,
     pageId: string,
     workspaceLabel: string,
-): Promise<{ detail: PageDetail; trees: PageTreeOption[]; work: PageWorkContext | null; canvas: CanvasAffordances | null }> {
+): Promise<{ detail: PageDetail; trees: PageTreeOption[]; work: PageWorkContext | null; canvas: CanvasAffordances | null; electrical: boolean }> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
@@ -97,7 +103,10 @@ export async function pagePageContext(
         const canvas = detail.page.kind === 'CANVAS'
             ? canvasAffordances(ctx, { archived: detail.scope.kind === 'project' && detail.scope.archived })
             : null;
-        return { detail, trees: await moveTrees(ctx, workspaceLabel), work, canvas };
+        // An electrical design canvas's tool group and inspector (decision 411): the setting on and the canvas of that kind.
+        const electrical =
+            detail.page.canvasKind === 'ELECTRICAL_DESIGN' && electricalCanvasTools(ctx, { canvasKind: detail.page.canvasKind, settingOn: await electricalDesignOn(ctx) });
+        return { detail, trees: await moveTrees(ctx, workspaceLabel), work, canvas, electrical };
     });
 }
 
