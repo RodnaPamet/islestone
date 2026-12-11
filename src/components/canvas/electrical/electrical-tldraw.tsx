@@ -216,7 +216,9 @@ function Designation({ x, y, text, anchor = 'start' }: { x: number; y: number; t
     );
 }
 
-const SYSTEM_DASH: Record<TerminalSystem, string | undefined> = { DC: undefined, AC1: undefined, AC3: undefined, PE: '6 4', DATA: '2 4' };
+const SYSTEM_DASH: Record<TerminalSystem, string | undefined> = { DC: undefined, AC1: undefined, AC3: undefined, PE: '6 4', DATA: '2 4', MV: undefined };
+/** A conductor's line weight: a three-phase LV circuit heavier than DC or single-phase, an MV circuit (4.6f) heavier still. */
+const SYSTEM_WEIGHT: Record<TerminalSystem, number> = { DC: 2, AC1: 2, AC3: 3, PE: 2, DATA: 2, MV: 4 };
 
 function ConductorPath({ props }: { props: ConductorShapeProps }) {
     const points = conductorPath(props.start, props.end, props.route);
@@ -225,7 +227,7 @@ function ConductorPath({ props }: { props: ConductorShapeProps }) {
     const next = points[Math.floor((points.length - 1) / 2) + 1] ?? mid;
     return (
         <g data-conductor-system={props.system} data-route={props.route}>
-            <path d={d} fill="none" stroke="currentColor" strokeWidth={props.system === 'AC3' ? 3 : 2} strokeDasharray={SYSTEM_DASH[props.system]} strokeLinecap="round" strokeLinejoin="round" />
+            <path d={d} fill="none" stroke="currentColor" strokeWidth={SYSTEM_WEIGHT[props.system]} strokeDasharray={SYSTEM_DASH[props.system]} strokeLinecap="round" strokeLinejoin="round" />
             <Designation x={(mid.x + next.x) / 2 + 6} y={(mid.y + next.y) / 2 - 4} text={props.designation} />
         </g>
     );

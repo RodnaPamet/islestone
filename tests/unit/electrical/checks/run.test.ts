@@ -286,6 +286,196 @@ describe('runElectricalChecks', () => {
         );
     });
 
+    describe('utility scale (4.6f)', () => {
+        /** Three strings through a combiner box onto one MPPT input. */
+        const combined = (box: Record<string, unknown>, pv: Record<string, unknown> = {}) =>
+            drawing()
+                .symbol('shape:pv1', 'pv-string', { ...MODULE, modulesInSeries: 10, ...pv })
+                .symbol('shape:pv2', 'pv-string', { ...MODULE, modulesInSeries: 10, ...pv })
+                .symbol('shape:pv3', 'pv-string', { ...MODULE, modulesInSeries: 10, ...pv })
+                .symbol('shape:cmb', 'combiner-box', { inputs: 3, ...box })
+                .symbol('shape:inv', 'inverter', { ...INVERTER, maxShortCircuitCurrentA: 100, maxInputCurrentA: 100 })
+                .wire('shape:w1', ['shape:pv1', 'dc'], ['shape:cmb', 'in-1'], 'DC')
+                .wire('shape:w2', ['shape:pv2', 'dc'], ['shape:cmb', 'in-2'], 'DC')
+                .wire('shape:w3', ['shape:pv3', 'dc'], ['shape:cmb', 'in-3'], 'DC')
+                .wire('shape:w4', ['shape:cmb', 'out'], ['shape:inv', 'mppt-1'], 'DC');
+
+        it("judges a combiner box's rated DC voltage against the highest Voc,max on its circuit and its rated current against 1.25 × Σ Np × Isc", () => {
+            const ok = runElectricalChecks(combined({ ratedDcVoltageV: 1000, ratedCurrentA: 63 }).build(), BASIS);
+            const voltage = only(ok, 'combinerVoltage');
+            expect(voltage.status).toBe('withinLimits');
+            expect(voltage.figures).toEqual([{ name: 'vocMax', value: 406.26, unit: 'V' }]);
+            expect(voltage.limits).toEqual([{ name: 'ratedDcVoltageV', value: 1000, unit: 'V' }]);
+            expect(voltage.subjects).toEqual(['shape:cmb', 'shape:pv1', 'shape:pv2', 'shape:pv3']);
+            const current = only(ok, 'combinerCurrent');
+            expect(current.status).toBe('withinLimits');
+            expect(current.figures).toEqual([{ name: 'designCurrent', value: 51, unit: 'A' }]);
+            expect(current.inputs).toEqual([{ name: 'strings', value: 3 }, { name: 'iscA', value: 13.6, unit: 'A' }]);
+            expect(ELECTRICAL_CHECKS.combinerVoltage.basis).toEqual({ kind: 'standard', reference: 'IEC 62548-1:2023+AMD1:2025' });
+            expect(ELECTRICAL_CHECKS.combinerCurrent.basis).toEqual({ kind: 'standard', reference: 'IEC 62548-1:2023+AMD1:2025' });
+
+            const low = runElectricalChecks(combined({ ratedDcVoltageV: 400, ratedCurrentA: 50 }).build(), BASIS);
+            expect(only(low, 'combinerVoltage').status).toBe('warning');
+            expect(only(low, 'combinerCurrent').status).toBe('warning');
+            expect(warnedShapes(low.results).has('shape:cmb')).toBe(true);
+        });
+
+        it('says a combiner box without its ratings, strings or design basis is not checked, naming what it lacks', () => {
+            const bare = runElectricalChecks(combined({}).build());
+            expect(only(bare, 'combinerVoltage')).toMatchObject({ status: 'notChecked', missing: ['minDesignTempC', 'ratedDcVoltageV'] });
+            expect(only(bare, 'combinerCurrent')).toMatchObject({ status: 'notChecked', missing: ['ratedCurrentA'] });
+            const empty = runElectricalChecks(
+                drawing().symbol('shape:cmb', 'combiner-box', { ratedDcVoltageV: 1000, ratedCurrentA: 63 }).symbol('shape:inv', 'inverter', INVERTER).wire('shape:w', ['shape:cmb', 'out'], ['shape:inv', 'mppt-1'], 'DC').build(),
+                BASIS,
+            );
+            expect(only(empty, 'combinerVoltage')).toMatchObject({ status: 'notChecked', missing: ['strings'] });
+            expect(only(empty, 'combinerCurrent')).toMatchObject({ status: 'notChecked', missing: ['strings'] });
+            // A box nothing is joined to has no result (its connectivity is reported instead).
+            expect(of(runElectricalChecks(drawing().symbol('shape:cmb', 'combiner-box', { ratedDcVoltageV: 1000 }).build(), BASIS), 'combinerVoltage')).toEqual([]);
+        });
+
+        it("counts on a recombiner every string beneath it, and behind an optimiser checks neither rating", () => {
+            const d = combined({ ratedDcVoltageV: 1000, ratedCurrentA: 63 })
+                .symbol('shape:re', 'combiner-box', { inputs: 2, ratedDcVoltageV: 1000, ratedCurrentA: 200 })
+                .symbol('shape:pv4', 'pv-string', { ...MODULE, modulesInSeries: 10 })
+                .wire('shape:w5', ['shape:pv4', 'dc'], ['shape:re', 'in-2'], 'DC')
+                .build();
+            // Rewire: the first box's output into the recombiner, the recombiner onto the input.
+            const shapes = d.shapes.filter((s) => s.id !== 'shape:w4');
+            const bindings = d.bindings.filter((b) => b.fromId !== 'shape:w4');
+            const rewired = drawing();
+            rewired.shapes.push(...shapes);
+            rewired.bindings.push(...bindings);
+            rewired.wire('shape:w6', ['shape:cmb', 'out'], ['shape:re', 'in-1'], 'DC').wire('shape:w7', ['shape:re', 'out'], ['shape:inv', 'mppt-1'], 'DC');
+            const report = runElectricalChecks(rewired.build(), BASIS);
+            const reCurrent = of(report, 'combinerCurrent').find((r) => r.subjects[0] === 'shape:re')!;
+            expect(reCurrent.figures).toEqual([{ name: 'designCurrent', value: 68, unit: 'A' }]);
+            const boxCurrent = of(report, 'combinerCurrent').find((r) => r.subjects[0] === 'shape:cmb')!;
+            expect(boxCurrent.figures).toEqual([{ name: 'designCurrent', value: 51, unit: 'A' }]);
+
+            const optimised = drawing()
+                .symbol('shape:pv1', 'pv-string', { ...MODULE, modulesInSeries: 10 })
+                .symbol('shape:opt', 'optimiser')
+                .symbol('shape:cmb', 'combiner-box', { inputs: 2, ratedDcVoltageV: 1000, ratedCurrentA: 63 })
+                .wire('shape:w1', ['shape:pv1', 'dc'], ['shape:opt', 'dc-in'], 'DC')
+                .wire('shape:w2', ['shape:opt', 'dc-out'], ['shape:cmb', 'in-1'], 'DC')
+                .build();
+            const opt = runElectricalChecks(optimised, BASIS);
+            expect(only(opt, 'combinerVoltage')).toMatchObject({ status: 'notChecked', reason: 'optimiser' });
+            expect(only(opt, 'combinerCurrent')).toMatchObject({ status: 'notChecked', reason: 'optimiser' });
+        });
+
+        it('warns on a combiner box exactly when Voc,max passes its rating', () => {
+            assertFuzz(
+                fc.property(fc.integer({ min: 1, max: 40 }), fc.integer({ min: -40, max: 20 }), fc.integer({ min: 100, max: 1500 }), (ns, tMin, rating) => {
+                    const report = runElectricalChecks(combined({ ratedDcVoltageV: rating, ratedCurrentA: 63 }, { modulesInSeries: ns }).build(), { ...BASIS, minDesignTempC: tMin });
+                    expect(only(report, 'combinerVoltage').status).toBe(stringVocMax(ns, MODULE.vocV, MODULE.tempCoeffVocPctPerK, tMin) > rating ? 'warning' : 'withinLimits');
+                }),
+            );
+        });
+
+        it('joins an MV transformer to a ring main unit and MV switchgear with no warning, and calculates nothing on the MV side', () => {
+            const report = runElectricalChecks(
+                drawing()
+                    .symbol('shape:tr', 'mv-transformer', { ratedPowerKva: 2500, lvWindingVoltageV: 800, mvWindingVoltageKv: 20 })
+                    .symbol('shape:bus', 'busbar', { acSystem: 'AC3', taps: 1 })
+                    .symbol('shape:rmu', 'ring-main-unit', { ringSwitches: 2, transformerFeeders: 1 })
+                    .symbol('shape:sw', 'mv-switchgear', { incomingFeeders: 1, outgoingFeeders: 1 })
+                    .symbol('shape:cb', 'mv-circuit-breaker')
+                    .symbol('shape:ct', 'mv-current-transformer')
+                    .symbol('shape:relay', 'protection-relay')
+                    .symbol('shape:grid', 'mv-grid-connection', { networkVoltageKv: 20 })
+                    .wire('shape:w1', ['shape:bus', 'tap-1'], ['shape:tr', 'lv'], 'AC3')
+                    .wire('shape:w2', ['shape:tr', 'mv'], ['shape:rmu', 'feeder-1'], 'MV', { lengthM: 10, crossSectionMm2: '95', material: 'Al' })
+                    .wire('shape:w3', ['shape:rmu', 'ring-1'], ['shape:sw', 'out-1'], 'MV')
+                    .wire('shape:w4', ['shape:sw', 'in-1'], ['shape:ct', 'b'], 'MV')
+                    .wire('shape:w5', ['shape:ct', 'a'], ['shape:cb', 'b'], 'MV')
+                    .wire('shape:w6', ['shape:cb', 'a'], ['shape:grid', 'supply'], 'MV')
+                    .wire('shape:w7', ['shape:ct', 'data'], ['shape:relay', 'measuring'], 'DATA')
+                    .wire('shape:w8', ['shape:relay', 'trip'], ['shape:cb', 'trip'], 'DATA')
+                    .build(),
+                BASIS,
+            );
+            const connectivity = report.results.filter((r) => ELECTRICAL_CHECKS[r.check].group === 'connectivity');
+            expect(connectivity.filter((r) => !r.subjects.includes('shape:bus'))).toEqual([]);
+            const drops = of(report, 'voltageDrop').filter((r) => r.subjects[0] !== 'shape:w1');
+            expect(drops.map((r) => [r.subjects[0], r.status, r.reason])).toEqual(
+                ['shape:w2', 'shape:w3', 'shape:w4', 'shape:w5', 'shape:w6'].map((id) => [id, 'notChecked', 'mediumVoltage']),
+            );
+            expect(report.counts.warning).toBe(connectivity.filter((r) => r.status === 'warning').length);
+        });
+
+        it('warns when a medium-voltage conductor meets a low-voltage terminal, or a low-voltage one an MV terminal', () => {
+            const run = (system: 'AC3' | 'MV', a: [string, string], b: [string, string]) =>
+                of(
+                    runElectricalChecks(
+                        drawing().symbol('shape:tr', 'mv-transformer').symbol('shape:rmu', 'ring-main-unit').symbol('shape:db', 'distribution-board', { acSystem: 'AC3' }).wire('shape:w', a, b, system).build(),
+                    ),
+                    'systemMismatch',
+                );
+            expect(run('MV', ['shape:tr', 'mv'], ['shape:rmu', 'feeder-1'])).toEqual([]);
+            expect(run('MV', ['shape:tr', 'lv'], ['shape:rmu', 'feeder-1']).map((r) => [r.terminalId, r.reason])).toEqual([['lv', 'voltageLevel']]);
+            expect(run('AC3', ['shape:db', 'way-1'], ['shape:rmu', 'ring-1']).map((r) => [r.terminalId, r.reason])).toEqual([['ring-1', 'voltageLevel']]);
+            expect(run('MV', ['shape:tr', 'mv'], ['shape:tr', 'pe']).map((r) => r.reason)).toEqual(['earth']);
+        });
+
+        it('reports a relay joined to nothing as not connected, and warns of each of its measuring and trip terminals left free (decision 585)', () => {
+            const alone = runElectricalChecks(drawing().symbol('shape:relay', 'protection-relay').build());
+            expect(of(alone, 'unconnectedSymbol').map((r) => r.subjects)).toEqual([['shape:relay']]);
+            expect(of(alone, 'unconnectedTerminal')).toEqual([]);
+            // Wired to its current transformer and its breaker, the relay is warned of nothing.
+            const wired = runElectricalChecks(
+                drawing()
+                    .symbol('shape:relay', 'protection-relay')
+                    .symbol('shape:ct', 'mv-current-transformer')
+                    .symbol('shape:cb', 'mv-circuit-breaker')
+                    .wire('shape:w1', ['shape:ct', 'data'], ['shape:relay', 'measuring'], 'DATA')
+                    .wire('shape:w2', ['shape:relay', 'trip'], ['shape:cb', 'trip'], 'DATA')
+                    .build(),
+            );
+            expect(wired.results.filter((r) => r.status === 'warning' && r.subjects[0] === 'shape:relay')).toEqual([]);
+            // Every way of wiring some of its three terminals: a warning for exactly the required ones left free.
+            const ports = ['measuring', 'trip', 'comms'] as const;
+            const peer = { measuring: ['shape:ct', 'data'], trip: ['shape:cb', 'trip'], comms: ['shape:mon', 'data-1'] } as const;
+            assertFuzz(
+                fc.property(fc.subarray([...ports], { minLength: 1 }), (attached) => {
+                    let d = drawing()
+                        .symbol('shape:relay', 'protection-relay')
+                        .symbol('shape:ct', 'mv-current-transformer')
+                        .symbol('shape:cb', 'mv-circuit-breaker')
+                        .symbol('shape:mon', 'monitoring-device');
+                    for (const port of attached) d = d.wire(`shape:w-${port}`, ['shape:relay', port], [...peer[port]] as [string, string], 'DATA');
+                    const report = runElectricalChecks(d.build());
+                    const free = of(report, 'unconnectedTerminal')
+                        .filter((r) => r.subjects[0] === 'shape:relay')
+                        .map((r) => r.terminalId)
+                        .sort();
+                    expect(free).toEqual(['measuring', 'trip'].filter((port) => !attached.includes(port as (typeof ports)[number])));
+                    expect(of(report, 'unconnectedSymbol').filter((r) => r.subjects[0] === 'shape:relay')).toEqual([]);
+                }),
+            );
+        });
+
+        it("lets two transformers meet on a ring main unit's busbar", () => {
+            const two = (junction: boolean) =>
+                of(
+                    runElectricalChecks(
+                        (junction
+                            ? drawing().symbol('shape:rmu', 'ring-main-unit').wire('shape:w0', ['shape:tr1', 'mv'], ['shape:rmu', 'feeder-1'], 'MV')
+                            : drawing().wire('shape:w0', ['shape:tr1', 'mv'], ['shape:tr2', 'mv'], 'MV')
+                        )
+                            .symbol('shape:tr1', 'mv-transformer')
+                            .symbol('shape:tr2', 'mv-transformer')
+                            .wire('shape:w9', ['shape:tr2', 'mv'], junction ? ['shape:rmu', 'feeder-1'] : ['shape:tr1', 'mv'], 'MV')
+                            .build(),
+                    ),
+                    'outputsJoined',
+                );
+            expect(two(false).map((r) => r.subjects)).toEqual([['shape:tr1', 'shape:tr2']]);
+            expect(two(true)).toEqual([]);
+        });
+    });
+
     it('names every check it reports in the catalogue, each with a basis', () => {
         for (const id of ELECTRICAL_CHECK_IDS) expect(['drawing', 'manufacturer', 'standard']).toContain(ELECTRICAL_CHECKS[id].basis.kind);
         for (const id of ELECTRICAL_CHECK_IDS) expect(ELECTRICAL_CHECKS[id].group === 'connectivity').toBe(ELECTRICAL_CHECKS[id].basis.kind === 'drawing');

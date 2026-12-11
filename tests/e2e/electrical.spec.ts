@@ -34,6 +34,12 @@
  * canvas's embedded images (4.4c's path; no worker runs beside the E2E
  * server, so it stays "checking" and is not drawn); and a reload shows the
  * layout and its strings stored.
+ *
+ * The utility scale (4.6f, decision 400): the palette's "Medium voltage"
+ * group places an MV transformer and a ring main unit, the transformer's
+ * values are typed in its inspector (its MV winding refused below 1 kV),
+ * the checks report both symbols as not connected and judge nothing else on
+ * them, and a reload shows them stored.
  */
 import type { Page } from '@playwright/test';
 
@@ -372,6 +378,60 @@ test.describe('electrical design', () => {
                 await expect(layout).toHaveAttribute('data-to-scale', 'yes', { timeout: 5_000 });
                 await expect(layout.locator('[data-module][data-string^="shape:"]')).toHaveCount(12, { timeout: 5_000 });
                 await expect(layout).toContainText('Roof A', { timeout: 5_000 });
+            }).toPass({ timeout: 60_000 });
+        });
+    });
+
+    test('the utility scale: an MV transformer and a ring main unit placed from the palette, typed in the inspector, reported by the checks and kept', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const on = await page.request.put(`${base}/electrical-design-settings`, { data: { enabled: true } });
+        expect(on.status()).toBe(200);
+        const made = await page.request.post(`${base}/pages`, { data: { projectId: null, title: 'MV station', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } });
+        expect(made.status()).toBe(201);
+        const canvasId = ((await made.json()) as { id: string }).id;
+        const panel = page.getByRole('complementary', { name: 'Electrical design' });
+
+        await test.step('the Medium voltage group places an MV transformer, whose values are typed and bounded', async () => {
+            await page.goto(`/t/${slug}/pages/${canvasId}`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            await expect(panel.getByText('Medium voltage', { exact: true })).toBeVisible();
+            await panel.getByRole('button', { name: 'MV transformer', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(1);
+            const inspector = panel.getByRole('region', { name: 'MV transformer' });
+            await inspector.getByLabel('Designation').fill('T1');
+            await inspector.getByLabel('Designation').press('Enter');
+            const power = inspector.getByLabel('Rated apparent power (kVA)');
+            await power.fill('2500');
+            await power.press('Enter');
+            await expect(power).toHaveValue('2500');
+            const mv = inspector.getByLabel('MV winding voltage (kV)');
+            await mv.fill('0.4');
+            await mv.press('Enter');
+            // Below 1 kV is not medium voltage: the field refuses it and keeps nothing.
+            await expect(inspector.getByText('Between 1 and 52 kV.', { exact: true })).toBeVisible();
+            await mv.fill('20');
+            await mv.press('Enter');
+            await expect(mv).toHaveValue('20');
+        });
+
+        await test.step('a ring main unit placed beside it; the checks find both not connected', async () => {
+            await panel.getByRole('button', { name: 'Ring main unit', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(2);
+            await panel.getByRole('radio', { name: /Checks/ }).click();
+            const checks = panel.getByTestId('electrical-checks');
+            await expect(checks.getByRole('status')).toContainText('2 warnings,');
+            await expect(checks.getByRole('region', { name: 'Warnings' }).getByText('Symbol not connected')).toHaveCount(2);
+            await expect(regionOf(page).getByTestId('electrical-marker')).toHaveCount(2);
+        });
+
+        await test.step('a reload shows both stored, with the typed values', async () => {
+            await expect(async () => {
+                await page.reload();
+                await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+                await expect(regionOf(page).locator('.tl-shape')).toHaveCount(2, { timeout: 5_000 });
+                await expect(regionOf(page).locator('.tl-shape').filter({ hasText: 'T1' })).toHaveCount(1, { timeout: 5_000 });
             }).toPass({ timeout: 60_000 });
         });
     });
