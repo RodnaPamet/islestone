@@ -275,6 +275,9 @@ describe('the schema speaks ADR 0006', () => {
             'AttachmentSearchVector',
             'AuditLog',
             'AuditOutbox',
+            'AutomationCreatedWorkItem',
+            'AutomationExecution',
+            'AutomationRule',
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
@@ -334,6 +337,8 @@ describe('the schema speaks ADR 0006', () => {
             'StoredFileRemoval',
             'Team',
             'Tenant',
+            'TenantAutomationSettings',
+            'TenantAutomationUsage',
             'TenantCalendarSettings',
             'TenantCustomRole',
             'TenantElectricalDesignSettings',
@@ -374,7 +379,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(54);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(59);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

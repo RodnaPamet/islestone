@@ -74,6 +74,13 @@ const SENSITIVITY_HEURISTIC =
  * is encrypted or removed.
  */
 const NOT_SENSITIVE: Readonly<Record<string, string>> = {
+    // ── Automations (sub-phase 5.1a) ───────────────────────────────────
+    'AutomationRule.description':
+        'A rule\'s description, written by an admin as configuration and shown beside the rule (docs/porting/maps/5.1.md, "The model": plaintext, sanitised, never audited); the action\'s own text is the encrypted actionConfigJson.',
+    'AutomationExecution.failureReason':
+        'A closed code (DEPTH_LIMIT, LIMIT_REACHED, VERSION_CONFLICT …), CHECKed to ^[A-Z][A-Z_]{1,63}$ in migration 20270120120500; never a person\'s text.',
+    'AutomationExecution.failureDetail':
+        'The refusing usecase\'s own sentence, sanitised and cut to 500 (the map\'s "The model": no content); never a comment, a description or a value.',
     // ── Calendar sync (roadmap 3.3b, ADR 0011) ─────────────────────────
     'CalendarConnection.revokedReason':
         "A fixed code (ACCESS_WITHDRAWN or GRANT_INVALID, CHECKed in migration 20261218130100), never a provider's body.",

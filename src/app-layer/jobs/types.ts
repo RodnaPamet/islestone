@@ -441,6 +441,59 @@ export interface WorkItemSortKeyRebalancePayload {
     tenantId?: string;
 }
 
+// ─── Automation (sub-phase 5.1a; docs/porting/maps/5.1.md, "Jobs") ───
+
+/** An automation event as it travels through the queue: ids and enums only (the map's rule 6). */
+export interface SerializedAutomationEvent {
+    event: string;
+    tenantId: string;
+    entityType: string;
+    entityId: string;
+    actorUserId: string | null;
+    actorType: string | null;
+    /** ISO time the bus stamped. */
+    emittedAt: string;
+    stableKey: string;
+    data: Record<string, unknown>;
+}
+
+/**
+ * One event to match against the workspace's rules (on demand, enqueued by
+ * the bus after the commit that recorded the event, the map's rule 1).
+ * `targetRuleId` with `triggeredBy: 'MANUAL'` is a person's "Run again" of
+ * one execution's event for one rule (decision 623), audited by the usecase
+ * that enqueued it.
+ */
+export interface AutomationEventDispatchPayload {
+    tenantId: string;
+    event: SerializedAutomationEvent;
+    targetRuleId?: string;
+    triggeredBy?: 'EVENT' | 'MANUAL';
+    triggeredByUserId?: string;
+}
+
+/**
+ * A rule's Next rule or Otherwise rule (decision 612), enqueued by the
+ * dispatcher after an execution settles, with the rule's delay. The source
+ * execution names the cascade (decision 621).
+ */
+export interface AutomationRuleChainDispatchPayload {
+    tenantId: string;
+    ruleId: string;
+    sourceExecutionId: string;
+    branch: 'next' | 'otherwise';
+}
+
+/** Every 5 minutes: executions past their timeout, and stuck ones (decision 623). */
+export interface AutomationWatchdogPayload {
+    tenantId?: string;
+}
+
+/** 03:35 UTC: executions older than 90 days and spent usage counts (decision 628). */
+export interface AutomationExecutionPurgePayload {
+    tenantId?: string;
+}
+
 /**
  * Every key of `T` required to be PRESENT, keeping each key's own value type.
  *
@@ -501,6 +554,10 @@ export interface JobPayloadMap {
     'checklist-record-pdf-sweep': ChecklistRecordPdfSweepPayload;
     'checklist-record-send': ChecklistRecordSendPayload;
     'electrical-pack-pdf': ElectricalPackPdfPayload;
+    'automation-event-dispatch': AutomationEventDispatchPayload;
+    'automation-rule-chain-dispatch': AutomationRuleChainDispatchPayload;
+    'automation-watchdog': AutomationWatchdogPayload;
+    'automation-execution-purge': AutomationExecutionPurgePayload;
 }
 
 /** Union of all valid job names */
@@ -831,6 +888,37 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'fixed', delay: 0 },
         removeOnComplete: 200,
         removeOnFail: 500,
+    },
+    'automation-event-dispatch': {
+        // Three attempts for a database or queue error before any execution
+        // was claimed; a claimed execution is never run twice (the
+        // idempotency key's unique index), and an action is never retried
+        // automatically (decision 623).
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5_000 },
+        removeOnComplete: 500,
+        removeOnFail: 1000,
+    },
+    'automation-rule-chain-dispatch': {
+        // As the event dispatch: the chained execution's key (`<source>:next`)
+        // claims it once.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 5_000 },
+        removeOnComplete: 500,
+        removeOnFail: 1000,
+    },
+    'automation-watchdog': {
+        // The next sweep five minutes later is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 50,
+        removeOnFail: 100,
+    },
+    'automation-execution-purge': {
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
     },
 };
 

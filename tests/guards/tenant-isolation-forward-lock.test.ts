@@ -41,6 +41,11 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     RecipientList: 'tests/integration/recipient-lists.test.ts',
     // Sub-phase 4.5a: checklists and their three version tables.
     Checklist: 'tests/integration/checklists.test.ts',
+    AutomationRule: 'tests/integration/automations.test.ts',
+    AutomationExecution: 'tests/integration/automations.test.ts',
+    AutomationCreatedWorkItem: 'tests/integration/automations.test.ts',
+    TenantAutomationSettings: 'tests/integration/automations.test.ts',
+    TenantAutomationUsage: 'tests/integration/automations.test.ts',
     ChecklistVersion: 'tests/integration/checklists.test.ts',
     ChecklistSection: 'tests/integration/checklists.test.ts',
     ChecklistRecord: 'tests/integration/checklist-records.test.ts',

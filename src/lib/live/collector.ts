@@ -127,6 +127,12 @@ export class NoticeCollector {
     readonly intents: NoticeIntent[] = [];
     overflow = 0;
     resolved: ChangeNotice[] | null = null;
+    /**
+     * Work to run once the transaction has committed (sub-phase 5.1a, the
+     * map's rule 1): an automation event recorded inside the transaction is
+     * dispatched here, never before the commit and never after a rollback.
+     */
+    readonly afterCommit: Array<() => Promise<void> | void> = [];
 
     constructor(
         readonly tenantId: string,
@@ -194,6 +200,41 @@ export function recordNotice(db: unknown, tenantId: string, ...intents: NoticeIn
         else recordLiveNotices(intent.kind, 'unbound');
     }
     void publishNotices(tenantId, complete);
+}
+
+/**
+ * Run `fn` after the commit of the transaction `db` belongs to (sub-phase
+ * 5.1a: the automation bus). Answers `false` when no collecting wrapper bound
+ * `db` (an autocommit client, or a read context), so the caller does the work
+ * at once. Never throws.
+ */
+export function deferAfterCommit(db: unknown, tenantId: string, fn: () => Promise<void> | void): boolean {
+    const collector = collectorOf(db);
+    if (!collector || collector.mode === 'refuse') return false;
+    if (collector.tenantId !== tenantId) {
+        logger.warn('after-commit work for another workspace dropped', { component: 'change-notices' });
+        return true;
+    }
+    collector.afterCommit.push(fn);
+    return true;
+}
+
+/**
+ * After the commit: run the deferred work in the order it was recorded. Never
+ * throws (the write has committed; each piece logs its own failure).
+ */
+export async function runAfterCommit(collector: NoticeCollector): Promise<void> {
+    if (collector.mode === 'refuse') return;
+    for (const fn of collector.afterCommit.splice(0)) {
+        try {
+            await fn();
+        } catch (err) {
+            logger.warn('after-commit work failed', {
+                component: 'change-notices',
+                error: err instanceof Error ? err.message : String(err),
+            });
+        }
+    }
 }
 
 // ─── Before the commit: fill in what writers did not know ────────────

@@ -250,6 +250,17 @@ export function recordTimesheetDecided(attrs: { outcome: 'approved' | 'returned'
     counter('time.timesheets.decided', 'Timesheets decided by outcome').add(1, { outcome: attrs.outcome });
 }
 
+// ─── Automations (sub-phase 5.1a) ───
+
+/** An automation execution finished, by its status and failure code; never a workspace, a rule or a person. */
+export function recordAutomationExecution(attrs: { status: string; reason: string | null; triggeredBy: string }): void {
+    counter('automation.executions', 'Automation executions by status').add(1, {
+        status: attrs.status,
+        reason: attrs.reason ?? 'none',
+        triggered_by: attrs.triggeredBy,
+    });
+}
+
 // ════════════════════════════════════════════════════════════════════
 // OBSERVABLE GAUGES — active users (DAU / MAU), grouped by plan.
 //

@@ -19,6 +19,8 @@ import type { WorkflowStateCategory } from '@prisma/client';
 import { logEvent } from '../events/audit';
 import { TeamRepository } from '../repositories/TeamRepository';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
+import { emitWorkItemEvent } from '../automation/emit-item';
+import { resolveProjectVisibility } from '../policies/project-visibility';
 import { assertCanManageWorkConfig, assertCanReadWorkConfig } from '../policies/work-config.policies';
 import { keyBetween } from '../domain/fractional-index';
 import { isClosedCategory, stateTransitionEffects } from '../domain/workflow-state';
@@ -217,5 +219,20 @@ async function moveItemsBetweenStates(
     // `startedAt` is set only where none is (the first move into STARTED).
     const { startedAt: _first, ...effects } = stateTransitionEffects(from.category, to.category, { startedAt: now }, now);
     void _first;
-    return TeamRepository.moveItemsToState(db, ctx, from.id, { id: to.id, category: to.category }, effects, to.category === 'STARTED' ? now : null, locked);
+    // The live items as they are before the move, for their automation events
+    // (5.1a: the map's "The event contract", the missing state path). Every
+    // live project's items: a workspace admin deletes the state.
+    const live = await WorkItemRepository.listByIds(db, ctx, resolveProjectVisibility(ctx), [...locked]);
+    const moved = await TeamRepository.moveItemsToState(db, ctx, from.id, { id: to.id, category: to.category }, effects, to.category === 'STARTED' ? now : null, locked);
+    for (const item of live) {
+        await emitWorkItemEvent(
+            ctx,
+            'WORK_ITEM_STATE_CHANGED',
+            item,
+            item.version + 1,
+            { fromStateId: from.id, toStateId: to.id, fromCategory: from.category, toCategory: to.category },
+            db,
+        );
+    }
+    return moved;
 }

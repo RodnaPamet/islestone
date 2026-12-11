@@ -203,10 +203,12 @@ export type FixtureName =
     | 'recordCallerSigns'
     | 'recordRaeSigns'
     | 'annChecklistRecordBehind'
-    | 'ownChecklistRecordBehind';
+    | 'ownChecklistRecordBehind'
+    | 'freshRule'
+    | 'freshExecution';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
-export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists';
+export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations';
 
 export interface MatrixRow {
     /** Relative to `src/app/api/t/[tenantSlug]/`. */
@@ -262,6 +264,12 @@ function pageTusCreation(fileName: string, target: 'LISTED' | 'EMBEDDED' | 'COMM
 const TUS_PATCH = { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' };
 
 const READ = c('ok', 'ok', 'ok', 'ok', GUEST_DENIED, 'ok', 'ok');
+/** Reading automations (decision 616): Owners, Admins and Members; a Viewer holds no automations key. */
+const AUTOMATION_VIEW = c('ok', 'ok', 'ok', 'denied', GUEST_DENIED, 'ok', 'denied');
+/** A rule the matrix creates: a notice to the item's assignee on a new work item, which needs no further key. */
+function AUTOMATION_RULE_BODY(name: string) {
+    return { name, triggerEvent: 'WORK_ITEM_CREATED', actionType: 'NOTIFY', actionConfig: { words: 'A new item', roles: ['ASSIGNEE'] }, status: 'ENABLED' };
+}
 /**
  * A workspace checklist's change (4.5a): `checklists.manage` at the route, which Members and the narrowed member
  * hold, and `admin.manage` in the usecase, refused past the key with an audited 403.
@@ -1296,6 +1304,33 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             ifMatch: (s) => s.version!, body: () => ({ reason: 'Started by mistake' }), expect: MEMBER_WRITE,
         },
         { route: 'work-items/[workItemId]/checklist-records/route.ts', method: 'GET', key: 'work_items.view', subject: "the records against a work item", expect: READ },
+    ],
+    // Sub-phase 5.1a (decision 616): Owners and Admins build, Members view; a Viewer holds no automations key.
+    automations: [
+        { route: 'automation-rules/route.ts', method: 'GET', key: 'automations.view', subject: "the workspace's rules", fixture: 'freshRule', reveals: (s) => s.ruleId!, expect: AUTOMATION_VIEW },
+        { route: 'automation-rules/route.ts', method: 'POST', key: 'automations.manage', subject: 'a new rule', body: (s) => AUTOMATION_RULE_BODY(`Rule ${s.seq}`), expect: ADMIN },
+        { route: 'automation-rules/[ruleId]/route.ts', method: 'GET', key: 'automations.view', subject: 'a rule', fixture: 'freshRule', expect: AUTOMATION_VIEW },
+        {
+            route: 'automation-rules/[ruleId]/route.ts', method: 'PATCH', key: 'automations.manage', subject: "a rule's name", fixture: 'freshRule',
+            ifMatch: (s) => s.version!, body: (s) => ({ name: `Renamed ${s.seq}` }), expect: ADMIN,
+        },
+        { route: 'automation-rules/[ruleId]/route.ts', method: 'DELETE', key: 'automations.manage', subject: 'a rule archived', fixture: 'freshRule', expect: ADMIN },
+        { route: 'automation-rules/[ruleId]/executions/route.ts', method: 'GET', key: 'automations.view', subject: "a rule's execution log", fixture: 'freshExecution', reveals: (s) => s.executionId!, expect: AUTOMATION_VIEW },
+        {
+            route: 'automation-rules/[ruleId]/re-trigger/route.ts', method: 'POST', key: 'automations.manage', subject: 'a rule run again on an execution', fixture: 'freshExecution',
+            body: (s) => ({ executionId: s.executionId }), expect: ADMIN,
+        },
+        { route: 'automation-executions/route.ts', method: 'GET', key: 'automations.view', subject: "the workspace's execution log", fixture: 'freshExecution', reveals: (s) => s.executionId!, expect: AUTOMATION_VIEW },
+        { route: 'automation-executions/[executionId]/route.ts', method: 'GET', key: 'automations.view', subject: 'an execution', fixture: 'freshExecution', expect: AUTOMATION_VIEW },
+        {
+            route: 'automation-executions/[executionId]/route.ts', method: 'PATCH', key: 'automations.manage', subject: 'a pending execution cancelled', fixture: 'freshExecution',
+            body: () => ({ status: 'CANCELLED' }), expect: ADMIN,
+        },
+        { route: 'automation-settings/route.ts', method: 'GET', key: 'automations.view', subject: "the workspace's execution limits", expect: AUTOMATION_VIEW },
+        {
+            route: 'automation-settings/route.ts', method: 'PUT', key: 'automations.manage', subject: "the workspace's execution limits lowered",
+            body: () => ({ workspaceHourlyLimit: 4000, ruleHourlyLimit: 400 }), expect: ADMIN,
+        },
     ],
 };
 

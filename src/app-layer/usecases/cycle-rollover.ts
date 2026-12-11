@@ -19,6 +19,8 @@
  *
  * Written fresh for Islestone (docs/porting/maps/2.5.md, "Jobs").
  */
+import { emitAutomationEvent } from '../automation';
+import { emitWorkItemEvent } from '../automation/emit-item';
 import { logEvent } from '../events/audit';
 import { CycleRepository, type CycleRow } from '../repositories/CycleRepository';
 import { WorkItemRepository } from '../repositories/WorkItemRepository';
@@ -95,6 +97,11 @@ async function rolloverTeamInTx(db: PrismaTx, ctx: RequestContext, teamId: strin
                 ...(rollover === 'NEXT_CYCLE' && !next ? { noNextCycle: true } : {}),
             },
         });
+        await emitAutomationEvent(
+            ctx,
+            { event: 'CYCLE_COMPLETED', entityType: 'Cycle', entityId: cycle.id, stableKey: `${cycle.id}:completed`, data: { projectId: null, teamId } },
+            db,
+        );
     }
     return { created, closed, moved };
 }
@@ -118,6 +125,8 @@ async function moveUnfinishedInTx(db: PrismaTx, ctx: RequestContext, from: Cycle
                 detailsJson: { category: 'custom', event: 'cycle_changed', fromCycleId: from.id, toCycleId: to?.id ?? null, reason: 'rollover' },
                 metadata: { fromCycleId: from.id, toCycleId: to?.id ?? null, reason: 'rollover' },
             });
+            // As the system user: its events start at depth 0 (the map's "The event contract").
+            await emitWorkItemEvent(ctx, 'WORK_ITEM_CYCLE_CHANGED', r, r.version + 1, { fromCycleId: from.id, toCycleId: to?.id ?? null }, db);
         }
         if (count < page.length) return moved;
     }

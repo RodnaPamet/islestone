@@ -407,7 +407,7 @@ export async function processInboundEmail(input: { tenantId: string; inboundId: 
             actorUserId: ctx.userId,
             stableKey: created.id,
             data: { projectId: row.projectId, channel: 'EMAIL', status: 'PENDING', formId: null, workItemId: null, declineReason: null },
-        });
+        }, db);
         if (authenticated && c.fromAddress) {
             await enqueueEmail(db, {
                 tenantId: ctx.tenantId,

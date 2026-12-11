@@ -142,7 +142,9 @@ model Project {
   /// The project's checklists (4.5a); cascade with the purge.
   checklists           Checklist[]
   /// The project's checklist records (4.5b); cascade with the purge.
-  checklistRecords ChecklistRecord[]
+  checklistRecords     ChecklistRecord[]
+  /// The project's automation rules (5.1a, decision 616); cascade with the purge.
+  automationRule      AutomationRule[]
 
   @@unique([id, tenantId])
   /// Target of WorkItem's composite FK: an item's team is its project's team.
@@ -337,25 +339,27 @@ model WorkItem {
   recurrence     WorkItemRecurrence? @relation("RecurrenceOccurrences", fields: [recurrenceId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
   recurrenceRule WorkItemRecurrence? @relation("RecurrenceSource")
 
-  relationsFrom     WorkItemRelation[]    @relation("WorkItemRelationFrom")
-  relationsTo       WorkItemRelation[]    @relation("WorkItemRelationTo")
-  labels            WorkItemLabel[]
-  comments          Comment[]
-  watchers          WorkItemWatcher[]
-  links             WorkItemLink[]
-  customFieldValues CustomFieldValue[]
-  notifications     Notification[]
-  mentions          Mention[]
-  searchVectors     SearchVector[]
+  relationsFrom       WorkItemRelation[]          @relation("WorkItemRelationFrom")
+  relationsTo         WorkItemRelation[]          @relation("WorkItemRelationTo")
+  labels              WorkItemLabel[]
+  comments            Comment[]
+  watchers            WorkItemWatcher[]
+  links               WorkItemLink[]
+  customFieldValues   CustomFieldValue[]
+  notifications       Notification[]
+  mentions            Mention[]
+  searchVectors       SearchVector[]
   /// Its review rounds and reviewer rows (2.8a, ADR 0009).
-  reviewRounds      WorkItemReviewRound[]
-  reviewers         WorkItemReviewer[]
+  reviewRounds        WorkItemReviewRound[]
+  reviewers           WorkItemReviewer[]
   /// Time recorded on it (3.4b, ADR 0012).
-  timeEntries       TimeEntry[]
+  timeEntries         TimeEntry[]
   /// The pages whose bodies name it (4.1c, decision 353).
-  pageMentions      PageItemMention[]
+  pageMentions        PageItemMention[]
   /// Its attachments, and its comments' (4.4a, ADR 0017).
-  attachments       Attachment[]
+  attachments         Attachment[]
+  /// Items an automation rule made (5.1a, decision 626); the record goes with the item.
+  automationCreations AutomationCreatedWorkItem[]
 
   @@unique([tenantId, projectId, number])
   @@unique([id, tenantId])

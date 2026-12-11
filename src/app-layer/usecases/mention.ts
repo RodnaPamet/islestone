@@ -45,7 +45,7 @@ import { WorkItemWatcherRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
 import type { PrismaTx } from '@/lib/db-context';
 import { permissionsForMembership } from '@/lib/permissions';
-import { isTenantSystemUserId } from '@/lib/tenant-system-user';
+import { actsAsPerson } from '../policies/person-only.policies';
 
 export interface MentionSource {
     workItemId: string;
@@ -62,7 +62,7 @@ export interface MentionSource {
  * workspace's system user is nobody.
  */
 export function writesAsPerson(ctx: RequestContext): boolean {
-    return !ctx.apiKeyId && !isTenantSystemUserId(ctx.userId);
+    return actsAsPerson(ctx);
 }
 
 /**

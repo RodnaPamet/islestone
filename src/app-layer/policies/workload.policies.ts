@@ -20,10 +20,10 @@
  */
 import type { RequestContext } from '../types';
 import { forbidden } from '@/lib/errors/types';
-import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import type { WorkloadAffordances } from '@/lib/workload/types';
+import { actsAsPerson } from './person-only.policies';
 
-export type WorkloadViewer = Pick<RequestContext, 'permissions' | 'appPermissions'> & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId'>>;
+export type WorkloadViewer = Pick<RequestContext, 'permissions' | 'appPermissions'> & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId' | 'automation'>>;
 
 function key(ctx: WorkloadViewer, action: 'view' | 'time_off' | 'manage', coarse: boolean): boolean {
     if (!ctx.appPermissions) return coarse;
@@ -51,7 +51,7 @@ export function mayManageWorkload(ctx: WorkloadViewer): boolean {
  * the workspace's system user.
  */
 export function actsOnWorkloadAsPerson(ctx: WorkloadViewer): boolean {
-    return !ctx.apiKeyId && (ctx.actorType === undefined || ctx.actorType === 'USER') && !(ctx.userId && isTenantSystemUserId(ctx.userId));
+    return actsAsPerson(ctx);
 }
 
 /**

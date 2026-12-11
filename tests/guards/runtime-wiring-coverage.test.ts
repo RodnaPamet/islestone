@@ -71,6 +71,13 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'checklist-record-send':
         "One completed checklist record's bells and emails (sub-phase 4.5c, decision 475): dispatched by the file check's " +
         "continuation once the record's PDF check ended (afterChecklistRecordPdfCheck).",
+    'automation-event-dispatch':
+        'One automation event matched against the workspace\'s rules (sub-phase 5.1a): dispatched by the bus\'s ' +
+        "BullMQ dispatcher (bullmqAutomationDispatcher) after the commit that recorded the event, and by a person's " +
+        '"Run again" of one execution (retriggerAutomationExecution).',
+    'automation-rule-chain-dispatch':
+        "A rule's Next rule or Otherwise rule (sub-phase 5.1a, decision 612): dispatched by the automation engine " +
+        '(enqueueChainedRule) after an execution settles, with the rule\'s delay.',
 };
 
 function registeredExecutorJobsIn(src: string): string[] {

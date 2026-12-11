@@ -19,6 +19,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { CustomFieldType } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -462,6 +463,7 @@ export async function setWorkItemCustomFieldValue(
             },
             metadata: { fieldId: field.id, fieldName: field.name, fieldType: field.type, cleared: rows.length === 0 },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_FIELD_CHANGED', item, item.version + 1, { fieldId: field.id }, db);
     });
     return getWorkItem(ctx, workItemId);
 }

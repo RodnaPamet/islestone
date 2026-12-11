@@ -913,3 +913,54 @@ executorRegistry.register('electrical-pack-pdf', async (payload) => {
     const outcome = await processElectricalPackPdf(forwarded);
     return makeResult('electrical-pack-pdf', startedAt, startMs, 1, outcome === 'FILED' ? 1 : 0, 0, { outcome });
 });
+
+// ── Automations (sub-phase 5.1a) ───────────────────────────────────
+
+executorRegistry.register('automation-event-dispatch', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationEventDispatch } = await import('./automation');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        event: payload.event,
+        targetRuleId: payload.targetRuleId,
+        triggeredBy: payload.triggeredBy,
+        triggeredByUserId: payload.triggeredByUserId,
+    };
+    const r = await processAutomationEventDispatch(forwarded);
+    const recorded = r.outcomes.filter((o) => o.kind === 'recorded').length;
+    return makeResult('automation-event-dispatch', startedAt, startMs, r.matched, recorded, 0, { matched: r.matched, recorded });
+});
+
+executorRegistry.register('automation-rule-chain-dispatch', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationRuleChainDispatch } = await import('./automation');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        ruleId: payload.ruleId,
+        sourceExecutionId: payload.sourceExecutionId,
+        branch: payload.branch,
+    };
+    const r = await processAutomationRuleChainDispatch(forwarded);
+    const recorded = r?.kind === 'recorded' ? 1 : 0;
+    return makeResult('automation-rule-chain-dispatch', startedAt, startMs, 1, recorded, 0, { outcome: r?.kind === 'recorded' ? r.status : (r?.kind ?? 'not-run') });
+});
+
+executorRegistry.register('automation-watchdog', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationWatchdog } = await import('./automation');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAutomationWatchdog(forwarded);
+    return makeResult('automation-watchdog', startedAt, startMs, r.timedOut + r.neverStarted, r.timedOut + r.neverStarted, 0, { ...r });
+});
+
+executorRegistry.register('automation-execution-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationExecutionPurge } = await import('./automation');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAutomationExecutionPurge(forwarded);
+    return makeResult('automation-execution-purge', startedAt, startMs, r.executions, r.executions, 0, { ...r });
+});

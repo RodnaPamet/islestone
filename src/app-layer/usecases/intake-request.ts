@@ -204,7 +204,7 @@ export async function sendIntakeRequest(ctx: RequestContext, formId: string, raw
             actorUserId: ctx.userId,
             stableKey: row.id,
             data: { projectId: project.id, channel: 'INTERNAL_FORM', status: 'PENDING', formId: form.id, workItemId: null, declineReason: null },
-        });
+        }, db);
         return { row, keyPrefix: project.keyPrefix };
     });
     await notifyIntakeReceived(ctx, created.row, created.keyPrefix);
@@ -465,7 +465,8 @@ async function afterDecision(ctx: RequestContext, r: IntakeRequestDetailRow, sta
         entityType: 'IntakeRequest',
         entityId: r.id,
         actorUserId: ctx.userId,
-        stableKey: `${r.id}:${status}`,
+        // The decision's own version: a reopened and decided-again request is a new event.
+        stableKey: `${r.id}:v${r.version}`,
         data: {
             projectId: r.projectId,
             channel: r.channel,

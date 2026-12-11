@@ -24,6 +24,8 @@ import { SCHEDULED_JOBS } from '@/app-layer/jobs/schedules';
 const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'attachment-purge',
     'audit-outbox-flush',
+    'automation-execution-purge',
+    'automation-watchdog',
     'calendar-sync-dispatch',
     'checklist-record-pdf-sweep',
     'cycle-rollover',

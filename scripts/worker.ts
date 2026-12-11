@@ -168,6 +168,9 @@ log.info({ queueName: QUEUE_NAME, redisUrl: REDIS_URL.replace(/\/\/.*@/, '//***@
     const { initMailerFromEnv } = await import('../src/lib/mailer');
     initMailerFromEnv();
     log.info('mailer initialised');
+    // Automation events a job's own writes cause (5.1a): one dispatch job each.
+    const { installAutomationBusDispatcher } = await import('../src/app-layer/automation/bus-bootstrap');
+    installAutomationBusDispatcher('worker');
 })();
 
 // The Worker and its Redis connection are created inside bootstrap()

@@ -24,6 +24,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitAutomationEvent, type EmitAutomationEvent } from '../automation';
 import type { CheckResultValue, WorkItemPriority } from '@prisma/client';
 
 import { sha256Hex } from '../domain/checklist-version';
@@ -113,6 +114,33 @@ async function refuse(ctx: RequestContext, recordId: string, reason: string, mes
         metadataJson: { role: ctx.role },
     });
     throw forbidden(message);
+}
+
+/**
+ * A checklist record's automation event (5.1a, decision 618), recorded in the
+ * write's transaction and dispatched after its commit. Ids and enum values
+ * only: never a remark, a reason or a name.
+ */
+async function emitRecordEvent(
+    ctx: RequestContext,
+    db: PrismaTx,
+    event: 'CHECKLIST_RECORD_STARTED' | 'CHECK_RESULT_RECORDED' | 'CHECKLIST_SECTION_SIGNED' | 'CHECKLIST_RECORD_MOVED' | 'CHECKLIST_RECORD_COMPLETED' | 'CHECKLIST_RECORD_CANCELLED',
+    record: { id: string; projectId: string; checklistId: string; workItemId: string | null },
+    stableKey: string,
+    extra: Record<string, unknown> = {},
+): Promise<void> {
+    await emitAutomationEvent(
+        ctx,
+        {
+            event,
+            entityType: 'ChecklistRecord',
+            entityId: record.id,
+            stableKey,
+            ...(ctx.userId ? { actorUserId: ctx.userId } : {}),
+            data: { projectId: record.projectId, checklistId: record.checklistId, workItemId: record.workItemId, ...extra },
+        } as unknown as EmitAutomationEvent,
+        db,
+    );
 }
 
 function versionConflict(current: number): ConflictError {
@@ -775,6 +803,7 @@ export async function startChecklistRecord(ctx: RequestContext, input: StartChec
                 signerUserIds: signOffs.map((s) => s.signerUserId),
             },
         });
+        await emitRecordEvent(ctx, db, 'CHECKLIST_RECORD_STARTED', { id: row.id, projectId: project.id, checklistId: checklist.id, workItemId: input.workItemId ?? null }, `${row.id}:started`, { versionNumber: version.number });
         return row.id;
     });
     return getChecklistRecord(ctx, id);
@@ -927,6 +956,7 @@ export async function recordCheckResult(ctx: RequestContext, recordId: string, c
                     hasRemark: remark !== null,
                 },
             });
+            await emitRecordEvent(ctx, db, 'CHECK_RESULT_RECORDED', header, `${row.id}:v${row.version}`, { checkKey: check.checkKey, result: input.value });
 
             const afterState: State = { ...state, results: [...state.results.filter((r) => r.id !== row.id), row] };
             const after = judge(afterState);
@@ -991,6 +1021,7 @@ export async function signChecklistRecordSection(ctx: RequestContext, recordId: 
             detailsJson: { category: 'entity_lifecycle', entityName: 'ChecklistSignOff', operation: 'updated', changedFields: ['signedAt'] },
             metadata: { recordId: header.id, sectionKey: section.row.sectionKey, resultsHash },
         });
+        await emitRecordEvent(ctx, db, 'CHECKLIST_SECTION_SIGNED', header, `${section.signOff.id}:signed`, { sectionKey: section.row.sectionKey, signerUserId: ctx.userId });
         // A later section may have been waiting for this one, already complete.
         const signed = { ...section.signOff, signedByUserId: ctx.userId, signedAt: now, resultsHash };
         const after = judge({ ...state, signOffs: state.signOffs.map((s) => (s.id === signed.id ? signed : s)) });
@@ -1221,6 +1252,7 @@ export async function moveChecklistRecordToVersion(ctx: RequestContext, recordId
                 newCheckCount: plan.newCheckIds.length,
             },
         });
+        await emitRecordEvent(ctx, db, 'CHECKLIST_RECORD_MOVED', header, `${header.id}:moved:${to.number}`, { fromVersionNumber: header.versionNumber, toVersionNumber: to.number });
         // A sign-off the move put back in front of its signer rings again once its section is ready.
         const after = judge(await loadState(db, ctx, { id: header.id, versionId: to.id }));
         return { refused: false as const, rings: [...readySignOffIds(after)].map((signOffId) => ({ signOffId, kind: 'ready' as const })) };
@@ -1274,6 +1306,7 @@ export async function completeChecklistRecord(ctx: RequestContext, recordId: str
             detailsJson: { category: 'status_change', entityName: 'ChecklistRecord', fromStatus: 'STARTED', toStatus: 'COMPLETED' },
             metadata: { checklistId: header.checklistId, versionNumber: header.versionNumber, contentHash, checks: state.checks.length, signOffs: state.signOffs.length },
         });
+        await emitRecordEvent(ctx, db, 'CHECKLIST_RECORD_COMPLETED', header, `${header.id}:completed`);
     });
     // The filed PDF (4.5c), made in the worker after the commit; the PDF sweep
     // makes it if this enqueue is lost.
@@ -1305,6 +1338,7 @@ export async function cancelChecklistRecord(ctx: RequestContext, recordId: strin
             detailsJson: { category: 'status_change', entityName: 'ChecklistRecord', fromStatus: 'STARTED', toStatus: 'CANCELLED' },
             metadata: { checklistId: header.checklistId, versionNumber: header.versionNumber, hasReason: reason !== null },
         });
+        await emitRecordEvent(ctx, db, 'CHECKLIST_RECORD_CANCELLED', header, `${header.id}:cancelled`);
         return false;
     });
     if (refused) await refuse(ctx, recordId, 'RECORD_MANAGE_NOT_PERMITTED', 'Only the person who started the checklist record or a workspace admin can cancel it.');

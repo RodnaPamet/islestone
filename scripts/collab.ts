@@ -72,6 +72,9 @@ let internal: ReturnType<typeof createInternalServer> | null = null;
 async function bootstrap(): Promise<void> {
     await startupChecks();
     await initTelemetry();
+    // A page's store path emits PAGE_EDITED (5.1a, decision 634): enqueued here like the app's events.
+    const { installAutomationBusDispatcher } = await import('../src/app-layer/automation/bus-bootstrap');
+    installAutomationBusDispatcher('worker');
     if (UPGRADE_LIMIT_BYPASSED) log.warn('AUTH_TEST_MODE=1 and NEXT_TEST_MODE=1: the per-IP upgrade limit is off (the E2E server only)');
     collab = createCollabServer({
         allowedOrigin: new URL(APP_URL!).origin,

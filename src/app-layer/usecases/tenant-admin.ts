@@ -17,6 +17,7 @@
  *
  * @module usecases/tenant-admin
  */
+import { notifyAutomationCreatorLeft } from './automation-rule';
 import type { RequestContext } from '../types';
 import { assertCanReadWorkItems } from '../policies/work-item.policies';
 import {
@@ -788,6 +789,8 @@ export async function removeTenantMember(
     await emitReviewNotices(ctx, removed.reviewNotices);
     await emitSignOffRings(ctx, removed.signOffRings);
     await enqueueTeardowns(ctx.tenantId, removed.calendarConnections);
+    // The rules they created keep running as Automation; their managers hear of it (decision 631).
+    await notifyAutomationCreatorLeft(ctx, removed.userId);
     return { id: removed.id, userId: removed.userId };
 }
 

@@ -20,6 +20,7 @@
  * Every write is audited (`logEvent`, with the transaction client). Written
  * fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { WorkflowStateCategory } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -313,6 +314,7 @@ export async function setWorkItemMilestone(ctx: RequestContext, id: string, inpu
             detailsJson: { category: 'custom', event: 'milestone_changed', fromMilestoneId: item.milestoneId, toMilestoneId: to?.id ?? null },
             metadata: { fromMilestoneId: item.milestoneId, toMilestoneId: to?.id ?? null },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_MILESTONE_CHANGED', item, item.version + 1, { fromMilestoneId: item.milestoneId, toMilestoneId: to?.id ?? null }, db);
         return { changed: true as const, detail: to ? `milestone ${to.name}` : 'milestone cleared' };
     });
     const after = await getWorkItem(ctx, id);

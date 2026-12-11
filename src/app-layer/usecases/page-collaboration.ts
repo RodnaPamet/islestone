@@ -44,6 +44,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitPageEvent } from './page';
 import { logEvent } from '../events/audit';
 import { buildTenantSystemJobContext, resolveInitiatorContext, resolveMemberContext } from '../context-system';
 import { MembershipRepository } from '../repositories/MembershipRepository';
@@ -354,6 +355,15 @@ export async function storePageContent(input: {
                 metadata: editor.ctx ? undefined : { editorUserId: editor.userId },
             });
         }
+        if (editors.length > 0) {
+            // On the audit entry's window (decision 634): one per person and page in ten minutes.
+            const page = await PageRepository.getAny(db, sys, input.pageId);
+            if (page && !page.deletedAt) {
+                for (const editor of editors) {
+                    await emitPageEvent(editor.ctx ?? sys, db, 'PAGE_EDITED', page, `${page.id}:edited:${editor.userId}:${at.toISOString()}`, { editorUserId: editor.userId });
+                }
+            }
+        }
         return true;
     });
     // After the commit: the bells and emails of the new mentions (decision 364).
@@ -584,6 +594,9 @@ export async function storeCanvasContent(input: {
                     detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['content'] },
                     metadata: editor.ctx ? undefined : { editorUserId: editor.userId },
                 });
+                if (page && !page.deletedAt) {
+                    await emitPageEvent(editor.ctx ?? sys, db, 'PAGE_EDITED', page, `${page.id}:edited:${editor.userId}:${at.toISOString()}`, { editorUserId: editor.userId });
+                }
             }
             return true;
         });

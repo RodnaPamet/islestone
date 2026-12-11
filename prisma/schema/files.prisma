@@ -80,62 +80,64 @@ model StoredFile {
 /// One placement of a file (ADR 0006 "Attachment"; ADR 0002: a sub-resource of
 /// its parent, never a field or a link).
 model Attachment {
-  id              String              @id @default(cuid())
-  tenantId        String
+  id                String              @id @default(cuid())
+  tenantId          String
   /// `(storedFileId, tenantId)` → `StoredFile`, NO ACTION: a plain delete of
   /// a named stored file is refused, and the purge deletes attachments first,
   /// then the stored files no attachment names; a workspace's cascade passes
   /// (the check runs at the statement's end, as `WorkItem.milestoneId`'s).
-  storedFileId    String
-  parent          AttachmentParent
+  storedFileId      String
+  parent            AttachmentParent
   /// WORK_ITEM, and a COMMENT on an item (the comment's item).
-  workItemId      String?
+  workItemId        String?
   /// COMMENT: under `(commentId, workItemId, tenantId)` or `(commentId,
   /// pageId, tenantId)` → `Comment`, so the comment is its parent's own.
-  commentId       String?
+  commentId         String?
   /// PAGE, and a COMMENT on a page (the comment's page). Sub-phase 4.6g: an
   /// electrical design canvas's documentation pack PDF is a GENERATED
   /// attachment of its page; at most one live a page (the partial unique
   /// `Attachment_one_live_generated_per_page`, SQL only).
-  pageId          String?
-  intakeRequestId String?
+  pageId            String?
+  intakeRequestId   String?
   /// Sub-phase 4.5b: evidence of one check result (`parent` CHECK_RESULT);
   /// `(checkResultId, tenantId)` → `CheckResult`, cascading.
-  checkResultId   String?
+  checkResultId     String?
   /// Sub-phase 4.5c: a completed checklist record's PDF (`parent`
   /// CHECKLIST_RECORD, `placement` GENERATED); `(checklistRecordId,
   /// tenantId)` → `ChecklistRecord`, cascading. At most one live GENERATED
   /// attachment a record (the partial unique
   /// `Attachment_one_live_generated_per_record`, SQL only).
   checklistRecordId String?
-  placement       AttachmentPlacement @default(LISTED)
+  placement         AttachmentPlacement @default(LISTED)
   /// Sub-phase 4.6g (owner decision 593): a page's pack PDF only (CHECK), the
   /// underlays it drew and those it could not draw yet, `{ drawn, waiting }`
   /// as attachment ids, so its stale note reads their files' states.
   packUnderlaysJson Json?
   /// An actor stamp, no FK.
-  createdByUserId String
-  createdAt       DateTime            @default(now())
-  deletedAt       DateTime?
+  createdByUserId   String
+  createdAt         DateTime            @default(now())
+  deletedAt         DateTime?
   /// The delete group (the parent's, when the parent goes).
-  deletionId      String?
+  deletionId        String?
 
-  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  storedFile    StoredFile     @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  workItem      WorkItem?      @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  itemComment   Comment?       @relation("AttachmentItemComment", fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  pageComment   Comment?       @relation("AttachmentPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  page          Page?          @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  intakeRequest IntakeRequest? @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  checkResult   CheckResult?            @relation(fields: [checkResultId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
-  checklistRecord ChecklistRecord?      @relation(fields: [checklistRecordId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  tenant          Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  storedFile      StoredFile              @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  workItem        WorkItem?               @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  itemComment     Comment?                @relation("AttachmentItemComment", fields: [commentId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  pageComment     Comment?                @relation("AttachmentPageComment", fields: [commentId, pageId, tenantId], references: [id, pageId, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  page            Page?                   @relation(fields: [pageId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  intakeRequest   IntakeRequest?          @relation(fields: [intakeRequestId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  checkResult     CheckResult?            @relation(fields: [checkResultId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
+  checklistRecord ChecklistRecord?        @relation(fields: [checklistRecordId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)
   /// Sub-phase 4.5c: outbox rows that attach this file (the completed
   /// record's email); `ON DELETE SET NULL ("attachmentId")` in SQL.
-  outboxRows    NotificationOutbox[]
+  outboxRows      NotificationOutbox[]
   /// The stemmed words of its name (4.4b, decision 452): LISTED attachments of
   /// items and comments only.
-  searchVector  AttachmentSearchVector?
+  searchVector    AttachmentSearchVector?
 
+  /// The outbox's composite key names it (4.5c).
+  @@unique([id, tenantId])
   @@index([tenantId, workItemId, createdAt])
   @@index([tenantId, commentId])
   @@index([tenantId, pageId, placement])
@@ -149,41 +151,39 @@ model Attachment {
   @@index([tenantId, deletedAt])
   /// The search-index rebuild's keyset walk over a workspace's attachments (4.4b).
   @@index([tenantId, id])
-  /// The outbox's composite key names it (4.5c).
-  @@unique([id, tenantId])
 }
 
 /// An upload in flight (ADR 0006 "Upload").
 model FileUpload {
   /// The tus upload's id (4.4b).
-  id               String              @id @default(cuid())
-  tenantId         String
-  uploadedByUserId String
+  id                String              @id @default(cuid())
+  tenantId          String
+  uploadedByUserId  String
   /// The intended parent, checked again when the upload is claimed; plain
   /// columns: a parent gone by then ends the upload `PARENT_GONE`.
-  parent           AttachmentParent
-  workItemId       String?
-  commentId        String?
-  pageId           String?
-  intakeRequestId  String?
+  parent            AttachmentParent
+  workItemId        String?
+  commentId         String?
+  pageId            String?
+  intakeRequestId   String?
   /// Sub-phase 4.5b: the check result an evidence upload is for (no FK, as
   /// the other parent columns here).
-  checkResultId    String?
+  checkResultId     String?
   /// Sub-phase 4.5c: the checklist record a PDF is filed for (no FK).
   checklistRecordId String?
-  placement        AttachmentPlacement @default(LISTED)
+  placement         AttachmentPlacement @default(LISTED)
   /// ENCRYPTED (manifest), sanitised.
-  fileName         String
+  fileName          String
   /// From `Upload-Length` (deferred length refused); reserved on the usage row.
-  byteCount        BigInt
+  byteCount         BigInt
   /// When the last byte arrived (tus `onUploadFinish`); NULL while uploading.
-  completedAt      DateTime?
+  completedAt       DateTime?
   /// 24 hours after the upload started.
-  expiresAt        DateTime
+  expiresAt         DateTime
   /// Once claimed by the check; `(storedFileId, tenantId)` → `StoredFile`.
-  storedFileId     String?
-  failure          FileUploadFailure?
-  createdAt        DateTime            @default(now())
+  storedFileId      String?
+  failure           FileUploadFailure?
+  createdAt         DateTime            @default(now())
 
   tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   storedFile StoredFile? @relation(fields: [storedFileId, tenantId], references: [id, tenantId], onDelete: Cascade, onUpdate: NoAction)

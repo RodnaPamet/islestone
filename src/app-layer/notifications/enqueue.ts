@@ -25,6 +25,7 @@ import {
     buildWorkItemMentionedEmail,
     buildChecklistSignOffRequestedEmail,
     buildChecklistRecordCompletedEmail,
+    buildAutomationNoticeEmail,
     buildPageMentionedEmail,
     buildWorkItemReviewEmail,
     buildTimesheetReturnedEmail,
@@ -38,6 +39,7 @@ import {
     type WorkItemMentionedPayload,
     type ChecklistSignOffRequestedPayload,
     type ChecklistRecordCompletedPayload,
+    type AutomationNoticePayload,
     type PageMentionedPayload,
     type WorkItemReviewPayload,
     type TimesheetReturnedPayload,
@@ -82,6 +84,8 @@ export interface EmailPayloadByType {
     CHECKLIST_SIGN_OFF_REQUESTED: ChecklistSignOffRequestedPayload;
     /** Sub-phase 4.5c (decision 475): a completed checklist record, its PDF attached at send when it can be. */
     CHECKLIST_RECORD_COMPLETED: ChecklistRecordCompletedPayload;
+    /** Sub-phase 5.1a (decision 624): an automation rule's notice, when your preference is IMMEDIATE. */
+    AUTOMATION_NOTICE: AutomationNoticePayload;
 }
 
 type EmailPayloadMap = { [K in EmailNotificationType]: EmailPayloadByType[K] };
@@ -246,6 +250,8 @@ async function buildEmailContent(input: EnqueueEmailInput): Promise<EmailTemplat
             return buildChecklistSignOffRequestedEmail(input.payload);
         case 'CHECKLIST_RECORD_COMPLETED':
             return buildChecklistRecordCompletedEmail(input.payload);
+        case 'AUTOMATION_NOTICE':
+            return buildAutomationNoticeEmail(input.payload);
         case 'INTAKE_CONFIRM_ADDRESS':
             return buildIntakeRequesterEmail('CONFIRM', input.payload);
         case 'INTAKE_ACCEPTED':

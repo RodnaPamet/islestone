@@ -21,6 +21,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import { logEvent } from '../events/audit';
 import { assertFieldWrite } from './field-set';
 import { GoalRepository } from '../repositories/GoalRepository';
@@ -68,6 +69,7 @@ export async function setWorkItemGoal(ctx: RequestContext, id: string, input: { 
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['goalId'] },
             metadata: { fromGoalId: item.goalId, toGoalId: to?.id ?? null },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_GOAL_CHANGED', item, item.version + 1, { fromGoalId: item.goalId, toGoalId: to?.id ?? null }, db);
         return { changed: true as const, detail: to ? `goal ${to.title}` : 'goal cleared' };
     });
     const after = await getWorkItem(ctx, id);

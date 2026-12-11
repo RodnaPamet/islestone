@@ -151,8 +151,8 @@ function writers(root: string): Writer[] {
                 else if (callee === ATTACHMENT_CREATE) needs = 'replaceForSource';
                 else if (callee === ATTACHMENT_REMOVE) needs = 'removeForSource';
                 // A work item's versioned write (a goal's or an initiative's, 3.2a, and a
-                // time entry's, 3.4b, are not search sources: ADR 0008 indexes none of their descriptions).
-                else if (/(^|\.)updateVersioned$/.test(callee) && !/^(GoalRepository|InitiativeRepository|TimeEntryRepository)\./.test(callee)) {
+                // time entry's, 3.4b, and an automation rule's, 5.1a, are not search sources: ADR 0008 indexes none of their descriptions).
+                else if (/(^|\.)updateVersioned$/.test(callee) && !/^(GoalRepository|InitiativeRepository|TimeEntryRepository|AutomationRuleRepository)\./.test(callee)) {
                     const fn = enclosingFunctionName(node);
                     if (fn && /\bdescription\b/.test(fn.node.getText(sf))) needs = 'replaceForSource';
                 }

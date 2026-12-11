@@ -35,6 +35,7 @@ import { TIME_OFF_NOTIFICATION_TITLE, TIME_OFF_NOTIFICATION_TYPE } from '@/app-l
 import { PAGE_MENTION_NOTIFICATION_TITLE, PAGE_MENTION_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-mention';
 import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from '@/app-layer/notifications/page-comment';
 import { FILE_HELD_NOTIFICATION_COPY } from '@/app-layer/notifications/file-held';
+import { AUTOMATION_NOTIFICATION_COPY } from '@/app-layer/notifications/automation';
 import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
@@ -82,6 +83,8 @@ describe('the in-app type catalogue', () => {
             { type: CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE, title: CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE },
             // Sub-phase 4.5c: a completed checklist record (decision 475).
             { type: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE, title: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE },
+            // Sub-phase 5.1a: an automation's notice and the three rule bells (decisions 622 to 624 and 631).
+            ...Object.entries(AUTOMATION_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
         ]);
     });
 
@@ -107,6 +110,7 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/page-comment.ts',
             'src/app-layer/notifications/file-held.ts',
             'src/app-layer/notifications/checklist.ts',
+            'src/app-layer/notifications/automation.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

@@ -177,6 +177,14 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // audited, logged or search-indexed, and CHECKed to a ciphertext shape.
     // The manufacturer and model stay plaintext (decision 413), like titles.
     ElectricalEquipment: ['remark'],
+    // Automation rules (sub-phase 5.1a; docs/porting/maps/5.1.md, "Privacy,
+    // audit and encryption"): the action's configuration as one JSON
+    // document, as a project template's content, because a notice's words
+    // and a comment's body live in it; sanitised before it is serialised,
+    // never audited, logged or returned to a reader without `automations.view`,
+    // and CHECKed to a ciphertext shape. The rule's name and description stay
+    // plaintext (they are listed and searched by nobody).
+    AutomationRule: ['actionConfigJson'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

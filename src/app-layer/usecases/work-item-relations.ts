@@ -21,6 +21,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { WorkItemRelationType } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -122,6 +123,8 @@ export async function addWorkItemRelation(ctx: RequestContext, workItemId: strin
                 },
                 metadata: { relationId: relation.id, otherId: other.id },
             });
+            // A relation write bumps no version: keyed on the relation (the map's rule 6).
+            await emitWorkItemEvent(ctx, 'WORK_ITEM_RELATION_ADDED', self, self.version, { relationType: input.type, otherItemId: other.id }, db, `${self.id}:relation:${relation.id}:added`);
         }
         if (input.type === 'DUPLICATES') duplicateMove = await markDuplicateCancelled(db, ctx, v, from);
         return { relation, duplicateMove };
@@ -177,6 +180,8 @@ export async function removeWorkItemRelation(ctx: RequestContext, workItemId: st
             },
             metadata: { relationId },
         });
+        const otherItemId = relation.fromId === workItemId ? relation.toId : relation.fromId;
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_RELATION_REMOVED', item, item.version, { relationType: relation.type, otherItemId }, db, `${workItemId}:relation:${relation.id}:removed`);
         return { deleted: true };
     }));
 }

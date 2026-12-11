@@ -6,7 +6,7 @@ import { TENANT_TX_OPTIONS } from '@/lib/db/concurrency-limits';
 import type { PriorStateReader, SoftDeleteWriter } from './audit-context';
 import { runWithAuditContext } from './audit-context';
 import { KEK_BYPASS_SOURCES, isKekBypassSource } from './db/kek-bypass-sources';
-import { openNoticeCollector, publishCollectedNotices, refuseNotices, resolveCollectedNotices, type NoticeCollector } from './live/collector';
+import { openNoticeCollector, publishCollectedNotices, refuseNotices, resolveCollectedNotices, runAfterCommit, type NoticeCollector } from './live/collector';
 import { prisma, prismaRead } from './prisma';
 
 export type PrismaTx = Omit<
@@ -91,7 +91,9 @@ function priorStateReaderFor(tx: PrismaTx): PriorStateReader {
  * The change-notice collector's two steps around a transaction (sub-phase
  * 4.3a, owner decision 427): bound to the client before the callback runs,
  * resolved inside the transaction after it returns, published after the
- * commit. A throw skips both, so a rolled-back write never notifies.
+ * commit. A throw skips both, so a rolled-back write never notifies. The
+ * work deferred to after the commit (sub-phase 5.1a: automation events) runs
+ * after the notices, under the same rule.
  */
 async function withNotices<T>(
     tenantId: string,
@@ -102,7 +104,10 @@ async function withNotices<T>(
         collector = openNoticeCollector(tx, tenantId);
         return collector;
     });
-    if (collector) await publishCollectedNotices(collector);
+    if (collector) {
+        await publishCollectedNotices(collector);
+        await runAfterCommit(collector);
+    }
     return result;
 }
 

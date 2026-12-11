@@ -201,6 +201,7 @@ jest.mock('@/app-layer/jobs/register-schedules', () => ({ registerSchedules: jes
 // Dynamically imported by the worker's boot IIFE.
 jest.mock('@/lib/prisma', () => ({ prisma: {} }));
 jest.mock('@/lib/mailer', () => ({ initMailerFromEnv: jest.fn() }));
+jest.mock('@/app-layer/automation/bus-bootstrap', () => ({ installAutomationBusDispatcher: jest.fn() }));
 
 // ─── Booting the real worker module ────────────────────────────────────
 
