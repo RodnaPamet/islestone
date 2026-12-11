@@ -293,6 +293,7 @@ describe('the schema speaks ADR 0006', () => {
             'CycleSchedule',
             'Dashboard',
             'DashboardWidget',
+            'ElectricalEquipment',
             'FileUpload',
             'Goal',
             'Initiative',

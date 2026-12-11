@@ -37,6 +37,11 @@
  * circuit's conductors (`+`/`−`, `L1`–`L3`, `N`), and polarity and phase are
  * 4.6h's. IEC conventions and SI units only (decision 403).
  *
+ * Since 4.6b the table also says which symbols the equipment library's
+ * kinds are picked onto (`EQUIPMENT_KINDS`), which fields describe a design
+ * rather than a product (`perDesign`, never in the library), and lets such a
+ * symbol carry the entry its values were copied from (`equipmentId`).
+ *
  * Client-safe and pure. Written fresh for Islestone; the table's pattern is
  * `CUSTOM_FIELD_TYPE_SPECS`'s (`src/lib/work-items/custom-fields.ts`).
  */
@@ -83,10 +88,18 @@ export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
 export const ELECTRICAL_UNITS = ['V', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'ohm', 'count', 'ratio'] as const;
 export type ElectricalUnit = (typeof ELECTRICAL_UNITS)[number];
 
+/**
+ * A field's type, and (`perDesign`) whether it says how a design uses a piece
+ * of equipment rather than what the equipment is: its place, how many modules
+ * a string holds, which way an array faces, a meter's role and the current
+ * transformers it is wired to. Such a field never comes from the equipment
+ * library (4.6b, decision 413): picking an entry and "Update from library"
+ * leave it as the drawing has it.
+ */
 export type ElectricalFieldSpec =
-    | { kind: 'number'; unit: ElectricalUnit; min: number; max: number; integer?: boolean }
-    | { kind: 'enum'; options: readonly string[] }
-    | { kind: 'text'; max: number };
+    | { kind: 'number'; unit: ElectricalUnit; min: number; max: number; integer?: boolean; perDesign?: true }
+    | { kind: 'enum'; options: readonly string[]; perDesign?: true }
+    | { kind: 'text'; max: number; perDesign?: true };
 
 const LV_DC_V = { kind: 'number', unit: 'V', min: 0, max: 1_500 } as const;
 const LV_AC_V = { kind: 'number', unit: 'V', min: 0, max: 1_000 } as const;
@@ -108,7 +121,7 @@ const POLES = { kind: 'number', unit: 'count', min: 1, max: 4, integer: true } a
 export const ELECTRICAL_FIELDS = {
     manufacturer: TEXT,
     model: TEXT,
-    location: TEXT,
+    location: { ...TEXT, perDesign: true },
     // A PV module's datasheet at STC (on a module, a string and an array).
     pmaxWp: { kind: 'number', unit: 'Wp', min: 0, max: 2_000 },
     vocV: LV_DC_V,
@@ -123,10 +136,10 @@ export const ELECTRICAL_FIELDS = {
     bifacialFactor: { kind: 'number', unit: 'ratio', min: 0, max: 1 },
     moduleWidthMm: { kind: 'number', unit: 'mm', min: 0, max: 10_000 },
     moduleHeightMm: { kind: 'number', unit: 'mm', min: 0, max: 10_000 },
-    modulesInSeries: { kind: 'number', unit: 'count', min: 1, max: 100, integer: true },
-    stringsInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true },
-    azimuthDeg: { kind: 'number', unit: 'deg', min: 0, max: 360 },
-    tiltDeg: { kind: 'number', unit: 'deg', min: 0, max: 90 },
+    modulesInSeries: { kind: 'number', unit: 'count', min: 1, max: 100, integer: true, perDesign: true },
+    stringsInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true, perDesign: true },
+    azimuthDeg: { kind: 'number', unit: 'deg', min: 0, max: 360, perDesign: true },
+    tiltDeg: { kind: 'number', unit: 'deg', min: 0, max: 90, perDesign: true },
     // Module-level power electronics.
     ratedInputPowerW: { kind: 'number', unit: 'W', min: 0, max: 10_000 },
     inputVoltageMinV: LV_DC_V,
@@ -177,15 +190,16 @@ export const ELECTRICAL_FIELDS = {
     chemistry: { kind: 'enum', options: ['LFP', 'NMC', 'lead-acid', 'other'] },
     usableEnergyKwh: { kind: 'number', unit: 'kWh', min: 0, max: 1_000_000 },
     nominalVoltageV: LV_DC_V,
-    modulesInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true },
+    modulesInParallel: { kind: 'number', unit: 'count', min: 1, max: 1_000, integer: true, perDesign: true },
     // Boards and busbars.
     ways: { kind: 'number', unit: 'count', min: 1, max: 96, integer: true },
     busbarRatingA: CURRENT,
     taps: { kind: 'number', unit: 'count', min: 1, max: 24, integer: true },
     // Metering.
-    meterRole: { kind: 'enum', options: ['generation', 'bidirectional', 'operator'] },
-    ctPrimaryA: CURRENT,
-    ctSecondaryA: { kind: 'enum', options: ['1', '5'] },
+    meterRole: { kind: 'enum', options: ['generation', 'bidirectional', 'operator'], perDesign: true },
+    // The current transformers' ratio a meter or a transformer is installed with.
+    ctPrimaryA: { ...CURRENT, perDesign: true },
+    ctSecondaryA: { kind: 'enum', options: ['1', '5'], perDesign: true },
     // The grid.
     earthingSystem: { kind: 'enum', options: ['TN-S', 'TN-C-S', 'TT', 'IT'] },
     networkOperator: TEXT,
@@ -556,8 +570,53 @@ export function isElectricalSymbolId(value: unknown): value is ElectricalSymbolI
     return typeof value === 'string' && Object.prototype.hasOwnProperty.call(ELECTRICAL_SYMBOLS, value);
 }
 
-/** The electrical shape's props as stored: the symbol, its designation, and the symbol's own fields (each optional). */
-export type ElectricalShapeProps = { symbol: ElectricalSymbolId; designation: string } & Partial<Record<ElectricalFieldName, number | string>>;
+// ─── The equipment library's kinds (4.6b) ─────────────────────────────────
+
+/**
+ * The equipment library's kinds (decision 413; `docs/electrical.md`, "The
+ * equipment library"): each is a symbol whose spec carries a manufacturer and
+ * a model, and names the symbols an entry of it is picked onto. A PV module's
+ * datasheet goes onto a module, a string or an array (strings are what an
+ * SLD draws); every other kind onto its own symbol. A protective device, a
+ * board, a busbar, a current transformer, the grid connection, a load and the
+ * earthing carry no manufacturer or model (the 4.6 map's bill of materials
+ * counts protective devices by rating), so they have no kind. An entry holds
+ * the kind's symbol's fields less its per-design ones (`perDesign`).
+ */
+export const EQUIPMENT_KINDS = {
+    'pv-module': ['pv-module', 'pv-string', 'pv-array'],
+    optimiser: ['optimiser'],
+    'combiner-box': ['combiner-box'],
+    inverter: ['inverter'],
+    'hybrid-inverter': ['hybrid-inverter'],
+    'charge-controller': ['charge-controller'],
+    battery: ['battery'],
+    meter: ['meter'],
+    'monitoring-device': ['monitoring-device'],
+    generator: ['generator'],
+    'ev-charger': ['ev-charger'],
+} as const satisfies Partial<Record<ElectricalSymbolId, readonly ElectricalSymbolId[]>>;
+export type EquipmentKind = keyof typeof EQUIPMENT_KINDS;
+export const EQUIPMENT_KIND_IDS = Object.keys(EQUIPMENT_KINDS) as EquipmentKind[];
+
+export function isEquipmentKind(value: unknown): value is EquipmentKind {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(EQUIPMENT_KINDS, value);
+}
+/** The kinds whose entries may be picked onto `symbol` (none for a symbol no kind names). */
+export function equipmentKindsFor(symbol: string): EquipmentKind[] {
+    return EQUIPMENT_KIND_IDS.filter((kind) => (EQUIPMENT_KINDS[kind] as readonly string[]).includes(symbol));
+}
+/** The symbols a library entry may be picked onto: they alone carry `equipmentId`. */
+const EQUIPMENT_SYMBOLS: ReadonlySet<string> = new Set(EQUIPMENT_KIND_IDS.flatMap((kind) => EQUIPMENT_KINDS[kind] as readonly string[]));
+/** The library entry a symbol's values were copied from (`ElectricalEquipment.id`). */
+export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The electrical shape's props as stored: the symbol, its designation, the
+ * symbol's own fields (each optional) and, on a symbol a library kind is
+ * picked onto, the entry its values were copied from (4.6b; decision 413).
+ */
+export type ElectricalShapeProps = { symbol: ElectricalSymbolId; designation: string; equipmentId?: string } & Partial<Record<ElectricalFieldName, number | string>>;
 
 /** A symbol's terminals for its props (`[]` for an unknown symbol). */
 export function electricalTerminals(props: { symbol: string } & ElectricalValues): TerminalSpec[] {
@@ -628,11 +687,19 @@ function zodOf(spec: ElectricalFieldSpec): z.ZodType<number | string> {
     }
 }
 
+/** One field's value as Islestone validates it, within its bounds (the equipment library's values too, 4.6b). */
+export function electricalFieldSchema(name: ElectricalFieldName): z.ZodType<number | string> {
+    return zodOf(ELECTRICAL_FIELDS[name]);
+}
+
+const equipmentIdSchema = z.string().regex(EQUIPMENT_ID_PATTERN);
+
 const symbolSchemas = ELECTRICAL_SYMBOL_IDS.map((symbol) =>
     z
         .object({
             symbol: z.literal(symbol),
             designation,
+            ...(EQUIPMENT_SYMBOLS.has(symbol) ? { equipmentId: equipmentIdSchema.optional() } : {}),
             ...Object.fromEntries(symbolFields(symbol).map((f) => [f.name, zodOf(ELECTRICAL_FIELDS[f.name]).optional()])),
         })
         .strict(),
@@ -705,6 +772,7 @@ const isDesignation = (v: unknown) => typeof v === 'string' && v.length <= ELECT
 export const ELECTRICAL_SHAPE_PROPS: Record<string, ElectricalPropValidator<unknown>> = {
     symbol: check('an electrical symbol', isElectricalSymbolId),
     designation: check('a designation', isDesignation),
+    equipmentId: check('an equipment library id', optional((v) => typeof v === 'string' && EQUIPMENT_ID_PATTERN.test(v))),
     ...Object.fromEntries(Object.entries(ELECTRICAL_FIELDS).map(([name, spec]) => [name, check(`a valid ${name}`, optional(fieldCheck(spec)))])),
 };
 

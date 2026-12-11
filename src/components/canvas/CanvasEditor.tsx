@@ -89,7 +89,9 @@
  * setting on (`electrical`, asked on the server) shows the side panel
  * (`electrical/ElectricalPanel.tsx`: the palette and the inspector) beside
  * the canvas, never over it; a new one asked for the "Solar single-line
- * diagram" draws it as the person's own edit when it opens empty.
+ * diagram" draws it as the person's own edit when it opens empty. Since 4.6b
+ * the inspector offers the workspace's equipment library (decision 413):
+ * picking an entry copies its values onto the symbol as the person's edit.
  *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
  * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
@@ -1182,6 +1184,7 @@ function CanvasEditorBody({
                         onConductorTool={() => editorRef.current?.setCurrentTool(conductorToolActive ? 'select' : CONDUCTOR_TOOL_ID)}
                         onChange={changeElectrical}
                         onTurn={turnSymbol}
+                        library
                     />
                 )}
             </div>

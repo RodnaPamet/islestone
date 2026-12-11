@@ -31,6 +31,12 @@
  *     writes the new revision, as 1 → 2 does; the first revision-4 writer
  *     states its own. Every canvas stored before 4.6a is a whiteboard
  *     (`Page.canvasKind`), so none holds an electrical record to carry.
+ *   - 4 → 5 (4.6b): revision 5 admits `equipmentId` on the symbols the
+ *     equipment library's entries are picked onto (decision 413) and changes
+ *     nothing else, so every revision-4 record is a revision-5 record as it
+ *     stands. tldraw's serialised schema does not change (a prop added to a
+ *     shape's validator adds no migration sequence), so the stored one is
+ *     kept and the step writes the new revision alone, as 2 → 3 does.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -58,6 +64,9 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     3: (meta) => {
         meta.delete(CANVAS_META_TLDRAW_SCHEMA);
         meta.set(CANVAS_META_REVISION, 4);
+    },
+    4: (meta) => {
+        meta.set(CANVAS_META_REVISION, 5);
     },
 };
 

@@ -7,6 +7,11 @@
  * a symbol placed from the palette is inspected and its value typed; and a
  * reload shows what was stored. Every request the page makes goes to the
  * app's own origin (decisions 382 and 383).
+ *
+ * The equipment library (4.6b, decision 413): an entry added in Settings is
+ * picked in a string's inspector and its values copied onto the shape; a
+ * later change to the entry changes nothing on the canvas until "Update from
+ * library" copies it again.
  */
 import type { Page } from '@playwright/test';
 
@@ -90,5 +95,59 @@ test.describe('electrical design', () => {
         });
 
         expect(outside).toEqual([]);
+    });
+
+    test('the equipment library: an entry added in Settings is picked onto a string, and copied again only on "Update from library"', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+
+        await test.step('the setting on, and an entry added in Settings', async () => {
+            const on = await page.request.put(`/api/t/${slug}/electrical-design-settings`, { data: { enabled: true } });
+            expect(on.status()).toBe(200);
+            await page.goto(`/t/${slug}/settings/electrical-equipment`);
+            await page.getByRole('button', { name: 'Equipment', exact: true }).click();
+            const dialog = page.getByRole('dialog', { name: 'Add equipment' });
+            await dialog.getByLabel(/^Manufacturer/).fill('Example Solar');
+            await dialog.getByLabel(/^Model/).fill('ES-440');
+            await dialog.getByLabel('Maximum power (STC) (Wp)').fill('440');
+            await dialog.getByLabel('Open-circuit voltage (V)').fill('49,5');
+            const created = page.waitForResponse((r) => r.url().endsWith('/electrical-equipment') && r.request().method() === 'POST');
+            await dialog.getByRole('button', { name: 'Add equipment' }).click();
+            expect((await created).status()).toBe(201);
+            await expect(page.getByTestId('settings-equipment-table').getByText('Example Solar')).toBeVisible();
+        });
+
+        let entryId = '';
+        await test.step('picked in a string\'s inspector, its values copied onto the shape', async () => {
+            const made = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId: null, title: 'Library SLD', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } });
+            expect(made.status()).toBe(201);
+            const { id } = (await made.json()) as { id: string };
+            await page.goto(`/t/${slug}/pages/${id}`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            const panel = page.getByRole('complementary', { name: 'Electrical design' });
+            await panel.getByRole('button', { name: 'PV string', exact: true }).click();
+            const inspector = panel.getByRole('region', { name: 'PV string' });
+            const library = inspector.getByRole('region', { name: 'Equipment library' });
+            const read = page.waitForResponse((r) => /\/electrical-equipment\/[^/?]+$/.test(new URL(r.url()).pathname) && r.request().method() === 'GET');
+            await library.getByRole('combobox', { name: 'Choose equipment' }).click();
+            await page.getByRole('option', { name: 'Example Solar ES-440' }).click();
+            entryId = ((await (await read).json()) as { id: string }).id;
+            await expect(inspector.getByLabel('Manufacturer')).toHaveValue('Example Solar');
+            await expect(inspector.getByLabel('Maximum power (STC) (Wp)')).toHaveValue('440');
+            await expect(inspector.getByLabel('Open-circuit voltage (V)')).toHaveValue('49.5');
+            await expect(library.getByText('Values copied from Example Solar ES-440.')).toBeVisible();
+        });
+
+        await test.step('a change to the entry reaches the drawing only through "Update from library"', async () => {
+            const changed = await page.request.patch(`/api/t/${slug}/electrical-equipment/${entryId}`, {
+                headers: { 'If-Match': '"1"' },
+                data: { manufacturer: 'Example Solar', model: 'ES-440', values: { pmaxWp: 445, vocV: 49.5 } },
+            });
+            expect(changed.status()).toBe(200);
+            const inspector = page.getByRole('complementary', { name: 'Electrical design' }).getByRole('region', { name: 'PV string' });
+            await expect(inspector.getByLabel('Maximum power (STC) (Wp)')).toHaveValue('440');
+            await inspector.getByRole('button', { name: 'Update from library' }).click();
+            await expect(inspector.getByLabel('Maximum power (STC) (Wp)')).toHaveValue('445');
+        });
     });
 });

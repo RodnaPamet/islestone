@@ -137,6 +137,8 @@ model Tenant {
   fileSettings                    TenantFileSettings?
   // Sub-phase 4.6a: the "Electrical design" setting (decision 411).
   electricalDesignSettings        TenantElectricalDesignSettings?
+  // Sub-phase 4.6b: the equipment library (decision 413).
+  electricalEquipment             ElectricalEquipment[]
   // Sub-phase 4.5a: checklists and their versions (ADR 0018).
   checklists                      Checklist[]
   // Sub-phase 4.5b: records, check results and sign-offs.

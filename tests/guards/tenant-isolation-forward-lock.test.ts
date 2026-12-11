@@ -94,6 +94,8 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     TenantFileUsage: 'tests/integration/files-isolation.test.ts',
     TenantFileSettings: 'tests/integration/files-isolation.test.ts',
     TenantElectricalDesignSettings: 'tests/integration/electrical-design-settings.test.ts',
+    // Sub-phase 4.6b.
+    ElectricalEquipment: 'tests/integration/electrical-equipment.test.ts',
     StoredFileRemoval: 'tests/integration/files-isolation.test.ts',
     // Sub-phase 4.1e.
     PageVersion: 'tests/integration/page-versions.test.ts',

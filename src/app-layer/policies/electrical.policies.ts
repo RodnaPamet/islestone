@@ -61,3 +61,36 @@ export function canvasKindOffer(ctx: RequestContext, settingOn: boolean): Canvas
 export function electricalCanvasTools(ctx: RequestContext, opts: { canvasKind: 'WHITEBOARD' | 'ELECTRICAL_DESIGN' | null; settingOn: boolean }): boolean {
     return opts.settingOn && opts.canvasKind === 'ELECTRICAL_DESIGN' && mayReadPages(ctx);
 }
+
+// ─── The equipment library (4.6b; decision 413) ───────────────────────────
+
+/**
+ * Who reads the equipment library: whoever reads pages (the inspector's
+ * picker and "Update from library" are an electrical design canvas's tools,
+ * and a canvas is a page); the Settings page reads it under the same key.
+ * Datasheet values name a product, never a person or a client.
+ */
+export function mayReadEquipmentLibrary(ctx: ElectricalSettingsViewer): boolean {
+    return mayReadPages(ctx);
+}
+
+/** Who changes it: as the Electrical design setting, `admin.manage` (decision 411: Settings, `admin.manage`). */
+export function mayManageEquipmentLibrary(ctx: ElectricalSettingsViewer): boolean {
+    return mayManageElectricalDesignSettings(ctx);
+}
+
+export function assertCanReadEquipmentLibrary(ctx: ElectricalSettingsViewer): void {
+    if (!mayReadEquipmentLibrary(ctx)) throw forbidden('You do not have permission to read the equipment library.');
+}
+
+export function assertCanManageEquipmentLibrary(ctx: ElectricalSettingsViewer): void {
+    if (!mayManageEquipmentLibrary(ctx)) throw forbidden('You do not have permission to change the equipment library.');
+}
+
+export interface EquipmentLibraryAffordances {
+    manage: boolean;
+}
+
+export function equipmentLibraryAffordances(ctx: ElectricalSettingsViewer): EquipmentLibraryAffordances {
+    return { manage: mayManageEquipmentLibrary(ctx) };
+}

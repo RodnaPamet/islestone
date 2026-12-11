@@ -256,6 +256,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'Comment.body',
             // Sub-phase 4.1d: a page comment's item-text document.
             'Comment.bodyJson',
+            // Sub-phase 4.6b (decision 567): an equipment library entry's remark.
+            'ElectricalEquipment.remark',
             // Sub-phase 4.4a: a file's name while it uploads.
             'FileUpload.fileName',
             // Sub-phase 3.2a: goals' and initiatives' descriptions.

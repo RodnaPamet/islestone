@@ -43,7 +43,9 @@
  * symbols (`islestone-electrical`), conductors (`islestone-conductor`) and
  * the terminal bindings joining them (`islestone-terminal`), with text,
  * frames and work item shapes; their props come from one table
- * (`src/lib/electrical/spec.ts`), and the kind is `Page.canvasKind`.
+ * (`src/lib/electrical/spec.ts`), and the kind is `Page.canvasKind`. Since
+ * 4.6b (revision 5) a symbol an equipment library entry was picked onto
+ * carries that entry's id, `equipmentId`.
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -71,11 +73,12 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * Islestone's canvas schema revision (`PageContent.schemaRevision` of a
  * canvas). 1: 4.2b's whiteboard shapes; 2: 4.2c's work item shape; 3:
  * 4.4c's images; 4: 4.6a's electrical symbols, conductors and terminal
- * bindings. A stored document at an earlier revision is carried forward by
+ * bindings; 5: 4.6b's `equipmentId` on the symbols the equipment library's
+ * entries are picked onto. A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 4;
+export const CANVAS_SCHEMA_REVISION = 5;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';

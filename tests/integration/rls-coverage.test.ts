@@ -340,6 +340,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'CycleSchedule',
             'Dashboard',
             'DashboardWidget',
+            'ElectricalEquipment',
             'FileUpload',
             'Goal',
             'Initiative',
