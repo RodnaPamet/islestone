@@ -83,7 +83,7 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Designations compared as a person reads them (`S2` before `S10`), then by id: the same order in the browser and on the server. */
 const COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-function compareNamed(a: { name: string; id: string }, b: { name: string; id: string }): number {
+export function compareNamed(a: { name: string; id: string }, b: { name: string; id: string }): number {
     return COLLATOR.compare(a.name, b.name) || byId(a.id, b.id);
 }
 
@@ -161,7 +161,7 @@ function stringVoltages(values: Readonly<Record<string, unknown>>, ns: number | 
     };
 }
 
-function cableOf(graph: ElectricalGraph, id: string): StringTableCable | null {
+export function cableOf(graph: ElectricalGraph, id: string): StringTableCable | null {
     const c = graph.conductors.get(id);
     if (!c) return null;
     const v = c.values;
@@ -447,8 +447,18 @@ export interface ElectricalTables {
     titleBlock: TitleBlockShapeProps | null;
 }
 
-/** The tables of a set of canvas records (the editor's, or a stored projection's): its shapes, bindings and document `meta`. */
-export function electricalTablesOf(records: ReadonlyArray<{ typeName?: unknown; id?: unknown; type?: unknown; fromId?: unknown; toId?: unknown; props?: unknown; meta?: unknown }>): ElectricalTables {
+/** A canvas record as the tables read it (the editor's, or a stored projection's). */
+export type ElectricalSourceRecord = { typeName?: unknown; id?: unknown; type?: unknown; fromId?: unknown; toId?: unknown; props?: unknown; meta?: unknown };
+
+/** What a drawing's records hold for the tables: its symbols, conductors, title blocks and layouts, its terminal bindings and its document `meta`. */
+export interface ElectricalDrawingParts {
+    shapes: DrawingShape[];
+    bindings: DrawingBinding[];
+    meta: unknown;
+}
+
+/** The parts of a set of canvas records the tables (and 4.6g's pack) read. */
+export function electricalDrawingOf(records: ReadonlyArray<ElectricalSourceRecord>): ElectricalDrawingParts {
     const shapes: DrawingShape[] = [];
     const bindings: DrawingBinding[] = [];
     let meta: unknown = {};
@@ -463,12 +473,22 @@ export function electricalTablesOf(records: ReadonlyArray<{ typeName?: unknown; 
             bindings.push({ id: r.id, type: r.type, fromId: r.fromId, toId: r.toId, props: r.props });
         }
     }
-    const graph = buildElectricalGraph({ shapes, bindings });
+    return { shapes, bindings, meta };
+}
+
+/** The tables of a drawing's parts and its graph (built once by a caller that reads the graph too). */
+export function electricalTablesOfGraph(parts: ElectricalDrawingParts, graph: ElectricalGraph): ElectricalTables {
     return {
-        stringTable: stringTableOf(graph, designBasisOf(meta), layoutPlacements(shapes)),
-        billOfMaterials: billOfMaterialsOf(graph, billOfMaterialsSettingsOf(meta)),
-        titleBlock: titleBlockOf(shapes),
+        stringTable: stringTableOf(graph, designBasisOf(parts.meta), layoutPlacements(parts.shapes)),
+        billOfMaterials: billOfMaterialsOf(graph, billOfMaterialsSettingsOf(parts.meta)),
+        titleBlock: titleBlockOf(parts.shapes),
     };
+}
+
+/** The tables of a set of canvas records (the editor's, or a stored projection's): its shapes, bindings and document `meta`. */
+export function electricalTablesOf(records: ReadonlyArray<ElectricalSourceRecord>): ElectricalTables {
+    const parts = electricalDrawingOf(records);
+    return electricalTablesOfGraph(parts, buildElectricalGraph({ shapes: parts.shapes, bindings: parts.bindings }));
 }
 
 // ─── CSV ──────────────────────────────────────────────────────────────────

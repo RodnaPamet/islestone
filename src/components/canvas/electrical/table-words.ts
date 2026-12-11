@@ -39,7 +39,7 @@ export const formatTableNumber = (n: number): string => NUMBER.format(n);
 const join = (parts: ReadonlyArray<string | undefined | false>, sep = ' ') => parts.filter((p): p is string => typeof p === 'string' && p !== '').join(sep);
 
 /** A value with its unit, or an option's name: what a rating line says. */
-function ratingText(t: ElectricalTranslator, name: string, value: number | string): string {
+export function ratingText(t: ElectricalTranslator, name: string, value: number | string): string {
     const spec = ELECTRICAL_FIELDS[name as keyof typeof ELECTRICAL_FIELDS] as ElectricalFieldSpec | undefined;
     const label = t.has(`fields.${name}`) ? t(`fields.${name}`) : name;
     if (spec?.kind === 'number' && typeof value === 'number') {

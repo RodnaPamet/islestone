@@ -12,7 +12,17 @@
  *
  * Client-safe and pure. Written fresh for Islestone.
  */
-import { electricalSize, electricalTerminals, TERMINAL_JOIN_RADIUS, type ElectricalValues, type TerminalSpec } from './spec';
+import { electricalSize, electricalTerminals, TERMINAL_JOIN_RADIUS, type ElectricalValues, type TerminalSpec, type TerminalSystem } from './spec';
+
+/**
+ * How a conductor is drawn by what it carries: the dash of a protective earth
+ * or data conductor, and the line weight (a three-phase LV circuit heavier
+ * than DC or single-phase, an MV circuit (4.6f) heavier still). One table for
+ * the canvas (`electrical-tldraw.tsx`) and the pack's PDF (4.6g,
+ * `src/lib/pdf/electrical-drawing.ts`).
+ */
+export const CONDUCTOR_DASH: Record<TerminalSystem, string | undefined> = { DC: undefined, AC1: undefined, AC3: undefined, PE: '6 4', DATA: '2 4', MV: undefined };
+export const CONDUCTOR_WEIGHT: Record<TerminalSystem, number> = { DC: 2, AC1: 2, AC3: 3, PE: 2, DATA: 2, MV: 4 };
 
 export interface Point {
     x: number;

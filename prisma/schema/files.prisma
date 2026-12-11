@@ -93,7 +93,10 @@ model Attachment {
   /// COMMENT: under `(commentId, workItemId, tenantId)` or `(commentId,
   /// pageId, tenantId)` → `Comment`, so the comment is its parent's own.
   commentId       String?
-  /// PAGE, and a COMMENT on a page (the comment's page).
+  /// PAGE, and a COMMENT on a page (the comment's page). Sub-phase 4.6g: an
+  /// electrical design canvas's documentation pack PDF is a GENERATED
+  /// attachment of its page; at most one live a page (the partial unique
+  /// `Attachment_one_live_generated_per_page`, SQL only).
   pageId          String?
   intakeRequestId String?
   /// Sub-phase 4.5b: evidence of one check result (`parent` CHECK_RESULT);
@@ -106,6 +109,10 @@ model Attachment {
   /// `Attachment_one_live_generated_per_record`, SQL only).
   checklistRecordId String?
   placement       AttachmentPlacement @default(LISTED)
+  /// Sub-phase 4.6g (owner decision 593): a page's pack PDF only (CHECK), the
+  /// underlays it drew and those it could not draw yet, `{ drawn, waiting }`
+  /// as attachment ids, so its stale note reads their files' states.
+  packUnderlaysJson Json?
   /// An actor stamp, no FK.
   createdByUserId String
   createdAt       DateTime            @default(now())

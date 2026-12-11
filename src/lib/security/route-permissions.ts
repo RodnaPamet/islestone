@@ -1172,6 +1172,18 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Create work items from a canvas's shapes (4.2c, decision 393); the usecase also asks pages.edit and projects.view.",
     },
     {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/electrical-pdf$`),
+        methods: ['GET'],
+        permission: 'pages.view',
+        note: "An electrical design canvas's documentation pack PDF (4.6g, decision 408): the live PDF, whether the drawing changed since, and whether the caller may ask for one.",
+    },
+    {
+        path: new RegExp(`^${T}\\/pages\\/[^\\/]+\\/electrical-pdf$`),
+        methods: ['POST'],
+        permission: 'pages.edit',
+        note: "Ask for an electrical design canvas's pack PDF (4.6g, decisions 408 and 417): a person's act, rendered in the worker as them and filed on the page.",
+    },
+    {
         path: new RegExp(`^${T}\\/pages\\/[^\\/]+$`),
         methods: ['DELETE'],
         permission: 'pages.delete',

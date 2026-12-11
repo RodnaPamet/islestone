@@ -1,5 +1,6 @@
 import { getTranslations } from 'next-intl/server';
 
+import { ElectricalPackSections } from '@/components/canvas/electrical/ElectricalPackSections';
 import { ElectricalPrintSections } from '@/components/canvas/electrical/ElectricalPrintSections';
 import { PageDocument } from '@/components/pages/versions/PageDocument';
 import { PrintPageButton } from '@/components/pages/versions/PrintPageButton';
@@ -15,12 +16,15 @@ import { printTenantValue } from '@/lib/server/print-context.server';
  * PDF. Opening it is audited `PAGE_EXPORTED` (format `print`). A page the
  * caller cannot read is a 404. An electrical design canvas whose workspace
  * has the setting on (4.6d, decision 408) prints its title block, drawing,
- * string table and bill of materials instead of its text.
+ * string table and bill of materials instead of its text, and opened with
+ * `?view=pack` (4.6g, decision 408) its documentation pack, audited as the
+ * pack (`PAGE_EXPORTED`, reason `pack`).
  */
-export default async function PagePrintPage({ params }: { params: Promise<{ tenantSlug: string; pageId: string }> }) {
+export default async function PagePrintPage({ params, searchParams }: { params: Promise<{ tenantSlug: string; pageId: string }>; searchParams: Promise<{ view?: string | string[] }> }) {
     const { tenantSlug, pageId } = await params;
+    const { view } = await searchParams;
     const t = await getTranslations('pages.print');
-    const page = await pagePrintContext(tenantSlug, decodeURIComponent(pageId));
+    const page = await pagePrintContext(tenantSlug, decodeURIComponent(pageId), { pack: view === 'pack' });
     const tenant = page.electrical ? await printTenantValue(tenantSlug) : null;
     return (
         <main className="h-full overflow-auto bg-bg-default print:h-auto print:overflow-visible">
@@ -34,7 +38,9 @@ export default async function PagePrintPage({ params }: { params: Promise<{ tena
                     </div>
                     {page.contentUpdatedAt && <p className="text-xs text-content-muted">{t('storedAt', { when: formatDateTime(page.contentUpdatedAt) })}</p>}
                 </header>
-                {page.electrical && tenant ? (
+                {page.electrical?.pack && tenant ? (
+                    <ElectricalPackSections pageId={decodeURIComponent(pageId)} records={page.electrical.records} pack={page.electrical.pack} readsItems={page.readsItems} tenant={tenant} />
+                ) : page.electrical && tenant ? (
                     <ElectricalPrintSections pageId={decodeURIComponent(pageId)} records={page.electrical.records} tables={page.electrical.tables} readsItems={page.readsItems} tenant={tenant} />
                 ) : page.html.length > 0 ? (
                     <PageDocument html={page.html} data-testid="page-print-content" />

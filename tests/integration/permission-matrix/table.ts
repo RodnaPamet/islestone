@@ -130,6 +130,7 @@ export type FixtureName =
     | 'freshPage'
     | 'deletedPage'
     | 'canvasPage'
+    | 'electricalCanvas'
     | 'ownPageComment'
     | 'othersPageComment'
     | 'freshInitiative'
@@ -1118,6 +1119,11 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             fixture: 'canvasPage', body: (s) => ({ projectId: s.projectId, typeId: s.typeId, items: [{ shapeId: `shape:m${s.seq}`, title: `From a sticky ${s.seq}` }] }),
             expect: MEMBER_WRITE,
         },
+        // 4.6g: an electrical design canvas's documentation pack PDF. Its state is read under pages.view by every
+        // reader of the page; it is made under pages.edit (the usecase also asks for a person and a writable tree), so
+        // the narrowed member keeps it (its base is MEMBER) and the widened viewer has none (its base is VIEWER).
+        { route: 'pages/[pageId]/electrical-pdf/route.ts', method: 'GET', key: 'pages.view', subject: "a fresh electrical design canvas's pack PDF", fixture: 'electricalCanvas', expect: WS_READ },
+        { route: 'pages/[pageId]/electrical-pdf/route.ts', method: 'POST', key: 'pages.edit', subject: "a fresh electrical design canvas's pack PDF, asked for", fixture: 'electricalCanvas', expect: MEMBER_WRITE },
         // 4.1b: a collaboration token for every reader of the page (a Viewer's says `read`).
         { route: 'pages/[pageId]/collaboration-token/route.ts', method: 'POST', key: 'pages.view', subject: 'a workspace page', expect: WS_READ },
         // 4.1c (decision 364): page links' chips, and watching a page, for every reader of it.

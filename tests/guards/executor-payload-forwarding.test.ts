@@ -61,6 +61,7 @@ describe('GUARD: executors read their payload', () => {
             'checklist-record-pdf-sweep',
             'checklist-record-send',
             'cycle-rollover',
+            'electrical-pack-pdf',
             'file-check',
             'file-check-sweep',
             'file-recheck',

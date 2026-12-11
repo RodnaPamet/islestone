@@ -5560,6 +5560,130 @@
             "cancelMeasure": "Cancel",
             "scale": "Scale (canvas units per metre)",
             "scaleHint": "Set from a measured line, or typed."
+        },
+        "pack": {
+            "heading": "Documentation pack",
+            "documentTitle": "Documentation pack: {title}",
+            "fileName": "{title} – documentation pack.pdf",
+            "notice": "This pack is arranged after the design documentation IEC 62446-1 asks for. It is not a declaration that the design, the installation or these documents conform to IEC 62446-1 or to any other standard. It holds only what the drawing and this canvas's files hold; what it does not hold is named at its end.",
+            "workspace": "Workspace",
+            "savedAt": "Drawing last saved",
+            "notSaved": "The drawing has not been saved yet.",
+            "madeAt": "Made",
+            "footer": "Drawing SHA-256 {hash}",
+            "page": "Page {page} of {pages}",
+            "sections": {
+                "system": "System data",
+                "conversion": "Conversion and storage",
+                "protection": "Protective devices",
+                "earthing": "Earthing and bonding",
+                "grid": "Grid connection and metering",
+                "equipment": "Equipment list",
+                "datasheets": "Datasheets",
+                "missing": "Not in this pack"
+            },
+            "system": {
+                "modules": "PV modules",
+                "modulesUncounted": "{count, plural, one {# PV symbol has} other {# PV symbols have}} no module count and {count, plural, one {is} other {are}} not counted",
+                "moduleTypes": "Module types",
+                "strings": "Strings",
+                "peakPower": "DC peak power (modules × STC rating)",
+                "kwp": "{value} kWp",
+                "partial": "(partial: a PV symbol on the drawing lacks its module count or its module's rating)",
+                "inverters": "Inverters",
+                "inverterPower": "Inverters' rated AC power, added up",
+                "batteries": "Batteries",
+                "none": "None on the drawing"
+            },
+            "devices": {
+                "empty": "None on the drawing.",
+                "columns": {
+                    "designation": "Designation",
+                    "item": "Item",
+                    "product": "Manufacturer and model",
+                    "location": "Location",
+                    "values": "Values"
+                }
+            },
+            "earthingConductors": {
+                "heading": "Protective earth conductors",
+                "empty": "No protective earth conductor on the drawing.",
+                "columns": {
+                    "designation": "Designation",
+                    "cable": "Cable"
+                }
+            },
+            "datasheets": {
+                "intro": "The files attached to this canvas. Attach each component's datasheet here to complete the pack.",
+                "empty": "No files are attached to this canvas.",
+                "more": "{count, plural, one {# more file is} other {# more files are}} attached and not listed here.",
+                "columns": {
+                    "name": "File",
+                    "size": "Size",
+                    "state": "State",
+                    "sha256": "SHA-256"
+                },
+                "state": {
+                    "available": "Available",
+                    "checking": "Being checked",
+                    "held": "Held"
+                }
+            },
+            "missing": {
+                "mechanical": "Mechanical design (the mounting system and its structural calculations): the canvas does not hold it.",
+                "operation": "Operation and maintenance information: the canvas does not hold it.",
+                "tests": "Test results and commissioning records: these are recorded as checklist records, not in this pack. The string table's measured columns are left to fill in.",
+                "datasheets": "Datasheets of components whose files are not attached to this canvas.",
+                "underlays": "{count, plural, one {# underlay image on the drawing is} other {# underlay images on the drawing are}} not drawn in this pack: see the drawing's underlays for why."
+            },
+            "drawing": {
+                "alt": "The single-line diagram, drawn from the canvas's saved drawing.",
+                "empty": "The drawing has nothing on it yet.",
+                "noAccess": "No access",
+                "scale": "Drawn at {percent} % of the canvas's size."
+            },
+            "printView": {
+                "title": "Documentation pack",
+                "open": "Documentation pack",
+                "back": "Back to the print view"
+            },
+            "panel": {
+                "heading": "Documentation pack",
+                "hint": "The pack gathers the system data, the drawing, the tables, the protection and earthing details and the canvas's files. The PDF is made on the server from the saved drawing and kept with this canvas's files.",
+                "openPrint": "Open the pack's print view",
+                "make": "Make PDF",
+                "makeAgain": "Make the PDF again",
+                "preparing": "Preparing the PDF…",
+                "checking": "The PDF is being checked.",
+                "held": "The PDF is held: its check could not finish or found something unsafe.",
+                "download": "Download PDF",
+                "madeAt": "Made {when}",
+                "stale": "The drawing or one of its underlays has changed since this PDF was made.",
+                "none": "No PDF yet.",
+                "notMade": "The PDF was not made. Try again.",
+                "noStore": "Files are not set up for this workspace, so no PDF can be made.",
+                "requested": "The PDF is being made. It appears here when it is ready.",
+                "failed": "The PDF could not be asked for."
+            },
+            "underlays": {
+                "heading": "Underlays",
+                "intro": "The drawing's underlay images, drawn behind it from their files' checked preview copies, never from the files as uploaded. An underlay whose file is not available, or that has no checked preview copy, is not drawn and is named here.",
+                "columns": {
+                    "number": "No.",
+                    "name": "File",
+                    "state": "In this pack"
+                },
+                "noFile": "(not one of this canvas's files)",
+                "state": {
+                    "drawn": "Drawn",
+                    "checking": "Not drawn: being checked",
+                    "held": "Not drawn: held",
+                    "noPreview": "Not drawn: it has no checked preview copy",
+                    "notThisCanvas": "Not drawn: not one of this canvas's files",
+                    "overLimit": "Not drawn: past the PDF's limits of {max} underlays and {megabytes} MB of preview copies",
+                    "unreadable": "Not drawn: its preview copy could not be read"
+                }
+            }
         }
     }
 }

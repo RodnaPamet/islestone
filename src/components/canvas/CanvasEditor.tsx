@@ -1600,6 +1600,7 @@ function CanvasEditorBody({
                         }
                         title={tools?.title ?? ''}
                         printHref={electrical?.printHref ?? null}
+                        pack={electrical?.printHref && filesPageId ? { pageId: filesPageId, printHref: `${electrical.printHref}?view=pack` } : null}
                         onPlaceArrayLayout={placeArrayLayout}
                         layoutStrings={layoutStrings}
                         layout={{

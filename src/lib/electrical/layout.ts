@@ -37,6 +37,13 @@ import { ARRAY_LAYOUT_LIMITS, ARRAY_LAYOUT_SHAPE_TYPE, ARRAY_LAYOUT_STRING_ID_PA
  */
 export const NOMINAL_MODULE_UNITS = { short: 40, long: 64, gap: 4 } as const;
 
+/**
+ * A string's colour in an array layout, in the order the layout names its
+ * strings, then again: the canvas reads each theme's chart series first and
+ * falls back to these; the pack's PDF (4.6g) draws these.
+ */
+export const STRING_FILL_COLOURS = ['#3a6ea5', '#0f766e', '#7c3aed', '#be185d', '#15803d', '#b45309'] as const;
+
 /** A new layout: two rows of six portrait modules, no string, no value typed. */
 export function defaultArrayLayoutProps(unitsPerMetre?: number): ArrayLayoutShapeProps {
     const base: ArrayLayoutShapeProps = { designation: '', rows: 2, columns: 6, orientation: 'portrait', strings: [], cells: new Array<number>(12).fill(0), w: 1, h: 1 };

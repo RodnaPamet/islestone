@@ -613,7 +613,8 @@ enum AttachmentPlacement {
   LISTED
   EMBEDDED
   /// Sub-phase 4.5c: a file Islestone made, a checklist record's PDF;
-  /// written only by the PDF job, never removable by a person.
+  /// written only by the PDF job, never removable by a person. Since 4.6g
+  /// also an electrical design canvas's pack PDF, on its page.
   GENERATED
 }
 

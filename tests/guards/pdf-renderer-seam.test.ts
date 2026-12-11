@@ -7,10 +7,11 @@
  *      `pdfkit` (a value import; `PDFKit.*` types are global and need none).
  *   2. Nothing the app serves reaches the renderer: no route handler, page,
  *      layout, middleware or instrumentation file, and no `'use client'`
- *      file, reaches a module under `src/lib/pdf/` or the render usecase
- *      (`usecases/checklist-record-pdf.ts`) through any chain of value
- *      imports. The worker reaches it through the `checklist-record-pdf`
- *      job alone.
+ *      file, reaches a module under `src/lib/pdf/` or a render usecase
+ *      (`usecases/checklist-record-pdf.ts`, and since 4.6g
+ *      `usecases/electrical-pack-pdf-render.ts`) through any chain of value
+ *      imports. The worker reaches them through the `checklist-record-pdf`
+ *      and `electrical-pack-pdf` jobs alone.
  *   3. The copied helpers never name one of PDFKit's fourteen standard fonts:
  *      they cover no Cyrillic, and naming one loads its metrics from the
  *      package's own files.
@@ -28,7 +29,7 @@ import { analyseModule, resolveSpecifier, SOURCE_EXTENSIONS } from '../helpers/i
 import { codeOf } from '../helpers/source-blocks';
 
 const PDF_DIR = 'src/lib/pdf/';
-const RENDER_USECASE = 'src/app-layer/usecases/checklist-record-pdf.ts';
+const RENDER_USECASES: readonly string[] = ['src/app-layer/usecases/checklist-record-pdf.ts', 'src/app-layer/usecases/electrical-pack-pdf-render.ts'];
 const isSource = (f: string) => SOURCE_EXTENSIONS.some((ext) => f.endsWith(ext)) && !f.endsWith('.d.ts');
 
 const STANDARD_FONTS = [
@@ -99,7 +100,7 @@ export function appReachesRenderer(root: string, forbidden: (rel: string) => boo
     return hits.sort();
 }
 
-const isRenderer = (rel: string) => rel.startsWith(PDF_DIR) || rel === RENDER_USECASE;
+const isRenderer = (rel: string) => rel.startsWith(PDF_DIR) || RENDER_USECASES.includes(rel);
 
 /** `font('Helvetica…` and the like: a standard font named in the PDF helpers. */
 export function standardFontNames(root: string): string[] {
@@ -124,11 +125,14 @@ describe('GUARD: PDFKit is behind one door, in the worker', () => {
         expect(appReachesRenderer(REPO_ROOT, isRenderer)).toEqual([]);
     });
 
-    it('the worker reaches the renderer through the checklist-record-pdf job', () => {
+    it('the worker reaches the renderers through the checklist-record-pdf and electrical-pack-pdf jobs', () => {
         const job = fs.readFileSync(path.join(REPO_ROOT, 'src/app-layer/jobs/checklist-records.ts'), 'utf8');
         expect(job).toContain("from '../usecases/checklist-record-pdf'");
+        const pack = fs.readFileSync(path.join(REPO_ROOT, 'src/app-layer/jobs/electrical-pack.ts'), 'utf8');
+        expect(pack).toContain("from '../usecases/electrical-pack-pdf-render'");
         const registry = fs.readFileSync(path.join(REPO_ROOT, 'src/app-layer/jobs/executor-registry.ts'), 'utf8');
         expect(registry).toContain("await import('./checklist-records')");
+        expect(registry).toContain("await import('./electrical-pack')");
     });
 
     it('the PDF helpers never name a standard font', () => {
