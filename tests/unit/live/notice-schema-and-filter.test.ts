@@ -26,6 +26,7 @@ const ONE_OF_EACH: Record<ChangeNotice['kind'], ChangeNotice> = {
     pageTree: { kind: 'pageTree', projectId: 'p1' },
     checklist: { kind: 'checklist', op: 'upsert', id: 'cl1', projectId: 'p1' },
     checklistRecord: { kind: 'checklistRecord', op: 'upsert', id: 'cw1', projectId: 'p1', version: 2 },
+    automationRule: { kind: 'automationRule', id: 'ar1', projectId: 'p1' },
 };
 
 describe('the change-notice schema', () => {
@@ -90,7 +91,18 @@ describe('the per-subscriber filter', () => {
     });
 
     it.each(['OWNER', 'ADMIN', 'MEMBER', 'VIEWER'] as const)('a %s hears every record kind of a project they see', (role) => {
-        for (const notice of Object.values(ONE_OF_EACH)) expect([notice.kind, noticeReaches(notice, viewer(role))]).toEqual([notice.kind, true]);
+        // A Viewer holds no `automations.view` (decision 616), so it hears no rule's notice.
+        for (const notice of Object.values(ONE_OF_EACH)) {
+            const expected = !(role === 'VIEWER' && notice.kind === 'automationRule');
+            expect([notice.kind, noticeReaches(notice, viewer(role))]).toEqual([notice.kind, expected]);
+        }
+    });
+
+    it('an automation rule\'s notice needs `automations.view`, and a project rule\'s the project', () => {
+        const granted = viewer('MEMBER', { visibility: { kind: 'GRANTED', projectIds: ['p2'] } });
+        expect(noticeReaches(ONE_OF_EACH.automationRule, granted)).toBe(false);
+        expect(noticeReaches({ kind: 'automationRule', id: 'ar2' }, granted)).toBe(true);
+        expect(noticeReaches({ kind: 'automationRule', id: 'ar2' }, viewer('VIEWER'))).toBe(false);
     });
 
     it('item, part, order, resync, project, milestone and tree notices follow visibility, a move either project', () => {

@@ -50,13 +50,15 @@ export const ChangeNoticeSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('checklist'), op: z.literal('upsert'), id: Id, projectId: Id.optional() }).strict(),
     // Sub-phase 4.5b: a record, one of its results or sign-offs, or its evidence changed.
     z.object({ kind: z.literal('checklistRecord'), op: z.literal('upsert'), id: Id, projectId: Id, version: Version }).strict(),
+    // Sub-phase 5.1b: an automation rule was made, changed, held, turned on or off, or archived; `projectId` absent for a workspace rule.
+    z.object({ kind: z.literal('automationRule'), id: Id, projectId: Id.optional() }).strict(),
 ]);
 export type ChangeNotice = z.infer<typeof ChangeNoticeSchema>;
 export type ChangeNoticeKind = ChangeNotice['kind'];
 
 /** Every kind, in the schema's order (the metric's attribute values). */
 export const CHANGE_NOTICE_KINDS: readonly ChangeNoticeKind[] = [
-    'access', 'page', 'workItem', 'workItemOrder', 'workItemPart', 'resync', 'project', 'cycle', 'milestone', 'savedView', 'notification', 'pageTree', 'checklist', 'checklistRecord',
+    'access', 'page', 'workItem', 'workItemOrder', 'workItemPart', 'resync', 'project', 'cycle', 'milestone', 'savedView', 'notification', 'pageTree', 'checklist', 'checklistRecord', 'automationRule',
 ];
 
 /** A serialised notice is at most this long (ADR 0005 §8). */

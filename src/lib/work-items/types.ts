@@ -290,6 +290,8 @@ export interface ActivityEntryRow {
     detailsJson?: unknown;
     /** The comment's item-text document (4.1g); the Activity shows its mentions as names, never chips. */
     comment?: { id: string; body: ItemTextDocument | null; editedAt: string | null };
+    /** An automation's write (5.1b): its rule; `linkable` when the reader may open the rule. */
+    automation?: { ruleId: string; name: string | null; linkable: boolean };
 }
 
 export interface RelationEnd {

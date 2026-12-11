@@ -280,6 +280,7 @@ export function ActivityPanel({ workItemId }: { workItemId: string }) {
     const tActivity = useTranslations('workItems');
     const config = useWorkConfig();
     const nameOf = useMemberName();
+    const tenantHref = useTenantHref();
     const { data, error } = useTenantSWR<{ items: ActivityEntryRow[] }>(itemPaths(workItemId).activity);
     const stateName = (id: unknown) => (typeof id === 'string' ? config.stateById.get(id)?.name : undefined);
     return (
@@ -301,7 +302,19 @@ export function ActivityPanel({ workItemId }: { workItemId: string }) {
                               : tActivity(activityPhraseKey(e.action));
                     return (
                         <li key={`${e.kind}-${e.id}`} className="text-sm text-content-default">
-                            <span className="font-medium">{nameOf(e.actorUserId)}</span> {phrase}
+                            {e.automation ? (
+                                // 5.1b: an automation's write names its rule, linked for a reader of rules.
+                                e.automation.linkable ? (
+                                    <NextLink href={tenantHref(`/automations?rule=${encodeURIComponent(e.automation.ruleId)}`)} className="font-medium hover:underline">
+                                        {tActivity('activity.automation', { name: e.automation.name ?? tActivity('activity.automationRuleGone') })}
+                                    </NextLink>
+                                ) : (
+                                    <span className="font-medium">{tActivity('activity.automation', { name: e.automation.name ?? tActivity('activity.automationRuleGone') })}</span>
+                                )
+                            ) : (
+                                <span className="font-medium">{nameOf(e.actorUserId)}</span>
+                            )}{' '}
+                            {phrase}
                             <span className="text-content-muted"> · {formatDateTime(e.createdAt)}</span>
                             {/* The comment's text (4.1g): its mentions as names, never chips (the Activity reads no rows). */}
                             {e.kind === 'comment' && e.comment?.body && <ItemRichText document={e.comment.body} className="mt-1 text-sm text-content-muted" />}

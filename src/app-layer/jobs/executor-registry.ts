@@ -926,6 +926,7 @@ executorRegistry.register('automation-event-dispatch', async (payload) => {
         targetRuleId: payload.targetRuleId,
         triggeredBy: payload.triggeredBy,
         triggeredByUserId: payload.triggeredByUserId,
+        runNow: payload.runNow,
     };
     const r = await processAutomationEventDispatch(forwarded);
     const recorded = r.outcomes.filter((o) => o.kind === 'recorded').length;

@@ -40,6 +40,20 @@ export class ActivityRepository {
     }
 
     /**
+     * The `COMMENT_ADDED` entries of some comments (5.1b): an automation's
+     * comment names its rule there (`withAutomationStamp`). At most one row a
+     * comment; on `[tenantId, entityId, createdAt]`.
+     */
+    static async commentAdditions(db: PrismaTx, ctx: Pick<RequestContext, 'tenantId'>, commentIds: readonly string[]) {
+        if (commentIds.length === 0) return [];
+        return db.auditLog.findMany({
+            where: { tenantId: ctx.tenantId, entity: 'Comment', entityId: { in: [...commentIds] }, action: 'COMMENT_ADDED' },
+            take: commentIds.length,
+            select: { entityId: true, detailsJson: true },
+        });
+    }
+
+    /**
      * A goal's or an initiative's health history (3.2b, decision 207): the
      * `GOAL_HEALTH_SET` / `INITIATIVE_HEALTH_SET` entries, newest first, at
      * most `take`, served by `[tenantId, entityId, createdAt]`. The values are

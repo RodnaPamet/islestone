@@ -155,11 +155,23 @@ await emitAutomationEvent(ctx, { event: 'CYCLE_COMPLETED', entityType: 'Cycle', 
 
 `automations.view` (Owners, Admins, Members) reads rules, the log and the limits; `automations.manage` (Owners, Admins) does the rest. Building is a signed-in person's act (`assertWritesRuleAsPerson`); the saver must hold the action's own keys (`ACTION_KEY_MISSING`). Every route has a literal `requirePermission`, a rule in `route-permissions.ts` and its rows in the permission matrix (root `automations`).
 
+## The Automations page (5.1b)
+
+The page reads what the routes answer and nothing else. Its tabs are `/automations` (Rules), `/automations/executions` (the Execution log) and `/automations/analytics`; a rule opens at `?rule=<id>` and an execution at `?execution=<id>`, where the rule bells link (decision 639). The page asks `automationPageAffordances` on the server, and the builder disables Save, naming the keys, while the action needs one the viewer lacks (`heldKeys`, read from the same `AUTOMATION_ACTION_KEYS` table the save asks, now in `src/lib/automation/action-keys.ts`).
+
+- **Test** is `POST /automation-rules/:ruleId/dry-run` (`automations.view`): the trigger's filter on the rule's newest execution and the conditions on an item named by key, through the list's read as the caller. It runs no action and writes nothing: no execution, audit entry or notice.
+- **Run now** is the re-trigger route's `{ workItemId }` (`automations.manage`, a person): an On rule whose trigger's item is the event itself; one event with `runNow`, which the dispatcher matches to that rule alone with its filter set aside. Conditions, scope, depth and limits apply; the execution is `MANUAL` with the person, and the action acts as the automation.
+- **Analytics** is `GET /automation-analytics?days=7|30|90` (`automations.view`): executions per UTC day by status, the busiest and slowest rules and the commonest codes, from at most 5,000 executions (`truncated` beyond), rates over finished executions only. Computed on every read.
+- **Live**: every rule write records an `automationRule` change notice; an execution records none, and the log re-reads every 15 seconds while it is open.
+- **On an item**: the Activity names the rule of an automation's write ("Automation: <rule name>"), from the audit stamp, or, for a comment, its `COMMENT_ADDED` entry; linked only for a reader of rules.
+
 ## Testing map
 
 - `tests/integration/automations.test.ts`: the event flow and the rollback, the actor and its audit stamp, the loop and the depth, the flood, the failing action and its hold, "Run again", the created item, the watchdog, the purge, the creator-left bell, two workspaces.
 - `tests/integration/permission-matrix/automations.test.ts`: every route as each role.
 - `tests/unit/automation/automation-engine-parts.test.ts`: the filter, the configurations, the keys, the person predicate, the stamp, the mark, the refusal codes, the cycle check.
+- `tests/integration/automations-page.test.ts`: Test, Run now, the analytics, the Activity's rule name, the rule notice.
+- `tests/rendered/automations.test.tsx` and `tests/unit/automation/rule-draft.test.ts`: the page, the sheets, the builder and its model.
 - `tests/guards/automation-event-catalog-coherence.test.ts` and `tests/guards/person-only-predicate.test.ts`.
 
 ## Don'ts

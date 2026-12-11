@@ -12,7 +12,10 @@
  *
  * Written fresh for Islestone, in the shape of `checklist.policies.ts`.
  */
+import { AUTOMATION_SAVE_KEYS } from '@/lib/automation/action-keys';
+import type { AutomationPageAffordances } from '@/lib/automation/types';
 import { forbidden } from '@/lib/errors/types';
+import { hasPermission } from '@/lib/security/permission-key';
 
 import type { RequestContext } from '../types';
 import { actsAsPerson } from './person-only.policies';
@@ -39,6 +42,21 @@ export interface AutomationAffordances {
 
 export function automationAffordances(ctx: AutomationViewer & Pick<RequestContext, 'userId' | 'apiKeyId' | 'actorType' | 'automation'>): AutomationAffordances {
     return { view: mayReadAutomations(ctx), manage: mayManageAutomations(ctx) && actsAsPerson(ctx) };
+}
+
+/**
+ * What the Automations page offers its viewer (sub-phase 5.1b), asked on the
+ * server: reading, building, and which of the keys an action may need the
+ * viewer holds, so the builder offers an action only to a saver the usecase
+ * would let save it (decision 617). Never asked in a component.
+ */
+export function automationPageAffordances(ctx: AutomationViewer & Pick<RequestContext, 'userId' | 'apiKeyId' | 'actorType' | 'automation'>): AutomationPageAffordances {
+    const base = automationAffordances(ctx);
+    const perms = ctx.appPermissions;
+    return {
+        ...base,
+        heldKeys: base.manage && perms ? AUTOMATION_SAVE_KEYS.filter((k) => hasPermission(perms, k)) : [],
+    };
 }
 
 export function assertCanReadAutomations(ctx: RequestContext): void {

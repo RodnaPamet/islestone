@@ -33,6 +33,8 @@ import { emitAutomationEvent } from '../automation';
 import { emitWorkItemEvent } from '../automation/emit-item';
 import { logEvent } from '../events/audit';
 import { ActivityRepository, ACTIVITY_ORDER } from '../repositories/ActivityRepository';
+import { AutomationRuleRepository } from '../repositories/AutomationRuleRepository';
+import { mayReadAutomations } from '../policies/automation.policies';
 import { LabelRepository } from '../repositories/LabelRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { MentionRepository } from '../repositories/MentionRepository';
@@ -2163,6 +2165,15 @@ export interface ActivityEntry {
     detailsJson?: unknown;
     /** A comment's item-text document (4.1g); its mentions are not read here, so a mention shows as a name, never a chip. */
     comment?: { id: string; body: ItemTextDocument | null; editedAt: Date | null };
+    /** An automation's write (5.1b): "Automation: <rule name>", linked to the rule only for a reader of rules. */
+    automation?: { ruleId: string; name: string | null; linkable: boolean };
+}
+
+/** The rule an automation's change entry names (`withAutomationStamp`), or null. */
+function automationRuleOf(detailsJson: unknown): string | null {
+    if (!detailsJson || typeof detailsJson !== 'object') return null;
+    const d = detailsJson as Record<string, unknown>;
+    return d.via === 'automation' && typeof d.ruleId === 'string' ? d.ruleId : null;
 }
 
 /**
@@ -2198,7 +2209,30 @@ export async function getWorkItemActivity(ctx: RequestContext, id: string, query
                 comment: { id: c.id, body: itemTextFromStored(c.body, c.bodyJson), editedAt: c.editedAt },
             })),
         ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
-        return computeKeysetPage(merged, limit, ACTIVITY_ORDER);
+        const page = computeKeysetPage(merged, limit, ACTIVITY_ORDER);
+        // 5.1b: name the rule behind each automation's write; two reads, only when the page holds one.
+        const ruleOf = new Map<string, string>();
+        for (const e of page.items) {
+            const r = e.kind === 'change' ? automationRuleOf(e.detailsJson) : null;
+            if (r) ruleOf.set(e.id, r);
+        }
+        const automatedComments = page.items.filter((e) => e.kind === 'comment' && isTenantSystemUserId(e.actorUserId)).map((e) => e.id);
+        if (automatedComments.length > 0) {
+            for (const row of await ActivityRepository.commentAdditions(db, ctx, automatedComments)) {
+                const r = automationRuleOf(row.detailsJson);
+                if (r && row.entityId) ruleOf.set(row.entityId, r);
+            }
+        }
+        if (ruleOf.size === 0) return page;
+        const names = new Map((await AutomationRuleRepository.namesByIds(db, ctx.tenantId, [...new Set(ruleOf.values())])).map((r) => [r.id, r.name]));
+        const linkable = mayReadAutomations(ctx);
+        return {
+            ...page,
+            items: page.items.map((e) => {
+                const ruleId = ruleOf.get(e.id);
+                return ruleId ? { ...e, automation: { ruleId, name: names.get(ruleId) ?? null, linkable } } : e;
+            }),
+        };
     });
 }
 

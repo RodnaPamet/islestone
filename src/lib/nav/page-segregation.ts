@@ -67,6 +67,10 @@ export const MAIN_PAGES: readonly string[] = [
     '/pages',
     // Sub-phase 4.5a: the Checklists page (decision 479).
     '/checklists',
+    // Sub-phase 5.1b: the Automations page's three tabs (rules, the execution log, analytics).
+    '/automations',
+    '/automations/executions',
+    '/automations/analytics',
     '/work-items',
     '/views',
     '/projects',

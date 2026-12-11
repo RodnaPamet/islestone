@@ -926,7 +926,19 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         path: new RegExp(`^${T}\\/automation-rules\\/[^\\/]+\\/re-trigger$`),
         methods: ['POST'],
         permission: 'automations.manage',
-        note: 'Run a rule again on an earlier execution\'s event (decision 623).',
+        note: 'Run a rule again on an earlier execution\'s event (decision 623), or run it now on a work item (5.1b).',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-rules\\/[^\\/]+\\/dry-run$`),
+        methods: ['POST'],
+        permission: 'automations.view',
+        note: '"Test" a rule over an item or an earlier execution, writing nothing (5.1b).',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-analytics$`),
+        methods: ['GET'],
+        permission: 'automations.view',
+        note: 'The Automations page\'s Analytics tab (5.1b).',
     },
     {
         path: new RegExp(`^${T}\\/automation-executions(\\/[^\\/]+)?$`),
