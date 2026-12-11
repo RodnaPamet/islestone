@@ -90,6 +90,22 @@ describe('projectCanvasDoc', () => {
         expect(past.over).toEqual({ cap: 'shapes', count: CANVAS_LIMITS.shapes + 1, limit: CANVAS_LIMITS.shapes });
     });
 
+    it("holds decision 389's caps, H4's final values (docs/porting/maps/H4.md)", () => {
+        expect(CANVAS_LIMITS).toEqual({ shapes: 2_000, bindings: 4_000, workItemShapes: 500, textPerShape: 2_000 });
+    });
+
+    it('holds 4,000 bindings, counted over the raw entries (H4)', () => {
+        const bindings = (n: number) => Array.from({ length: n }, (_, i) => ({ ...BINDING_START, id: `binding:x${i}` }));
+        const base = [DOCUMENT, PAGE, NOTE, GEO, ARROW];
+        expect(projectCanvasDoc(docWith([...base, ...bindings(CANVAS_LIMITS.bindings)])).over).toBeNull();
+        expect(projectCanvasDoc(docWith([...base, ...bindings(CANVAS_LIMITS.bindings + 1)])).over).toEqual({
+            cap: 'bindings', count: CANVAS_LIMITS.bindings + 1, limit: CANVAS_LIMITS.bindings,
+        });
+        // A forged binding the schema refuses still counts.
+        const forged = projectCanvasDoc(docWith([...base, ...bindings(CANVAS_LIMITS.bindings)], { 'binding:junk': { typeName: 'binding' } }));
+        expect(forged.over).toMatchObject({ cap: 'bindings', count: CANVAS_LIMITS.bindings + 1 });
+    });
+
     it('names the items the kept work item shapes name, sorted and each once (4.2c, decision 392)', () => {
         const again = { ...WORK_ITEM, id: 'shape:item2', x: 900 };
         const other = { ...WORK_ITEM, id: 'shape:item3', props: { ...WORK_ITEM.props, workItemId: 'cmaaa' } };
