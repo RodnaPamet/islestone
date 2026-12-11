@@ -12,7 +12,8 @@
  *
  * Client-safe and pure. Written fresh for Islestone.
  */
-import { electricalSize, electricalTerminals, TERMINAL_JOIN_RADIUS, type ElectricalValues, type TerminalSpec, type TerminalSystem } from './spec';
+import { symbolTerminals } from './multi-line';
+import { electricalSize, TERMINAL_JOIN_RADIUS, type ElectricalValues, type LineStyle, type TerminalSpec, type TerminalSystem } from './spec';
 
 /**
  * How a conductor is drawn by what it carries: the dash of a protective earth
@@ -61,14 +62,14 @@ export function terminalLocal(symbol: Pick<PlacedSymbol, 'props'>, terminal: Pic
     return { x: terminal.x * w, y: terminal.y * h };
 }
 
-/** Every terminal of a symbol with its point on the canvas. */
-export function terminalPagePoints(symbol: PlacedSymbol): Array<TerminalSpec & { page: Point }> {
-    return electricalTerminals(symbol.props).map((terminal) => ({ ...terminal, page: toPage(symbol, terminalLocal(symbol, terminal)) }));
+/** Every terminal of a symbol with its point on the canvas (its cores on a multi-line drawing, 4.6h). */
+export function terminalPagePoints(symbol: PlacedSymbol, lineStyle: LineStyle = 'singleLine'): Array<TerminalSpec & { page: Point }> {
+    return symbolTerminals(symbol.props, lineStyle).map((terminal) => ({ ...terminal, page: toPage(symbol, terminalLocal(symbol, terminal)) }));
 }
 
 /** One terminal's point on the canvas, or `null` when the symbol has no such terminal. */
-export function terminalPagePoint(symbol: PlacedSymbol, terminalId: string): Point | null {
-    const terminal = electricalTerminals(symbol.props).find((tm) => tm.id === terminalId);
+export function terminalPagePoint(symbol: PlacedSymbol, terminalId: string, lineStyle: LineStyle = 'singleLine'): Point | null {
+    const terminal = symbolTerminals(symbol.props, lineStyle).find((tm) => tm.id === terminalId);
     return terminal ? toPage(symbol, terminalLocal(symbol, terminal)) : null;
 }
 
@@ -80,10 +81,11 @@ export function nearestTerminal(
     symbols: readonly PlacedSymbol[],
     point: Point,
     radius: number = TERMINAL_JOIN_RADIUS,
+    lineStyle: LineStyle = 'singleLine',
 ): { symbolId: string; terminalId: string; page: Point; distance: number } | null {
     let best: { symbolId: string; terminalId: string; page: Point; distance: number } | null = null;
     for (const symbol of symbols) {
-        for (const terminal of terminalPagePoints(symbol)) {
+        for (const terminal of terminalPagePoints(symbol, lineStyle)) {
             const distance = Math.hypot(terminal.page.x - point.x, terminal.page.y - point.y);
             if (distance <= radius && (!best || distance < best.distance)) best = { symbolId: symbol.id, terminalId: terminal.id, page: terminal.page, distance };
         }

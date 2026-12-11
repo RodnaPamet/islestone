@@ -27,6 +27,9 @@
  *     "Array layout", "Add underlay", locking the underlays and the
  *     drawing's scale, typed or from a measured line) above the palette, and
  *     the selected array layout's inspector (`ArrayLayoutSection.tsx`).
+ *   - Since 4.6h (decision 404): the Line style section
+ *     (`LineStyleSection.tsx`: Single-line or Multi-line, changeable while
+ *     the drawing holds no conductor) above the Plan section.
  *
  * No tldraw here: `CanvasEditor.tsx` hands the selection in and takes the
  * changes out. English only; SI units (decision 403). Written fresh for
@@ -76,6 +79,7 @@ import { EnumValue, NumberValue, TextValue } from './ElectricalFields';
 import { EquipmentSection } from './EquipmentSection';
 import { ArrayLayoutSection, type ArrayLayoutSectionProps, type LayoutStringChoice } from './ArrayLayoutSection';
 import { PlanSection, type PlanSectionProps } from './PlanSection';
+import { LineStyleSection, type LineStyleSectionProps } from './LineStyleSection';
 import { ElectricalSymbolIcon } from './symbols';
 
 /** The one selected electrical shape, as the inspector reads it. */
@@ -150,6 +154,8 @@ export interface ElectricalPanelProps {
     layoutStrings?: readonly LayoutStringChoice[];
     /** The drawing's scale and underlays (4.6e). */
     plan?: Omit<PlanSectionProps, 'editable' | 'onPlaceArrayLayout'>;
+    /** The drawing's line style (4.6h, decision 404). */
+    lineStyle?: Omit<LineStyleSectionProps, 'editable'>;
 }
 
 type PanelView = 'symbols' | 'checks' | 'tables';
@@ -175,6 +181,7 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
             </div>
             {view === 'symbols' ? (
                 <>
+                    {props.lineStyle && <LineStyleSection {...props.lineStyle} editable={props.editable} />}
                     {props.plan && (
                         <PlanSection {...props.plan} editable={props.editable} onPlaceArrayLayout={() => props.onPlaceArrayLayout?.()} />
                     )}

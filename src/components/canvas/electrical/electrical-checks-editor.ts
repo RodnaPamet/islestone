@@ -8,7 +8,10 @@
  * and the design basis, the conductor margin and (4.6e) the scale written to
  * the canvas's document record as the person's own edit (one undo), each
  * beside the others; the array layouts' modules are read for the string
- * table's membership.
+ * table's membership. Since 4.6h (decision 404) the drawing's line style is
+ * read with it (a multi-line drawing's tables through the single-line
+ * reading, `electricalTableGraphOf`) and written by `writeLineStyle` while
+ * the drawing holds no conductor.
  *
  * Nothing here is stored but the values the person types; the results live
  * in the editor's memory and are computed again on every change.
@@ -19,7 +22,7 @@
 import type * as TL from 'tldraw';
 
 import { runElectricalChecks, type ElectricalChecksReport } from '@/lib/electrical/checks/run';
-import { buildElectricalGraph, type DrawingBinding, type DrawingShape } from '@/lib/electrical/checks/graph';
+import type { DrawingBinding, DrawingShape } from '@/lib/electrical/checks/graph';
 import {
     BILL_OF_MATERIALS_META_KEY,
     billOfMaterialsSettingsOf,
@@ -27,6 +30,7 @@ import {
     DESIGN_BASIS_META_KEY,
     designBasisOf,
     ELECTRICAL_SHAPE_TYPE,
+    LINE_STYLE_META_KEY,
     TERMINAL_BINDING_TYPE,
     TITLE_BLOCK_SHAPE_TYPE,
     SCALE_META_KEY,
@@ -35,13 +39,15 @@ import {
     type CanvasScale,
     type DesignBasis,
     type DesignBasisFieldName,
+    type LineStyle,
 } from '@/lib/electrical/spec';
 import { ARRAY_LAYOUT_SHAPE_TYPE } from '@/lib/electrical/array-layout-spec';
-import { billOfMaterialsOf, stringTableOf, titleBlockOf, type ElectricalTables } from '@/lib/electrical/tables';
+import { billOfMaterialsOf, electricalTableGraphOf, stringTableOf, titleBlockOf, type ElectricalTables } from '@/lib/electrical/tables';
 import { layoutPlacements } from '@/lib/electrical/layout';
+import { lineStyleOf } from '@/lib/electrical/multi-line';
 
 /** The drawing as the checks read it, and the objects whose identity says whether it changed. */
-function readDrawing(editor: TL.Editor): { shapes: DrawingShape[]; bindings: DrawingBinding[]; meta: unknown; basis: DesignBasis; identity: unknown[] } {
+function readDrawing(editor: TL.Editor): { shapes: DrawingShape[]; bindings: DrawingBinding[]; meta: unknown; basis: DesignBasis; lineStyle: LineStyle; identity: unknown[] } {
     const shapes: DrawingShape[] = [];
     const bindings: DrawingBinding[] = [];
     const identity: unknown[] = [];
@@ -57,7 +63,7 @@ function readDrawing(editor: TL.Editor): { shapes: DrawingShape[]; bindings: Dra
     }
     const meta = editor.getDocumentSettings().meta;
     identity.push(meta);
-    return { shapes, bindings, meta, basis: designBasisOf(meta), identity };
+    return { shapes, bindings, meta, basis: designBasisOf(meta), lineStyle: lineStyleOf(meta), identity };
 }
 
 const sameIdentity = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -72,6 +78,9 @@ export interface ElectricalReading {
     scale: CanvasScale;
     /** The drawing's PV strings and arrays (4.6e): what an array layout's modules may belong to, by id. */
     strings: LayoutStringOption[];
+    /** The drawing's line style (4.6h), and how many conductors it holds (the line style changes only while it holds none). */
+    lineStyle: LineStyle;
+    conductors: number;
 }
 
 /** A PV string or array symbol an array layout's modules may belong to (4.6e). */
@@ -102,7 +111,7 @@ export function watchElectricalChecks(editor: TL.Editor, react: typeof TL.react,
         const drawing = readDrawing(editor);
         if (last && sameIdentity(last, drawing.identity)) return;
         last = drawing.identity;
-        const graph = buildElectricalGraph(drawing);
+        const graph = electricalTableGraphOf(drawing);
         const billSettings = billOfMaterialsSettingsOf(drawing.meta);
         onReading({
             report: runElectricalChecks(drawing, drawing.basis),
@@ -115,6 +124,8 @@ export function watchElectricalChecks(editor: TL.Editor, react: typeof TL.react,
             billSettings,
             scale: canvasScaleOf(drawing.meta),
             strings: layoutStringOptions(drawing.shapes),
+            lineStyle: drawing.lineStyle,
+            conductors: drawing.shapes.filter((shape) => shape.type === CONDUCTOR_SHAPE_TYPE).length,
         });
     });
 }
@@ -162,4 +173,21 @@ export function writeConductorMargin(editor: TL.Editor, value: number | undefine
     if (value === undefined) delete settings.conductorMarginPct;
     else settings.conductorMarginPct = value;
     writeMetaKey(editor, BILL_OF_MATERIALS_META_KEY, settings);
+}
+
+/**
+ * Set the drawing's line style (4.6h), as one undoable edit, only while it
+ * holds no conductor (a binding names a terminal of one line style, so a
+ * change would leave every conductor end loose): `false` when it holds one.
+ * Single-line is written by taking the key off, as a drawing made before
+ * 4.6h has none.
+ */
+export function writeLineStyle(editor: TL.Editor, lineStyle: LineStyle): boolean {
+    if (editor.getCurrentPageShapes().some((shape) => shape.type === CONDUCTOR_SHAPE_TYPE)) return false;
+    const document = editor.getDocumentSettings();
+    const meta: Record<string, unknown> = { ...(document.meta as Record<string, unknown>) };
+    if (lineStyle === 'multiLine') meta[LINE_STYLE_META_KEY] = lineStyle;
+    else delete meta[LINE_STYLE_META_KEY];
+    editor.run(() => editor.store.put([{ ...document, meta: meta as TL.JsonObject }]));
+    return true;
 }

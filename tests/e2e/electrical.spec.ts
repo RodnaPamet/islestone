@@ -40,6 +40,12 @@
  * values are typed in its inspector (its MV winding refused below 1 kV),
  * the checks report both symbols as not connected and judge nothing else on
  * them, and a reload shows them stored.
+ *
+ * The multi-line view (4.6h, decision 404): a drawing set to Multi-line in
+ * the panel draws each live terminal as its cores; a conductor dragged from
+ * the string's + core to the inverter's − core is bound core to core and
+ * warned "Polarity reversed"; the line style is then locked while a
+ * conductor is drawn; and a reload shows it all stored.
  */
 import type { Page } from '@playwright/test';
 
@@ -453,6 +459,83 @@ test.describe('electrical design', () => {
                 await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
                 await expect(regionOf(page).locator('.tl-shape')).toHaveCount(2, { timeout: 5_000 });
                 await expect(regionOf(page).locator('.tl-shape').filter({ hasText: 'T1' })).toHaveCount(1, { timeout: 5_000 });
+            }).toPass({ timeout: 60_000 });
+        });
+    });
+
+    test('the multi-line view: the drawing set to Multi-line, a conductor drawn + to −, warned "Polarity reversed", locked and kept', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const on = await page.request.put(`${base}/electrical-design-settings`, { data: { enabled: true } });
+        expect(on.status()).toBe(200);
+        const made = await page.request.post(`${base}/pages`, { data: { projectId: null, title: 'Strings in full', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } });
+        expect(made.status()).toBe(201);
+        const canvasId = ((await made.json()) as { id: string }).id;
+        const panel = page.getByRole('complementary', { name: 'Electrical design' });
+        const centre = async (selector: string) => {
+            const box = (await regionOf(page).locator(selector).boundingBox())!;
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        };
+
+        await test.step('the drawing is set to Multi-line in the panel', async () => {
+            await page.goto(`/t/${slug}/pages/${canvasId}`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            const style = panel.getByRole('region', { name: 'Line style' });
+            await expect(style.getByRole('radio', { name: 'Single-line' })).toHaveAttribute('aria-checked', 'true');
+            await style.getByRole('radio', { name: 'Multi-line' }).click();
+            await expect(style).toHaveAttribute('data-line-style', 'multiLine');
+        });
+
+        await test.step('a string and an inverter are drawn with their cores', async () => {
+            await panel.getByRole('button', { name: 'PV string', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(1);
+            // Moved up out of the way of the next symbol, placed at the middle of the view too.
+            const pv = (await regionOf(page).locator('.tl-shape').first().boundingBox())!;
+            await page.mouse.move(pv.x + pv.width / 2, pv.y + pv.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(pv.x + pv.width / 2, pv.y + pv.height / 2 - 100, { steps: 5 });
+            await page.mouse.move(pv.x + pv.width / 2, pv.y + pv.height / 2 - 220, { steps: 5 });
+            await page.mouse.up();
+            await panel.getByRole('button', { name: 'Inverter', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(2);
+            await expect(regionOf(page).locator('[data-terminal="dc.plus"]')).toHaveCount(1);
+            await expect(regionOf(page).locator('[data-terminal="dc.minus"]')).toHaveCount(1);
+            await expect(regionOf(page).locator('[data-terminal="dc"]')).toHaveCount(0);
+            await expect(regionOf(page).locator('[data-terminal="mppt-1.minus"]')).toHaveCount(1);
+            await expect(regionOf(page).locator('[data-terminal="ac.l"]')).toHaveCount(1);
+        });
+
+        await test.step('a conductor from the string\'s + to the inverter\'s − is warned "Polarity reversed"', async () => {
+            await panel.getByRole('button', { name: 'Conductor', exact: true }).click();
+            const from = await centre('[data-terminal="dc.plus"]');
+            const to = await centre('[data-terminal="mppt-1.minus"]');
+            await page.mouse.move(from.x, from.y);
+            await page.mouse.down();
+            await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 5 });
+            await page.mouse.move(to.x, to.y, { steps: 5 });
+            await page.mouse.up();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(3);
+            await panel.getByRole('radio', { name: /Checks/ }).click();
+            const warnings = panel.getByTestId('electrical-checks').getByRole('region', { name: 'Warnings' });
+            await expect(warnings.getByText('Polarity reversed')).toBeVisible();
+            await expect(warnings.getByText('Terminal mppt-1 −')).toBeVisible();
+            // The string's − core is still free.
+            await expect(warnings.getByText('Terminal dc −')).toBeVisible();
+        });
+
+        await test.step('the line style is locked while a conductor is drawn, and a reload shows it all stored', async () => {
+            await panel.getByRole('radio', { name: 'Symbols' }).click();
+            const style = panel.getByRole('region', { name: 'Line style' });
+            await expect(style.getByRole('radio')).toHaveCount(0);
+            await expect(style.getByText("Remove the drawing's conductors to change its line style.")).toBeVisible();
+            await expect(async () => {
+                await page.reload();
+                await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+                await expect(regionOf(page).locator('.tl-shape')).toHaveCount(3, { timeout: 5_000 });
+                await expect(panel.getByRole('region', { name: 'Line style' })).toHaveAttribute('data-line-style', 'multiLine', { timeout: 5_000 });
+                await panel.getByRole('radio', { name: /Checks/ }).click();
+                await expect(panel.getByTestId('electrical-checks').getByRole('region', { name: 'Warnings' }).getByText('Polarity reversed')).toBeVisible({ timeout: 5_000 });
             }).toPass({ timeout: 60_000 });
         });
     });

@@ -25,7 +25,8 @@
  */
 import type { ReactNode } from 'react';
 
-import { electricalSize, electricalTerminals, type ElectricalSymbolId, type ElectricalValues, type TerminalSpec } from '@/lib/electrical/spec';
+import { CORE_LABELS, coreOf, symbolTerminals } from '@/lib/electrical/multi-line';
+import { electricalSize, electricalTerminals, type ElectricalSymbolId, type ElectricalValues, type LineStyle, type TerminalSpec } from '@/lib/electrical/spec';
 
 /** The qualifying symbols a drawing writes (IEC 60617's letters and unit, not English). */
 const GLYPHS = { energy: 'kWh', generator: 'G', vehicle: 'EV', residual: 'I∆', relay: 'I>' } as const;
@@ -33,6 +34,9 @@ const GLYPHS = { energy: 'kWh', generator: 'G', vehicle: 'EV', residual: 'I∆',
 /** How far the body sits inside the box: the leads cross this margin. */
 export const SYMBOL_INSET = 12;
 const TERMINAL_RADIUS = 3;
+/** A multi-line drawing's core (4.6h): a smaller circle, `CORE_PITCH` apart, and its name (IEC 60445's `+`, `L1`, `N`) beside it. */
+const CORE_RADIUS = 2;
+const CORE_LABEL_SIZE = 5;
 
 interface Box {
     w: number;
@@ -436,6 +440,16 @@ export interface ElectricalSymbolGlyphProps {
     terminals?: boolean;
     /** The terminal a conductor end being dragged would join, drawn filled. */
     highlightTerminal?: string | null;
+    /** The drawing's line style (4.6h): on a multi-line drawing each live terminal is drawn as its cores, each named. */
+    lineStyle?: LineStyle;
+}
+
+/** Where a core's name goes: just outside the box, beyond its terminal's edge. */
+function coreLabelAt(t: TerminalSpec, w: number, h: number): { x: number; y: number; anchor: 'middle' | 'start' | 'end' } {
+    if (t.y === 0) return { x: t.x * w, y: -2, anchor: 'middle' };
+    if (t.y === 1) return { x: t.x * w, y: h + CORE_LABEL_SIZE + 1, anchor: 'middle' };
+    if (t.x === 0) return { x: -3, y: t.y * h + CORE_LABEL_SIZE / 2, anchor: 'end' };
+    return { x: w + 3, y: t.y * h + CORE_LABEL_SIZE / 2, anchor: 'start' };
 }
 
 /**
@@ -443,35 +457,49 @@ export interface ElectricalSymbolGlyphProps {
  * each terminal and, unless asked not to, each terminal's open circle
  * (`data-terminal`, the terminal's id; `data-system`, what it carries).
  */
-export function ElectricalSymbolGlyph({ props, terminals: drawTerminals = true, highlightTerminal = null }: ElectricalSymbolGlyphProps) {
+export function ElectricalSymbolGlyph({ props, terminals: drawTerminals = true, highlightTerminal = null, lineStyle = 'singleLine' }: ElectricalSymbolGlyphProps) {
     const { w, h } = electricalSize(props);
-    const terminals = electricalTerminals(props);
+    // The body is drawn from the single-line terminals whatever the line style; the leads and circles are the drawing's own (its cores, 4.6h).
+    const single = electricalTerminals(props);
+    const terminals = lineStyle === 'multiLine' ? symbolTerminals(props, lineStyle) : single;
     const box: Box = { w, h, x0: SYMBOL_INSET, y0: SYMBOL_INSET, x1: w - SYMBOL_INSET, y1: h - SYMBOL_INSET, cx: w / 2, cy: h / 2 };
     const drawing = DRAWINGS[props.symbol];
     return (
-        <g data-symbol={props.symbol} data-width={w} data-height={h}>
-            <g data-part="body">{drawing(box, props, terminals)}</g>
+        <g data-symbol={props.symbol} data-width={w} data-height={h} data-line-style={lineStyle}>
+            <g data-part="body">{drawing(box, props, single)}</g>
             <g data-part="leads">
                 {terminals.map((t) => {
                     const [x1, y1, x2, y2] = leadOf(t, w, h);
-                    return <line key={t.id} x1={x1} y1={y1} x2={x2} y2={y2} {...stroke} />;
+                    return <line key={t.id} x1={x1} y1={y1} x2={x2} y2={y2} {...stroke} strokeWidth={coreOf(t) ? 1 : stroke.strokeWidth} />;
                 })}
             </g>
             {drawTerminals && (
                 <g data-part="terminals">
-                    {terminals.map((t) => (
-                        <circle
-                            key={t.id}
-                            data-terminal={t.id}
-                            data-system={t.system}
-                            cx={t.x * w}
-                            cy={t.y * h}
-                            r={highlightTerminal === t.id ? TERMINAL_RADIUS + 1.5 : TERMINAL_RADIUS}
-                            stroke="currentColor"
-                            strokeWidth={1.5}
-                            fill={highlightTerminal === t.id ? 'currentColor' : 'var(--color-background, transparent)'}
-                        />
-                    ))}
+                    {terminals.map((t) => {
+                        const core = coreOf(t);
+                        const r = core ? CORE_RADIUS : TERMINAL_RADIUS;
+                        const label = core ? coreLabelAt(t, w, h) : null;
+                        return (
+                            <g key={t.id}>
+                                <circle
+                                    data-terminal={t.id}
+                                    data-system={t.system}
+                                    {...(core ? { 'data-core': core } : {})}
+                                    cx={t.x * w}
+                                    cy={t.y * h}
+                                    r={highlightTerminal === t.id ? r + 1.5 : r}
+                                    stroke="currentColor"
+                                    strokeWidth={core ? 1 : 1.5}
+                                    fill={highlightTerminal === t.id ? 'currentColor' : 'var(--color-background, transparent)'}
+                                />
+                                {core && label && (
+                                    <text x={label.x} y={label.y} fontSize={CORE_LABEL_SIZE} textAnchor={label.anchor} fill="currentColor" fontFamily="inherit" aria-hidden="true">
+                                        {CORE_LABELS[core]}
+                                    </text>
+                                )}
+                            </g>
+                        );
+                    })}
                 </g>
             )}
         </g>

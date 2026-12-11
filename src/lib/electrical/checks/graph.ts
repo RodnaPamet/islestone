@@ -20,20 +20,23 @@
  *     other (a fuse's two ends, a board's incomer and its ways); `walk`
  *     crosses a symbol only where its caller allows.
  *
+ * On a multi-line drawing (4.6h, `lineStyle`) a symbol's terminals are its
+ * cores and its joins join a core to the cores of the same name
+ * (`multi-line.ts`), so a net is one core's.
+ *
  * Every list is in id order, so the graph and every check built on it are the
  * same whatever order the records come in. Client-safe and pure. Written fresh
  * for Islestone.
  */
+import { symbolJoins, symbolTerminals } from '../multi-line';
 import {
     CONDUCTOR_SHAPE_TYPE,
     ELECTRICAL_SHAPE_TYPE,
-    ELECTRICAL_SYMBOLS,
-    electricalTerminals,
     isElectricalSymbolId,
     TERMINAL_BINDING_TYPE,
     TERMINAL_SYSTEMS,
     type ElectricalSymbolId,
-    type ElectricalSymbolSpec,
+    type LineStyle,
     type TerminalSpec,
     type TerminalSystem,
 } from '../spec';
@@ -55,6 +58,8 @@ export interface DrawingBinding {
 export interface ElectricalDrawing {
     shapes: readonly DrawingShape[];
     bindings: readonly DrawingBinding[];
+    /** The drawing's line style (4.6h, `meta.lineStyle`): single-line when absent; on a multi-line drawing a symbol's terminals are its cores (`multi-line.ts`). */
+    lineStyle?: LineStyle;
 }
 
 export type ConductorEnd = 'start' | 'end';
@@ -97,15 +102,14 @@ export function splitTerminalKey(key: TerminalKey): { symbolId: string; terminal
 const byId = <T extends { id: string }>(a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-function symbolOf(shape: DrawingShape): GraphSymbol | null {
+function symbolOf(shape: DrawingShape, lineStyle: LineStyle): GraphSymbol | null {
     if (shape.type !== ELECTRICAL_SHAPE_TYPE || !isObject(shape.props) || !isElectricalSymbolId(shape.props.symbol)) return null;
     const values = shape.props;
     const symbol = shape.props.symbol;
-    const terminals = electricalTerminals({ ...values, symbol });
+    const terminals = symbolTerminals({ ...values, symbol }, lineStyle);
     const ids = new Set(terminals.map((t) => t.id));
     const joined = new Map<string, string[]>();
-    const spec = ELECTRICAL_SYMBOLS[symbol] as ElectricalSymbolSpec;
-    for (const group of spec.joins?.(values) ?? []) {
+    for (const group of symbolJoins({ ...values, symbol }, lineStyle)) {
         const members = group.filter((id) => ids.has(id));
         for (const id of members) joined.set(id, [...(joined.get(id) ?? []), ...members.filter((m) => m !== id)]);
     }
@@ -125,7 +129,7 @@ export function buildElectricalGraph(drawing: ElectricalDrawing): ElectricalGrap
     const conductorBase = new Map<string, Omit<GraphConductor, 'ends'>>();
     for (const shape of [...drawing.shapes].filter((s) => s && typeof s.id === 'string').sort(byId)) {
         if (symbols.has(shape.id) || conductorBase.has(shape.id)) continue;
-        const symbol = symbolOf(shape);
+        const symbol = symbolOf(shape, drawing.lineStyle ?? 'singleLine');
         if (symbol) {
             symbols.set(shape.id, symbol);
             continue;

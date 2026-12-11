@@ -35,9 +35,11 @@
  * A symbol's values live on its shape (decision 413); none is required to
  * draw it: a value a check needs and the drawing lacks makes that check
  * "Not checked" (4.6c), and the inspector marks those fields "Needed for
- * checks". Single-line only (decision 404): one terminal stands for a
- * circuit's conductors (`+`/`−`, `L1`–`L3`, `N`), and polarity and phase are
- * 4.6h's. IEC conventions and SI units only (decision 403).
+ * checks". The table is single-line (decision 404): one terminal stands for
+ * a circuit's conductors; on a multi-line drawing (4.6h, `meta.lineStyle`)
+ * each live terminal is drawn as its cores (`+`/`−`, `L1`–`L3`, `N`), made
+ * from the table by `multi-line.ts`, never declared here. IEC conventions
+ * and SI units only (decision 403).
  *
  * Since 4.6c it also says which terminals a symbol needs joined (`required`),
  * which of its terminals conduct to each other inside it (`joins`: a fuse's
@@ -106,9 +108,31 @@ export interface TerminalSpec {
     system: TerminalSystem;
     role: TerminalRole;
     required?: true;
+    /**
+     * On a multi-line drawing only (4.6h; decision 404; the map's
+     * "Terminals"): the core a terminal is, made by `src/lib/electrical/multi-line.ts`
+     * from a single-line terminal, never declared in the table: a DC core's
+     * polarity, an AC or MV line core's phase (L for single-phase), or its
+     * neutral. The single-line terminal it was made from is `parent`.
+     */
+    polarity?: Polarity;
+    phase?: Phase;
+    neutral?: true;
+    parent?: string;
 }
+/** A DC core's polarity (ADR 0006 "Polarity"): plus or minus. */
+export type Polarity = 'plus' | 'minus';
+/** An AC or MV line core (ADR 0006 "Phase"): L of a single-phase circuit, or L1, L2, L3. */
+export type Phase = 'L' | 'L1' | 'L2' | 'L3';
 /** A terminal id: lower case letters, digits and hyphens. */
 export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
+/**
+ * The terminal a binding may name (4.6h): a single-line terminal's id, or on
+ * a multi-line drawing one of its cores, `<id>.<core>` (`dc.plus`,
+ * `ac.l1`, `ac.n`). Which of the two a drawing's symbols have is its line
+ * style's; the store path keeps a binding only on a terminal the symbol has.
+ */
+export const BOUND_TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}(\.(plus|minus|l[123]?|n))?$/;
 
 // ─── Fields ───────────────────────────────────────────────────────────────
 
@@ -997,6 +1021,21 @@ export type CanvasScale = Partial<Record<ScaleFieldName, number>>;
 /** The document record's `meta` key the scale is held under. */
 export const SCALE_META_KEY = 'scale';
 
+// ─── The line style (4.6h) ────────────────────────────────────────────────
+
+/**
+ * How the drawing draws a circuit (decision 404; ADR 0006 "Line style"): one
+ * line for all its conductors (single-line, the default and every drawing
+ * made before 4.6h), or one line for each core (multi-line: DC + and −, AC
+ * L or L1, L2, L3 and N), so the drawing can show a reversed polarity or a
+ * phase on a neutral. Held on the document record (`meta.lineStyle`),
+ * beside the design basis; absent is single-line.
+ */
+export const LINE_STYLES = ['singleLine', 'multiLine'] as const;
+export type LineStyle = (typeof LINE_STYLES)[number];
+/** The document record's `meta` key the line style is held under. */
+export const LINE_STYLE_META_KEY = 'lineStyle';
+
 // ─── Validators: Zod (Islestone's) ────────────────────────────────────────
 
 export const BOUND = 10_000_000;
@@ -1068,13 +1107,15 @@ export const scaleSchema = z
     .object(Object.fromEntries(Object.entries(SCALE_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])) as Record<ScaleFieldName, z.ZodOptional<z.ZodNumber>>)
     .strict();
 
-/** A document record's `meta`: empty, the design basis (4.6c), the bill of materials' settings (4.6d), the scale (4.6e), nothing else. */
+/** A document record's `meta`: empty, the design basis (4.6c), the bill of materials' settings (4.6d), the scale (4.6e), the line style (4.6h), nothing else. */
 export const canvasDocumentMetaSchema = z
     .object({
         [DESIGN_BASIS_META_KEY]: designBasisSchema.optional(),
         [BILL_OF_MATERIALS_META_KEY]: billOfMaterialsSettingsSchema.optional(),
         // The drawing's scale (4.6e): canvas units per metre.
         [SCALE_META_KEY]: scaleSchema.optional(),
+        // The drawing's line style (4.6h): absent is single-line.
+        [LINE_STYLE_META_KEY]: z.enum(LINE_STYLES).optional(),
     })
     .strict();
 
@@ -1109,7 +1150,7 @@ export const conductorPropsSchema = z
     .strict();
 
 /** A terminal binding's props (Islestone's side). */
-export const terminalBindingPropsSchema = z.object({ end: z.enum(['start', 'end']), terminalId: z.string().regex(TERMINAL_ID_PATTERN) }).strict();
+export const terminalBindingPropsSchema = z.object({ end: z.enum(['start', 'end']), terminalId: z.string().regex(BOUND_TERMINAL_ID_PATTERN) }).strict();
 
 /** A title block's props (Islestone's side): its five fields, each text within the bound, the date a calendar day or blank. */
 export const titleBlockPropsSchema = z
@@ -1193,7 +1234,7 @@ export const TITLE_BLOCK_SHAPE_PROPS: Record<TitleBlockField, ElectricalPropVali
 /** The terminal binding's props as tldraw validates them. */
 export const TERMINAL_BINDING_PROPS: Record<string, ElectricalPropValidator<unknown>> = {
     end: check('a conductor end', (v) => v === 'start' || v === 'end'),
-    terminalId: check('a terminal id', (v) => typeof v === 'string' && TERMINAL_ID_PATTERN.test(v)),
+    terminalId: check('a terminal id', (v) => typeof v === 'string' && BOUND_TERMINAL_ID_PATTERN.test(v)),
 };
 
 

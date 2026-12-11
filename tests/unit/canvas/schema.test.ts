@@ -55,6 +55,7 @@ import {
     LISTS_NOTE,
     LISTS_PLAIN_TEXT,
     LISTS_RICH_TEXT,
+    MULTI_LINE_RECORDS,
     NOTE,
     INVERTER,
     PV_STRING,
@@ -95,7 +96,7 @@ const tiptapCheck = (doc: unknown) => tiptapSchema.nodeFromJSON(doc).check();
 const tlValidate = (record: { typeName: string }) => (tl.types as unknown as Record<string, { validate(r: unknown): unknown }>)[record.typeName]!.validate(record);
 
 describe('the canvas schema', () => {
-    it.each([...ALL_RECORDS, ...ELECTRICAL_RECORDS.filter((r) => !(ALL_RECORDS as readonly unknown[]).includes(r))].map((r) => [r.id, r] as const))('%s is valid under tldraw and under Islestone', (_id, record) => {
+    it.each([...ALL_RECORDS, ...[...ELECTRICAL_RECORDS, ...MULTI_LINE_RECORDS].filter((r, i, all) => !(ALL_RECORDS as readonly unknown[]).includes(r) && all.findIndex((o) => o.id === r.id) === i)].map((r) => [r.id, r] as const))('%s is valid under tldraw and under Islestone', (_id, record) => {
         // tldraw's store holds an asset's `src` in its own `asset:` form (4.4c); the document holds Islestone's.
         expect(() => tlValidate(canvasRecordForStore(record))).not.toThrow();
         expect(parseCanvasRecord(record)).toMatchObject({ ok: true });
@@ -124,6 +125,30 @@ describe('the canvas schema', () => {
         expect(parseCanvasRecord(withMeta({ designBasis: { minDesignTempC: '-10' } }))).toEqual({ ok: false, reason: 'invalid' });
         expect(parseCanvasRecord(withMeta({ designBasis: { windSpeed: 30 } }))).toEqual({ ok: false, reason: 'invalid' });
         expect(parseCanvasRecord(withMeta({ other: 1 }))).toEqual({ ok: false, reason: 'invalid' });
+    });
+
+    it("holds the drawing's line style beside the design basis (4.6h): single-line or multi-line, nothing else, and tldraw takes it", () => {
+        const withMeta = (meta: unknown) => ({ ...DOCUMENT, meta });
+        for (const lineStyle of ['singleLine', 'multiLine']) {
+            expect(parseCanvasRecord(withMeta({ lineStyle, designBasis: { minDesignTempC: -15 } }))).toMatchObject({ ok: true });
+            expect(() => tlValidate(withMeta({ lineStyle }))).not.toThrow();
+        }
+        for (const bad of ['threeLine', 'MULTI_LINE', '', 1, null, { style: 'multiLine' }]) {
+            expect(parseCanvasRecord(withMeta({ lineStyle: bad }))).toEqual({ ok: false, reason: 'invalid' });
+        }
+    });
+
+    it("takes a terminal binding naming a core (4.6h: `<terminal>.<core>`) on both sides, and refuses another suffix", () => {
+        for (const terminalId of ['dc.plus', 'dc.minus', 'ac.l', 'ac.n', 'ac.l1', 'ac.l2', 'ac.l3', 'in-1.n']) {
+            const binding = { ...TERMINAL_START, props: { end: 'start', terminalId } };
+            expect(parseCanvasRecord(binding)).toMatchObject({ ok: true });
+            expect(() => tlValidate(binding)).not.toThrow();
+        }
+        for (const terminalId of ['dc.pe', 'dc.plus.minus', 'dc.', '.plus', 'dc.L1', 'dc.l4', `${'x'.repeat(33)}.plus`]) {
+            const binding = { ...TERMINAL_START, props: { end: 'start', terminalId } };
+            expect({ terminalId, got: parseCanvasRecord(binding) }).toEqual({ terminalId, got: { ok: false, reason: 'invalid' } });
+            expect(() => tlValidate(binding)).toThrow();
+        }
     });
 
     it("holds the bill of materials' conductor margin beside the design basis (4.6d), strict and bounded, and tldraw takes it", () => {

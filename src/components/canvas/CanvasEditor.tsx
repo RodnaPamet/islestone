@@ -226,6 +226,7 @@ import {
     type ElectricalShapeProps,
     type ElectricalSymbolId,
     type CanvasScale,
+    type LineStyle,
     type TitleBlockField,
 } from '@/lib/electrical/spec';
 import { ARRAY_LAYOUT_SHAPE_TYPE, type ArrayLayoutShapeProps } from '@/lib/electrical/array-layout-spec';
@@ -251,7 +252,7 @@ import {
 } from './electrical/electrical-tldraw';
 import { ElectricalPanel, type ElectricalPropsChange, type ElectricalSelection } from './electrical/ElectricalPanel';
 import type { ElectricalItemRow } from './electrical/ElectricalTables';
-import { watchElectricalChecks, writeCanvasScale, writeConductorMargin, writeDesignBasis, type LayoutStringOption } from './electrical/electrical-checks-editor';
+import { watchElectricalChecks, writeCanvasScale, writeConductorMargin, writeDesignBasis, writeLineStyle, type LayoutStringOption } from './electrical/electrical-checks-editor';
 import { LinkWorkItemDialog } from './electrical/LinkedItem';
 import { symbolItemTitle, type ElectricalTranslator } from './electrical/table-words';
 import { warnedShapes, type ElectricalChecksReport } from '@/lib/electrical/checks/run';
@@ -864,6 +865,7 @@ function CanvasEditorBody({
     const [billSettings, setBillSettings] = useState<BillOfMaterialsSettings>({});
     const [scale, setScale] = useState<CanvasScale>({});
     const [layoutStrings, setLayoutStrings] = useState<LayoutStringOption[]>([]);
+    const [lineStyle, setLineStyle] = useState<{ style: LineStyle; conductors: number }>({ style: 'singleLine', conductors: 0 });
     const [measure, setMeasure] = useState<{ line: MeasuredLine | null; done: boolean }>({ line: null, done: false });
     const [measureToolActive, setMeasureToolActive] = useState(false);
     const [underlays, setUnderlays] = useState<{ count: number; locked: boolean }>({ count: 0, locked: true });
@@ -1268,6 +1270,12 @@ function CanvasEditorBody({
         if (!editor || bindingRef.current?.status().mode !== 'editing') return;
         writeDesignBasis(editor, name, value);
     }, []);
+    /** The drawing's line style (4.6h): the person's own edit of the document record, while the drawing holds no conductor. */
+    const changeLineStyle = useCallback((style: LineStyle) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        writeLineStyle(editor, style);
+    }, []);
     /** The bill of materials' conductor margin (4.6d): the person's own edit of the document record. */
     const changeMargin = useCallback((value: number | undefined) => {
         const editor = editorRef.current;
@@ -1543,6 +1551,7 @@ function CanvasEditorBody({
                                       setBillSettings(reading.billSettings);
                                       setScale(reading.scale);
                                       setLayoutStrings(reading.strings);
+                                      setLineStyle({ style: reading.lineStyle, conductors: reading.conductors });
                                   })
                                 : () => undefined;
                         if (variant === 'preview') {
@@ -1602,6 +1611,7 @@ function CanvasEditorBody({
                         printHref={electrical?.printHref ?? null}
                         pack={electrical?.printHref && filesPageId ? { pageId: filesPageId, printHref: `${electrical.printHref}?view=pack` } : null}
                         onPlaceArrayLayout={placeArrayLayout}
+                        lineStyle={{ value: lineStyle.style, changeable: lineStyle.conductors === 0, onChange: changeLineStyle }}
                         layoutStrings={layoutStrings}
                         layout={{
                             onChange: changeLayout,
