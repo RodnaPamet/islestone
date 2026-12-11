@@ -96,7 +96,7 @@ jobs:
       # (#91) until this fix the nightly ran no job at all and every push
       # recorded a failed run with none.
       - name: The seed's cache key
-        run: echo "SEED_HASH=${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**') }}" >> "$GITHUB_ENV"
+        run: echo "SEED_HASH=${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**', 'src/lib/canvas/schema.ts') }}" >> "$GITHUB_ENV"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
