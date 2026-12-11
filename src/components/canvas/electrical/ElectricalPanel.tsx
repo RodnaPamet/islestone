@@ -25,6 +25,9 @@
 import { useTranslations } from 'next-intl';
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 
+import { ToggleGroup } from '@/components/ui/toggle-group';
+import type { ElectricalChecksReport } from '@/lib/electrical/checks/run';
+
 import { Button } from '@inflect/ui/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { FormField } from '@/components/ui/form-field';
@@ -39,6 +42,8 @@ import {
     ELECTRICAL_SYMBOLS,
     ELECTRICAL_TEXT_MAX,
     symbolFields,
+    type DesignBasis,
+    type DesignBasisFieldName,
     TERMINAL_SYSTEMS,
     type ConductorShapeProps,
     type ElectricalFieldSpec,
@@ -48,6 +53,8 @@ import {
 
 import { optionKey, parseFieldNumber } from '@/lib/electrical/equipment';
 
+import { ElectricalChecks } from './ElectricalChecks';
+import { NumberValue } from './ElectricalFields';
 import { EquipmentSection } from './EquipmentSection';
 import { ElectricalSymbolIcon } from './symbols';
 
@@ -81,21 +88,56 @@ export interface ElectricalPanelProps {
      * kind is picked onto shows its section, read in the workspace's context.
      */
     library?: boolean;
+    /** The checks over the drawing (4.6c), computed by the editor; `null` before the first run. */
+    checks?: ElectricalChecksReport | null;
+    /** The drawing's design basis (4.6c), from its document record. */
+    designBasis?: DesignBasis;
+    onDesignBasisChange?: (name: DesignBasisFieldName, value: number | undefined) => void;
+    /** Select and show these shapes on the canvas (a check's "Show on the canvas"). */
+    onShowShapes?: (ids: string[]) => void;
 }
+
+type PanelView = 'symbols' | 'checks';
 
 export function ElectricalPanel(props: ElectricalPanelProps) {
     const tPanel = useTranslations('electrical.panel');
+    const [view, setView] = useState<PanelView>('symbols');
+    const warnings = props.checks?.counts.warning ?? 0;
     return (
         <aside aria-label={tPanel('label')} className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-border-subtle" data-testid="electrical-panel">
-            {props.editable && <ElectricalPalette onPlace={props.onPlace} onConductorTool={props.onConductorTool} conductorToolActive={props.conductorToolActive} />}
-            <ElectricalInspector
-                selection={props.selection}
-                selectedCount={props.selectedCount}
-                editable={props.editable}
-                onChange={props.onChange}
-                onTurn={props.onTurn}
-                library={props.library === true}
-            />
+            <div className="border-b border-border-subtle p-2">
+                <ToggleGroup
+                    ariaLabel={tPanel('view')}
+                    size="sm"
+                    options={[
+                        { value: 'symbols', label: tPanel('viewSymbols') },
+                        { value: 'checks', label: tPanel('viewChecks'), badge: warnings > 0 ? <span className="rounded bg-bg-warning px-1 text-xs text-content-warning" data-testid="electrical-checks-badge">{warnings}</span> : undefined },
+                    ]}
+                    selected={view}
+                    selectAction={(v) => setView(v as PanelView)}
+                />
+            </div>
+            {view === 'symbols' ? (
+                <>
+                    {props.editable && <ElectricalPalette onPlace={props.onPlace} onConductorTool={props.onConductorTool} conductorToolActive={props.conductorToolActive} />}
+                    <ElectricalInspector
+                        selection={props.selection}
+                        selectedCount={props.selectedCount}
+                        editable={props.editable}
+                        onChange={props.onChange}
+                        onTurn={props.onTurn}
+                        library={props.library === true}
+                    />
+                </>
+            ) : (
+                <ElectricalChecks
+                    report={props.checks ?? null}
+                    basis={props.designBasis ?? {}}
+                    editable={props.editable}
+                    onBasisChange={(name, value) => props.onDesignBasisChange?.(name, value)}
+                    onShow={(ids) => props.onShowShapes?.(ids)}
+                />
+            )}
         </aside>
     );
 }
@@ -272,65 +314,6 @@ function FieldValue({
 const commitOnEnter = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') e.currentTarget.blur();
 };
-
-function NumberValue({
-    id,
-    label,
-    description,
-    spec,
-    value,
-    editable,
-    onCommit,
-}: {
-    id: string;
-    label: string;
-    description?: string;
-    spec: Extract<ElectricalFieldSpec, { kind: 'number' }>;
-    value: number | undefined;
-    editable: boolean;
-    onCommit: (value: number | undefined) => void;
-}) {
-    const tNumber = useTranslations('electrical.inspector');
-    const tUnits = useTranslations('electrical.units');
-    const [draft, setDraft] = useState<string | null>(null);
-    const [problem, setProblem] = useState<'number' | 'whole' | 'range' | null>(null);
-    // A count or a ratio has no unit to show.
-    const unit = spec.unit === 'count' || spec.unit === 'ratio' ? '' : tUnits(spec.unit);
-    const shown = draft ?? (value === undefined ? '' : String(value));
-    const error =
-        problem === 'range'
-            ? tNumber('outOfRange', { min: spec.min, max: spec.max, unit })
-            : problem === 'whole'
-              ? tNumber('wholeNumber')
-              : problem === 'number'
-                ? tNumber('notANumber')
-                : undefined;
-    return (
-        <FormField label={unit ? `${label} (${unit})` : label} description={description} error={error}>
-            <Input
-                id={id}
-                inputMode="decimal"
-                value={shown}
-                disabled={!editable}
-                onChange={(e) => {
-                    setDraft(e.target.value);
-                    setProblem(null);
-                }}
-                onKeyDown={commitOnEnter}
-                onBlur={() => {
-                    if (draft === null) return;
-                    const parsed = parseFieldNumber(draft, spec);
-                    if (!parsed.ok) {
-                        setProblem(parsed.problem);
-                        return;
-                    }
-                    setDraft(null);
-                    if (parsed.value !== value) onCommit(parsed.value);
-                }}
-            />
-        </FormField>
-    );
-}
 
 function TextValue({
     id,

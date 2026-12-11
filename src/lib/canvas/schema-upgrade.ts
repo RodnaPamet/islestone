@@ -37,6 +37,12 @@
  *     stands. tldraw's serialised schema does not change (a prop added to a
  *     shape's validator adds no migration sequence), so the stored one is
  *     kept and the step writes the new revision alone, as 2 → 3 does.
+ *   - 5 → 6 (4.6c): revision 6 admits the design basis in the document
+ *     record's `meta` and `maxDcAcRatio` on the inverters, and changes nothing
+ *     else, so every revision-5 record is a revision-6 record as it stands.
+ *     tldraw's serialised schema does not change (a document's `meta` is
+ *     free JSON to tldraw, and a prop adds no migration sequence), so the
+ *     stored one is kept and the step writes the new revision alone.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -67,6 +73,9 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     },
     4: (meta) => {
         meta.set(CANVAS_META_REVISION, 5);
+    },
+    5: (meta) => {
+        meta.set(CANVAS_META_REVISION, 6);
     },
 };
 

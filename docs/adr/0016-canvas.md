@@ -39,6 +39,10 @@ Decision 457 amends this ADR: the canvas schema gains a revision admitting `asse
 
 The equipment library is a workspace table (`ElectricalEquipment`), never read by the canvas schema, the binding, the private port or the store path: picking an entry in the inspector copies its values onto the symbol in the person's own session, as their own edit, so §5's "the stored Yjs state is the truth" holds and versions keep the values. The canvas schema's revision 5 admits only the entry's id on the symbol (`equipmentId`), which no server path follows; a changed or deleted entry changes no drawing until a person chooses "Update from library". `docs/electrical.md`, "The equipment library", describes it. The owner's answers of 2026-12-11 (decisions 564 to 568) change nothing here: an entry's remark (decision 567) is never copied onto a symbol, and names compared without regard to case (decision 568) are the library's own rule.
 
+## As built in 4.6c (decisions 404, 406 and 407; no new decision)
+
+The electrical checks are computed in the browser from the drawing's records on every change (`src/lib/electrical/checks/`, client-safe and pure) and never stored, so §5's "the stored Yjs state is the truth" holds: nothing the checks say is written to the document, the content row, a version or the audit trail, and no server path reads them in 4.6c. The design basis the checks read (the site's temperatures and voltage drop limits) is part of the drawing, held in the canvas's tldraw document record's `meta`, which Islestone's schema admits on both sides, strict and bounded; the canvas schema's revision 6 admits it and an inverter's `maxDcAcRatio`, writing the revision alone. `docs/electrical.md`, "Checks", describes it.
+
 ## Consequences
 
 - A canvas is reached, moved, deleted, restored, watched, versioned and searched exactly as a page; there is no second copy of any of 4.1's machinery, and no SQL over shapes.

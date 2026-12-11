@@ -284,7 +284,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: .perf-cache/seed-10k.dump
-          key: perf-seed-10k-k1-${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**') }}
+          key: perf-seed-10k-k1-${{ hashFiles('prisma/migrations/**', 'scripts/seed-scale/**', 'deploy/postgres/**', 'src/lib/canvas/schema.ts') }}
       - name: Restore the dump
         if: steps.seed-cache.outputs.cache-hit == 'true'
         run: scripts/seed-scale/cache.sh restore islestone_perf .perf-cache/seed-10k.dump

@@ -37,6 +37,13 @@
  * circuit's conductors (`+`/`−`, `L1`–`L3`, `N`), and polarity and phase are
  * 4.6h's. IEC conventions and SI units only (decision 403).
  *
+ * Since 4.6c it also says which terminals a symbol needs joined (`required`),
+ * which of its terminals conduct to each other inside it (`joins`: a fuse's
+ * two ends, a board's incomer and its ways), and the design basis a drawing
+ * is checked against (`DESIGN_BASIS_FIELDS`: the temperatures and the
+ * voltage drop limits, held on the canvas's document record), all read by
+ * the checks in `src/lib/electrical/checks/`.
+ *
  * Since 4.6b the table also says which symbols the equipment library's
  * kinds are picked onto (`EQUIPMENT_KINDS`), which fields describe a design
  * rather than a product (`perDesign`, never in the library), and lets such a
@@ -71,13 +78,20 @@ export type TerminalSystem = (typeof TERMINAL_SYSTEMS)[number];
 export const TERMINAL_ROLES = ['in', 'out', 'both'] as const;
 export type TerminalRole = (typeof TERMINAL_ROLES)[number];
 
-/** A terminal: its id and its place in the symbol's box (0 to 1 each way, on the box's outline). */
+/**
+ * A terminal: its id and its place in the symbol's box (0 to 1 each way, on
+ * the box's outline), and (`required`, 4.6c) whether the drawing should join
+ * it: a string's output, an inverter's AC output, both ends of a fuse. A
+ * terminal a design may leave free (an unused MPPT input, a spare way, the
+ * earth on most symbols, data) is not required.
+ */
 export interface TerminalSpec {
     id: string;
     x: number;
     y: number;
     system: TerminalSystem;
     role: TerminalRole;
+    required?: true;
 }
 /** A terminal id: lower case letters, digits and hyphens. */
 export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
@@ -85,7 +99,7 @@ export const TERMINAL_ID_PATTERN = /^[a-z0-9-]{1,32}$/;
 // ─── Fields ───────────────────────────────────────────────────────────────
 
 /** The units a field is shown in (SI, decision 403); `count` and `ratio` have none. */
-export const ELECTRICAL_UNITS = ['V', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'ohm', 'count', 'ratio'] as const;
+export const ELECTRICAL_UNITS = ['V', 'A', 'Wp', 'W', 'kW', 'kWh', 'kVA', 'kA', 'mA', 'mm', 'm', 'mm2', 'pctPerK', 'deg', 'degC', 'pct', 'ohm', 'count', 'ratio'] as const;
 export type ElectricalUnit = (typeof ELECTRICAL_UNITS)[number];
 
 /**
@@ -180,6 +194,8 @@ export const ELECTRICAL_FIELDS = {
     maxShortCircuitCurrentA: CURRENT,
     stringsPerMppt: { kind: 'number', unit: 'count', min: 1, max: 20, integer: true },
     requiredRcdType: { kind: 'enum', options: ['none', 'A', 'B'] },
+    // The DC/AC ratio the manufacturer allows (4.6c's DC/AC ratio check reads it).
+    maxDcAcRatio: { kind: 'number', unit: 'ratio', min: 0.1, max: 5 },
     certificates: TEXT,
     batteryVoltageMinV: LV_DC_V,
     batteryVoltageMaxV: LV_DC_V,
@@ -239,6 +255,13 @@ export interface ElectricalSymbolSpec {
     size(values: ElectricalValues): { w: number; h: number };
     /** Its terminals, in a stable order. */
     terminals(values: ElectricalValues): TerminalSpec[];
+    /**
+     * Which of its terminals conduct to each other inside it (4.6c): each
+     * group one conducting path (a fuse's two ends, a combiner box's inputs
+     * and its output, a board's incomer and its ways). A symbol that turns
+     * one kind of power into another (an inverter, a battery) has none.
+     */
+    joins?(values: ElectricalValues): string[][];
 }
 
 const UNIT = 20;
@@ -270,6 +293,12 @@ function row(prefix: string, n: number, edge: 'top' | 'bottom', system: Terminal
     });
 }
 const t = (id: string, x: number, y: number, system: TerminalSystem, role: TerminalRole): TerminalSpec => ({ id, x, y, system, role });
+/** A terminal the drawing should join (4.6c's "unconnected terminal"). */
+const needed = (terminal: TerminalSpec): TerminalSpec => ({ ...terminal, required: true });
+/** Its live terminals (neither earth nor data) conduct to each other: a two-terminal device, a junction. */
+const liveJoined = (terminals: (values: ElectricalValues) => TerminalSpec[]) => (values: ElectricalValues): string[][] => [
+    terminals(values).filter((tm) => tm.system !== 'PE' && tm.system !== 'DATA').map((tm) => tm.id),
+];
 const fixed = (w: number, h: number) => () => ({ w, h });
 /** A box at least `min` wide, wide enough for `n` terminals along an edge. */
 const wideFor = (n: number, min: number) => Math.max(min, n * UNIT + UNIT);
@@ -305,6 +334,7 @@ const INVERTER_FIELDS: readonly SymbolField[] = [
     { name: 'maxShortCircuitCurrentA', neededForChecks: true },
     { name: 'stringsPerMppt' },
     { name: 'requiredRcdType', neededForChecks: true },
+    { name: 'maxDcAcRatio', neededForChecks: true },
     { name: 'certificates' },
 ];
 const BATTERY_PORT: readonly SymbolField[] = [
@@ -314,6 +344,15 @@ const BATTERY_PORT: readonly SymbolField[] = [
     { name: 'maxDischargeCurrentA' },
 ];
 const PE_RIGHT = (y = 0.5) => t('pe', 1, y, 'PE', 'both');
+const BOARD_TERMINALS = (values: ElectricalValues) => [
+    needed(t('in', 0.5, 0, acOf(values, 'acSystem'), 'both')),
+    ...row('way', Math.min(count(values, 'ways', 4), BOARD_WAY_TERMINALS_MAX), 'bottom', acOf(values, 'acSystem'), 'both'),
+    PE_RIGHT(0.25),
+];
+const BUSBAR_TERMINALS = (values: ElectricalValues) => [
+    needed(t('in', 0, 0.5, acOf(values, 'acSystem'), 'both')),
+    ...row('tap', count(values, 'taps', 3), 'bottom', acOf(values, 'acSystem'), 'both'),
+];
 const MPPT_INPUTS = (values: ElectricalValues) => row('mppt', count(values, 'mpptInputs', 1), 'top', 'DC', 'in');
 const inverterWidth = (values: ElectricalValues) => wideFor(count(values, 'mpptInputs', 1), 100);
 
@@ -330,13 +369,13 @@ export const ELECTRICAL_SYMBOLS = {
         group: 'generator',
         fields: [...MODULE_DATASHEET, { name: 'moduleWidthMm' }, { name: 'moduleHeightMm' }],
         size: fixed(80, 80),
-        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+        terminals: () => [needed(t('dc', 0.5, 1, 'DC', 'out')), PE_RIGHT()],
     },
     'pv-string': {
         group: 'generator',
         fields: [...MODULE_DATASHEET, { name: 'modulesInSeries', neededForChecks: true }, { name: 'azimuthDeg' }, { name: 'tiltDeg' }],
         size: fixed(100, 80),
-        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+        terminals: () => [needed(t('dc', 0.5, 1, 'DC', 'out')), PE_RIGHT()],
     },
     'pv-array': {
         group: 'generator',
@@ -348,32 +387,36 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'tiltDeg' },
         ],
         size: fixed(120, 100),
-        terminals: () => [t('dc', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+        terminals: () => [needed(t('dc', 0.5, 1, 'DC', 'out')), PE_RIGHT()],
     },
     optimiser: {
         group: 'generator',
         fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedInputPowerW' }, { name: 'inputVoltageMinV' }, { name: 'inputVoltageMaxV' }, { name: 'outputCurrentA' }],
         size: fixed(60, 60),
-        terminals: () => [t('dc-in', 0.5, 0, 'DC', 'in'), t('dc-out', 0.5, 1, 'DC', 'out')],
+        terminals: () => [needed(t('dc-in', 0.5, 0, 'DC', 'in')), needed(t('dc-out', 0.5, 1, 'DC', 'out'))],
+        joins: () => [['dc-in', 'dc-out']],
     },
     // DC side
     'combiner-box': {
         group: 'dcSide',
         fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'inputs', neededForChecks: true }, { name: 'ipRating' }, { name: 'location' }],
         size: (values) => ({ w: wideFor(count(values, 'inputs', 2), 100), h: 80 }),
-        terminals: (values) => [...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in'), t('out', 0.5, 1, 'DC', 'out'), PE_RIGHT()],
+        terminals: (values) => [...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in'), needed(t('out', 0.5, 1, 'DC', 'out')), PE_RIGHT()],
+        joins: (values) => [[...row('in', count(values, 'inputs', 2), 'top', 'DC', 'in').map((tm) => tm.id), 'out']],
     },
     fuse: {
         group: 'dcSide',
         fields: [{ name: 'system' }, { name: 'fuseClass' }, { name: 'ratedCurrentA', neededForChecks: true }, { name: 'ratedDcVoltageV' }, { name: 'ratedVoltageV' }],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'DC'), 'both'), t('b', 0.5, 1, systemOf(values, 'DC'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, systemOf(values, 'DC'), 'both')), needed(t('b', 0.5, 1, systemOf(values, 'DC'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     isolator: {
         group: 'dcSide',
         fields: [{ name: 'system' }, { name: 'ratedCurrentA' }, { name: 'ratedDcVoltageV' }, { name: 'ratedVoltageV' }, { name: 'poles' }, { name: 'location' }],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'DC'), 'both'), t('b', 0.5, 1, systemOf(values, 'DC'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, systemOf(values, 'DC'), 'both')), needed(t('b', 0.5, 1, systemOf(values, 'DC'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     spd: {
         group: 'dcSide',
@@ -385,14 +428,14 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'maxDischargeKa' },
         ],
         size: fixed(40, 80),
-        terminals: (values) => [t('line', 0.5, 0, systemOf(values, 'DC'), 'both'), t('pe', 0.5, 1, 'PE', 'both')],
+        terminals: (values) => [needed(t('line', 0.5, 0, systemOf(values, 'DC'), 'both')), needed(t('pe', 0.5, 1, 'PE', 'both'))],
     },
     // Conversion
     inverter: {
         group: 'conversion',
         fields: INVERTER_FIELDS,
         size: (values) => ({ w: inverterWidth(values), h: 100 }),
-        terminals: (values) => [...MPPT_INPUTS(values), t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+        terminals: (values) => [...MPPT_INPUTS(values), needed(t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out')), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
     },
     'hybrid-inverter': {
         group: 'conversion',
@@ -411,7 +454,7 @@ export const ELECTRICAL_SYMBOLS = {
         group: 'conversion',
         fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'maxDcVoltageV' }, ...BATTERY_PORT],
         size: fixed(80, 80),
-        terminals: () => [t('pv', 0.5, 0, 'DC', 'in'), t('battery', 0.5, 1, 'DC', 'both'), PE_RIGHT()],
+        terminals: () => [needed(t('pv', 0.5, 0, 'DC', 'in')), needed(t('battery', 0.5, 1, 'DC', 'both')), PE_RIGHT()],
     },
     // Storage
     battery: {
@@ -428,7 +471,7 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'modulesInParallel' },
         ],
         size: fixed(80, 80),
-        terminals: () => [t('dc', 0.5, 0, 'DC', 'both'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+        terminals: () => [needed(t('dc', 0.5, 0, 'DC', 'both')), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
     },
     // AC side
     breaker: {
@@ -442,13 +485,15 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'ratedVoltageV' },
         ],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, systemOf(values, 'AC1'), 'both'), t('b', 0.5, 1, systemOf(values, 'AC1'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, systemOf(values, 'AC1'), 'both')), needed(t('b', 0.5, 1, systemOf(values, 'AC1'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     rcd: {
         group: 'acSide',
         fields: [{ name: 'acSystem' }, { name: 'rcdType', neededForChecks: true }, { name: 'residualCurrentMa' }, { name: 'ratedCurrentA' }, { name: 'poles' }],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, acOf(values, 'acSystem'), 'both')), needed(t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     rcbo: {
         group: 'acSide',
@@ -462,13 +507,15 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'poles' },
         ],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, acOf(values, 'acSystem'), 'both')), needed(t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     contactor: {
         group: 'acSide',
         fields: [{ name: 'acSystem' }, { name: 'ratedCurrentA' }, { name: 'poles' }, { name: 'coilVoltageV' }],
         size: fixed(40, 80),
-        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, acOf(values, 'acSystem'), 'both')), needed(t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'))],
+        joins: () => [['a', 'b']],
     },
     'changeover-switch': {
         group: 'acSide',
@@ -477,38 +524,39 @@ export const ELECTRICAL_SYMBOLS = {
         terminals: (values) => [
             t('source-1', 0.25, 0, acOf(values, 'acSystem'), 'in'),
             t('source-2', 0.75, 0, acOf(values, 'acSystem'), 'in'),
-            t('common', 0.5, 1, acOf(values, 'acSystem'), 'out'),
+            needed(t('common', 0.5, 1, acOf(values, 'acSystem'), 'out')),
         ],
+        joins: () => [['source-1', 'source-2', 'common']],
     },
     'distribution-board': {
         group: 'acSide',
         fields: [{ name: 'acSystem' }, { name: 'ways', neededForChecks: true }, { name: 'busbarRatingA' }, { name: 'location' }],
         // One outgoing terminal per way, up to the cap less the incoming and PE terminals.
         size: (values) => ({ w: wideFor(Math.min(count(values, 'ways', 4), BOARD_WAY_TERMINALS_MAX), 160), h: 80 }),
-        terminals: (values) => [
-            t('in', 0.5, 0, acOf(values, 'acSystem'), 'both'),
-            ...row('way', Math.min(count(values, 'ways', 4), BOARD_WAY_TERMINALS_MAX), 'bottom', acOf(values, 'acSystem'), 'both'),
-            PE_RIGHT(0.25),
-        ],
+        terminals: (values) => BOARD_TERMINALS(values),
+        joins: liveJoined((values) => BOARD_TERMINALS(values)),
     },
     busbar: {
         group: 'acSide',
         fields: [{ name: 'acSystem' }, { name: 'ratedCurrentA' }, { name: 'taps' }],
         size: (values) => ({ w: wideFor(count(values, 'taps', 3), 120), h: 40 }),
-        terminals: (values) => [t('in', 0, 0.5, acOf(values, 'acSystem'), 'both'), ...row('tap', count(values, 'taps', 3), 'bottom', acOf(values, 'acSystem'), 'both')],
+        terminals: (values) => BUSBAR_TERMINALS(values),
+        joins: liveJoined((values) => BUSBAR_TERMINALS(values)),
     },
     // Metering
     meter: {
         group: 'metering',
         fields: [{ name: 'meterRole' }, { name: 'acSystem' }, { name: 'manufacturer' }, { name: 'model' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }],
         size: fixed(80, 80),
-        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'), t('data', 1, 0.5, 'DATA', 'both')],
+        terminals: (values) => [needed(t('a', 0.5, 0, acOf(values, 'acSystem'), 'both')), needed(t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')), t('data', 1, 0.5, 'DATA', 'both')],
+        joins: () => [['a', 'b']],
     },
     'current-transformer': {
         group: 'metering',
         fields: [{ name: 'acSystem' }, { name: 'ctPrimaryA' }, { name: 'ctSecondaryA' }],
         size: fixed(60, 80),
-        terminals: (values) => [t('a', 0.5, 0, acOf(values, 'acSystem'), 'both'), t('b', 0.5, 1, acOf(values, 'acSystem'), 'both'), t('data', 1, 0.5, 'DATA', 'out')],
+        terminals: (values) => [needed(t('a', 0.5, 0, acOf(values, 'acSystem'), 'both')), needed(t('b', 0.5, 1, acOf(values, 'acSystem'), 'both')), t('data', 1, 0.5, 'DATA', 'out')],
+        joins: () => [['a', 'b']],
     },
     'monitoring-device': {
         group: 'metering',
@@ -527,39 +575,41 @@ export const ELECTRICAL_SYMBOLS = {
             { name: 'prospectiveShortCircuitKa' },
         ],
         size: fixed(100, 80),
-        terminals: (values) => [t('supply', 0.5, 0, acOf(values, 'acSystem', 'AC3'), 'both'), PE_RIGHT()],
+        terminals: (values) => [needed(t('supply', 0.5, 0, acOf(values, 'acSystem', 'AC3'), 'both')), PE_RIGHT()],
     },
     // Other sources and loads (off-grid and hybrid systems)
     generator: {
         group: 'other',
         fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedPowerKva' }, { name: 'acConnection' }],
         size: fixed(80, 80),
-        terminals: (values) => [t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out'), PE_RIGHT()],
+        terminals: (values) => [needed(t('ac', 0.5, 1, acOf(values, 'acConnection'), 'out')), PE_RIGHT()],
     },
     load: {
         group: 'other',
         fields: [{ name: 'ratedPowerKw' }, { name: 'acConnection' }],
         size: fixed(80, 60),
-        terminals: (values) => [t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in'), PE_RIGHT()],
+        terminals: (values) => [needed(t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in')), PE_RIGHT()],
     },
     'ev-charger': {
         group: 'other',
         fields: [{ name: 'manufacturer' }, { name: 'model' }, { name: 'ratedPowerKw' }, { name: 'ratedCurrentA' }, { name: 'acConnection' }],
         size: fixed(80, 80),
-        terminals: (values) => [t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in'), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
+        terminals: (values) => [needed(t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in')), PE_RIGHT(), t('data', 0, 0.5, 'DATA', 'both')],
     },
     // Earthing
     'earth-electrode': {
         group: 'earthing',
         fields: [{ name: 'electrodeKind' }, { name: 'resistanceOhm' }],
         size: fixed(60, 60),
-        terminals: () => [t('pe', 0.5, 0, 'PE', 'both')],
+        terminals: () => [needed(t('pe', 0.5, 0, 'PE', 'both'))],
     },
     'earthing-terminal': {
         group: 'earthing',
         fields: [{ name: 'connections' }, { name: 'lightningProtection' }, { name: 'location' }],
         size: (values) => ({ w: wideFor(count(values, 'connections', 4), 100), h: 40 }),
         terminals: (values) => row('pe', count(values, 'connections', 4), 'top', 'PE', 'both'),
+        // An earthing terminal joins the protective conductors it takes.
+        joins: (values) => [row('pe', count(values, 'connections', 4), 'top', 'PE', 'both').map((tm) => tm.id)],
     },
 } as const satisfies Record<string, ElectricalSymbolSpec>;
 
@@ -668,6 +718,30 @@ export type ConductorShapeProps = {
 
 export type TerminalBindingProps = { end: 'start' | 'end'; terminalId: string };
 
+// ─── The design basis (4.6c) ──────────────────────────────────────────────
+
+/**
+ * What a drawing is checked against, entered by the person for the site and
+ * held on the canvas's document record (`meta.designBasis`; the 4.6 map's
+ * "the design temperatures and limits as canvas properties"): the lowest
+ * temperature the modules will meet (a string's highest voltage, at dawn on
+ * the coldest day, when a cell is at the air's temperature), the highest cell
+ * temperature (its lowest working voltage), and the voltage drop the person
+ * allows on DC and on AC conductors, as a percentage of the circuit's voltage.
+ * None has a default: a check that needs one the drawing lacks is "Not
+ * checked" (decision 407).
+ */
+export const DESIGN_BASIS_FIELDS = {
+    minDesignTempC: { kind: 'number', unit: 'degC', min: -60, max: 30 },
+    maxCellTempC: { kind: 'number', unit: 'degC', min: 0, max: 100 },
+    voltageDropLimitDcPct: { kind: 'number', unit: 'pct', min: 0.1, max: 10 },
+    voltageDropLimitAcPct: { kind: 'number', unit: 'pct', min: 0.1, max: 10 },
+} as const satisfies Record<string, ElectricalFieldSpec>;
+export type DesignBasisFieldName = keyof typeof DESIGN_BASIS_FIELDS;
+export type DesignBasis = Partial<Record<DesignBasisFieldName, number>>;
+/** The document record's `meta` key the design basis is held under. */
+export const DESIGN_BASIS_META_KEY = 'designBasis';
+
 // ─── Validators: Zod (Islestone's) ────────────────────────────────────────
 
 const BOUND = 10_000_000;
@@ -713,6 +787,23 @@ const symbolSchemas = ELECTRICAL_SYMBOL_IDS.map((symbol) =>
 export const electricalPropsSchema = z
     .discriminatedUnion('symbol', symbolSchemas as unknown as [z.ZodObject, ...z.ZodObject[]])
     .refine((props) => electricalTerminals(props as ElectricalShapeProps).length <= ELECTRICAL_TERMINALS_MAX);
+
+/**
+ * The design basis as the canvas's document record holds it (4.6c): each
+ * value optional and within its bounds, nothing else.
+ */
+export const designBasisSchema = z
+    .object(Object.fromEntries(Object.entries(DESIGN_BASIS_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])) as Record<DesignBasisFieldName, z.ZodOptional<z.ZodNumber>>)
+    .strict();
+
+/** A document record's `meta` (4.6c): empty, or the design basis alone. */
+export const canvasDocumentMetaSchema = z.object({ [DESIGN_BASIS_META_KEY]: designBasisSchema.optional() }).strict();
+
+/** A document record's design basis, read leniently: `{}` for none or for one the schema refuses. */
+export function designBasisOf(meta: unknown): DesignBasis {
+    const parsed = canvasDocumentMetaSchema.safeParse(meta);
+    return parsed.success ? ((parsed.data[DESIGN_BASIS_META_KEY] ?? {}) as DesignBasis) : {};
+}
 
 /** A conductor's props (Islestone's side). */
 export const conductorPropsSchema = z
