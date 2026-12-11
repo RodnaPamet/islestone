@@ -4377,7 +4377,8 @@
                 "failed": "The work items could not be created.",
                 "pasteUnknown": "{key} is not a work item you can see.",
                 "full": "This canvas already holds {limit} work item shapes.",
-                "dependencyFailed": "The dependency could not be added."
+                "dependencyFailed": "The dependency could not be added.",
+                "createDescriptionElectrical": "One work item for each row: a symbol or a string is linked to its work item, a text becomes a work item shape in its place, and a bill of materials line's work item is placed on the canvas."
             },
             "openVersions": "Open its versions",
             "tools": {
@@ -4534,7 +4535,8 @@
                     "IMAGE": "Image",
                     "SHAPE": "Shape",
                     "ELECTRICAL_SYMBOL": "Electrical symbol",
-                    "CONDUCTOR": "Conductor"
+                    "CONDUCTOR": "Conductor",
+                    "TITLE_BLOCK": "Title block"
                 }
             }
         },
@@ -4926,9 +4928,11 @@
             "paletteHeading": "Symbols",
             "conductorTool": "Conductor",
             "conductorHint": "Drag from one terminal to another to draw a conductor; an end dropped on a terminal is joined to it.",
-            "view": "Show the symbols or the checks",
+            "view": "Show the symbols, the checks or the tables",
             "viewSymbols": "Symbols",
-            "viewChecks": "Checks"
+            "viewChecks": "Checks",
+            "viewTables": "Tables",
+            "titleBlock": "Title block"
         },
         "inspector": {
             "heading": "Inspector",
@@ -4945,7 +4949,8 @@
             "notSet": "Not set",
             "outOfRange": "Between {min} and {max} {unit}.",
             "wholeNumber": "A whole number.",
-            "notANumber": "A number, such as 12.5."
+            "notANumber": "A number, such as 12.5.",
+            "titleBlock": "Title block"
         },
         "equipment": {
             "heading": "Equipment library",
@@ -5337,6 +5342,102 @@
                     "title": "DC surge protective device voltage",
                     "formula": "The SPD's Ucpv ≥ the highest Voc,max of the strings on its circuit"
                 }
+            }
+        },
+        "titleBlock": {
+            "hint": "The drawing's title block, shown on the canvas, its export and its print view.",
+            "project": "Project",
+            "site": "Site",
+            "designer": "Designer",
+            "revision": "Revision",
+            "date": "Date",
+            "heading": "Title block"
+        },
+        "workItem": {
+            "heading": "Work item",
+            "loading": "Loading…",
+            "noAccess": "No access",
+            "none": "Not linked to a work item.",
+            "link": "Link…",
+            "unlink": "Unlink",
+            "create": "Create work item",
+            "full": "This canvas already holds as many work items as it can.",
+            "linkTitle": "Link to a work item",
+            "linkDescription": "The symbol shows the work item's key, and the work item lists this canvas.",
+            "searchLabel": "Find a work item",
+            "searchHint": "Type at least two characters.",
+            "searchPlaceholder": "Search work items…",
+            "noHits": "No work items match.",
+            "cancel": "Cancel",
+            "linkSubmit": "Link"
+        },
+        "tables": {
+            "loading": "Reading the drawing…",
+            "downloadCsv": "Download CSV",
+            "show": "Show",
+            "showLabel": "Show {name} on the canvas",
+            "choose": "Choose {name} for work items",
+            "none": "None",
+            "notComputed": "Not computed",
+            "create": "Create work items",
+            "createCount": "Create work items ({count})",
+            "noRoom": "This canvas takes {room, plural, =0 {no more work items} one {# more work item} other {# more work items}}.",
+            "print": "Print view",
+            "strings": {
+                "heading": "String table",
+                "empty": "No PV strings, arrays or modules on the drawing yet.",
+                "modules": "{ns} in series × {np} in parallel",
+                "vmpRange": "Working voltage (hottest to coldest)",
+                "mppt": "MPPT {n}",
+                "pvInput": "PV input",
+                "columns": {
+                    "designation": "String",
+                    "inputs": "Input",
+                    "module": "Module",
+                    "modulesInSeries": "Modules in series",
+                    "stringsInParallel": "Strings in parallel",
+                    "azimuthDeg": "Azimuth (°)",
+                    "tiltDeg": "Tilt (°)",
+                    "vocMaxV": "Voc,max (V)",
+                    "vmpHotV": "Vmp, hottest cell (V)",
+                    "vmpColdV": "Vmp, coldest cell (V)",
+                    "iscA": "Isc (A)",
+                    "fuses": "String fuses",
+                    "cables": "Cables",
+                    "measuredVocV": "Voc measured (V)",
+                    "measuredIscA": "Isc measured (A)",
+                    "insulationResistanceMohm": "Insulation resistance (MΩ)"
+                }
+            },
+            "bill": {
+                "heading": "Bill of materials",
+                "empty": "Nothing on the drawing to count yet.",
+                "margin": "Conductor margin",
+                "marginHint": "Added to the drawn lengths, which are then rounded up to whole metres.",
+                "cable": "Cable, {system}",
+                "pieces": "pcs",
+                "unspecified": "Not specified",
+                "uncounted": "{count, plural, one {# symbol has} other {# symbols have}} no module count and {count, plural, one {is} other {are}} not counted",
+                "unmeasured": "{count, plural, one {# conductor has} other {# conductors have}} no length and {count, plural, one {is} other {are}} not counted",
+                "columns": {
+                    "item": "Item",
+                    "description": "Description",
+                    "quantity": "Quantity",
+                    "unit": "Unit",
+                    "drawnLengthM": "Drawn length (m)",
+                    "note": "Note"
+                },
+                "marginApplied": "Conductor lengths include a {margin} % margin, rounded up to whole metres."
+            },
+            "titles": {
+                "symbol": "Install {name}{product}",
+                "string": "Mount and connect string {name}{modules}",
+                "line": "Supply {quantity} × {item}: {description}"
+            },
+            "printView": {
+                "drawing": "Single-line diagram",
+                "noTitleBlock": "This drawing has no title block.",
+                "notice": "The tables are read from the drawing's values. They are not a design verification; a qualified designer must check the design before it is built."
             }
         }
     }

@@ -14,7 +14,6 @@
  *
  * Written fresh for Islestone.
  */
-import type { SanitizedHtml } from '@/lib/security/sanitized-html';
 import { notFound } from 'next/navigation';
 
 import { getTenantCtx } from '@/app-layer/context';
@@ -119,11 +118,15 @@ export async function pageVersionsPageContext(tenantSlug: string, pageId: string
     });
 }
 
-/** The print view's data (4.1e, decision 365): the sanitised HTML of the stored content; the read is audited. */
-export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null }> {
+/**
+ * The print view's data (4.1e, decision 365): the sanitised HTML of the
+ * stored content, and an electrical design's drawing and tables (4.6d); the
+ * read is audited. `readsItems`: whether linked symbols' item keys are read.
+ */
+export async function pagePrintContext(tenantSlug: string, pageId: string): Promise<Awaited<ReturnType<typeof printPage>> & { readsItems: boolean }> {
     return or404(async () => {
         const ctx = await getTenantCtx({ tenantSlug });
         if (!mayReadPages(ctx)) notFound();
-        return printPage(ctx, pageId);
+        return { ...(await printPage(ctx, pageId)), readsItems: mayReadWorkItems(ctx) };
     });
 }

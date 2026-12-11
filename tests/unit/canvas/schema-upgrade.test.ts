@@ -27,66 +27,75 @@ function revisionOne(): Y.Doc {
 }
 
 describe('upgradeCanvasDoc', () => {
-    it('is at revision 6', () => {
-        expect(CANVAS_SCHEMA_REVISION).toBe(6);
+    it('is at revision 7', () => {
+        expect(CANVAS_SCHEMA_REVISION).toBe(7);
     });
 
-    it('carries a revision-1 document to revision 6 in one transaction with the given origin, its records untouched', () => {
+    it('carries a revision-1 document to revision 7 in one transaction with the given origin, its records untouched', () => {
         const doc = revisionOne();
         const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
         const origins: unknown[] = [];
         doc.on('afterTransaction', (tx) => origins.push(tx.origin));
         const origin = { server: true };
-        expect(upgradeCanvasDoc(doc, origin)).toEqual({ from: 1, to: 6 });
+        expect(upgradeCanvasDoc(doc, origin)).toEqual({ from: 1, to: 7 });
         expect(origins).toEqual([origin]);
         const meta = doc.getMap(CANVAS_META_MAP);
-        expect(meta.get(CANVAS_META_REVISION)).toBe(6);
+        expect(meta.get(CANVAS_META_REVISION)).toBe(7);
         expect(meta.has(CANVAS_META_TLDRAW_SCHEMA)).toBe(false);
         expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
-        expect(projectCanvasDoc(doc).revision).toBe(6);
+        expect(projectCanvasDoc(doc).revision).toBe(7);
     });
 
-    it('carries a revision-2 document to revision 6, its records untouched (4.4c: images added; 4.6a: the electrical shapes; 4.6b: equipmentId)', () => {
+    it('carries a revision-2 document to revision 7, its records untouched (4.4c: images added; 4.6a: the electrical shapes; 4.6b: equipmentId)', () => {
         const doc = revisionOne();
         doc.getMap<unknown>(CANVAS_META_MAP).set(CANVAS_META_REVISION, 2);
         const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
-        expect(upgradeCanvasDoc(doc)).toEqual({ from: 2, to: 6 });
-        expect(doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(6);
+        expect(upgradeCanvasDoc(doc)).toEqual({ from: 2, to: 7 });
+        expect(doc.getMap(CANVAS_META_MAP).get(CANVAS_META_REVISION)).toBe(7);
         expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
     });
 
-    it("carries a revision-3 document to revision 6 by dropping the stored tldraw schema (4.6a: the electrical shapes and the terminal binding join tldraw's), its records untouched", () => {
+    it("carries a revision-3 document to revision 7 by dropping the stored tldraw schema (4.6a: the electrical shapes and the terminal binding join tldraw's), its records untouched", () => {
         const doc = revisionOne();
         doc.getMap<unknown>(CANVAS_META_MAP).set(CANVAS_META_REVISION, 3);
         const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
-        expect(upgradeCanvasDoc(doc)).toEqual({ from: 3, to: 6 });
+        expect(upgradeCanvasDoc(doc)).toEqual({ from: 3, to: 7 });
         const meta = doc.getMap(CANVAS_META_MAP);
-        expect(meta.get(CANVAS_META_REVISION)).toBe(6);
+        expect(meta.get(CANVAS_META_REVISION)).toBe(7);
         expect(meta.has(CANVAS_META_TLDRAW_SCHEMA)).toBe(false);
         expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
     });
 
-    it('carries a revision-4 document to revision 6 keeping the stored tldraw schema (4.6b: equipmentId adds no migration sequence), its records untouched', () => {
+    it("carries a revision-4 document to revision 7 dropping the stored tldraw schema at 6 → 7 (4.6b's equipmentId added no migration sequence; 4.6d's title block joins tldraw's shapes), its records untouched", () => {
         const doc = revisionOne();
         const meta = doc.getMap<unknown>(CANVAS_META_MAP);
         meta.set(CANVAS_META_REVISION, 4);
-        const schema = meta.get(CANVAS_META_TLDRAW_SCHEMA);
         const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
-        expect(upgradeCanvasDoc(doc)).toEqual({ from: 4, to: 6 });
-        expect(meta.get(CANVAS_META_REVISION)).toBe(6);
-        expect(meta.get(CANVAS_META_TLDRAW_SCHEMA)).toEqual(schema);
+        expect(upgradeCanvasDoc(doc)).toEqual({ from: 4, to: 7 });
+        expect(meta.get(CANVAS_META_REVISION)).toBe(7);
+        expect(meta.has(CANVAS_META_TLDRAW_SCHEMA)).toBe(false);
         expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
     });
 
-    it('carries a revision-5 document to revision 6 keeping the stored tldraw schema (4.6c: the design basis and maxDcAcRatio add no migration sequence), its records untouched', () => {
+    it("carries a revision-5 document to revision 7 dropping the stored tldraw schema at 6 → 7 (4.6c's design basis added no migration sequence; 4.6d's title block joins tldraw's shapes), its records untouched", () => {
         const doc = revisionOne();
         const meta = doc.getMap<unknown>(CANVAS_META_MAP);
         meta.set(CANVAS_META_REVISION, 5);
-        const schema = meta.get(CANVAS_META_TLDRAW_SCHEMA);
         const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
-        expect(upgradeCanvasDoc(doc)).toEqual({ from: 5, to: 6 });
-        expect(meta.get(CANVAS_META_REVISION)).toBe(6);
-        expect(meta.get(CANVAS_META_TLDRAW_SCHEMA)).toEqual(schema);
+        expect(upgradeCanvasDoc(doc)).toEqual({ from: 5, to: 7 });
+        expect(meta.get(CANVAS_META_REVISION)).toBe(7);
+        expect(meta.has(CANVAS_META_TLDRAW_SCHEMA)).toBe(false);
+        expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
+    });
+
+    it("carries a revision-6 document to revision 7 by dropping the stored tldraw schema (4.6d: the title block joins tldraw's shapes; a symbol's workItemId and the margin add no sequence), its records untouched", () => {
+        const doc = revisionOne();
+        const meta = doc.getMap<unknown>(CANVAS_META_MAP);
+        meta.set(CANVAS_META_REVISION, 6);
+        const before = JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON());
+        expect(upgradeCanvasDoc(doc)).toEqual({ from: 6, to: 7 });
+        expect(meta.get(CANVAS_META_REVISION)).toBe(7);
+        expect(meta.has(CANVAS_META_TLDRAW_SCHEMA)).toBe(false);
         expect(JSON.stringify(doc.getMap(CANVAS_RECORDS_MAP).toJSON())).toBe(before);
     });
 

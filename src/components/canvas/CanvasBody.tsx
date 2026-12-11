@@ -222,7 +222,11 @@ export function CanvasBody({
                                 tools={affordances ? { tidyUp: affordances.tidyUp, export: affordances.export, title } : null}
                                 files={{ pageId, attach: files.data?.viewer.attach === true }}
                                 canvasKind={kind}
-                                electrical={kind === 'electricalDesign' ? { tools: electrical, starter, onStarterPlaced } : null}
+                                electrical={
+                                    kind === 'electricalDesign'
+                                        ? { tools: electrical, starter, onStarterPlaced, printHref: electrical ? tenantHref(`/pages/${encodeURIComponent(pageId)}/print`) : null }
+                                        : null
+                                }
                             />
                         </CanvasBoundary>
                     ) : (

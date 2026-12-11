@@ -46,6 +46,7 @@ import { visibleProjects, type ProjectVisibility } from '../policies/project-vis
 import { assertActingAsPerson } from '../policies/person-only.policies';
 import { mayReadWorkItems } from '../policies/work-item.policies';
 import { MembershipRepository } from '../repositories/MembershipRepository';
+import { ElectricalDesignSettingsRepository } from '../repositories/ElectricalDesignSettingsRepository';
 import { PageContentRepository } from '../repositories/PageContentRepository';
 import { PageRepository, type PageRow } from '../repositories/PageRepository';
 import { PageVersionRepository, PAGE_VERSIONS_TAKE } from '../repositories/PageVersionRepository';
@@ -61,6 +62,8 @@ import { pageToHtml } from '@/lib/pages/page-html';
 import { pagePath } from '@/lib/pages/paths';
 import { pageTextLabels } from '@/lib/pages/text-labels';
 import { canvasContentRecords, canvasRecordTexts } from '@/lib/canvas/restore';
+import type { CanvasRecord } from '@/lib/canvas/schema';
+import { electricalTablesOf, type ElectricalTables } from '@/lib/electrical/tables';
 import { canvasKindOf } from '@/lib/canvas/kind';
 import type { PageScope } from '@/lib/pages/types';
 import {
@@ -303,8 +306,28 @@ export async function exportPageMarkdown(ctx: RequestContext, pageId: string): P
     return { filename: markdownFilename(page.title), body };
 }
 
-/** The print view's data: the title and the sanitised HTML of the stored content. */
-export async function printPage(ctx: RequestContext, pageId: string): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null }> {
+/**
+ * An electrical design's print view (4.6d, decision 408): the stored
+ * projection's records (the drawing, drawn read-only in the browser) and the
+ * title block, string table and bill of materials read from them by the same
+ * pure functions the side panel runs (`electricalTablesOf`; 4.6c's rule 2).
+ * Nothing is stored; a record the canvas schema refuses leaves the drawing
+ * empty, as the versions read does.
+ */
+export interface ElectricalPrintData {
+    records: CanvasRecord[];
+    tables: ElectricalTables;
+}
+
+/**
+ * The print view's data: the title and the sanitised HTML of the stored
+ * content, and for an electrical design canvas whose workspace has the
+ * setting on (decision 411), its drawing and tables (4.6d).
+ */
+export async function printPage(
+    ctx: RequestContext,
+    pageId: string,
+): Promise<{ title: string; html: SanitizedHtml; contentUpdatedAt: string | null; electrical: ElectricalPrintData | null }> {
     assertCanReadPages(ctx);
     const labels = pageTextLabels();
     const out = await runInTenantReadContext(ctx, async (db) => {
@@ -313,10 +336,15 @@ export async function printPage(ctx: RequestContext, pageId: string): Promise<{ 
         const stored = await PageContentRepository.readProjection(db, ctx, page.id);
         const doc = page.kind === 'CANVAS' ? canvasDoc(stored?.plainText ?? null) : parseContent(stored?.contentJson ?? null);
         const refs = await resolveReferences(db, ctx, v, doc, false);
-        return { page, html: pageToHtml(doc, refs, labels) };
+        let electrical: ElectricalPrintData | null = null;
+        if (page.kind === 'CANVAS' && page.canvasKind === 'ELECTRICAL_DESIGN' && (await ElectricalDesignSettingsRepository.enabled(db, ctx))) {
+            const records = [...(stored?.contentJson ? (canvasContentRecords(stored.contentJson) ?? new Map<string, CanvasRecord>()) : new Map<string, CanvasRecord>()).values()];
+            electrical = { records, tables: electricalTablesOf(records) };
+        }
+        return { page, html: pageToHtml(doc, refs, labels), electrical };
     });
     await auditExport(ctx, out.page, 'print');
-    return { title: out.page.title, html: out.html, contentUpdatedAt: out.page.contentUpdatedAt ? out.page.contentUpdatedAt.toISOString() : null };
+    return { title: out.page.title, html: out.html, contentUpdatedAt: out.page.contentUpdatedAt ? out.page.contentUpdatedAt.toISOString() : null, electrical: out.electrical };
 }
 
 /** A safe file name from a title: letters, digits, spaces and dashes, at most 80, `.md`. */

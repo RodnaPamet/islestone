@@ -16,6 +16,15 @@
  * The checks (4.6c, decisions 406 and 407): beside the drawing, headed by the
  * fixed notice; the loose fuse is warned about and marked on the canvas; a
  * design basis value typed in the panel is kept with the drawing.
+ *
+ * The tables and work items (4.6d, decisions 408 and 409): on a project's
+ * electrical design canvas drawn from the starter, a title block placed from
+ * the palette takes its project; the Tables view lists the string with its
+ * input and the bill of materials; the string table downloads as a CSV; a
+ * string and a bill of materials line become work items through "Create work
+ * items", the string linked to its item (its key drawn under it, and the item
+ * naming the canvas) and the line's item placed as an item shape; and the
+ * print view shows the title block and both tables.
  */
 import type { Page } from '@playwright/test';
 
@@ -172,6 +181,81 @@ test.describe('electrical design', () => {
             await expect(inspector.getByLabel('Maximum power (STC) (Wp)')).toHaveValue('440');
             await inspector.getByRole('button', { name: 'Update from library' }).click();
             await expect(inspector.getByLabel('Maximum power (STC) (Wp)')).toHaveValue('445');
+        });
+    });
+
+    test('the tables: a title block, the string table and its CSV, work items from a string and a line, and the print view', async ({ authedPage: page, isolatedTenant }) => {
+        test.setTimeout(180_000);
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const on = await page.request.put(`${base}/electrical-design-settings`, { data: { enabled: true } });
+        expect(on.status()).toBe(200);
+        const team = await page.request.post(`${base}/teams`, { data: { name: 'Install team' } });
+        expect(team.status()).toBe(201);
+        const teamId = ((await team.json()) as { id: string }).id;
+        const project = await page.request.post(`${base}/projects`, { data: { teamId, name: 'Roof', keyPrefix: 'ROOF' } });
+        expect(project.status()).toBe(201);
+        const projectId = ((await project.json()) as { id: string }).id;
+        const made = await page.request.post(`${base}/pages`, { data: { projectId, title: 'Roof system', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' } });
+        expect(made.status()).toBe(201);
+        const canvasId = ((await made.json()) as { id: string }).id;
+        const panel = page.getByRole('complementary', { name: 'Electrical design' });
+
+        await test.step('the starter, and a title block placed from the palette', async () => {
+            await page.goto(`/t/${slug}/pages/${canvasId}?starter=solar-sld`);
+            await expect(page.getByTestId('canvas-body')).toHaveAttribute('data-status', 'connected', { timeout: 30_000 });
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(9, { timeout: 30_000 });
+            await panel.getByRole('button', { name: 'Title block', exact: true }).click();
+            await expect(regionOf(page).locator('.tl-shape')).toHaveCount(10);
+            const inspector = panel.getByRole('region', { name: 'Title block' });
+            await inspector.getByLabel('Project', { exact: true }).fill('House roof');
+            await inspector.getByLabel('Project', { exact: true }).press('Enter');
+            await expect(regionOf(page).locator('.tl-shape').filter({ hasText: 'House roof' })).toHaveCount(1);
+        });
+
+        await test.step('the Tables view lists the string with its input, and downloads the string table', async () => {
+            await panel.getByRole('radio', { name: 'Tables' }).click();
+            const strings = panel.getByRole('region', { name: 'String table' });
+            await expect(strings.getByTestId('electrical-string-row')).toHaveCount(1);
+            await expect(strings.getByTestId('electrical-string-row')).toContainText('INV1 MPPT 1');
+            await expect(panel.getByRole('region', { name: 'Bill of materials' }).getByRole('checkbox', { name: 'Choose 1 × Inverter for work items' })).toBeVisible();
+            const download = page.waitForEvent('download');
+            await strings.getByRole('button', { name: 'Download CSV' }).click();
+            expect((await download).suggestedFilename()).toBe('roof-system-string-table.csv');
+        });
+
+        await test.step('a string and a line become work items: the string linked, the line placed', async () => {
+            await panel.getByRole('checkbox', { name: 'Choose PV1 for work items' }).check();
+            await panel.getByRole('checkbox', { name: 'Choose 1 × Inverter for work items' }).check();
+            await panel.getByRole('button', { name: 'Create work items (2)' }).click();
+            const dialog = page.getByRole('dialog', { name: 'Create work items from shapes' });
+            await expect(dialog.getByRole('textbox', { name: 'Title for 1' })).toHaveValue(/^Mount and connect string PV1/);
+            await expect(dialog.getByRole('textbox', { name: 'Title for 2' })).toHaveValue(/^Supply 1 × Inverter/);
+            const created = page.waitForResponse((r) => r.url().endsWith(`/pages/${canvasId}/canvas/work-items`) && r.request().method() === 'POST');
+            await dialog.getByRole('button', { name: 'Create 2 work items' }).click();
+            const response = await created;
+            expect(response.status()).toBe(201);
+            const items = ((await response.json()) as { items: Array<{ key: string; workItemId: string; shapeId?: string; line?: string }> }).items;
+            const forString = items.find((i) => i.shapeId !== undefined)!;
+            const forLine = items.find((i) => i.line !== undefined)!;
+            await expect(regionOf(page).locator('.tl-shape').filter({ hasText: 'PV1' })).toContainText(forString.key, { timeout: 15_000 });
+            await expect(regionOf(page).locator('[data-canvas-work-item]').filter({ hasText: forLine.key })).toHaveCount(1, { timeout: 15_000 });
+            // The store names the canvas on the linked item ("Mentioned in pages and canvases").
+            await expect(async () => {
+                const pages = await page.request.get(`${base}/work-items/${forString.workItemId}/pages`);
+                expect(pages.status()).toBe(200);
+                expect(JSON.stringify(await pages.json())).toContain(canvasId);
+            }).toPass({ timeout: 45_000 });
+        });
+
+        await test.step('the print view shows the title block and both tables', async () => {
+            await expect(async () => {
+                await page.goto(`/t/${slug}/pages/${canvasId}/print`);
+                await expect(page.getByTestId('electrical-print-title-block')).toContainText('House roof', { timeout: 5_000 });
+            }).toPass({ timeout: 45_000 });
+            await expect(page.getByRole('heading', { name: 'String table' })).toBeVisible();
+            await expect(page.getByRole('heading', { name: 'Bill of materials' })).toBeVisible();
+            await expect(page.getByTestId('electrical-print-notice')).toContainText('not a design verification');
         });
     });
 });

@@ -49,7 +49,11 @@
  * carries that entry's id, `equipmentId`. Since 4.6c (revision 6) the
  * document record's `meta` may hold the drawing's design basis (the
  * temperatures and voltage drop limits its checks read), and an inverter its
- * maximum DC/AC ratio.
+ * maximum DC/AC ratio. Since 4.6d (revision 7) an electrical design canvas
+ * may hold a title block (`islestone-title-block`: project, site, designer,
+ * revision and date), any symbol may name the work item it is linked to
+ * (`workItemId`), and the document record's `meta` may hold the bill of
+ * materials' conductor margin.
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -68,8 +72,12 @@ import {
     electricalText,
     TERMINAL_BINDING_TYPE,
     terminalBindingPropsSchema,
+    TITLE_BLOCK_SHAPE_TYPE,
+    titleBlockPropsSchema,
+    titleBlockText,
     type ConductorShapeProps,
     type ElectricalShapeProps,
+    type TitleBlockShapeProps,
 } from '@/lib/electrical/spec';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
 import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
@@ -80,11 +88,12 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * 4.4c's images; 4: 4.6a's electrical symbols, conductors and terminal
  * bindings; 5: 4.6b's `equipmentId` on the symbols the equipment library's
  * entries are picked onto; 6: 4.6c's design basis on the document record and
- * an inverter's `maxDcAcRatio`. A stored document at an earlier revision is carried forward by
+ * an inverter's `maxDcAcRatio`; 7: 4.6d's title block, a symbol's linked
+ * `workItemId` and the bill of materials' margin on the document record. A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 6;
+export const CANVAS_SCHEMA_REVISION = 7;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';
@@ -139,7 +148,7 @@ export const CANVAS_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif
 
 /** The tldraw shape types the schema knows (all registered whatever the kind, decision 401). */
 export const CANVAS_SHAPE_TYPES = [
-    'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE,
+    'text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE, TITLE_BLOCK_SHAPE_TYPE,
 ] as const;
 export type CanvasShapeType = (typeof CANVAS_SHAPE_TYPES)[number];
 /** The binding types the schema knows: a connector's (`arrow`) and a conductor end's (`islestone-terminal`, 4.6a). */
@@ -150,11 +159,12 @@ export type CanvasBindingType = (typeof CANVAS_BINDING_TYPES)[number];
  * The shapes each canvas kind admits on store and in the browser's binding,
  * and offers on its toolbar (decision 401): a whiteboard the generic set
  * (decision 388, images since 4.4c); an electrical design canvas the
- * electrical symbols and conductors with text, frames and work item shapes.
+ * electrical symbols and conductors with text, frames and work item shapes,
+ * and (4.6d) its title block.
  */
 export const CANVAS_KIND_SHAPES: Record<CanvasKind, readonly CanvasShapeType[]> = {
     whiteboard: ['text', 'note', 'geo', 'frame', 'arrow', 'draw', 'line', WORK_ITEM_SHAPE_TYPE, IMAGE_SHAPE_TYPE],
-    electricalDesign: ['text', 'frame', WORK_ITEM_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE],
+    electricalDesign: ['text', 'frame', WORK_ITEM_SHAPE_TYPE, ELECTRICAL_SHAPE_TYPE, CONDUCTOR_SHAPE_TYPE, TITLE_BLOCK_SHAPE_TYPE],
 };
 /** The bindings each kind admits: a whiteboard's connectors, an electrical design's conductor ends. */
 export const CANVAS_KIND_BINDINGS: Record<CanvasKind, readonly CanvasBindingType[]> = {
@@ -181,6 +191,7 @@ export const CANVAS_SHAPE_KIND = {
     image: 'IMAGE',
     [ELECTRICAL_SHAPE_TYPE]: 'ELECTRICAL_SYMBOL',
     [CONDUCTOR_SHAPE_TYPE]: 'CONDUCTOR',
+    [TITLE_BLOCK_SHAPE_TYPE]: 'TITLE_BLOCK',
 } as const satisfies Record<CanvasShapeType, string>;
 export type CanvasShapeKind = (typeof CANVAS_SHAPE_KIND)[CanvasShapeType];
 
@@ -414,6 +425,8 @@ const shapeProps = {
     // An electrical symbol and a conductor (4.6a): their props from the electrical spec's one table.
     [ELECTRICAL_SHAPE_TYPE]: electricalPropsSchema,
     [CONDUCTOR_SHAPE_TYPE]: conductorPropsSchema,
+    // The title block (4.6d, decision 408): five texts the person types, from the electrical spec.
+    [TITLE_BLOCK_SHAPE_TYPE]: titleBlockPropsSchema,
 } as const satisfies Record<CanvasShapeType, z.ZodType>;
 
 const shapeRecord = z.discriminatedUnion('type', [
@@ -428,6 +441,7 @@ const shapeRecord = z.discriminatedUnion('type', [
     z.object({ ...shapeBase, type: z.literal(IMAGE_SHAPE_TYPE), props: shapeProps.image }).strict(),
     z.object({ ...shapeBase, type: z.literal(ELECTRICAL_SHAPE_TYPE), props: shapeProps[ELECTRICAL_SHAPE_TYPE] }).strict(),
     z.object({ ...shapeBase, type: z.literal(CONDUCTOR_SHAPE_TYPE), props: shapeProps[CONDUCTOR_SHAPE_TYPE] }).strict(),
+    z.object({ ...shapeBase, type: z.literal(TITLE_BLOCK_SHAPE_TYPE), props: shapeProps[TITLE_BLOCK_SHAPE_TYPE] }).strict(),
 ]);
 
 /**
@@ -576,6 +590,9 @@ export function shapeText(record: CanvasShapeRecord): string {
             return electricalText(record.props as ElectricalShapeProps);
         case CONDUCTOR_SHAPE_TYPE:
             return (record.props as ConductorShapeProps).designation;
+        // A title block's project, site and revision (4.6d); never the designer's name.
+        case TITLE_BLOCK_SHAPE_TYPE:
+            return titleBlockText(record.props as TitleBlockShapeProps);
         // A work item shape holds no text: its title is the item's, read for each viewer.
         default:
             return '';

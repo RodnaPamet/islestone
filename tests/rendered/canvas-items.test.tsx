@@ -226,6 +226,46 @@ describe('"Create work items"', () => {
         expect(onClose).toHaveBeenCalled();
     });
 
+    it("sends a bill of materials line's row by its key, beside a symbol's by its shape (4.6d)", async () => {
+        const { calls } = installFetch({
+            [`GET /projects/${PROJECT}/custom-fields`]: { body: [] },
+            [`GET /projects/${PROJECT}/type-fields`]: { body: [] },
+            'POST /pages/cv-1/canvas/work-items': {
+                status: 201,
+                body: {
+                    items: [
+                        { shapeId: 'shape:inv', workItemId: 'wi-1', key: 'ISL-1', title: 'Install INV1' },
+                        { line: 'breaker-0a1b2c3d', workItemId: 'wi-2', key: 'ISL-2', title: 'Supply 2 × Breaker' },
+                    ],
+                },
+            },
+        });
+        const onCreated = jest.fn();
+        renderWorkspace(
+            <CreateWorkItemsDialog
+                pageId="cv-1"
+                projectId={PROJECT}
+                shapes={[
+                    { shapeId: 'shape:inv', title: 'Install INV1' },
+                    { line: 'breaker-0a1b2c3d', title: 'Supply 2 × Breaker' },
+                ]}
+                room={500}
+                description="One work item for each row."
+                onCreated={onCreated}
+                onClose={jest.fn()}
+            />,
+        );
+        expect(screen.getByText('One work item for each row.')).toBeInTheDocument();
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Create 2 work items' }));
+        });
+        await waitFor(() => expect(onCreated).toHaveBeenCalled());
+        expect((calls.find((c) => c.method === 'POST')?.body as { items?: unknown } | undefined)?.items).toEqual([
+            { shapeId: 'shape:inv', title: 'Install INV1' },
+            { line: 'breaker-0a1b2c3d', title: 'Supply 2 × Breaker' },
+        ]);
+    });
+
     it('refuses a type that requires a description, and an empty title, before anything is sent', async () => {
         const { calls } = installFetch({ [`GET /projects/${PROJECT}/custom-fields`]: { body: [] }, [`GET /projects/${PROJECT}/type-fields`]: { body: [] } });
         const config = {

@@ -43,7 +43,8 @@ function docWith(records: ReadonlyArray<Record<string, unknown>>): Y.Doc {
 
 describe('the canvas kinds (decision 401)', () => {
     it('admit the electrical set plus text, Frame and the work item shape, or the generic set', () => {
-        expect([...CANVAS_KIND_SHAPES.electricalDesign].sort()).toEqual(['frame', 'islestone-conductor', 'islestone-electrical', 'text', 'workItem']);
+        expect([...CANVAS_KIND_SHAPES.electricalDesign].sort()).toEqual(['frame', 'islestone-conductor', 'islestone-electrical', 'islestone-title-block', 'text', 'workItem']);
+        expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-title-block');
         expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-electrical');
         expect(CANVAS_KIND_SHAPES.whiteboard).not.toContain('islestone-conductor');
         expect(kindAdmits('electricalDesign', TERMINAL_START)).toBe(true);
@@ -60,6 +61,11 @@ describe('the projection by kind', () => {
         expect(Object.values(projection.drops).every((n) => n === 0)).toBe(true);
         // A symbol's designation and model, and a conductor's designation, are the canvas's text.
         expect(projection.texts).toEqual(expect.arrayContaining(['PV1', 'INV1', 'W1', 'Hello', 'Plan']));
+        // The title block's project, site and revision are text too (4.6d); the designer's name is not.
+        expect(projection.texts).toEqual(expect.arrayContaining(['House roof Sofia B']));
+        expect(projection.texts.join(' ')).not.toContain('Ana');
+        // The item shape's item and a linked symbol's item are the canvas's item mentions (decision 409).
+        expect(projection.workItemIds).toEqual(['cmitem000000000000000001', 'cmitem000000000000000002']);
     });
 
     it("drops what the kind does not hold: a whiteboard's sticky, connector and image on an electrical design, a symbol on a whiteboard", () => {
@@ -67,8 +73,8 @@ describe('the projection by kind', () => {
         expect(electrical.drops.kind).toBe(4);
         expect(electrical.content.records.map((r) => r.id)).not.toEqual(expect.arrayContaining([NOTE.id]));
         const whiteboard = projectCanvasDoc(docWith(ELECTRICAL_RECORDS), 'whiteboard');
-        // Two symbols, the conductor and its two bindings.
-        expect(whiteboard.drops.kind).toBe(5);
+        // Two symbols, the conductor, the title block and the two bindings.
+        expect(whiteboard.drops.kind).toBe(6);
         expect(whiteboard.content.records.map((r) => r.id).sort()).toEqual([DOCUMENT.id, PAGE.id, FRAME.id, TEXT.id, WORK_ITEM.id].sort());
     });
 

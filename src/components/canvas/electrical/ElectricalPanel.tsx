@@ -17,6 +17,12 @@
  *     said above the fields (the field-set style, never a refusal). Read
  *     only for a reader. A value is kept only when it is within its bounds;
  *     an emptied field takes the value off the shape.
+ *   - Since 4.6d (decisions 408 and 409): "Title block" in the palette (one
+ *     a drawing; the button selects the one there), the title block's own
+ *     fields in the inspector, a symbol's "Work item" (linked, "Link…",
+ *     "Unlink", "Create work item"), and the Tables view
+ *     (`ElectricalTables.tsx`: the string table, the bill of materials,
+ *     their CSV, the print view and "Create work items").
  *
  * No tldraw here: `CanvasEditor.tsx` hands the selection in and takes the
  * changes out. English only; SI units (decision 403). Written fresh for
@@ -26,6 +32,8 @@ import { useTranslations } from 'next-intl';
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 
 import { ToggleGroup } from '@/components/ui/toggle-group';
+import { DatePicker } from '@/components/ui/date-picker/date-picker';
+import { parseYMD, toYMD } from '@/components/ui/date-picker/date-utils';
 import type { ElectricalChecksReport } from '@/lib/electrical/checks/run';
 
 import { Button } from '@inflect/ui/components/ui/button';
@@ -42,9 +50,12 @@ import {
     ELECTRICAL_SYMBOLS,
     ELECTRICAL_TEXT_MAX,
     symbolFields,
+    type BillOfMaterialsSettings,
     type DesignBasis,
     type DesignBasisFieldName,
     TERMINAL_SYSTEMS,
+    TITLE_BLOCK_FIELDS,
+    type TitleBlockShapeProps,
     type ConductorShapeProps,
     type ElectricalFieldSpec,
     type ElectricalShapeProps,
@@ -53,7 +64,11 @@ import {
 
 import { optionKey, parseFieldNumber } from '@/lib/electrical/equipment';
 
+import type { ElectricalTables as Tables } from '@/lib/electrical/tables';
+
 import { ElectricalChecks } from './ElectricalChecks';
+import { ElectricalTables, type ElectricalItemRow } from './ElectricalTables';
+import { LinkedItemSection } from './LinkedItem';
 import { NumberValue } from './ElectricalFields';
 import { EquipmentSection } from './EquipmentSection';
 import { ElectricalSymbolIcon } from './symbols';
@@ -61,7 +76,8 @@ import { ElectricalSymbolIcon } from './symbols';
 /** The one selected electrical shape, as the inspector reads it. */
 export type ElectricalSelection =
     | { kind: 'symbol'; id: string; props: ElectricalShapeProps }
-    | { kind: 'conductor'; id: string; props: ConductorShapeProps };
+    | { kind: 'conductor'; id: string; props: ConductorShapeProps }
+    | { kind: 'titleBlock'; id: string; props: TitleBlockShapeProps };
 
 /** A change to a selected shape's props: a value set, or (`undefined`) taken off. */
 export type ElectricalPropsChange = Record<string, string | number | undefined>;
@@ -95,9 +111,28 @@ export interface ElectricalPanelProps {
     onDesignBasisChange?: (name: DesignBasisFieldName, value: number | undefined) => void;
     /** Select and show these shapes on the canvas (a check's "Show on the canvas"). */
     onShowShapes?: (ids: string[]) => void;
+    /** Place the drawing's title block, or select the one it has (4.6d). */
+    onPlaceTitleBlock?: () => void;
+    /** The string table, the bill of materials and the title block (4.6d), computed by the editor. */
+    tables?: Tables | null;
+    billSettings?: BillOfMaterialsSettings;
+    onMarginChange?: (value: number | undefined) => void;
+    /** What the canvas offers with work items (4.6d, decision 409; the server's affordances). */
+    items?: {
+        mayLink: boolean;
+        mayCreate: boolean;
+        /** How many more work items the canvas takes (item shapes and linked symbols). */
+        room: number;
+        onLink: (shapeId: string) => void;
+        onUnlink: (shapeId: string) => void;
+        onCreate: (rows: ElectricalItemRow[]) => void;
+    } | null;
+    /** The canvas's title (the CSV files' names) and its print view's address. */
+    title?: string;
+    printHref?: string | null;
 }
 
-type PanelView = 'symbols' | 'checks';
+type PanelView = 'symbols' | 'checks' | 'tables';
 
 export function ElectricalPanel(props: ElectricalPanelProps) {
     const tPanel = useTranslations('electrical.panel');
@@ -112,6 +147,7 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
                     options={[
                         { value: 'symbols', label: tPanel('viewSymbols') },
                         { value: 'checks', label: tPanel('viewChecks'), badge: warnings > 0 ? <span className="rounded bg-bg-warning px-1 text-xs text-content-warning" data-testid="electrical-checks-badge">{warnings}</span> : undefined },
+                        { value: 'tables', label: tPanel('viewTables') },
                     ]}
                     selected={view}
                     selectAction={(v) => setView(v as PanelView)}
@@ -119,7 +155,14 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
             </div>
             {view === 'symbols' ? (
                 <>
-                    {props.editable && <ElectricalPalette onPlace={props.onPlace} onConductorTool={props.onConductorTool} conductorToolActive={props.conductorToolActive} />}
+                    {props.editable && (
+                        <ElectricalPalette
+                            onPlace={props.onPlace}
+                            onConductorTool={props.onConductorTool}
+                            conductorToolActive={props.conductorToolActive}
+                            onPlaceTitleBlock={props.onPlaceTitleBlock}
+                        />
+                    )}
                     <ElectricalInspector
                         selection={props.selection}
                         selectedCount={props.selectedCount}
@@ -127,8 +170,22 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
                         onChange={props.onChange}
                         onTurn={props.onTurn}
                         library={props.library === true}
+                        items={props.items ?? null}
                     />
                 </>
+            ) : view === 'tables' ? (
+                <ElectricalTables
+                    tables={props.tables ?? null}
+                    billSettings={props.billSettings ?? {}}
+                    editable={props.editable}
+                    mayCreate={props.items?.mayCreate === true}
+                    room={props.items?.room ?? 0}
+                    title={props.title ?? ''}
+                    printHref={props.printHref ?? null}
+                    onMarginChange={(value) => props.onMarginChange?.(value)}
+                    onCreate={(rows) => props.items?.onCreate(rows)}
+                    onShow={(ids) => props.onShowShapes?.(ids)}
+                />
             ) : (
                 <ElectricalChecks
                     report={props.checks ?? null}
@@ -142,7 +199,7 @@ export function ElectricalPanel(props: ElectricalPanelProps) {
     );
 }
 
-function ElectricalPalette({ onPlace, onConductorTool, conductorToolActive }: Pick<ElectricalPanelProps, 'onPlace' | 'onConductorTool' | 'conductorToolActive'>) {
+function ElectricalPalette({ onPlace, onConductorTool, conductorToolActive, onPlaceTitleBlock }: Pick<ElectricalPanelProps, 'onPlace' | 'onConductorTool' | 'conductorToolActive' | 'onPlaceTitleBlock'>) {
     const tPalette = useTranslations('electrical.panel');
     const tSymbols = useTranslations('electrical.symbols');
     const tGroups = useTranslations('electrical.groups');
@@ -161,6 +218,7 @@ function ElectricalPalette({ onPlace, onConductorTool, conductorToolActive }: Pi
                 data-testid="electrical-conductor-tool"
             />
             <p className="text-xs text-content-muted">{tPalette('conductorHint')}</p>
+            {onPlaceTitleBlock && <Button variant="secondary" size="sm" text={tPalette('titleBlock')} onClick={onPlaceTitleBlock} data-testid="electrical-place-title-block" />}
             {ELECTRICAL_SYMBOL_GROUPS.map((group) => {
                 const symbols = ELECTRICAL_SYMBOL_IDS.filter((id) => ELECTRICAL_SYMBOLS[id].group === group);
                 if (symbols.length === 0) return null;
@@ -196,12 +254,13 @@ function ElectricalInspector({
     onChange,
     onTurn,
     library,
-}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'> & { library: boolean }) {
+    items,
+}: Pick<ElectricalPanelProps, 'selection' | 'selectedCount' | 'editable' | 'onChange' | 'onTurn'> & { library: boolean; items: NonNullable<ElectricalPanelProps['items']> | null }) {
     const tInspector = useTranslations('electrical.inspector');
     const tSymbolName = useTranslations('electrical.symbols');
     const headingId = useId();
     const fields = useMemo(() => {
-        if (!selection) return [];
+        if (!selection || selection.kind === 'titleBlock') return [];
         if (selection.kind === 'symbol') return symbolFields(selection.props.symbol).map((f) => ({ name: f.name as string, spec: ELECTRICAL_FIELDS[f.name] as ElectricalFieldSpec, needed: f.neededForChecks === true }));
         return Object.entries(CONDUCTOR_FIELDS).map(([name, spec]) => ({ name, spec: spec as ElectricalFieldSpec, needed: CONDUCTOR_FIELDS_FOR_CHECKS.has(name as keyof typeof CONDUCTOR_FIELDS) }));
     }, [selection]);
@@ -211,10 +270,18 @@ function ElectricalInspector({
     return (
         <section aria-labelledby={headingId} className="space-y-default p-3" data-testid="electrical-inspector">
             <h3 id={headingId} className="text-sm font-semibold text-content-emphasis">
-                {selection ? (selection.kind === 'symbol' ? tSymbolName(selection.props.symbol) : tInspector('conductor')) : tInspector('heading')}
+                {selection
+                    ? selection.kind === 'symbol'
+                        ? tSymbolName(selection.props.symbol)
+                        : selection.kind === 'titleBlock'
+                          ? tInspector('titleBlock')
+                          : tInspector('conductor')
+                    : tInspector('heading')}
             </h3>
             {!selection ? (
                 <p className="text-xs text-content-muted">{selectedCount > 1 ? tInspector('selectOne') : tInspector('nothingSelected')}</p>
+            ) : selection.kind === 'titleBlock' ? (
+                <TitleBlockFields id={selection.id} props={selection.props} editable={editable} onChange={(change) => onChange(selection.id, change)} />
             ) : (
                 <div className="space-y-default" key={selection.id} data-testid="electrical-inspector-fields" data-shape-id={selection.id}>
                     {missing > 0 && (
@@ -233,6 +300,18 @@ function ElectricalInspector({
                     />
                     {selection.kind === 'symbol' && editable && (
                         <Button variant="secondary" size="sm" text={tInspector('turn')} onClick={() => onTurn(selection.id)} data-testid="electrical-turn" />
+                    )}
+                    {selection.kind === 'symbol' && items && (
+                        <LinkedItemSection
+                            workItemId={selection.props.workItemId}
+                            editable={editable}
+                            mayLink={items.mayLink}
+                            mayCreate={items.mayCreate}
+                            room={items.room}
+                            onLink={() => items.onLink(selection.id)}
+                            onUnlink={() => items.onUnlink(selection.id)}
+                            onCreate={() => items.onCreate([{ shapeId: selection.id, title: '' }])}
+                        />
                     )}
                     {selection.kind === 'symbol' && library && <EquipmentSection shapeId={selection.id} props={selection.props} editable={editable} onChange={onChange} />}
                     {selection.kind === 'conductor' && (
@@ -265,6 +344,36 @@ function ElectricalInspector({
                 </div>
             )}
         </section>
+    );
+}
+
+/** The title block's fields (4.6d): four texts and a date, each kept as typed (an emptied field is blank, never absent). */
+function TitleBlockFields({ id, props, editable, onChange }: { id: string; props: TitleBlockShapeProps; editable: boolean; onChange: (change: ElectricalPropsChange) => void }) {
+    const tBlock = useTranslations('electrical.titleBlock');
+    return (
+        <div className="space-y-default" key={id} data-testid="electrical-title-block-fields" data-shape-id={id}>
+            <p className="text-xs text-content-muted">{tBlock('hint')}</p>
+            {TITLE_BLOCK_FIELDS.filter((f) => f !== 'date').map((field) => (
+                <TextValue
+                    key={field}
+                    id={`${id}-${field}`}
+                    label={tBlock(field)}
+                    value={props[field]}
+                    max={ELECTRICAL_TEXT_MAX}
+                    editable={editable}
+                    onCommit={(value) => onChange({ [field]: value ?? '' })}
+                />
+            ))}
+            <FormField label={tBlock('date')}>
+                <DatePicker
+                    id={`${id}-date`}
+                    value={parseYMD(props.date || null)}
+                    onChange={(d) => onChange({ date: toYMD(d) ?? '' })}
+                    disabled={!editable}
+                    clearable
+                />
+            </FormField>
+        </div>
     );
 }
 

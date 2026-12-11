@@ -38,6 +38,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { RequestContext } from '@/app-layer/types';
 import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
 import { createPage } from '@/app-layer/usecases/page';
+import { printPage } from '@/app-layer/usecases/page-version';
 import { createProject } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
 import { createWorkItem } from '@/app-layer/usecases/work-item';
@@ -55,7 +56,7 @@ import { pageDocumentName } from '@/lib/collab/token';
 import { runInTenantContext } from '@/lib/db/rls-middleware';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
-import { ARROW, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, WORK_ITEM } from '../fixtures/canvas/records';
+import { ARROW, BINDING_END, BINDING_START, CONDUCTOR, DOCUMENT, FRAME, GEO, INVERTER, LISTS_NOTE, LISTS_PLAIN_TEXT, NOTE, PAGE, PV_STRING, richText, TERMINAL_END, TERMINAL_START, TEXT, TITLE_BLOCK, WORK_ITEM } from '../fixtures/canvas/records';
 import { headlessCanvasStore, type HeadlessCanvasStore } from '../helpers/canvas-store';
 import { connectClient, waitFor, type CollabClient } from '../helpers/collab-client';
 import { prismaTestClient, resetDatabase } from '../helpers/db';
@@ -572,6 +573,38 @@ describeFn('editing a canvas (4.2b)', () => {
             expect(ok.status).toBe(200);
             await waitFor(() => e.store.has(INVERTER.id), 'the server write reaches the editor');
             await waitFor(async () => (await storedIds(design.id)).includes(INVERTER.id), 'the server write stored');
+        });
+
+        it("a symbol's linked work item is one of the canvas's item mentions, and the print view reads the tables from the stored records (4.6d, decisions 408 and 409)", async () => {
+            const olive = people.olive!.ctx;
+            const team = await createTeam(olive, { name: `Design ${TAG}` });
+            const project = await createProject(olive, { teamId: team.id, name: 'Design items', keyPrefix: 'DSI' });
+            const type = await createWorkItemType(olive, { name: `Install ${TAG}` });
+            const item = await createWorkItem(olive, { projectId: project.id, typeId: type.id, title: 'Install the inverter' });
+            const page = await electrical('Linked');
+            const a = await canvasClient('max', page.id, headlessCanvasStore(), 'electricalDesign');
+            const pv = { ...PV_STRING, props: { ...PV_STRING.props, vocV: 49.5, tempCoeffVocPctPerK: -0.3 } };
+            put(a, pv, { ...INVERTER, props: { ...INVERTER.props, workItemId: item.id } }, CONDUCTOR, TERMINAL_START, TERMINAL_END, TITLE_BLOCK);
+            put(a, { ...DOCUMENT, meta: { designBasis: { minDesignTempC: -10 }, billOfMaterials: { conductorMarginPct: 10 } } });
+            const named = async () => (await prisma.pageItemMention.findMany({ where: { pageId: page.id } })).map((r) => r.workItemId);
+            await waitFor(async () => (await named()).includes(item.id), 'the link recorded');
+            expect((await listPagesMentioningItem(people.mia!.ctx, item.id)).pages).toEqual([expect.objectContaining({ id: page.id, kind: 'CANVAS' })]);
+            await waitFor(async () => (await storedIds(page.id)).includes(TITLE_BLOCK.id) && (await content(page.id)).contentJson?.includes('billOfMaterials') === true, 'the title block and the margin stored');
+            // The designer's name is the title block's, never the canvas's searchable text.
+            expect((await content(page.id)).plainText).toContain('House roof Sofia B');
+            expect((await content(page.id)).plainText).not.toContain('Ana');
+            const printed = await printPage(people.mia!.ctx, page.id);
+            expect(printed.electrical).not.toBeNull();
+            const tables = printed.electrical!.tables;
+            expect(tables.titleBlock).toEqual(TITLE_BLOCK.props);
+            expect(tables.stringTable.map((r) => [r.id, r.inputs.map((i) => i.terminalId), r.modulesInSeries])).toEqual([[PV_STRING.id, ['mppt-1'], 12]]);
+            expect(tables.stringTable[0]!.vocMaxV).toBeGreaterThan(12 * 49.5);
+            expect(tables.billOfMaterials.conductorMarginPct).toBe(10);
+            expect(tables.billOfMaterials.lines.find((l) => l.kind === 'conductor')).toMatchObject({ lengthM: 18, orderLengthM: 20 });
+            expect(printed.electrical!.records.map((r) => r.id)).toContain(INVERTER.id);
+            // With the setting off the print view is the canvas's text, as before 4.6d.
+            await setElectricalDesignSettings(olive, { enabled: false });
+            expect((await printPage(people.mia!.ctx, page.id)).electrical).toBeNull();
         });
 
         it('turning the setting off keeps every symbol stored and edited on (decision 411); a new electrical canvas is refused', async () => {

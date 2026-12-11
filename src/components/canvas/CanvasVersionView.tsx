@@ -64,7 +64,10 @@ export function CanvasVersionPreview({
     label,
     pageId,
     canvasKind = 'whiteboard',
+    className = 'h-[55vh] min-h-[20rem]',
 }: {
+    /** The region's height (4.6d's print view sets its own). */
+    className?: string;
     /** The canvas's page: its images are drawn from the page's preview route (4.4c). */
     pageId?: string;
     /** The canvas's kind (4.6a): the records it admits, so an electrical design's symbols are drawn. */
@@ -88,7 +91,7 @@ export function CanvasVersionPreview({
         return d;
     }, [records]);
     return (
-        <section aria-label={label} className="h-[55vh] min-h-[20rem] w-full rounded-md border border-border-default" data-testid="canvas-version-preview">
+        <section aria-label={label} className={`${className} w-full rounded-md border border-border-default`} data-testid="canvas-version-preview">
             <PreviewBoundary fallback={<p className="p-4 text-sm text-content-muted">{tPreview('previewFailed')}</p>}>
                 <CanvasEditor
                     key={records.length === 0 ? 'empty' : records[0]!.id + records.length}
