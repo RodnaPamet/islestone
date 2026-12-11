@@ -16,7 +16,7 @@ import { pagePageContext } from '@/lib/server/page-pages.server';
  * canvas's to its versions (4.2d). A canvas is handed what it offers
  * (`canvasAffordances`: its work-item acts, 4.2c; Tidy up and export, 4.2d),
  * and an electrical design canvas whether it shows its tools (4.6a, the
- * workspace's setting). `?starter=solar-sld` (4.6a, decision 412), set by
+ * workspace's setting) and, with them, its print view's link (4.6d). `?starter=solar-sld` (4.6a, decision 412), set by
  * "New canvas" after it made an empty electrical design canvas, asks the
  * person's editor to draw the "Solar single-line diagram" on it.
  */
@@ -31,6 +31,7 @@ export default async function PagePage({
     const query = await searchParams;
     const t = await getTranslations('pages');
     const { detail, trees, work, canvas, electrical } = await pagePageContext(tenantSlug, decodeURIComponent(pageId), t('workspaceTitle'));
-    const documentLinks = <PageDocumentLinks tenantSlug={tenantSlug} pageId={detail.page.id} canvas={detail.page.kind === 'CANVAS'} />;
+    const isCanvas = detail.page.kind === 'CANVAS';
+    const documentLinks = <PageDocumentLinks tenantSlug={tenantSlug} pageId={detail.page.id} canvas={isCanvas} printable={!isCanvas || electrical} />;
     return <PageView initialDetail={detail} trees={trees} work={work ? { createItems: work.createItems, config: work.config } : null} canvas={canvas} electrical={electrical} starter={canvasStarterOf(query.starter)} documentLinks={documentLinks} />;
 }

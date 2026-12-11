@@ -15,6 +15,8 @@ import {
     ELECTRICAL_SHAPE_TYPE,
     TERMINAL_BINDING_PROPS,
     TERMINAL_BINDING_TYPE,
+    TITLE_BLOCK_SHAPE_PROPS,
+    TITLE_BLOCK_SHAPE_TYPE,
 } from '@/lib/electrical/spec';
 
 import {
@@ -42,6 +44,7 @@ import {
     CONDUCTOR,
     DOCUMENT,
     ELECTRICAL_RECORDS,
+    TITLE_BLOCK,
     EVERY_SHAPE,
     FRAME,
     GEO,
@@ -61,13 +64,14 @@ import {
     WORK_ITEM,
 } from '../../fixtures/canvas/records';
 
-// The editor registers the work item shape (4.2c) and the electrical shapes and binding (4.6a) with tldraw beside its own.
+// The editor registers the work item shape (4.2c), the electrical shapes and binding (4.6a) and the title block (4.6d) with tldraw beside its own.
 const tl = createTLSchema({
     shapes: {
         ...defaultShapeSchemas,
         [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS },
         [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
         [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
+        [TITLE_BLOCK_SHAPE_TYPE]: { props: TITLE_BLOCK_SHAPE_PROPS as never },
     },
     bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
 });
@@ -117,6 +121,17 @@ describe('the canvas schema', () => {
         expect(parseCanvasRecord(withMeta({ designBasis: { minDesignTempC: '-10' } }))).toEqual({ ok: false, reason: 'invalid' });
         expect(parseCanvasRecord(withMeta({ designBasis: { windSpeed: 30 } }))).toEqual({ ok: false, reason: 'invalid' });
         expect(parseCanvasRecord(withMeta({ other: 1 }))).toEqual({ ok: false, reason: 'invalid' });
+    });
+
+    it("holds the bill of materials' conductor margin beside the design basis (4.6d), strict and bounded, and tldraw takes it", () => {
+        const withMeta = (meta: unknown) => ({ ...DOCUMENT, meta });
+        const both = { designBasis: { minDesignTempC: -15 }, billOfMaterials: { conductorMarginPct: 10 } };
+        expect(parseCanvasRecord(withMeta(both))).toMatchObject({ ok: true });
+        expect(() => tlValidate(withMeta(both))).not.toThrow();
+        expect(parseCanvasRecord(withMeta({ billOfMaterials: {} }))).toMatchObject({ ok: true });
+        for (const bad of [{ conductorMarginPct: -1 }, { conductorMarginPct: 101 }, { conductorMarginPct: '5' }, { price: 3 }]) {
+            expect(parseCanvasRecord(withMeta({ billOfMaterials: bad }))).toEqual({ ok: false, reason: 'invalid' });
+        }
     });
 
     it('refuses record types and shape kinds it does not hold', () => {
@@ -306,6 +321,33 @@ describe('the canvas schema', () => {
             expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
             expect(() => tlValidate(record)).toThrow();
         }
+    });
+
+    it('takes a linked work item id on any symbol, by its id alone (4.6d, decision 409)', () => {
+        for (const record of [INVERTER, { ...PV_STRING, props: { ...PV_STRING.props, workItemId: 'cmabc' } }, { ...INVERTER, id: 'shape:f1', props: { symbol: 'fuse', designation: 'F1', workItemId: 'cmabc' } }]) {
+            expect(parseCanvasRecord(record)).toMatchObject({ ok: true });
+            expect(() => tlValidate(record)).not.toThrow();
+        }
+        for (const workItemId of ['', 'ISL-1 <b>', 'x'.repeat(65), 7]) {
+            const record = { ...INVERTER, props: { ...INVERTER.props, workItemId } };
+            expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+            expect(() => tlValidate(record)).toThrow();
+        }
+    });
+
+    it('holds a title block to its five texts and a calendar date on both sides (4.6d)', () => {
+        expect(parseCanvasRecord(TITLE_BLOCK)).toMatchObject({ ok: true });
+        expect(parseCanvasRecord({ ...TITLE_BLOCK, props: { ...TITLE_BLOCK.props, date: '' } })).toMatchObject({ ok: true });
+        const bad = [
+            { ...TITLE_BLOCK, props: { ...TITLE_BLOCK.props, date: '2026-02-30' } },
+            { ...TITLE_BLOCK, props: { ...TITLE_BLOCK.props, date: '1 March' } },
+            { ...TITLE_BLOCK, props: { ...TITLE_BLOCK.props, project: 'x'.repeat(121) } },
+            { ...TITLE_BLOCK, props: { ...TITLE_BLOCK.props, logo: 'x' } },
+            { ...TITLE_BLOCK, props: { project: 'Only' } },
+        ];
+        for (const record of bad) expect(parseCanvasRecord(record)).toEqual({ ok: false, reason: 'invalid' });
+        for (const record of bad.slice(1)) expect(() => tlValidate(record)).toThrow();
+        expect(shapeText(TITLE_BLOCK as unknown as CanvasShapeRecord)).toBe('House roof Sofia B');
     });
 
     it('holds a conductor and a terminal binding to their props on both sides (4.6a)', () => {

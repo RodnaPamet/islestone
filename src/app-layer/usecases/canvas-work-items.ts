@@ -4,7 +4,8 @@
  *
  * `POST /pages/:pageId/canvas/work-items` takes the project, the type, the
  * fields every row shares and one row per selected shape (its id and its
- * title). The route holds `work_items.create`; this usecase also asks
+ * title) or, on an electrical design canvas (4.6d, decision 409), per bill
+ * of materials line (its key; `LINE_NOT_ELECTRICAL` on any other canvas). The route holds `work_items.create`; this usecase also asks
  * `pages.edit` on the canvas (a refusal past the route's key, audited
  * `AUTHZ_DENIED` as a page comment's is) and `projects.view`. Then, in the
  * project's create queue (decision 174) and one transaction, every row goes
@@ -18,9 +19,10 @@
  *
  * After the commit: each item's bells (`emitCreatedItemBells`, the intake
  * accept's order), the assignee's calendar push, and `canvas.items_created`.
- * The response pairs each shape id with its new item; the canvas itself is
- * changed by the person's own editor, never here (decision 393's A: the
- * client converts the shapes in its Yjs session).
+ * The response pairs each shape id (or line key) with its new item; the
+ * canvas itself is changed by the person's own editor, never here (decision
+ * 393's A: the client converts the shapes, or links a symbol, in its Yjs
+ * session).
  *
  * Written fresh for Islestone.
  */
@@ -46,7 +48,9 @@ import { sanitizePlainText } from '@/lib/security/sanitize';
 
 
 export interface CanvasCreatedItem {
-    shapeId: string;
+    /** The row's shape, or (`line`) its bill of materials line: exactly one. */
+    shapeId?: string;
+    line?: string;
     workItemId: string;
     key: string;
     title: string;
@@ -69,27 +73,33 @@ async function refuse(ctx: RequestContext, pageId: string, reason: 'CANVAS_EDIT_
     throw forbidden(message);
 }
 
-/** Each title sanitised and held to 200 characters, a 400 naming the row otherwise. */
-function cleanTitles(items: CreateCanvasWorkItemsInput['items']): Array<{ shapeId: string; title: string }> {
+/** A row's source: its shape, or its bill of materials line (4.6d). */
+type RowSource = { shapeId: string } | { line: string };
+const sourceOf = (item: CreateCanvasWorkItemsInput['items'][number]): RowSource => ('shapeId' in item ? { shapeId: item.shapeId } : { line: item.line });
+
+/** Each title sanitised and held to 200 characters, a 400 naming the row otherwise; each shape or line once. */
+function cleanTitles(items: CreateCanvasWorkItemsInput['items']): Array<{ source: RowSource; title: string }> {
     const seen = new Set<string>();
     return items.map((item, row) => {
-        if (seen.has(item.shapeId)) throw badRequest('Each shape may appear once.', { reason: 'SHAPE_REPEATED', row, shapeId: item.shapeId });
-        seen.add(item.shapeId);
+        const source = sourceOf(item);
+        const key = 'shapeId' in source ? `shape:${source.shapeId}` : `line:${source.line}`;
+        if (seen.has(key)) throw badRequest('Each shape or line may appear once.', { reason: 'SHAPE_REPEATED', row, ...source });
+        seen.add(key);
         const title = sanitizePlainText(item.title).replace(/\s+/g, ' ').trim();
-        if (!title) throw badRequest(`Row ${row + 1} needs a title.`, { reason: 'TITLE_EMPTY', row, shapeId: item.shapeId });
+        if (!title) throw badRequest(`Row ${row + 1} needs a title.`, { reason: 'TITLE_EMPTY', row, ...source });
         if (Array.from(title).length > CANVAS_ITEM_TITLE_MAX) {
-            throw badRequest(`Row ${row + 1}'s title is longer than ${CANVAS_ITEM_TITLE_MAX} characters.`, { reason: 'TITLE_TOO_LONG', row, shapeId: item.shapeId });
+            throw badRequest(`Row ${row + 1}'s title is longer than ${CANVAS_ITEM_TITLE_MAX} characters.`, { reason: 'TITLE_TOO_LONG', row, ...source });
         }
-        return { shapeId: item.shapeId, title };
+        return { source, title };
     });
 }
 
-/** A field-set refusal on one row, named by the row and its shape (decision 393). */
-function namingRow(err: unknown, row: number, shapeId: string): unknown {
+/** A field-set refusal on one row, named by the row and its shape or line (decision 393). */
+function namingRow(err: unknown, row: number, source: RowSource): unknown {
     if (!(err instanceof AppError)) return err;
     const details = err.details as { reason?: unknown; fields?: unknown } | undefined;
     if (details?.reason !== FIELD_SET_UNMET && details?.reason !== FIELD_HIDDEN) return err;
-    return badRequest(`Row ${row + 1}: ${err.message}`, { ...details, row, shapeId });
+    return badRequest(`Row ${row + 1}: ${err.message}`, { ...details, row, ...source });
 }
 
 export async function createWorkItemsFromCanvas(ctx: RequestContext, pageId: string, input: CreateCanvasWorkItemsInput): Promise<{ items: CanvasCreatedItem[] }> {
@@ -109,14 +119,19 @@ export async function createWorkItemsFromCanvas(ctx: RequestContext, pageId: str
                 if (scope.kind === 'project' && scope.archived) {
                     throw new ConflictError('The project is archived; unarchive it to change its canvases.', { reason: 'PROJECT_ARCHIVED' });
                 }
-                const out: Array<{ shapeId: string; item: WorkItemDto }> = [];
+                // A bill of materials line is an electrical design's alone (4.6d).
+                const lineRow = rows.findIndex((r) => 'line' in r.source);
+                if (lineRow >= 0 && page.canvasKind !== 'ELECTRICAL_DESIGN') {
+                    throw badRequest('Only an electrical design has bill of materials lines.', { reason: 'LINE_NOT_ELECTRICAL', row: lineRow });
+                }
+                const out: Array<{ source: RowSource; item: WorkItemDto }> = [];
                 for (const [row, r] of rows.entries()) {
                     try {
                         // guardrail-allow: n+1 — one create per shape, at most BULK_MAX, all in this transaction (decision 393).
                         const item = await createWorkItemInTx(db, ctx, { ...shared, title: r.title }, { metadata: { fromCanvasPageId: page.id } });
-                        out.push({ shapeId: r.shapeId, item });
+                        out.push({ source: r.source, item });
                     } catch (err) {
-                        throw namingRow(err, row, r.shapeId);
+                        throw namingRow(err, row, r.source);
                     }
                 }
                 await logEvent(db, ctx, {
@@ -138,5 +153,5 @@ export async function createWorkItemsFromCanvas(ctx: RequestContext, pageId: str
     for (const { item } of created) await emitCreatedItemBells(ctx, item);
     await enqueueCalendarSync(ctx, { userIds: [input.assigneeId ?? null] });
     recordCanvasItemsCreated(created.length);
-    return { items: created.map(({ shapeId, item }) => ({ shapeId, workItemId: item.id, key: item.key, title: item.title })) };
+    return { items: created.map(({ source, item }) => ({ ...source, workItemId: item.id, key: item.key, title: item.title })) };
 }

@@ -66,9 +66,10 @@ export function useCanvasItemResolver(): { byKey: (key: string) => Promise<strin
     );
 }
 
-/** "Create work items"' answer: each shape with the item made from it. */
+/** "Create work items"' answer: each shape (or, 4.6d, bill of materials line) with the item made from it. */
 export interface CanvasCreatedItem {
-    shapeId: string;
+    shapeId?: string;
+    line?: string;
     workItemId: string;
     key: string;
     title: string;

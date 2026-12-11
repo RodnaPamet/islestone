@@ -16,6 +16,14 @@
  *     inputs) lets the end go; deleting the symbol leaves the conductor.
  *   - `ConductorTool`: press on a terminal (or anywhere) and drag to draw a
  *     conductor, as tldraw's own line tool does.
+ *   - `TitleBlockShapeUtil` (`islestone-title-block`, 4.6d, decision 408):
+ *     the drawing's project, site, designer, revision and date in a fixed
+ *     box, edited in the inspector, never in place, never resized.
+ *
+ * Since 4.6d a symbol linked to a work item (decision 409) shows the item's
+ * key under its box, read as this reader may see it (`LinkedItemKey`, the
+ * canvas's refs read); an item the reader cannot see shows nothing. An
+ * export draws the key the editor last read (`parts.exportKey`).
  *
  * Every prop is validated by the spec's generated validators (the same
  * table the canvas schema's Zod side is built from), so what tldraw accepts
@@ -31,6 +39,13 @@
 import type * as TL from 'tldraw';
 
 import {
+    TITLE_BLOCK_FIELDS,
+    TITLE_BLOCK_SHAPE_PROPS,
+    TITLE_BLOCK_SHAPE_TYPE,
+    TITLE_BLOCK_SIZE,
+    defaultTitleBlockProps,
+    type TitleBlockField,
+    type TitleBlockShapeProps,
     CONDUCTOR_SHAPE_PROPS,
     CONDUCTOR_SHAPE_TYPE,
     defaultConductorProps,
@@ -49,6 +64,7 @@ import {
 } from '@/lib/electrical/spec';
 import { conductorPath, type Point } from '@/lib/electrical/geometry';
 
+import { LinkedItemKey } from './LinkedItem';
 import { ElectricalSymbolGlyph } from './symbols';
 
 /** The conductor tool's id (the palette's "Conductor" button selects it). */
@@ -57,6 +73,18 @@ export const CONDUCTOR_TOOL_ID = 'islestone-conductor';
 export type ElectricalShape = TL.TLBaseShape<typeof ELECTRICAL_SHAPE_TYPE, ElectricalShapeProps>;
 export type ConductorShape = TL.TLBaseShape<typeof CONDUCTOR_SHAPE_TYPE, ConductorShapeProps>;
 export type TerminalBinding = TL.TLBaseBinding<typeof TERMINAL_BINDING_TYPE, TerminalBindingProps>;
+export type TitleBlockShape = TL.TLBaseShape<typeof TITLE_BLOCK_SHAPE_TYPE, TitleBlockShapeProps>;
+
+/**
+ * What the editor hands the shapes beyond tldraw's runtime (4.6d): the title
+ * block's field names in the reader's language, and the key an exported
+ * linked symbol shows (an export's render has none of the editor's
+ * providers, so both are read from the editor's latest answers).
+ */
+export interface ElectricalCanvasParts {
+    titleBlockLabels: () => Record<TitleBlockField, string>;
+    exportKey: (workItemId: string) => string | null;
+}
 type ConductorEnd = 'start' | 'end';
 
 /** The parts of tldraw's runtime these utils are built on, handed in by the editor. */
@@ -179,8 +207,40 @@ function ConductorPath({ props }: { props: ConductorShapeProps }) {
     );
 }
 
+const TITLE_BLOCK_ROW = TITLE_BLOCK_SIZE.h / TITLE_BLOCK_FIELDS.length;
+const TITLE_BLOCK_LABEL_WIDTH = 96;
+/** At most this many characters a value shows; the inspector holds the whole text. */
+const TITLE_BLOCK_SHOWN = 40;
+
+/** The title block's face: a ruled box, one row a field, its name on the left and its value beside it. */
+export function TitleBlockFace({ props, labels }: { props: TitleBlockShapeProps; labels: Record<TitleBlockField, string> }) {
+    const { w, h } = TITLE_BLOCK_SIZE;
+    return (
+        <g data-title-block="">
+            <rect width={w} height={h} fill="var(--color-background, #ffffff)" stroke="currentColor" strokeWidth={1.5} />
+            <line x1={TITLE_BLOCK_LABEL_WIDTH} y1={0} x2={TITLE_BLOCK_LABEL_WIDTH} y2={h} stroke="currentColor" strokeWidth={1} />
+            {TITLE_BLOCK_FIELDS.map((field, i) => {
+                const value = props[field] ?? '';
+                const shown = value.length > TITLE_BLOCK_SHOWN ? `${value.slice(0, TITLE_BLOCK_SHOWN - 1)}…` : value;
+                const y = i * TITLE_BLOCK_ROW;
+                return (
+                    <g key={field}>
+                        {i > 0 && <line x1={0} y1={y} x2={w} y2={y} stroke="currentColor" strokeWidth={1} />}
+                        <text x={8} y={y + TITLE_BLOCK_ROW / 2 + 4} fontSize={11} fill="currentColor" fontFamily="inherit">
+                            {labels[field]}
+                        </text>
+                        <text x={TITLE_BLOCK_LABEL_WIDTH + 8} y={y + TITLE_BLOCK_ROW / 2 + 4} fontSize={field === 'project' ? 13 : 12} fontWeight={field === 'project' ? 600 : 400} fill="currentColor" fontFamily="inherit">
+                            {shown}
+                        </text>
+                    </g>
+                );
+            })}
+        </g>
+    );
+}
+
 /** The shape and binding utils and the tool, built on tldraw's runtime. */
-export function createElectricalTldraw(tl: ElectricalTldrawRuntime) {
+export function createElectricalTldraw(tl: ElectricalTldrawRuntime, parts: ElectricalCanvasParts) {
     class ElectricalShapeUtil extends tl.ShapeUtil<ElectricalShape> {
         static override type = ELECTRICAL_SHAPE_TYPE;
         static override props = ELECTRICAL_SHAPE_PROPS as unknown as TL.RecordProps<ElectricalShape>;
@@ -211,6 +271,7 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime) {
                 <tl.SVGContainer style={{ color: 'var(--color-text-1)', overflow: 'visible' }}>
                     <ElectricalSymbolGlyph props={shape.props} />
                     <Designation x={0} y={-4} text={shape.props.designation} />
+                    {shape.props.workItemId && <LinkedItemKey workItemId={shape.props.workItemId} x={0} y={electricalSize(shape.props).h + 13} />}
                 </tl.SVGContainer>
             );
         }
@@ -224,6 +285,7 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime) {
                 <g style={{ color: 'var(--color-text-1, #1d1d1d)' }}>
                     <ElectricalSymbolGlyph props={shape.props} terminals={false} />
                     <Designation x={0} y={-4} text={shape.props.designation} />
+                    {shape.props.workItemId && <Designation x={0} y={electricalSize(shape.props).h + 13} text={parts.exportKey(shape.props.workItemId) ?? ''} />}
                 </g>
             );
         }
@@ -412,8 +474,48 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime) {
         override shapeType = CONDUCTOR_SHAPE_TYPE;
     }
 
+    class TitleBlockShapeUtil extends tl.ShapeUtil<TitleBlockShape> {
+        static override type = TITLE_BLOCK_SHAPE_TYPE;
+        static override props = TITLE_BLOCK_SHAPE_PROPS as unknown as TL.RecordProps<TitleBlockShape>;
+        override canEdit() {
+            return false;
+        }
+        override canResize() {
+            return false;
+        }
+        override hideResizeHandles() {
+            return true;
+        }
+        override hideRotateHandle() {
+            return true;
+        }
+        override getDefaultProps(): TitleBlockShapeProps {
+            return defaultTitleBlockProps();
+        }
+        override getGeometry() {
+            return new tl.Rectangle2d({ width: TITLE_BLOCK_SIZE.w, height: TITLE_BLOCK_SIZE.h, isFilled: true });
+        }
+        override component(shape: TitleBlockShape) {
+            return (
+                <tl.SVGContainer style={{ color: 'var(--color-text-1)', overflow: 'visible' }}>
+                    <TitleBlockFace props={shape.props} labels={parts.titleBlockLabels()} />
+                </tl.SVGContainer>
+            );
+        }
+        override indicator() {
+            return <rect width={TITLE_BLOCK_SIZE.w} height={TITLE_BLOCK_SIZE.h} />;
+        }
+        override toSvg(shape: TitleBlockShape) {
+            return (
+                <g style={{ color: 'var(--color-text-1, #1d1d1d)' }}>
+                    <TitleBlockFace props={shape.props} labels={parts.titleBlockLabels()} />
+                </g>
+            );
+        }
+    }
+
     return {
-        shapeUtils: [ElectricalShapeUtil, ConductorShapeUtil],
+        shapeUtils: [ElectricalShapeUtil, ConductorShapeUtil, TitleBlockShapeUtil],
         bindingUtils: [TerminalBindingUtil],
         tools: [ConductorTool],
     };

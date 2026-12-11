@@ -43,6 +43,13 @@
  *     tldraw's serialised schema does not change (a document's `meta` is
  *     free JSON to tldraw, and a prop adds no migration sequence), so the
  *     stored one is kept and the step writes the new revision alone.
+ *   - 6 → 7 (4.6d): revision 7 admits the title block shape, a symbol's
+ *     linked `workItemId` and the bill of materials' margin in the document
+ *     record's `meta`, and changes nothing else, so every revision-6 record
+ *     is a revision-7 record as it stands. tldraw's serialised schema changes
+ *     with it (the title block is one more shape type, one more migration
+ *     sequence), so the step removes the stored tldraw schema and writes the
+ *     new revision, as 3 → 4 does; the first revision-7 writer states its own.
  *
  * A document with no revision (empty, never written) is left alone, and so is
  * one at a revision this code does not know (a later one): its clients read it
@@ -76,6 +83,10 @@ const STEPS: Record<number, (meta: Y.Map<unknown>) => void> = {
     },
     5: (meta) => {
         meta.set(CANVAS_META_REVISION, 6);
+    },
+    6: (meta) => {
+        meta.delete(CANVAS_META_TLDRAW_SCHEMA);
+        meta.set(CANVAS_META_REVISION, 7);
     },
 };
 

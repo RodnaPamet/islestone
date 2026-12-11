@@ -262,6 +262,12 @@ export interface ElectricalSymbolSpec {
      * one kind of power into another (an inverter, a battery) has none.
      */
     joins?(values: ElectricalValues): string[][];
+    /**
+     * `false` for a symbol the installer does not supply (4.6d's bill of
+     * materials leaves it out): the network operator's grid connection point
+     * and a load the installation feeds.
+     */
+    procured?: false;
 }
 
 const UNIT = 20;
@@ -567,6 +573,7 @@ export const ELECTRICAL_SYMBOLS = {
     // Grid
     'grid-connection': {
         group: 'grid',
+        procured: false,
         fields: [
             { name: 'acSystem' },
             { name: 'earthingSystem' },
@@ -586,6 +593,7 @@ export const ELECTRICAL_SYMBOLS = {
     },
     load: {
         group: 'other',
+        procured: false,
         fields: [{ name: 'ratedPowerKw' }, { name: 'acConnection' }],
         size: fixed(80, 60),
         terminals: (values) => [needed(t('ac', 0.5, 0, acOf(values, 'acConnection'), 'in')), PE_RIGHT()],
@@ -663,10 +671,19 @@ export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * The electrical shape's props as stored: the symbol, its designation, the
- * symbol's own fields (each optional) and, on a symbol a library kind is
- * picked onto, the entry its values were copied from (4.6b; decision 413).
+ * symbol's own fields (each optional), on a symbol a library kind is
+ * picked onto the entry its values were copied from (4.6b; decision 413),
+ * and the work item it is linked to (4.6d; decision 409).
  */
-export type ElectricalShapeProps = { symbol: ElectricalSymbolId; designation: string; equipmentId?: string } & Partial<Record<ElectricalFieldName, number | string>>;
+export type ElectricalShapeProps = { symbol: ElectricalSymbolId; designation: string; equipmentId?: string; workItemId?: string } & Partial<Record<ElectricalFieldName, number | string>>;
+
+/**
+ * The work item a symbol is linked to (4.6d; decision 409): its id alone,
+ * never a key or a title (ADR 0005 §6.3), shown by the item's key through
+ * the refs read and recorded by the store path in `PageItemMention`. Any
+ * symbol may carry one. The work item shape's own id form.
+ */
+export const LINKED_WORK_ITEM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A symbol's terminals for its props (`[]` for an unknown symbol). */
 export function electricalTerminals(props: { symbol: string } & ElectricalValues): TerminalSpec[] {
@@ -742,6 +759,71 @@ export type DesignBasis = Partial<Record<DesignBasisFieldName, number>>;
 /** The document record's `meta` key the design basis is held under. */
 export const DESIGN_BASIS_META_KEY = 'designBasis';
 
+// ─── The bill of materials' settings (4.6d) ───────────────────────────────
+
+/**
+ * What the person sets for the drawing's bill of materials (the 4.6 map's
+ * "conductor length … with a margin the person sets"): the share added to
+ * every conductor's drawn length. Held on the canvas's document record
+ * beside the design basis (`meta.billOfMaterials`), so it travels with the
+ * drawing and its versions and the print view reads the same. No default:
+ * none set is no margin.
+ */
+export const BILL_OF_MATERIALS_FIELDS = {
+    conductorMarginPct: { kind: 'number', unit: 'pct', min: 0, max: 100 },
+} as const satisfies Record<string, ElectricalFieldSpec>;
+export type BillOfMaterialsFieldName = keyof typeof BILL_OF_MATERIALS_FIELDS;
+export type BillOfMaterialsSettings = Partial<Record<BillOfMaterialsFieldName, number>>;
+/** The document record's `meta` key the bill of materials' settings are held under. */
+export const BILL_OF_MATERIALS_META_KEY = 'billOfMaterials';
+
+/**
+ * A bill of materials line's key (4.6d; decision 409): what "Create work
+ * items" takes as a row's source when the row is a line, not a shape. Made
+ * by `src/lib/electrical/tables.ts` from the line's symbol or system and a
+ * hash of what it counts by; plain ASCII, never a name or a value.
+ */
+export const BILL_OF_MATERIALS_LINE_KEY_PATTERN = /^[a-z0-9-]{1,64}$/;
+
+// ─── The title block (4.6d) ───────────────────────────────────────────────
+
+/** The title block's tldraw shape type (ADR 0006 "Title block"; decision 408). */
+export const TITLE_BLOCK_SHAPE_TYPE = 'islestone-title-block';
+/**
+ * Its fields, each typed by the person (decision 408: "project, site,
+ * designer's name typed by the person, revision, date"): plain text of at
+ * most 120 characters, the date a calendar day `YYYY-MM-DD`; an empty
+ * string is a field left blank.
+ */
+export const TITLE_BLOCK_FIELDS = ['project', 'site', 'designer', 'revision', 'date'] as const;
+export type TitleBlockField = (typeof TITLE_BLOCK_FIELDS)[number];
+export type TitleBlockShapeProps = Record<TitleBlockField, string>;
+/** The title block's size in canvas units: fixed, like a symbol's. */
+export const TITLE_BLOCK_SIZE = { w: 400, h: 150 } as const;
+
+/** A title block's date: empty, or a real calendar day. */
+export function isTitleBlockDate(value: unknown): boolean {
+    if (value === '') return true;
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [y, m, d] = value.split('-').map(Number) as [number, number, number];
+    const at = new Date(Date.UTC(y, m - 1, d));
+    return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d;
+}
+
+/** A new title block: every field blank. */
+export function defaultTitleBlockProps(): TitleBlockShapeProps {
+    return { project: '', site: '', designer: '', revision: '', date: '' };
+}
+
+/**
+ * A title block's text for search and the fallback (decision 396): its
+ * project, site and revision. The designer's name is a person's, so it is
+ * not made searchable, and the date says nothing to search for.
+ */
+export function titleBlockText(props: Partial<TitleBlockShapeProps>): string {
+    return [props.project, props.site, props.revision].filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(' ');
+}
+
 // ─── Validators: Zod (Islestone's) ────────────────────────────────────────
 
 const BOUND = 10_000_000;
@@ -767,6 +849,7 @@ export function electricalFieldSchema(name: ElectricalFieldName): z.ZodType<numb
 }
 
 const equipmentIdSchema = z.string().regex(EQUIPMENT_ID_PATTERN);
+const linkedWorkItemIdSchema = z.string().regex(LINKED_WORK_ITEM_ID_PATTERN);
 
 const symbolSchemas = ELECTRICAL_SYMBOL_IDS.map((symbol) =>
     z
@@ -774,6 +857,7 @@ const symbolSchemas = ELECTRICAL_SYMBOL_IDS.map((symbol) =>
             symbol: z.literal(symbol),
             designation,
             ...(EQUIPMENT_SYMBOLS.has(symbol) ? { equipmentId: equipmentIdSchema.optional() } : {}),
+            workItemId: linkedWorkItemIdSchema.optional(),
             ...Object.fromEntries(symbolFields(symbol).map((f) => [f.name, zodOf(ELECTRICAL_FIELDS[f.name]).optional()])),
         })
         .strict(),
@@ -796,13 +880,31 @@ export const designBasisSchema = z
     .object(Object.fromEntries(Object.entries(DESIGN_BASIS_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])) as Record<DesignBasisFieldName, z.ZodOptional<z.ZodNumber>>)
     .strict();
 
-/** A document record's `meta` (4.6c): empty, or the design basis alone. */
-export const canvasDocumentMetaSchema = z.object({ [DESIGN_BASIS_META_KEY]: designBasisSchema.optional() }).strict();
+/** The bill of materials' settings as the canvas's document record holds them (4.6d): the conductor margin, nothing else. */
+export const billOfMaterialsSettingsSchema = z
+    .object(
+        Object.fromEntries(Object.entries(BILL_OF_MATERIALS_FIELDS).map(([name, spec]) => [name, zodOf(spec).optional()])) as Record<
+            BillOfMaterialsFieldName,
+            z.ZodOptional<z.ZodNumber>
+        >,
+    )
+    .strict();
+
+/** A document record's `meta`: empty, the design basis (4.6c), the bill of materials' settings (4.6d), nothing else. */
+export const canvasDocumentMetaSchema = z
+    .object({ [DESIGN_BASIS_META_KEY]: designBasisSchema.optional(), [BILL_OF_MATERIALS_META_KEY]: billOfMaterialsSettingsSchema.optional() })
+    .strict();
 
 /** A document record's design basis, read leniently: `{}` for none or for one the schema refuses. */
 export function designBasisOf(meta: unknown): DesignBasis {
     const parsed = canvasDocumentMetaSchema.safeParse(meta);
     return parsed.success ? ((parsed.data[DESIGN_BASIS_META_KEY] ?? {}) as DesignBasis) : {};
+}
+
+/** A document record's bill of materials settings, read leniently: `{}` for none or for one the schema refuses. */
+export function billOfMaterialsSettingsOf(meta: unknown): BillOfMaterialsSettings {
+    const parsed = canvasDocumentMetaSchema.safeParse(meta);
+    return parsed.success ? ((parsed.data[BILL_OF_MATERIALS_META_KEY] ?? {}) as BillOfMaterialsSettings) : {};
 }
 
 /** A conductor's props (Islestone's side). */
@@ -819,6 +921,17 @@ export const conductorPropsSchema = z
 
 /** A terminal binding's props (Islestone's side). */
 export const terminalBindingPropsSchema = z.object({ end: z.enum(['start', 'end']), terminalId: z.string().regex(TERMINAL_ID_PATTERN) }).strict();
+
+/** A title block's props (Islestone's side): its five fields, each text within the bound, the date a calendar day or blank. */
+export const titleBlockPropsSchema = z
+    .object({
+        project: z.string().max(ELECTRICAL_TEXT_MAX),
+        site: z.string().max(ELECTRICAL_TEXT_MAX),
+        designer: z.string().max(ELECTRICAL_TEXT_MAX),
+        revision: z.string().max(ELECTRICAL_TEXT_MAX),
+        date: z.string().refine(isTitleBlockDate),
+    })
+    .strict();
 
 // ─── Validators: tldraw's (structural, generated from the same table) ─────
 
@@ -864,6 +977,7 @@ export const ELECTRICAL_SHAPE_PROPS: Record<string, ElectricalPropValidator<unkn
     symbol: check('an electrical symbol', isElectricalSymbolId),
     designation: check('a designation', isDesignation),
     equipmentId: check('an equipment library id', optional((v) => typeof v === 'string' && EQUIPMENT_ID_PATTERN.test(v))),
+    workItemId: check('a work item id', optional((v) => typeof v === 'string' && LINKED_WORK_ITEM_ID_PATTERN.test(v))),
     ...Object.fromEntries(Object.entries(ELECTRICAL_FIELDS).map(([name, spec]) => [name, check(`a valid ${name}`, optional(fieldCheck(spec)))])),
 };
 
@@ -875,6 +989,15 @@ export const CONDUCTOR_SHAPE_PROPS: Record<string, ElectricalPropValidator<unkno
     system: check('a terminal system', (v) => (TERMINAL_SYSTEMS as readonly unknown[]).includes(v)),
     designation: check('a designation', isDesignation),
     ...Object.fromEntries(Object.entries(CONDUCTOR_FIELDS).map(([name, spec]) => [name, check(`a valid ${name}`, optional(fieldCheck(spec)))])),
+};
+
+/** The title block's props as tldraw validates them. */
+export const TITLE_BLOCK_SHAPE_PROPS: Record<TitleBlockField, ElectricalPropValidator<unknown>> = {
+    project: check('a project', isDesignation),
+    site: check('a site', isDesignation),
+    designer: check('a designer', isDesignation),
+    revision: check('a revision', isDesignation),
+    date: check('a date', isTitleBlockDate),
 };
 
 /** The terminal binding's props as tldraw validates them. */

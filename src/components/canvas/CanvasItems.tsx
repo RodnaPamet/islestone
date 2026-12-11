@@ -281,6 +281,10 @@ export function AddWorkItemDialog({ room, onPlace, onClose }: { room: number; on
 
 // ─── "Create work items" ──────────────────────────────────────────────────
 
+/** A row "Create work items" makes: a shape (a sticky, a text or geo shape, an electrical symbol) or a bill of materials line (4.6d). */
+export type CanvasItemRow = { shapeId: string; title: string } | { line: string; title: string };
+const rowKey = (row: CanvasItemRow | undefined) => (!row ? undefined : 'shapeId' in row ? row.shapeId : `line:${row.line}`);
+
 interface SharedFields {
     projectId: string;
     typeId: string;
@@ -305,15 +309,19 @@ export function CreateWorkItemsDialog({
     room,
     onCreated,
     onClose,
+    description,
 }: {
     pageId: string;
     /** A project canvas's project (changeable); `null` on a workspace canvas, which asks. */
     projectId: string | null;
-    shapes: ReadonlyArray<{ shapeId: string; title: string }>;
-    /** How many more item shapes the canvas takes. */
+    /** One row per shape, or (4.6d) per bill of materials line, each with its proposed title. */
+    shapes: ReadonlyArray<CanvasItemRow>;
+    /** How many more work items the canvas takes (item shapes and linked symbols). */
     room: number;
     onCreated: (items: CanvasCreatedItem[]) => void;
     onClose: () => void;
+    /** What the rows become, when not the whiteboard's shapes (4.6d's electrical design). */
+    description?: string;
 }) {
     const tCreate = useTranslations('pages.canvas.items');
     const tFields = useTranslations('workItems');
@@ -405,7 +413,7 @@ export function CreateWorkItemsDialog({
             ...(form.goalId ? { goalId: form.goalId } : {}),
             ...(form.estimate !== null && estimateUnit ? { [estimateColumnOf(estimateUnit)]: form.estimate } : {}),
             ...(Object.keys(form.customFields).length ? { customFields: form.customFields } : {}),
-            items: shapes.map((s, i) => ({ shapeId: s.shapeId, title: cleaned[i] })),
+            items: shapes.map((s, i) => ('shapeId' in s ? { shapeId: s.shapeId, title: cleaned[i] } : { line: s.line, title: cleaned[i] })),
         };
         setSubmitting(true);
         setError(null);
@@ -431,7 +439,7 @@ export function CreateWorkItemsDialog({
             title={tCreate('createTitle')}
             onClose={() => !submitting && onClose()}
         >
-            <Modal.Header title={tCreate('createTitle')} description={tCreate('createDescription')} />
+            <Modal.Header title={tCreate('createTitle')} description={description ?? tCreate('createDescription')} />
             <Modal.Form onSubmit={submit}>
                 <Modal.Body>
                     <div className="space-y-default" data-testid="canvas-create-dialog">
@@ -523,7 +531,7 @@ export function CreateWorkItemsDialog({
                             <legend className="text-sm font-medium text-content-emphasis">{tCreate('rows')}</legend>
                             {titles.map((title, i) => (
                                 <Input
-                                    key={shapes[i]?.shapeId ?? i}
+                                    key={rowKey(shapes[i]) ?? i}
                                     aria-label={tCreate('rowTitle', { shape: i + 1 })}
                                     value={title}
                                     maxLength={CANVAS_ITEM_TITLE_MAX}

@@ -4,7 +4,7 @@
  * tldraw 3.15.6's own default shape and binding schemas (`@tldraw/tlschema`)
  * and the shapes the editor registers beside them: the work item shape
  * (4.2c), the electrical symbol, the conductor and its terminal binding
- * (4.6a, the spec's generated tldraw validators),
+ * (4.6a, the spec's generated tldraw validators) and the title block (4.6d),
  * no editor and no DOM, so the binding is driven exactly as the editor's
  * store drives it. A `put` outside `mergeRemoteChanges` is the person's own
  * change (`source: 'user'`).
@@ -18,6 +18,8 @@ import {
     CONDUCTOR_SHAPE_TYPE,
     ELECTRICAL_SHAPE_PROPS,
     ELECTRICAL_SHAPE_TYPE,
+    TITLE_BLOCK_SHAPE_PROPS,
+    TITLE_BLOCK_SHAPE_TYPE,
     TERMINAL_BINDING_PROPS,
     TERMINAL_BINDING_TYPE,
 } from '@/lib/electrical/spec';
@@ -45,6 +47,7 @@ export function headlessCanvasStore(): HeadlessCanvasStore {
             [WORK_ITEM_SHAPE_TYPE]: { props: WORK_ITEM_SHAPE_PROPS },
             [ELECTRICAL_SHAPE_TYPE]: { props: ELECTRICAL_SHAPE_PROPS as never },
             [CONDUCTOR_SHAPE_TYPE]: { props: CONDUCTOR_SHAPE_PROPS as never },
+            [TITLE_BLOCK_SHAPE_TYPE]: { props: TITLE_BLOCK_SHAPE_PROPS as never },
         },
         bindings: { ...defaultBindingSchemas, [TERMINAL_BINDING_TYPE]: { props: TERMINAL_BINDING_PROPS as never } },
     });

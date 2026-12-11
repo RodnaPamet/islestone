@@ -20,6 +20,7 @@ jest.mock('@/app-layer/jobs/queue', () => ({
 
 import type { RequestContext } from '@/app-layer/types';
 import { createWorkItemsFromCanvas } from '@/app-layer/usecases/canvas-work-items';
+import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
 import { createProject, setProjectArchived } from '@/app-layer/usecases/project';
 import { createTeam } from '@/app-layer/usecases/team';
@@ -61,7 +62,7 @@ describeFn('"Create work items" from a canvas (4.2c, decision 393)', () => {
         throw new Error('expected a refusal');
     };
     const itemCount = () => prisma.workItem.count({ where: { tenantId } });
-    const body = (items: Array<{ shapeId: string; title: string }>, extra: Record<string, unknown> = {}) =>
+    const body = (items: Array<{ shapeId: string; title: string } | { line: string; title: string }>, extra: Record<string, unknown> = {}) =>
         CreateCanvasWorkItemsSchema.parse({ projectId: w.project, typeId: w.type, items, ...extra });
 
     beforeAll(async () => {
@@ -80,6 +81,8 @@ describeFn('"Create work items" from a canvas (4.2c, decision 393)', () => {
         w.text = (await createPage(owner, { projectId: w.project, title: 'Notes' })).id;
         w.archivedCanvas = (await createPage(owner, { projectId: w.archived, title: 'Old board', kind: 'CANVAS' })).id;
         await setProjectArchived(owner, w.archived, true);
+        await setElectricalDesignSettings(owner, { enabled: true });
+        w.design = (await createPage(owner, { projectId: w.project, title: 'Roof PV', kind: 'CANVAS', canvasKind: 'ELECTRICAL_DESIGN' })).id;
     });
 
     afterAll(async () => {
@@ -144,6 +147,32 @@ describeFn('"Create work items" from a canvas (4.2c, decision 393)', () => {
         const next = await createWorkItemsFromCanvas(member, w.canvas!, body([{ shapeId: 'shape:r', title: 'After the refusal' }]));
         const last = await prisma.workItem.findFirstOrThrow({ where: { tenantId, projectId: w.project }, orderBy: { number: 'desc' } });
         expect(next.items[0]!.workItemId).toBe(last.id);
+    });
+
+    it("takes a bill of materials line's row on an electrical design, and answers it by its key (4.6d, decision 409)", async () => {
+        const out = await createWorkItemsFromCanvas(
+            member,
+            w.design!,
+            body([
+                { shapeId: 'shape:inv1', title: 'Install INV1' },
+                { line: 'breaker-0a1b2c3d', title: 'Supply 2 × Breaker' },
+            ]),
+        );
+        expect(out.items.map((i) => [i.shapeId ?? null, i.line ?? null, i.title])).toEqual([
+            ['shape:inv1', null, 'Install INV1'],
+            [null, 'breaker-0a1b2c3d', 'Supply 2 × Breaker'],
+        ]);
+        const before = await itemCount();
+        // A line belongs to an electrical design alone; one line once.
+        expect(await reasonOf(createWorkItemsFromCanvas(member, w.canvas!, body([{ shapeId: 'shape:a2', title: 'A' }, { line: 'fuse-00000000', title: 'B' }])))).toMatchObject({
+            status: 400, reason: 'LINE_NOT_ELECTRICAL', row: 1,
+        });
+        expect(await reasonOf(createWorkItemsFromCanvas(member, w.design!, body([{ line: 'fuse-00000000', title: 'A' }, { line: 'fuse-00000000', title: 'B' }])))).toMatchObject({
+            status: 400, reason: 'SHAPE_REPEATED', row: 1, line: 'fuse-00000000',
+        });
+        expect(await itemCount()).toBe(before);
+        // The schema takes a line key of its own shape only.
+        expect(() => body([{ line: 'Breaker 25 A', title: 'x' }])).toThrow();
     });
 
     it('takes a canvas only: a text page is 400, an archived project\'s canvas 409, a deleted canvas 404', async () => {

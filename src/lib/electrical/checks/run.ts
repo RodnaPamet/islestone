@@ -71,7 +71,7 @@ import {
 
 /** Two-terminal devices a circuit runs through (the series devices of a single-line diagram). */
 const SERIES: ReadonlySet<ElectricalSymbolId> = new Set(['fuse', 'isolator', 'breaker', 'rcd', 'rcbo', 'contactor', 'meter', 'current-transformer']);
-const GENERATORS: ReadonlySet<ElectricalSymbolId> = new Set(['pv-module', 'pv-string', 'pv-array']);
+export const GENERATORS: ReadonlySet<ElectricalSymbolId> = new Set(['pv-module', 'pv-string', 'pv-array']);
 const INVERTERS: ReadonlySet<ElectricalSymbolId> = new Set(['inverter', 'hybrid-inverter']);
 /** Where outputs may be joined: a combiner box, a board, a busbar. */
 const JUNCTIONS: ReadonlySet<ElectricalSymbolId> = new Set(['combiner-box', 'distribution-board', 'busbar']);
@@ -135,7 +135,8 @@ const round = (n: number, digits = 2) => Math.round(n * 10 ** digits) / 10 ** di
 
 // ─── Strings and inputs ───────────────────────────────────────────────────
 
-interface StringData {
+/** A string as the checks and 4.6d's string table read it. */
+export interface StringData {
     symbol: GraphSymbol;
     /** Modules in series and strings in parallel, where the drawing says them. */
     ns?: number;
@@ -143,7 +144,7 @@ interface StringData {
     nsMissing: string[];
     npMissing: string[];
 }
-function stringData(s: GraphSymbol): StringData {
+export function stringData(s: GraphSymbol): StringData {
     const ns = s.symbol === 'pv-module' ? 1 : num(s.values.modulesInSeries);
     const np = s.symbol === 'pv-array' ? num(s.values.stringsInParallel) : 1;
     return {
@@ -155,7 +156,8 @@ function stringData(s: GraphSymbol): StringData {
     };
 }
 
-interface Input {
+/** A DC input and the strings it reaches (4.6d's string table reads them too). */
+export interface Input {
     owner: GraphSymbol;
     terminalId: string;
     key: TerminalKey;
@@ -163,7 +165,7 @@ interface Input {
     optimised: boolean;
 }
 
-function inputsOf(graph: ElectricalGraph): Input[] {
+export function inputsOf(graph: ElectricalGraph): Input[] {
     const out: Input[] = [];
     for (const s of graph.symbols.values()) {
         const ids = INVERTERS.has(s.symbol) ? s.terminals.filter((t) => t.id.startsWith('mppt-')).map((t) => t.id) : s.symbol === 'charge-controller' ? ['pv'] : [];
@@ -423,7 +425,7 @@ function inputCurrentChecks(graph: ElectricalGraph, inputs: readonly Input[]): E
 }
 
 /** The fuses on one string's own branch: from its output through series devices, up to its input or a combiner box. */
-function branchFuses(graph: ElectricalGraph, st: StringData): GraphSymbol[] {
+export function branchFuses(graph: ElectricalGraph, st: StringData): GraphSymbol[] {
     const reached = walk(graph, [terminalKey(st.symbol.id, 'dc')], {
         crosses: seriesCrosses,
         stops: (key) => isDcInput(graph, key) || terminalAt(graph, key)?.symbol.symbol === 'combiner-box',

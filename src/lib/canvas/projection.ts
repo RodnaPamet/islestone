@@ -23,7 +23,8 @@
  *     revision, tldraw's store schema as the document's `meta` holds it, and
  *     the validated records sorted by id.
  *   - `workItemIds` are the work items the kept work item shapes name (4.2c,
- *     decision 392), sorted and each once, for `PageItemMention`.
+ *     decision 392) and the kept electrical symbols are linked to (4.6d,
+ *     decision 409), sorted and each once, for `PageItemMention`.
  *   - `texts` are the shapes' texts in reading order, for `plainText`: each
  *     top-level shape by its position (top to bottom, then left to right),
  *     a frame followed by what it holds in the same order, then the
@@ -79,8 +80,9 @@ export interface CanvasProjection {
     /** The raw counts the caps are measured on. */
     counts: { shapes: number; bindings: number; workItemShapes: number };
     /**
-     * The work items the kept work item shapes name (4.2c, decision 392),
-     * sorted, each once: what the store path writes as `PageItemMention`.
+     * The work items the kept work item shapes name (4.2c, decision 392) and
+     * the kept symbols are linked to (4.6d, decision 409), sorted, each once:
+     * what the store path writes as `PageItemMention`.
      */
     workItemIds: string[];
     /** The attachments the kept image shapes' assets name (4.4c), sorted, each once. */
@@ -246,13 +248,23 @@ export function projectCanvasDoc(doc: Y.Doc, kind: CanvasKind = 'whiteboard', ch
     return {
         content: { revision: CANVAS_SCHEMA_REVISION, schema, records },
         texts: canvasTexts(kept, page?.id ?? null),
-        workItemIds: [...new Set([...kept.values()].flatMap((s) => (s.type === WORK_ITEM_SHAPE_TYPE ? [s.props.workItemId] : [])))].sort(),
+        workItemIds: [...new Set([...kept.values()].flatMap(linkedWorkItemIds))].sort(),
         attachmentIds: [...new Set([...assets.values()].filter((a) => used.has(a.id)).map((a) => canvasAttachmentIdOf(a.props.src)!))].sort(),
         drops,
         counts,
         over: canvasOverCap(counts),
         revision,
     };
+}
+
+/** The work item a kept shape names: a work item shape's, or a symbol's link (4.6d). */
+function linkedWorkItemIds(shape: CanvasShapeRecord): string[] {
+    if (shape.type === WORK_ITEM_SHAPE_TYPE) return [shape.props.workItemId];
+    if (shape.type === ELECTRICAL_SHAPE_TYPE) {
+        const id = (shape.props as ElectricalShapeProps).workItemId;
+        return typeof id === 'string' ? [id] : [];
+    }
+    return [];
 }
 
 /** The shapes' texts in reading order (see the header); empty texts left out. */

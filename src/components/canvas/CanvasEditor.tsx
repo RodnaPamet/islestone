@@ -92,6 +92,14 @@
  * diagram" draws it as the person's own edit when it opens empty. Since 4.6b
  * the inspector offers the workspace's equipment library (decision 413):
  * picking an entry copies its values onto the symbol as the person's edit.
+ * Since 4.6d (decisions 408 and 409) it also holds the title block, the
+ * side panel's Tables view (the string table and the bill of materials,
+ * computed with the checks on every change) and a symbol's link to a work
+ * item: "Create work items" takes selected symbols (their items linked to
+ * them, in one editor batch), a string's row (linked to its symbol) and a
+ * bill of materials line (its item placed as an item shape), each through
+ * 4.2c's route; the canvas's item ids for the refs read and the room count
+ * the linked symbols with the item shapes.
  *
  * Adapted from inflect-compliance (`src/components/processes/TldrawProcessCanvas.tsx`
  * and `ProposedProcessMapCanvas.tsx` at 5528464, BUSL-1.1; PROVENANCE.md):
@@ -204,7 +212,21 @@ import {
 } from '@/lib/canvas/work-items';
 import { bindCanvas, type CanvasBinding, type CanvasBindingStatus, type CanvasStoreLike } from '@/lib/canvas/yjs-binding';
 import type { CanvasKind } from '@/lib/canvas/kind';
-import { CONDUCTOR_SHAPE_TYPE, defaultElectricalProps, ELECTRICAL_SHAPE_TYPE, electricalSize, type ElectricalSymbolId } from '@/lib/electrical/spec';
+import {
+    CONDUCTOR_SHAPE_TYPE,
+    defaultElectricalProps,
+    defaultTitleBlockProps,
+    ELECTRICAL_SHAPE_TYPE,
+    electricalSize,
+    TITLE_BLOCK_FIELDS,
+    TITLE_BLOCK_SHAPE_TYPE,
+    TITLE_BLOCK_SIZE,
+    type BillOfMaterialsSettings,
+    type ElectricalShapeProps,
+    type ElectricalSymbolId,
+    type TitleBlockField,
+} from '@/lib/electrical/spec';
+import type { ElectricalTables as ElectricalTablesData } from '@/lib/electrical/tables';
 import { solarStarter } from '@/lib/electrical/starter';
 import type { CanvasStarter } from '@/lib/pages/types';
 import { CANVAS_PRESENCE_SELECTED_MAX, canvasPeers } from '@/lib/collab/presence';
@@ -213,9 +235,12 @@ import { useTenantApiUrl, useTenantContext } from '@/lib/tenant-context-provider
 import type { WorkItemViewConfig } from '@/lib/work-items/types';
 
 import { CanvasTools, type TidyUpDirection } from './CanvasTools';
-import { CONDUCTOR_TOOL_ID, createElectricalTldraw, type ConductorShape, type ElectricalShape } from './electrical/electrical-tldraw';
+import { CONDUCTOR_TOOL_ID, createElectricalTldraw, type ConductorShape, type ElectricalShape, type TitleBlockShape } from './electrical/electrical-tldraw';
 import { ElectricalPanel, type ElectricalPropsChange, type ElectricalSelection } from './electrical/ElectricalPanel';
-import { watchElectricalChecks, writeDesignBasis } from './electrical/electrical-checks-editor';
+import type { ElectricalItemRow } from './electrical/ElectricalTables';
+import { watchElectricalChecks, writeConductorMargin, writeDesignBasis } from './electrical/electrical-checks-editor';
+import { LinkWorkItemDialog } from './electrical/LinkedItem';
+import { symbolItemTitle, type ElectricalTranslator } from './electrical/table-words';
 import { warnedShapes, type ElectricalChecksReport } from '@/lib/electrical/checks/run';
 import type { DesignBasis, DesignBasisFieldName } from '@/lib/electrical/spec';
 import type { CanvasExportFormat, CanvasExportTheme } from './export/canvas-export';
@@ -438,8 +463,13 @@ class WorkItemShapeUtil extends BaseBoxShapeUtil<WorkItemShape> {
         );
     }
 }
-/** The electrical symbol, the conductor, its terminal binding and the conductor tool (4.6a), built on tldraw's runtime. */
-const ELECTRICAL = createElectricalTldraw({ ShapeUtil, BindingUtil, StateNode, Rectangle2d, Polyline2d, SVGContainer, Vec, createShapeId, createBindingId });
+/** The title block's field names in the reader's language (4.6d), written by the mounted editors. */
+const TITLE_BLOCK_LABELS: Record<TitleBlockField, string> = { project: '', site: '', designer: '', revision: '', date: '' };
+/** The electrical symbol, the conductor, its terminal binding, the conductor tool (4.6a) and the title block (4.6d), built on tldraw's runtime. */
+const ELECTRICAL = createElectricalTldraw(
+    { ShapeUtil, BindingUtil, StateNode, Rectangle2d, Polyline2d, SVGContainer, Vec, createShapeId, createBindingId },
+    { titleBlockLabels: () => TITLE_BLOCK_LABELS, exportKey: (id) => EXPORT_LABELS.get(id)?.key ?? null },
+);
 /** Every shape is registered whatever the canvas's kind (decision 411), so any canvas renders anywhere. */
 const SHAPE_UTILS = [WorkItemShapeUtil, ...ELECTRICAL.shapeUtils];
 const BINDING_UTILS = ELECTRICAL.bindingUtils;
@@ -451,6 +481,7 @@ function electricalSelectionOf(editor: Editor): ElectricalSelection | null {
     const only = selected.length === 1 ? selected[0] : undefined;
     if (only?.type === ELECTRICAL_SHAPE_TYPE) return { kind: 'symbol', id: only.id, props: (only as unknown as ElectricalShape).props };
     if (only?.type === CONDUCTOR_SHAPE_TYPE) return { kind: 'conductor', id: only.id, props: (only as unknown as ConductorShape).props };
+    if (only?.type === TITLE_BLOCK_SHAPE_TYPE) return { kind: 'titleBlock', id: only.id, props: (only as unknown as TitleBlockShape).props };
     return null;
 }
 
@@ -467,6 +498,16 @@ function convertibleText(shape: TLShape): string {
 
 function itemShapesOf(editor: Editor): TLShape[] {
     return editor.getCurrentPageShapes().filter((s) => s.type === WORK_ITEM_SHAPE_TYPE);
+}
+
+/** The symbols linked to a work item (4.6d, decision 409). */
+function linkedSymbolsOf(editor: Editor): ElectricalShape[] {
+    return editor.getCurrentPageShapes().filter((s): s is ElectricalShape & TLShape => s.type === ELECTRICAL_SHAPE_TYPE && typeof (s.props as { workItemId?: unknown }).workItemId === 'string') as unknown as ElectricalShape[];
+}
+
+/** How many of the canvas's work items it holds: item shapes and linked symbols, against one cap (the store path's mentions). */
+function itemsHeld(editor: Editor): number {
+    return itemShapesOf(editor).length + linkedSymbolsOf(editor).length;
 }
 
 function bindingsOf(list: ReadonlyArray<{ id: string; type: string; fromId: string; toId: string; props: object; meta: object }>): ConvertibleBinding[] {
@@ -693,7 +734,7 @@ export interface CanvasEditorProps {
      * workspace's setting on, asked on the server) and a starter to draw when
      * it opens empty (decision 412); `null` or absent: neither.
      */
-    electrical?: { tools: boolean; starter: CanvasStarter | null; onStarterPlaced?: () => void } | null;
+    electrical?: { tools: boolean; starter: CanvasStarter | null; onStarterPlaced?: () => void; printHref?: string | null } | null;
 }
 
 const NO_SELECTION: CanvasItemsSelection = { convertible: [], connector: null };
@@ -702,7 +743,8 @@ const selectionKey = (s: CanvasItemsSelection) =>
 
 type Dialog =
     | { kind: 'add' }
-    | { kind: 'create'; shapes: Array<{ shapeId: string; title: string }> }
+    | { kind: 'create'; shapes: ElectricalItemRow[] }
+    | { kind: 'link'; shapeId: string }
     | { kind: 'dependency'; fromItemId: string; toItemId: string }
     | null;
 
@@ -772,6 +814,19 @@ function CanvasEditorBody({
     const [conductorToolActive, setConductorToolActive] = useState(false);
     const [electricalChecks, setElectricalChecks] = useState<ElectricalChecksReport | null>(null);
     const [designBasis, setDesignBasis] = useState<DesignBasis>({});
+    const [electricalTables, setElectricalTables] = useState<ElectricalTablesData | null>(null);
+    const [billSettings, setBillSettings] = useState<BillOfMaterialsSettings>({});
+    const tElectrical = useTranslations('electrical') as unknown as ElectricalTranslator;
+    const tBlock = useTranslations('electrical.titleBlock');
+    // The title block's field names for its face and its export (4.6d).
+    useEffect(() => {
+        for (const field of TITLE_BLOCK_FIELDS) TITLE_BLOCK_LABELS[field] = tBlock(field);
+    }, [tBlock]);
+    // Read by the selection's reaction: a selected symbol's proposed title (4.6d).
+    const symbolTitleRef = useRef<(props: ElectricalShapeProps) => string>((props) => symbolItemTitle(tElectrical, props));
+    useLayoutEffect(() => {
+        symbolTitleRef.current = (props) => symbolItemTitle(tElectrical, props);
+    }, [tElectrical]);
     const refs = useCanvasItemRefs();
     // What an exported item shape shows: the key and title this reader sees (4.2d).
     useEffect(() => {
@@ -869,7 +924,7 @@ function CanvasEditorBody({
         (ids: readonly string[], point?: VecLike): boolean => {
             const editor = editorRef.current;
             if (!editor || ids.length === 0 || bindingRef.current?.status().mode !== 'editing') return false;
-            if (itemShapeRoom(itemShapesOf(editor).length) < ids.length) {
+            if (itemShapeRoom(itemsHeld(editor)) < ids.length) {
                 toast.error(tItems('full', { limit: CANVAS_LIMITS.workItemShapes }));
                 return false;
             }
@@ -908,34 +963,48 @@ function CanvasEditorBody({
         [placeItems, resolver, tItems, toast],
     );
 
-    /** Turn the shapes "Create work items" made items from into item shapes (decision 393); returns the items left unplaced. */
+    /**
+     * Turn the shapes "Create work items" made items from into item shapes
+     * (decision 393), and link each symbol to its item (4.6d, decision 409),
+     * in one editor batch; returns the items left unplaced (a bill of
+     * materials line's, and any whose shape is gone).
+     */
     const convertShapes = useCallback((created: readonly CanvasCreatedItem[]): CanvasCreatedItem[] => {
         const editor = editorRef.current;
         if (!editor || bindingRef.current?.status().mode !== 'editing') return [...created];
         const shapes = new Map<string, ConvertibleShape>();
         const bindings: ConvertibleBinding[] = [];
+        const links: Array<{ shape: TLShape; workItemId: string }> = [];
+        const converted: Array<{ shapeId: string; workItemId: string }> = [];
+        const unplaced: CanvasCreatedItem[] = [];
         for (const item of created) {
-            const shape = editor.getShape(item.shapeId as TLShapeId);
-            if (!shape || !isConvertibleShapeType(shape.type)) continue;
+            const shape = item.shapeId ? editor.getShape(item.shapeId as TLShapeId) : undefined;
+            if (shape?.type === ELECTRICAL_SHAPE_TYPE) {
+                links.push({ shape, workItemId: item.workItemId });
+                continue;
+            }
+            if (!item.shapeId || !shape || !isConvertibleShapeType(shape.type)) {
+                unplaced.push(item);
+                continue;
+            }
+            converted.push({ shapeId: item.shapeId, workItemId: item.workItemId });
             shapes.set(shape.id, shape as unknown as ConvertibleShape);
             bindings.push(...bindingsOf(editor.getBindingsToShape(shape.id, 'arrow')));
         }
-        const plan = planConversion(
-            created.map((c) => ({ shapeId: c.shapeId, workItemId: c.workItemId })),
-            shapes,
-            bindings,
-            () => createShapeId(),
-        );
-        if (plan.create.length > 0) {
+        const plan = planConversion(converted, shapes, bindings, () => createShapeId());
+        if (plan.create.length > 0 || links.length > 0) {
             editor.run(() => {
-                editor.createShapes(plan.create as unknown as Array<TLShapePartial<WorkItemShape>>);
-                if (plan.rebind.length > 0) editor.updateBindings(plan.rebind.map((b) => ({ id: b.id, type: b.type, toId: b.toId }) as unknown as TLBindingUpdate));
-                editor.deleteShapes(plan.remove as TLShapeId[]);
-                editor.select(...plan.create.map((c) => c.id as TLShapeId));
+                if (links.length > 0) editor.store.put(links.map(({ shape, workItemId }) => ({ ...shape, props: { ...(shape.props as object), workItemId } }) as TLShape));
+                if (plan.create.length > 0) {
+                    editor.createShapes(plan.create as unknown as Array<TLShapePartial<WorkItemShape>>);
+                    if (plan.rebind.length > 0) editor.updateBindings(plan.rebind.map((b) => ({ id: b.id, type: b.type, toId: b.toId }) as unknown as TLBindingUpdate));
+                    editor.deleteShapes(plan.remove as TLShapeId[]);
+                    editor.select(...plan.create.map((c) => c.id as TLShapeId));
+                }
             });
         }
         const skipped = new Set(plan.skipped);
-        return created.filter((c) => skipped.has(c.workItemId));
+        return [...created.filter((c) => skipped.has(c.workItemId)), ...unplaced];
     }, []);
 
     const onCreated = useCallback(
@@ -947,6 +1016,9 @@ function CanvasEditorBody({
                 unplaced = [...created];
             }
             const keys = (list: readonly CanvasCreatedItem[]) => list.map((c) => c.key).join(', ');
+            // A bill of materials line's item has no shape of its own: it is placed as an item shape (4.6d).
+            const lines = unplaced.filter((c) => c.line !== undefined);
+            if (lines.length > 0 && placeItems(lines.map((c) => c.workItemId))) unplaced = unplaced.filter((c) => c.line === undefined);
             if (unplaced.length === 0) {
                 toast.success(tItems('created', { count: created.length, keys: keys(created) }));
                 return;
@@ -957,6 +1029,36 @@ function CanvasEditorBody({
         },
         [convertShapes, placeItems, tItems, toast],
     );
+
+    /** Link a symbol to a work item the person may see, or (`null`) take the link off (4.6d): their own edit. */
+    const linkSymbol = useCallback(
+        (shapeId: string, workItemId: string | null) => {
+            const editor = editorRef.current;
+            if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+            const shape = editor.getShape(shapeId as TLShapeId);
+            if (!shape || shape.type !== ELECTRICAL_SHAPE_TYPE) return;
+            if (workItemId && itemShapeRoom(itemsHeld(editor)) < 1) {
+                toast.error(tItems('full', { limit: CANVAS_LIMITS.workItemShapes }));
+                return;
+            }
+            const props: Record<string, unknown> = { ...(shape.props as Record<string, unknown>) };
+            if (workItemId) props.workItemId = workItemId;
+            else delete props.workItemId;
+            editor.run(() => editor.store.put([{ ...shape, props } as TLShape]));
+        },
+        [tItems, toast],
+    );
+    /** "Create work items" from the side panel (4.6d): a symbol's rows get their proposed title. */
+    const createRows = useCallback((rows: ElectricalItemRow[]) => {
+        const editor = editorRef.current;
+        if (!editor || rows.length === 0) return;
+        const titled = rows.map((row) => {
+            if (!('shapeId' in row) || row.title) return row;
+            const shape = editor.getShape(row.shapeId as TLShapeId);
+            return shape?.type === ELECTRICAL_SHAPE_TYPE ? { ...row, title: symbolTitleRef.current((shape as unknown as ElectricalShape).props) } : row;
+        });
+        setDialog({ kind: 'create', shapes: titled });
+    }, []);
 
     // Read each time the editor mounts: the latest items context and pasting rule.
     const pasteRef = useRef<{ allowed: boolean; place: typeof placePasted }>({ allowed: false, place: placePasted });
@@ -1028,12 +1130,30 @@ function CanvasEditorBody({
             editor.select(id);
         });
     }, []);
+    /** "Title block" (4.6d): one a drawing; placed at the middle of the view, or the one there selected and shown. */
+    const placeTitleBlock = useCallback(() => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        const existing = editor.getCurrentPageShapes().find((s) => s.type === TITLE_BLOCK_SHAPE_TYPE);
+        if (existing) {
+            editor.select(existing.id);
+            editor.zoomToSelection({ animation: { duration: 200 } });
+            return;
+        }
+        const at = editor.getViewportPageBounds().center;
+        const id = createShapeId();
+        editor.run(() => {
+            editor.createShape<TitleBlockShape>({ id, type: TITLE_BLOCK_SHAPE_TYPE, x: Math.round(at.x - TITLE_BLOCK_SIZE.w / 2), y: Math.round(at.y - TITLE_BLOCK_SIZE.h / 2), props: defaultTitleBlockProps() });
+            editor.setCurrentTool('select');
+            editor.select(id);
+        });
+    }, []);
     /** The inspector's change: a value set, or taken off the shape (never kept as an empty key). */
     const changeElectrical = useCallback((id: string, change: ElectricalPropsChange) => {
         const editor = editorRef.current;
         if (!editor || bindingRef.current?.status().mode !== 'editing') return;
         const shape = editor.getShape(id as TLShapeId);
-        if (!shape || (shape.type !== ELECTRICAL_SHAPE_TYPE && shape.type !== CONDUCTOR_SHAPE_TYPE)) return;
+        if (!shape || (shape.type !== ELECTRICAL_SHAPE_TYPE && shape.type !== CONDUCTOR_SHAPE_TYPE && shape.type !== TITLE_BLOCK_SHAPE_TYPE)) return;
         const props: Record<string, unknown> = { ...(shape.props as Record<string, unknown>) };
         for (const [key, value] of Object.entries(change)) {
             if (value === undefined) delete props[key];
@@ -1073,6 +1193,12 @@ function CanvasEditorBody({
         const editor = editorRef.current;
         if (!editor || bindingRef.current?.status().mode !== 'editing') return;
         writeDesignBasis(editor, name, value);
+    }, []);
+    /** The bill of materials' conductor margin (4.6d): the person's own edit of the document record. */
+    const changeMargin = useCallback((value: number | undefined) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        writeConductorMargin(editor, value);
     }, []);
     /** A check's "Show on the canvas": its shapes selected and in view. */
     const showShapes = useCallback((ids: string[]) => {
@@ -1183,7 +1309,8 @@ function CanvasEditorBody({
                         // The work items the canvas holds (the refs read) and how many item shapes (the cap's room).
                         let idsKey = '';
                         const stopItems = react('canvas work items', () => {
-                            const shapes = itemShapesOf(editor);
+                            // Item shapes and, on an electrical design, linked symbols (4.6d): one cap, one refs read.
+                            const shapes = [...itemShapesOf(editor), ...linkedSymbolsOf(editor)];
                             const ids = [...new Set(shapes.map((s) => (s.props as { workItemId?: unknown }).workItemId).filter((id): id is string => typeof id === 'string'))].sort();
                             setItemShapeCount(shapes.length);
                             const key = ids.join(',');
@@ -1197,9 +1324,15 @@ function CanvasEditorBody({
                         const stopSelection = react('canvas item selection', () => {
                             const selected = editor.getSelectedShapes();
                             setSelectedShapes(selected.filter((s) => s.type !== 'arrow').length);
+                            // Stickies, text and geo shapes with text, and (4.6d) symbols not yet linked to an item.
                             const convertible = selected
-                                .filter((s) => isConvertibleShapeType(s.type))
-                                .map((s) => ({ shapeId: s.id as string, title: proposedTitle(convertibleText(s)) }))
+                                .flatMap((s) =>
+                                    isConvertibleShapeType(s.type)
+                                        ? [{ shapeId: s.id as string, title: proposedTitle(convertibleText(s)) }]
+                                        : s.type === ELECTRICAL_SHAPE_TYPE && !(s.props as { workItemId?: unknown }).workItemId
+                                          ? [{ shapeId: s.id as string, title: proposedTitle(symbolTitleRef.current((s as unknown as ElectricalShape).props)) }]
+                                          : [],
+                                )
                                 .filter((c) => c.title.length > 0);
                             let connector: CanvasItemsSelection['connector'] = null;
                             const only = selected.length === 1 ? selected[0] : undefined;
@@ -1233,9 +1366,11 @@ function CanvasEditorBody({
                         // The electrical checks (4.6c): run again whenever a value or a terminal binding changes, never stored.
                         const stopChecks =
                             canvasKind === 'electricalDesign' && showElectricalRef.current
-                                ? watchElectricalChecks(editor, react, (report, basis) => {
-                                      setElectricalChecks(report);
-                                      setDesignBasis(basis);
+                                ? watchElectricalChecks(editor, react, (reading) => {
+                                      setElectricalChecks(reading.report);
+                                      setDesignBasis(reading.basis);
+                                      setElectricalTables(reading.tables);
+                                      setBillSettings(reading.billSettings);
                                   })
                                 : () => undefined;
                         if (variant === 'preview') {
@@ -1274,15 +1409,35 @@ function CanvasEditorBody({
                         designBasis={designBasis}
                         onDesignBasisChange={changeDesignBasis}
                         onShowShapes={showShapes}
+                        onPlaceTitleBlock={placeTitleBlock}
+                        tables={electricalTables}
+                        billSettings={billSettings}
+                        onMarginChange={changeMargin}
+                        items={
+                            items
+                                ? {
+                                      mayLink: items.affordances.placeItems,
+                                      mayCreate: items.affordances.createWorkItems,
+                                      room,
+                                      onLink: (shapeId) => setDialog({ kind: 'link', shapeId }),
+                                      onUnlink: (shapeId) => linkSymbol(shapeId, null),
+                                      onCreate: createRows,
+                                  }
+                                : null
+                        }
+                        title={tools?.title ?? ''}
+                        printHref={electrical?.printHref ?? null}
                     />
                 )}
             </div>
             {dialog?.kind === 'add' && <AddWorkItemDialog room={room} onPlace={(ids) => void placeItems(ids)} onClose={() => setDialog(null)} />}
+            {dialog?.kind === 'link' && <LinkWorkItemDialog onLink={(id) => linkSymbol(dialog.shapeId, id)} onClose={() => setDialog(null)} />}
             {dialog?.kind === 'create' && items && (
                 <CreateWorkItemsDialog
                     pageId={items.pageId}
                     projectId={items.projectId}
                     shapes={dialog.shapes}
+                    description={canvasKind === 'electricalDesign' ? tItems('createDescriptionElectrical') : undefined}
                     room={room}
                     onCreated={onCreated}
                     onClose={() => setDialog(null)}

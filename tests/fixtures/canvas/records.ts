@@ -132,7 +132,7 @@ export const PV_STRING = {
 };
 export const INVERTER = {
     ...base, id: 'shape:inv1', typeName: 'shape', type: 'islestone-electrical', x: 0, y: 0, index: 'aC',
-    props: { symbol: 'inverter', designation: 'INV1', mpptInputs: 1, acConnection: 'AC1', ratedAcPowerKw: 5 },
+    props: { symbol: 'inverter', designation: 'INV1', mpptInputs: 1, acConnection: 'AC1', ratedAcPowerKw: 5, workItemId: 'cmitem000000000000000002' },
 };
 export const CONDUCTOR = {
     ...base, id: 'shape:w1', typeName: 'shape', type: 'islestone-conductor', x: 50, y: -120, index: 'aD',
@@ -144,7 +144,12 @@ export const TERMINAL_START = {
 export const TERMINAL_END = {
     id: 'binding:t2', typeName: 'binding', type: 'islestone-terminal', fromId: 'shape:w1', toId: 'shape:inv1', props: { end: 'end', terminalId: 'mppt-1' }, meta: {},
 };
-export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR] as const;
+/** A title block (4.6d, revision 7): five texts, the date a calendar day or empty; its size is fixed. */
+export const TITLE_BLOCK = {
+    ...base, id: 'shape:tb1', typeName: 'shape', type: 'islestone-title-block', x: 400, y: 200, index: 'aE',
+    props: { project: 'House roof', site: 'Sofia', designer: 'Ana', revision: 'B', date: '2026-03-01' },
+};
+export const ELECTRICAL_SHAPES = [PV_STRING, INVERTER, CONDUCTOR, TITLE_BLOCK] as const;
 /** Every shape kind the schema knows: the whiteboard's and the electrical design's. */
 export const EVERY_SHAPE = [...SHAPES, ...ELECTRICAL_SHAPES] as const;
 /** An electrical design canvas's records: the document, the page, the drawing and its two bindings. */
