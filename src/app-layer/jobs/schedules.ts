@@ -300,6 +300,20 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         description: 'Write the search vector of every description and live comment whose vector is missing or older than SEARCH_VECTOR_REVISION, in each live workspace, as its system user (ADR 0008; the backfill on first deploy and the rebuild after a configuration or dictionary change). Bounded pages; counts-only audit entry per workspace.',
         defaultPayload: {},
     },
+    {
+        name: 'automation-watchdog',
+        pattern: '3-58/5 * * * *',   // every 5 minutes, off the minute the audit-outbox drain takes
+        // docs/porting/maps/5.1.md, "Jobs" (the source's `sla-monitor`, renamed: rule 9).
+        description: 'Automation executions RUNNING past their rule\'s timeout (15 minutes without one) become TIMED_OUT; PENDING ones nobody claimed in 30 minutes become FAILED NEVER_STARTED.',
+        defaultPayload: {},
+    },
+    {
+        name: 'automation-execution-purge',
+        pattern: '35 3 * * *',    // 03:35 UTC
+        // Decision 628: the execution log is kept 90 days.
+        description: 'Delete automation executions older than 90 days and the execution limits\' hourly counts older than two days. Counts-only audit entry per workspace.',
+        defaultPayload: {},
+    },
 ];
 
 /**

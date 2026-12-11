@@ -148,6 +148,18 @@ enum NotificationType {
   /// Sub-phase 4.5c: a checklist record was completed and its PDF filed
   /// (decision 475): the checklist, the record, the project and the counts.
   CHECKLIST_RECORD_COMPLETED
+  /// Sub-phase 5.1a: an automation rule's Notify action (decision 624): the
+  /// rule's name and the item it acted on, never the item's text.
+  AUTOMATION_NOTICE
+  /// Sub-phase 5.1a: a rule was put on hold (decision 623): bell only, to
+  /// holders of `automations.manage`.
+  AUTOMATION_RULE_HELD
+  /// Sub-phase 5.1a: the workspace or a rule reached its execution limit
+  /// for the hour (decision 622): bell only, once an hour.
+  AUTOMATION_LIMIT_REACHED
+  /// Sub-phase 5.1a: a rule's creator left the workspace (decision 631):
+  /// bell only, to holders of `automations.manage`.
+  AUTOMATION_AUTHOR_LEFT
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -201,6 +213,9 @@ enum EmailNotificationType {
   /// Sub-phase 4.5c: a completed checklist record, its PDF attached when its
   /// file check is CLEAN and it is at most 10 MB, else linked (decision 475).
   CHECKLIST_RECORD_COMPLETED
+  /// Sub-phase 5.1a: an automation rule's Notify action mailed at once or in
+  /// the digest (decision 624); the rule's name and a link, never item text.
+  AUTOMATION_NOTICE
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,
@@ -626,4 +641,56 @@ enum FileUploadFailure {
   PARENT_GONE
   QUARANTINED
   UNCHECKED
+}
+
+/// An automation rule's switch (sub-phase 5.1a; ADR 0006 "Automation rule";
+/// owner decisions 612 and 615): Draft until a person turns it on; On
+/// (`ENABLED`) and Off (`DISABLED`) in the UI; Archived is the delete (no row
+/// is removed while its executions are kept).
+enum AutomationRuleStatus {
+  DRAFT
+  ENABLED
+  DISABLED
+  ARCHIVED
+}
+
+/// Why the engine put a rule on hold (5.1a; decisions 617 and 623): ten
+/// failures in a row, its project archived or deleted, or a target its
+/// action names gone. Never a person leaving (decision 617). A person turns
+/// a held rule on again.
+enum AutomationRuleHold {
+  REPEATED_FAILURES
+  PROJECT_ARCHIVED
+  SETTING_GONE
+}
+
+/// What a rule does (5.1a; decision 612: one action per rule). The webhook
+/// and "Add review step" actions arrive with 5.1d, each value in a migration
+/// of its own.
+enum AutomationActionType {
+  NOTIFY
+  CREATE_WORK_ITEM
+  SET_FIELD
+  ASSIGN
+  ADD_COMMENT
+}
+
+/// One execution's state (5.1a; ADR 0006 "Execution").
+enum AutomationExecutionStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+  CANCELLED
+  TIMED_OUT
+}
+
+/// What started an execution (5.1a): an event, a Next or Otherwise rule
+/// after another execution, or a person's "Run now". 5.1d adds the date
+/// sweep's and the recurring sweep's, each in a migration of its own.
+enum AutomationExecutionCause {
+  EVENT
+  NEXT_RULE
+  MANUAL
 }

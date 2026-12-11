@@ -49,6 +49,7 @@ import {
 import { TimesheetReturnedEmail, timesheetReturnedHeading, timesheetReturnedLede } from './email/timesheet-returned';
 import { WorkItemMentionedEmail, mentionedLede } from './email/work-item-mentioned';
 import { PageMentionedEmail, pageMentionedLede } from './email/page-mentioned';
+import { AutomationNoticeEmail, automationNoticeLede } from './email/automation-notice';
 import { REVIEW_EMAIL_HEADING, WorkItemReviewEmail, reviewEmailLede, type WorkItemReviewEmailKind } from './email/work-item-review';
 
 export type { DigestDueGroup } from './email/notification-digest';
@@ -233,6 +234,36 @@ export async function buildPageMentionedEmail(payload: PageMentionedPayload): Pr
             `— ${PRODUCT_NAME}`,
         ].join('\n'),
         bodyHtml: await render(createElement(PageMentionedEmail, { ...payload, link })),
+    };
+}
+
+// ─── Automation notices (5.1a) ───
+
+export interface AutomationNoticePayload {
+    recipientName: string;
+    ruleName: string;
+    /** The rule's words, rendered and sanitised (at most 280 characters; decision 624). */
+    words: string;
+    /** The item's or page's path in the app, when the event names one. */
+    linkPath?: string;
+}
+
+/** The rule, its words and a link; never an item's description or a comment's text (decisions 130 and 624). */
+export async function buildAutomationNoticeEmail(payload: AutomationNoticePayload): Promise<EmailTemplateResult> {
+    const link = payload.linkPath ? appLink(payload.linkPath) : undefined;
+    return {
+        subject: `Automation: ${payload.ruleName}`,
+        bodyText: [
+            `Hi ${payload.recipientName},`,
+            '',
+            automationNoticeLede(payload.ruleName),
+            '',
+            `  ${payload.words}`,
+            '',
+            ...(link ? [`Open it: ${link}`, ''] : []),
+            `— ${PRODUCT_NAME}`,
+        ].join('\n'),
+        bodyHtml: await render(createElement(AutomationNoticeEmail, { ...payload, link })),
     };
 }
 

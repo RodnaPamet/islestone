@@ -17,6 +17,7 @@
  * Every write is audited (`logEvent`, with the transaction client). Written
  * fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { CycleRollover, EstimateUnit, WorkflowStateCategory } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -551,6 +552,7 @@ export async function setWorkItemCycle(ctx: RequestContext, id: string, input: {
             detailsJson: { category: 'custom', event: 'cycle_changed', fromCycleId: item.cycleId, toCycleId: to?.id ?? null },
             metadata: { fromCycleId: item.cycleId, toCycleId: to?.id ?? null },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_CYCLE_CHANGED', item, item.version + 1, { fromCycleId: item.cycleId, toCycleId: to?.id ?? null }, db);
         return { changed: true as const, detail: to ? `cycle ${cycleLabel(to)}` : 'cycle cleared' };
     });
     const after = await getWorkItem(ctx, id);

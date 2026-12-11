@@ -41,6 +41,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitPageEvent } from './page';
 import { logEvent } from '../events/audit';
 import { createPageCommentNotifications } from '../notifications/page-comment';
 import { commentDeleteBasis, mayEditComment } from '../policies/comment.policies';
@@ -352,6 +353,7 @@ export async function addPageComment(ctx: RequestContext, pageId: string, input:
             detailsJson: { category: 'entity_lifecycle', entityName: 'Comment', operation: 'created', summary: parentCommentId ? 'page reply' : 'page comment' },
             metadata: { pageId: page.id, parentCommentId, anchored: anchor !== null },
         });
+        await emitPageEvent(ctx, db, 'PAGE_COMMENT_ADDED', { id: page.id, projectId: page.projectId, kind: kind === 'CANVAS' ? 'CANVAS' : 'TEXT' }, `${row.id}:added`, { commentId: row.id, authorUserId: ctx.userId });
         const effects = await recordCommentEffectsInTx(db, ctx, page, row.id, text.mentionIds, { authorWatches: true });
         const skip = new Set(effects.mention?.userIds ?? []);
         const recipients = await commentRecipientsInTx(db, ctx, page, skip);

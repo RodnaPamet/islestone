@@ -14,6 +14,16 @@
  */
 import { z } from 'zod';
 
+/**
+ * The automation stamp every entry an automation execution writes carries
+ * (sub-phase 5.1a, owner decision 617): `via: 'automation'`, the rule and the
+ * execution, ids only. `logEvent` adds it from `ctx.automation`.
+ */
+const AUTOMATION_STAMP = {
+    ruleId: z.string().min(1).optional(),
+    executionId: z.string().min(1).optional(),
+};
+
 // ─── Entity Lifecycle ───────────────────────────────────────────────
 
 export const EntityLifecycleSchema = z.object({
@@ -27,10 +37,13 @@ export const EntityLifecycleSchema = z.object({
     /**
      * Where the change came from when not Islestone's own forms: `calendar`, a
      * day moved in a member's calendar and applied as their edit (roadmap
-     * 3.3c, owner decision 225), with the calendar's provider.
+     * 3.3c, owner decision 225), with the calendar's provider; `automation`, an
+     * automation rule's execution (5.1a, decision 617), with the rule and the
+     * execution.
      */
-    via: z.literal('calendar').optional(),
+    via: z.enum(['calendar', 'automation']).optional(),
     provider: z.enum(['GOOGLE', 'MICROSOFT']).optional(),
+    ...AUTOMATION_STAMP,
 }).strict();
 
 // ─── Status Change ──────────────────────────────────────────────────
@@ -41,6 +54,8 @@ export const StatusChangeSchema = z.object({
     fromStatus: z.string().nullable(),
     toStatus: z.string().min(1),
     reason: z.string().optional(),
+    via: z.literal('automation').optional(),
+    ...AUTOMATION_STAMP,
 }).strict();
 
 // ─── Relationship ───────────────────────────────────────────────────
@@ -53,6 +68,8 @@ export const RelationshipSchema = z.object({
     targetEntity: z.string().min(1),
     targetId: z.string().min(1),
     relation: z.string().optional(),
+    via: z.literal('automation').optional(),
+    ...AUTOMATION_STAMP,
 }).strict();
 
 // ─── Access ─────────────────────────────────────────────────────────
@@ -63,6 +80,8 @@ export const AccessSchema = z.object({
     targetUserId: z.string().optional(),
     ipAddress: z.string().optional(),
     detail: z.string().optional(),
+    via: z.literal('automation').optional(),
+    ...AUTOMATION_STAMP,
 }).strict();
 
 // ─── Data Lifecycle ─────────────────────────────────────────────────
@@ -74,6 +93,8 @@ export const DataLifecycleSchema = z.object({
     model: z.string().optional(),
     reason: z.string().optional(),
     graceDays: z.number().int().positive().optional(),
+    via: z.literal('automation').optional(),
+    ...AUTOMATION_STAMP,
 }).strict();
 
 // ─── Custom ─────────────────────────────────────────────────────────

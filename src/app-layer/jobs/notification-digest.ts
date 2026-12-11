@@ -80,6 +80,12 @@ const INTAKE_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['
 const TIMESHEET_APPROVER_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['TIMESHEET_SUBMITTED']);
 /** The person's own week (3.4c), read only by a member who still records time (`time.track`). */
 const TIMESHEET_PERSON_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['TIMESHEET_RETURNED', 'TIMESHEET_APPROVED', 'TIMESHEET_REMINDER']);
+/**
+ * An automation's notice (5.1a, decision 624): about a work item, it is read as a work-item row; about a page, as a
+ * page row; about anything else (a cycle, an intake request, a checklist record), it carries the rule's own words and
+ * a link only, and the person was resolved as a recipient when it was sent.
+ */
+const AUTOMATION_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['AUTOMATION_NOTICE']);
 
 export interface NotificationDigestOptions {
     tenantId?: string;
@@ -220,11 +226,12 @@ async function digestPage(
     for (const plan of plans) {
         const notifications = rows.filter((r) => {
             if (r.userId !== plan.userId || !plan.rowTypes.has(r.type)) return false;
-            if (WORK_ITEM_TYPES.has(r.type)) {
+            if (AUTOMATION_TYPES.has(r.type) && !r.workItemId && !r.pageId) return true;
+            if (WORK_ITEM_TYPES.has(r.type) || (AUTOMATION_TYPES.has(r.type) && r.workItemId)) {
                 const projectId = r.workItemId ? rowItems.get(r.workItemId) : undefined;
                 return projectId !== undefined && canSeeProject(plan, projectId);
             }
-            if (PAGE_TYPES.has(r.type)) {
+            if (PAGE_TYPES.has(r.type) || AUTOMATION_TYPES.has(r.type)) {
                 // A live page the member still reads: a workspace page, or one of a project they see.
                 if (!plan.pagesView || !r.pageId || !rowPages.has(r.pageId)) return false;
                 const projectId = rowPages.get(r.pageId);

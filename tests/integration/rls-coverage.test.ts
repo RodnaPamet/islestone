@@ -92,6 +92,10 @@ const NO_DELETE_TABLES: readonly string[] = [
     // Sub-phase 4.6a: the workspace's Electrical design setting is changed,
     // never deleted (the workspace's cascade runs as the owner).
     'TenantElectricalDesignSettings',
+    // Sub-phase 5.1a: a rule is archived, never deleted, and the workspace's
+    // execution limits row is changed, never deleted (decisions 622 and 628).
+    'AutomationRule',
+    'TenantAutomationSettings',
     // Sub-phase 4.5a: a checklist is archived and restored, never deleted, and
     // a version, its sections and its checks are frozen (their rows go only
     // with a project's or the workspace's cascade, as the owner).
@@ -322,6 +326,9 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'AttachmentSearchVector',
             'AuditLog',
             'AuditOutbox',
+            'AutomationCreatedWorkItem',
+            'AutomationExecution',
+            'AutomationRule',
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
@@ -375,6 +382,8 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'StoredFile',
             'StoredFileRemoval',
             'Team',
+            'TenantAutomationSettings',
+            'TenantAutomationUsage',
             'TenantCalendarSettings',
             'TenantCustomRole',
             'TenantElectricalDesignSettings',

@@ -22,6 +22,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { EstimateUnit } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -100,6 +101,7 @@ export async function setWorkItemEstimate(
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: [column] },
             metadata: { estimateUnit: unit, from: before, to: input.value },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_ESTIMATE_CHANGED', item, item.version + 1, { unit: unit! }, db);
         return { changed: true as const, detail };
     });
     const after = await getWorkItem(ctx, id);

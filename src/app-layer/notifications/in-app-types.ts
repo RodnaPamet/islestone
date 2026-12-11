@@ -3,7 +3,7 @@
  * notification-settings API.
  *
  * A type is listed ONLY when its emitter asks `isInAppTypeEnabled` before it
- * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`, `checklist.ts`), so the API never offers a mute that
+ * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`, `checklist.ts`, `automation.ts`), so the API never offers a mute that
  * changes nothing. A new in-app emitter must do both — check the mute list and
  * add its type here — or its type is not listed;
  * `tests/unit/notifications/in-app-types.test.ts` holds the two together.
@@ -39,6 +39,7 @@ import {
     CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE,
 } from './checklist';
 import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './file-held';
+import { AUTOMATION_NOTIFICATION_COPY, type AutomationNotificationType } from './automation';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -77,5 +78,9 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
         })),
         { type: CHECKLIST_SIGN_OFF_NOTIFICATION_TYPE, title: CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE },
         { type: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE, title: CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE },
+        ...(Object.keys(AUTOMATION_NOTIFICATION_COPY) as AutomationNotificationType[]).map((type) => ({
+            type,
+            title: AUTOMATION_NOTIFICATION_COPY[type].title,
+        })),
     ];
 }

@@ -46,7 +46,7 @@
 // of the approval's stamp.
 
 model TimeEntry {
-  id              String          @id @default(cuid())
+  id              String             @id @default(cuid())
   tenantId        String
   /// The person whose time it is. FK → User, RESTRICT: users are not deleted
   /// before 8.3, whose user deletion must handle time entries. No FK to the
@@ -62,14 +62,14 @@ model TimeEntry {
   /// The day the time counts on, date-only: a timer's is the day it started
   /// in the person's time zone (decision 263). Never passed through a zone
   /// after it is set.
-  workDate        DateTime        @db.Date
+  workDate        DateTime           @db.Date
   /// 1 to 1,440 (CHECK). NULL only while the timer is on. Never rounded
   /// (decision 264).
   minutes         Int?
   /// When the timer started; set for TIMER entries only (CHECK).
   timerStartedAt  DateTime?
   source          TimeEntrySource
-  billable        Boolean         @default(false)
+  billable        Boolean            @default(false)
   /// ENCRYPTED (manifest), sanitised, at most 2,000 characters (checked on the
   /// plaintext in the usecase).
   description     String?
@@ -80,12 +80,12 @@ model TimeEntry {
   frozenRateMinor Int?
   frozenRateLevel BillableRateLevel?
   /// Optimistic concurrency for edits (`If-Match`).
-  version         Int             @default(1)
+  version         Int                @default(1)
   /// Who wrote it: always the person whose time it is (decision 267; a CHECK
   /// holds it equal to `userId`).
   createdByUserId String
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
 
   tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   user     User      @relation("TimeEntryPerson", fields: [userId], references: [id], onDelete: Restrict)

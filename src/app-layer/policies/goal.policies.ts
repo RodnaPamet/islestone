@@ -21,9 +21,9 @@ import { forbidden } from '@/lib/errors/types';
 import type { GoalAffordances } from '@/lib/goals/types';
 import { mayEditProject, type WorkConfigViewer } from './work-config.policies';
 import { mayPlanItems } from './cycle.policies';
-import { isTenantSystemUserId } from '@/lib/tenant-system-user';
+import { actsAsPerson } from './person-only.policies';
 
-export type GoalViewer = WorkConfigViewer & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId'>>;
+export type GoalViewer = WorkConfigViewer & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId' | 'automation'>>;
 
 function granted(ctx: GoalViewer, read: (p: NonNullable<RequestContext['appPermissions']>) => boolean | undefined): boolean {
     if (!ctx.appPermissions) return true;
@@ -43,7 +43,7 @@ export function mayManageGoals(ctx: GoalViewer): boolean {
  * (`apiKeyId`), a job (`actorType`) or the workspace's system user.
  */
 export function setsHealthAsPerson(ctx: GoalViewer): boolean {
-    return !ctx.apiKeyId && (ctx.actorType === undefined || ctx.actorType === 'USER') && !(ctx.userId && isTenantSystemUserId(ctx.userId));
+    return actsAsPerson(ctx);
 }
 
 /** Set a goal's or an initiative's health: a person holding `goals.manage`. */

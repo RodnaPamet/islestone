@@ -31,6 +31,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitWorkItemEvent } from '../automation/emit-item';
 import type { WorkflowStateCategory } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -193,6 +194,7 @@ export async function reparentWorkItem(
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['parentId'] },
             metadata: { fromParentId: item.parentId, toParentId: input.parentId },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_MOVED', item, item.version + 1, { fromProjectId: item.projectId, toProjectId: item.projectId }, db);
         return { item, changed: true };
     }));
     if (moved.changed) {
@@ -310,6 +312,7 @@ export async function moveWorkItemToProject(ctx: RequestContext, id: string, inp
                 ...(rows.some((r) => r.milestoneId) ? { clearedMilestone: true } : {}),
             },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_MOVED', { id, projectId: dest.id, teamId: dest.teamId }, item.version + 1, { fromProjectId: item.projectId, toProjectId: dest.id }, db, `${id}:moved:${toKey}`);
         return { fromKey, toKey, movedCount: rows.length };
     }));
     await emitWatcherActivity(ctx, [

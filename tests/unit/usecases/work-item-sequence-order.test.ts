@@ -236,7 +236,8 @@ describe('work-item side-effect order', () => {
     it('waiting on: audit inside; then COMMIT, the bell to the person named, the due reminder (2.7a), watchers', async () => {
         await setWorkItemWaitingOn(ctx, 'w1', { userId: 'u-other' });
         const firstCommit = events.indexOf('tx:commit');
-        expect(events.slice(0, firstCommit + 1)).toEqual(['tx:begin', 'audit:WORK_ITEM_WAITING_ON_CHANGED', 'tx:commit']);
+        // The automation event is recorded in the transaction and dispatched after its commit (5.1a, the map's rule 1).
+        expect(events.slice(0, firstCommit + 1)).toEqual(['tx:begin', 'audit:WORK_ITEM_WAITING_ON_CHANGED', 'automation:WORK_ITEM_WAITING_ON_CHANGED', 'tx:commit']);
         expect(events.filter((e) => e.startsWith('bell:') || e.startsWith('watchers:'))).toEqual(['bell:waiting-on', 'bell:due', 'watchers:fan-out']);
         expect(events.indexOf('bell:waiting-on')).toBeGreaterThan(firstCommit);
     });
@@ -281,6 +282,7 @@ describe('work-item side-effect order', () => {
             'audit:COMMENT_ADDED',
             'audit:WORK_ITEM_MENTIONED',
             'audit:WORK_ITEM_WATCHER_ADDED',
+            'automation:COMMENT_ADDED',
             'tx:commit',
             'bell:mentioned(u-ada)',
             'watchers:fan-out(skip u-ada)',
@@ -320,7 +322,7 @@ describe('work-item side-effect order', () => {
 
     it('the author mentioning themselves records the mention and rings nobody', async () => {
         await addComment(ctx, 'w1', { body: `Note to self <@${ctx.userId}>` });
-        expect(events).toEqual(['tx:begin', 'audit:COMMENT_ADDED', 'audit:WORK_ITEM_MENTIONED', 'tx:commit', 'watchers:fan-out']);
+        expect(events).toEqual(['tx:begin', 'audit:COMMENT_ADDED', 'audit:WORK_ITEM_MENTIONED', 'automation:COMMENT_ADDED', 'tx:commit', 'watchers:fan-out']);
     });
 
     it('a refused transition writes nothing and emits nothing', async () => {

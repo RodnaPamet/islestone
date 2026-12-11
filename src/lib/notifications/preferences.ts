@@ -57,6 +57,10 @@ export const PREFERENCE_TYPES = [
     'FILE_UNCHECKED',
     'CHECKLIST_SIGN_OFF_REQUESTED',
     'CHECKLIST_RECORD_COMPLETED',
+    'AUTOMATION_NOTICE',
+    'AUTOMATION_RULE_HELD',
+    'AUTOMATION_LIMIT_REACHED',
+    'AUTOMATION_AUTHOR_LEFT',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -70,9 +74,10 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * and waiting on; mentions since 2.7d; review requested and returned since
  * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276; a page
  * mention since 4.1c, decision 364; a sign-off asked of you since 4.5b; a
- * completed checklist record, its PDF attached, since 4.5c, decision 475).
- * The CHECK `NotificationPreference_immediate_types` (migration
- * `20270116120400_checklist_record_pdf`) holds the same list.
+ * completed checklist record, its PDF attached, since 4.5c, decision 475; an
+ * automation rule's notice since 5.1a, decision 624). The CHECK
+ * `NotificationPreference_immediate_types` (migration
+ * `20270120120500_automations`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -84,6 +89,7 @@ export const IMMEDIATE_EMAIL_TYPES = [
     'PAGE_MENTIONED',
     'CHECKLIST_SIGN_OFF_REQUESTED',
     'CHECKLIST_RECORD_COMPLETED',
+    'AUTOMATION_NOTICE',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersImmediateEmail(type: NotificationType): boolean {
@@ -97,9 +103,19 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * `NotificationPreference_in_app_only_types` (migrations
  * `20261219120100_calendar_read_back`, `20261223120100_workload`) holds the
  * same list; from 4.4b the two file bells (migration
- * `20270111120200_attachment_search`).
+ * `20270111120200_attachment_search`); from 5.1a the three bells about rules
+ * themselves (decisions 622, 623 and 631; migration
+ * `20270120120500_automations`).
  */
-export const IN_APP_ONLY_TYPES = ['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED'] as const satisfies readonly PreferenceType[];
+export const IN_APP_ONLY_TYPES = [
+    'CALENDAR_CHANGE_NOT_APPLIED',
+    'TIME_OFF_CHANGED_BY_OTHER',
+    'FILE_QUARANTINED',
+    'FILE_UNCHECKED',
+    'AUTOMATION_RULE_HELD',
+    'AUTOMATION_LIMIT_REACHED',
+    'AUTOMATION_AUTHOR_LEFT',
+] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
     return !(IN_APP_ONLY_TYPES as readonly string[]).includes(type);
@@ -183,6 +199,15 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     // Sub-phase 4.5c (decision 475): a completed checklist record at once, its
     // PDF attached; never daily.
     CHECKLIST_RECORD_COMPLETED: { inApp: true, email: 'IMMEDIATE' },
+    // Sub-phase 5.1a (decision 624): a rule's notice in the bell and the
+    // digest by default; a person may take it at once (the map's rule set
+    // leaves the default open: "Rules no decision names (5.1a, as built)").
+    AUTOMATION_NOTICE: { inApp: true, email: 'DAILY' },
+    // Sub-phase 5.1a (decisions 622, 623, 631): about rules themselves, to
+    // holders of `automations.manage`, in the bell only.
+    AUTOMATION_RULE_HELD: { inApp: true, email: 'OFF' },
+    AUTOMATION_LIMIT_REACHED: { inApp: true, email: 'OFF' },
+    AUTOMATION_AUTHOR_LEFT: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

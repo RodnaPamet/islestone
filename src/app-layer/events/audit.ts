@@ -70,7 +70,7 @@ export async function logEvent(
         entityId: payload.entityId,
         action: payload.action,
         details: combinedDetails,
-        detailsJson: validateAuditDetailsJson(payload.detailsJson),
+        detailsJson: validateAuditDetailsJson(withAutomationStamp(ctx, payload.detailsJson)),
         requestId: ctx.requestId,
         metadataJson: safeMetadata,
     };
@@ -80,4 +80,20 @@ export async function logEvent(
         return;
     }
     await appendAuditEntry(entry);
+}
+
+/**
+ * An automation execution's entries say so (sub-phase 5.1a, owner decision
+ * 617): `via: 'automation'`, the rule and the execution, beside the system
+ * user and `actorType: 'AUTOMATION'`. Ids only. Every other context's payload
+ * is returned unchanged.
+ */
+export function withAutomationStamp(
+    ctx: Pick<RequestContext, 'automation'>,
+    detailsJson: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+    const mark = ctx.automation;
+    if (!mark) return detailsJson;
+    const stamp = { via: 'automation', ruleId: mark.ruleId, executionId: mark.executionId };
+    return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
 }

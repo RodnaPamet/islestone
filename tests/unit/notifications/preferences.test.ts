@@ -55,7 +55,15 @@ describe('preference defaults and types', () => {
     });
 
     it('a calendar change not applied is in the bell only (3.3c, decision 230): offered OFF alone, never mailed', () => {
-        expect(IN_APP_ONLY_TYPES).toEqual(['CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED']);
+        expect(IN_APP_ONLY_TYPES).toEqual([
+            'CALENDAR_CHANGE_NOT_APPLIED',
+            'TIME_OFF_CHANGED_BY_OTHER',
+            'FILE_QUARANTINED',
+            'FILE_UNCHECKED',
+            'AUTOMATION_RULE_HELD',
+            'AUTOMATION_LIMIT_REACHED',
+            'AUTOMATION_AUTHOR_LEFT',
+        ]);
         // A held file (4.4b) rings the bell alone: the uploader and the admins learn of it in the app.
         expect(PREFERENCE_DEFAULTS.FILE_QUARANTINED).toEqual({ inApp: true, email: 'OFF' });
         expect(PREFERENCE_DEFAULTS.FILE_UNCHECKED).toEqual({ inApp: true, email: 'OFF' });
@@ -68,6 +76,16 @@ describe('preference defaults and types', () => {
         for (const email of EMAIL_DELIVERIES) {
             expect(resolveDelivery('CALENDAR_CHANGE_NOT_APPLIED', { inApp: true, emailDelivery: email }, OPEN).email).toBe('OFF');
         }
+    });
+
+    it('automation bells (5.1a, decisions 622 to 624 and 631): the rule bells in the bell only, a notice mailed by preference, immediate offered', () => {
+        for (const type of ['AUTOMATION_RULE_HELD', 'AUTOMATION_LIMIT_REACHED', 'AUTOMATION_AUTHOR_LEFT'] as const) {
+            expect(PREFERENCE_DEFAULTS[type]).toEqual({ inApp: true, email: 'OFF' });
+            expect(emailChoicesFor(type)).toEqual(['OFF']);
+        }
+        expect(IMMEDIATE_EMAIL_TYPES as readonly string[]).toContain('AUTOMATION_NOTICE');
+        expect(emailChoicesFor('AUTOMATION_NOTICE')).toEqual(['OFF', 'IMMEDIATE', 'DAILY']);
+        expect(PREFERENCE_DEFAULTS.AUTOMATION_NOTICE).toEqual({ inApp: true, email: 'DAILY' });
     });
 });
 

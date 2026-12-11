@@ -30,6 +30,7 @@ import { randomUUID } from 'node:crypto';
 import type { CustomFieldType, EstimateUnit, WorkflowStateCategory, WorkItemPriority } from '@prisma/client';
 
 import { emitAutomationEvent } from '../automation';
+import { emitWorkItemEvent } from '../automation/emit-item';
 import { logEvent } from '../events/audit';
 import { ActivityRepository, ACTIVITY_ORDER } from '../repositories/ActivityRepository';
 import { LabelRepository } from '../repositories/LabelRepository';
@@ -1017,10 +1018,9 @@ export async function createWorkItemInTx(
         actorUserId: ctx.userId,
         stableKey: row.id,
         data: {
-            key,
-            title,
             projectId: project.id,
             teamId: project.teamId,
+            version: row.version,
             typeId: type.id,
             stateId: state.id,
             stateCategory: state.category,
@@ -1028,7 +1028,7 @@ export async function createWorkItemInTx(
             assigneeId: row.assigneeId,
             parentId: row.parentId,
         },
-    });
+    }, db);
 
     if (row.assigneeId) {
         await enqueueAssignedEmail(db, ctx, row.assigneeId, [{ id: row.id, title, key, typeName: type.name }]);
@@ -1050,7 +1050,19 @@ export async function emitCreatedItemBells(ctx: RequestContext, result: WorkItem
     await emitWaitingOnBell(ctx, result.waitingOnUserId, { id: result.id, title: result.title, key: result.key });
 }
 
-export async function createWorkItem(ctx: RequestContext, input: CreateWorkItemInput): Promise<WorkItemDto & { templateSkipped?: string[] }> {
+/**
+ * Work a caller runs in the create's own transaction (sub-phase 5.1a: an
+ * automation's "Create work item" checks for its open item before the create
+ * and records the new one after it, decision 626, so two executions cannot
+ * both create). `before` may throw to create nothing; nothing has been
+ * written by then.
+ */
+export interface CreateWorkItemHooks {
+    before?: (db: PrismaTx) => Promise<void>;
+    after?: (db: PrismaTx, item: WorkItemDto) => Promise<void>;
+}
+
+export async function createWorkItem(ctx: RequestContext, input: CreateWorkItemInput, hooks: CreateWorkItemHooks = {}): Promise<WorkItemDto & { templateSkipped?: string[] }> {
     assertCanCreateWorkItem(ctx);
     // A template's sub-items (up to 50) are made in the same transaction.
     const mentions = { notify: [] as string[] };
@@ -1060,7 +1072,16 @@ export async function createWorkItem(ctx: RequestContext, input: CreateWorkItemI
     // its workspace's graph turn, in the locks' order (decision 254).
     const create = () =>
         inProjectSequenceQueue(ctx.tenantId, input.projectId, () =>
-            runInTenantContext(ctx, (db) => createWorkItemInTx(db, ctx, input, { mentions }), input.templateId ? { timeout: 20_000 } : undefined),
+            runInTenantContext(
+                ctx,
+                async (db) => {
+                    if (hooks.before) await hooks.before(db);
+                    const created = await createWorkItemInTx(db, ctx, input, { mentions });
+                    if (hooks.after) await hooks.after(db, created);
+                    return created;
+                },
+                input.templateId ? { timeout: 20_000 } : undefined,
+            ),
         );
     const result = takesGraphLock(input) ? await inWorkItemGraphQueue(ctx.tenantId, create) : await create();
     // After the commit: the due reminder, the assignment bell and the waiting-on bell (2.4b),
@@ -1201,8 +1222,8 @@ export async function insertTemplateItemInTx(
         entityId: row.id,
         actorUserId: ctx.userId,
         stableKey: row.id,
-        data: { key, title, projectId: project.id, teamId: project.teamId, typeId: sub.typeId, stateId: state.id, stateCategory: state.category, priority: row.priority, assigneeId: null, parentId: sub.parentId },
-    });
+        data: { projectId: project.id, teamId: project.teamId, version: row.version, typeId: sub.typeId, stateId: state.id, stateCategory: state.category, priority: row.priority, assigneeId: null, parentId: sub.parentId },
+    }, db);
     return { row, key, skipped: checked.skipped };
 }
 
@@ -1339,6 +1360,7 @@ export async function updateWorkItem(ctx: RequestContext, id: string, input: Upd
     const after = await getWorkItem(ctx, id);
     await emitMentionBells(ctx, { id, title: after.title, key: after.key }, { commentId: null }, result.mentioned);
     if (result.changedFields.length > 0) {
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_UPDATED', after, after.version, { changed: result.changedFields });
         // Material edits only: a title or description edit rings no bell.
         const material: string[] = [];
         if (result.dueChanged) material.push(after.dueDate ? `due date ${after.dueDate}` : 'due date cleared');
@@ -1427,7 +1449,7 @@ async function applyStateAudit(
 async function afterStateCommit(
     ctx: RequestContext,
     changes: ReadonlyArray<{
-        item: { id: string; number: number; teamId: string; projectId: string; project: { keyPrefix: string } };
+        item: { id: string; number: number; version: number; teamId: string; projectId: string; project: { keyPrefix: string } };
         from: { id: string; name: string; category: WorkflowStateCategory };
         to: { id: string; name: string; category: WorkflowStateCategory };
     }>,
@@ -1438,9 +1460,10 @@ async function afterStateCommit(
             entityType: 'WorkItem',
             entityId: c.item.id,
             actorUserId: ctx.userId,
-            stableKey: `${c.item.id}:${c.from.id}->${c.to.id}`,
+            // One event per write: the version the change produced (the map's rule 6).
+            stableKey: `${c.item.id}:v${c.item.version + 1}`,
             data: {
-                key: keyOf(c.item),
+                version: c.item.version + 1,
                 fromStateId: c.from.id,
                 toStateId: c.to.id,
                 fromCategory: c.from.category,
@@ -1492,6 +1515,7 @@ export async function assignWorkItem(ctx: RequestContext, id: string, input: { a
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['assigneeId'] },
             metadata: { fromAssigneeId: item.assigneeId, toAssigneeId: input.assigneeId },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_ASSIGNED', item, item.version + 1, { fromAssigneeId: item.assigneeId, toAssigneeId: input.assigneeId }, db);
         // A person never reviews their own work (decision 158): their pending rows go.
         const reviewNotices = await withdrawNewAssigneeRows(db, ctx, v, [item], input.assigneeId);
         const type = await WorkItemTypeRepository.getById(db, ctx, item.typeId);
@@ -1562,6 +1586,7 @@ export async function setWorkItemWaitingOn(ctx: RequestContext, id: string, inpu
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['waitingOnUserId'] },
             metadata: { fromUserId: item.waitingOnUserId, toUserId: input.userId },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_WAITING_ON_CHANGED', item, item.version + 1, { fromUserId: item.waitingOnUserId, toUserId: input.userId }, db);
         return { changed: true };
     });
 
@@ -1616,6 +1641,7 @@ export async function deleteWorkItem(ctx: RequestContext, id: string) {
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'deleted' },
             metadata: { key: keyOf(item), typeId: item.typeId, deletionId, subtreeCount: count },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_DELETED', item, item.version, { deletionId }, db, `${item.id}:deleted:${deletionId}`);
         return { deleted: true, deletionId, count };
     });
     await enqueueCalendarSyncForItems(ctx, [id]);
@@ -1645,6 +1671,7 @@ export async function bulkDeleteWorkItems(ctx: RequestContext, workItemIds: read
                 detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'deleted' },
                 metadata: { key: keyOf(item), typeId: item.typeId, deletionId, bulk: true },
             });
+            await emitWorkItemEvent(ctx, 'WORK_ITEM_DELETED', item, item.version, { deletionId }, db, `${item.id}:deleted:${deletionId}`);
         }
         return { ...bulkResults(ids, new Set(items.map((i) => i.id))), deletionId, deletedRows: count };
     });
@@ -1744,6 +1771,7 @@ export async function restoreWorkItem(ctx: RequestContext, id: string) {
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'restored' },
             metadata: { deletionId: item.deletionId, restoredCount: count, sortKeysReplaced: rekeyed },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_RESTORED', item, item.version, { deletionId: item.deletionId }, db, `${item.id}:restored:${item.deletionId}`);
         return { restored: true, count };
     });
     const out = await (projectId ? inProjectSequenceQueue(ctx.tenantId, projectId, restore) : restore());
@@ -1777,6 +1805,7 @@ export async function bulkAssignWorkItems(ctx: RequestContext, input: { workItem
                 detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['assigneeId'] },
                 metadata: { fromAssigneeId: item.assigneeId, toAssigneeId: input.assigneeId, bulk: true },
             });
+            await emitWorkItemEvent(ctx, 'WORK_ITEM_ASSIGNED', item, item.version + 1, { fromAssigneeId: item.assigneeId, toAssigneeId: input.assigneeId }, db);
         }
         // A person never reviews their own work (decision 158): their pending rows go.
         const reviewNotices = await withdrawNewAssigneeRows(db, ctx, v, changed, input.assigneeId);

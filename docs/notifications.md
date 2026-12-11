@@ -462,6 +462,17 @@ Owner decision 475's other part ([docs/checklists.md](checklists.md), "The PDF a
 - **The drain** (`processOutbox`) resolves the attachment when it sends, under the row's lease (`resolveOutboxAttachment`, `outbox-attachment.ts`): the file is read in its workspace's context, streamed from the store and attached only while its check is CLEAN, the store holds the bytes recorded and it is at most 10 MB; the note says "The checklist record's PDF is attached.", "The PDF was too large to attach. Open the checklist record to download it." or "The PDF is not available as an attachment. Open the checklist record to see it." The bytes never enter the row or a log. **The workspace's BCC mailbox is never copied on this type** (`NO_BCC_EMAIL_TYPES`).
 - Decisions 130 and 364 ("an email never carries the text") have this one exception, the email's attachment; the bell and the email's own text never carry a remark, a check's title, a person's name or a file name.
 
+## Automations (5.1a)
+
+Owner decisions 622 to 624 and 631 ([docs/automation-events.md](automation-events.md); ADR 0019). Four bell types, each added in its own migration (`20270120120000_notification_type_automation_notice` to `…120300_notification_type_automation_author_left`), and one email type, `AUTOMATION_NOTICE` (`…120400_email_type_automation_notice`). Every writer is `src/app-layer/notifications/automation.ts` and asks `isInAppTypeEnabled` first.
+
+- **`AUTOMATION_NOTICE`**, a rule's Notify action (decision 624): to the members, recipient lists (resolved at send time by `resolveListRecipients`) and item roles the rule names, each an ACTIVE member who may read the event's kind and see its project, never the system user. Title "Automation: <rule name>", body the rule's own words (sanitised plain text, at most 280 characters, with the item's key, title and state placed), linked to the item or page; the row carries `workItemId` or `pageId`; one per execution and person. Its email (`automation-notice.tsx`) follows the person's preference: `IMMEDIATE` is offered (it joins `IMMEDIATE_EMAIL_TYPES` and the preference CHECK), the default is `DAILY`, and the daily digest lists it re-checked as a work-item or page row when it names one, and for the ACTIVE member it was sent to otherwise. It never carries an item's description, a comment or a field's value.
+- **`AUTOMATION_RULE_HELD`** (decision 623): to the ACTIVE holders of `automations.manage` when a rule is put on hold (ten failures in a row, a setting it names gone, its project archived), naming the rule and the reason; once per hold.
+- **`AUTOMATION_LIMIT_REACHED`** (decision 622): to the same people, once per scope (the workspace, or one rule) and hour, when an execution is Skipped "Limit reached".
+- **`AUTOMATION_AUTHOR_LEFT`** (decision 631): to the same people other than the person, after `removeTenantMember`'s commit, when the removed member created live rules, naming up to three; once per person. The rules keep running.
+
+The last three are **in-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270120120500_automations`). They link to Settings until 5.1b's Automations page exists. No automation bell names an item's content, and none is written for a person's own rule edits.
+
 ## Retention (2.7c)
 
 Owner decision 135. The nightly `notification-purge` (03:10 UTC) deletes, per

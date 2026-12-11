@@ -1,0 +1,178 @@
+// Automation rules and their executions (sub-phase 5.1a; docs/porting/maps/5.1.md,
+// "The model"; ADR 0019; owner decisions 612 to 634). Migration
+// `20270120120500_automations`.
+
+/// One automation rule (decision 612): one trigger, its conditions and one
+/// action, with an optional Next rule (run after it succeeds) and Otherwise
+/// rule (run when its conditions fail). A workspace rule (`projectId` NULL)
+/// or one project's (decision 616), cascading with the project's hard delete.
+///
+/// Every execution acts as the workspace's system user (decision 617):
+/// `createdByUserId` and `updatedByUserId` are actor stamps for people to
+/// read and nothing runs as them. `actionConfigJson` is ENCRYPTED (the field
+/// manifest) because a comment's text and a notice's words live in it; the
+/// name and description are sanitised plaintext. Archive is the delete
+/// (`app_user` holds no DELETE). `heldAt` and `holdReason` are both or
+/// neither (CHECK). The Next and Otherwise rules are composite keys to a rule
+/// of the same workspace, `ON DELETE SET NULL` on their own column (written in
+/// SQL); their graph is held acyclic by the usecase under the workspace's
+/// rule lock.
+model AutomationRule {
+  id                   String               @id @default(cuid())
+  tenantId             String
+  projectId            String?
+  name                 String
+  /// Plaintext, sanitised, at most 1,000 characters; never audited.
+  description          String?
+  status               AutomationRuleStatus @default(DRAFT)
+  heldAt               DateTime?
+  holdReason           AutomationRuleHold?
+  /// An event of the catalogue (`src/app-layer/automation/events.ts`),
+  /// checked in code: a new event needs no migration.
+  triggerEvent         String
+  /// The trigger filter over the event's own ids and enums (inflect's DSL).
+  triggerFilterJson    Json?
+  /// Conditions over the item as it is now, in the list's filter grammar
+  /// (decision 619).
+  conditionJson        Json?
+  actionType           AutomationActionType
+  /// The action's configuration as JSON text, ENCRYPTED.
+  actionConfigJson     String
+  nextRuleId           String?
+  elseRuleId           String?
+  /// Minutes before the Next rule runs, 0 to 10,080 (CHECK).
+  nextRuleDelayMinutes Int                  @default(0)
+  /// A running execution's longest time before the watchdog times it out;
+  /// NULL is the watchdog's default (15 minutes).
+  timeoutMinutes       Int?
+  priority             Int                  @default(0)
+  /// Failures in a row; ten hold the rule (decision 623), a success resets it.
+  consecutiveFailures  Int                  @default(0)
+  version              Int                  @default(1)
+  lastExecutedAt       DateTime?
+  createdByUserId      String
+  updatedByUserId      String
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  deletedAt            DateTime?
+
+  tenant       Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project?                    @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  nextRule     AutomationRule?             @relation("AutomationNextRule", fields: [nextRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  nextOf       AutomationRule[]            @relation("AutomationNextRule")
+  elseRule     AutomationRule?             @relation("AutomationElseRule", fields: [elseRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  elseOf       AutomationRule[]            @relation("AutomationElseRule")
+  executions   AutomationExecution[]
+  createdItems AutomationCreatedWorkItem[]
+
+  @@unique([id, tenantId])
+  /// The dispatcher's read: a workspace's live rules of one event.
+  @@index([tenantId, triggerEvent, status])
+  /// The rules list and a project's rules.
+  @@index([tenantId, projectId])
+  @@index([nextRuleId, tenantId])
+  @@index([elseRuleId, tenantId])
+}
+
+/// One execution of one rule for one event (ADR 0006 "Execution"). Written
+/// only by the engine (the dispatchers, the watchdog) and the two person acts
+/// (cancel and "Run now"), each audited. The claim is the insert: the
+/// workspace's unique `idempotencyKey` (the rule, the event and its stable
+/// key) refuses a second. `payloadJson` holds the event's ids and enums only
+/// (rule 6); `failureReason` is a closed code and `failureDetail` sanitised
+/// text without content (ADR 0006 bans "Message" in identifiers). Kept 90
+/// days (decision 628), then purged.
+model AutomationExecution {
+  id                String                    @id @default(cuid())
+  tenantId          String
+  ruleId            String
+  /// The rule's version when the execution started.
+  ruleVersion       Int
+  triggerEvent      String
+  entityType        String
+  entityId          String
+  idempotencyKey    String
+  /// The execution at the start of this one's sequence; NULL for a root.
+  rootExecutionId   String?
+  /// The execution whose Next rule or whose write caused this one.
+  sourceExecutionId String?
+  /// 0 for a root; at most `MAX_AUTOMATION_DEPTH` (decision 621; CHECK).
+  depth             Int                       @default(0)
+  triggeredBy       AutomationExecutionCause
+  /// The person who pressed "Run now"; NULL otherwise.
+  triggeredByUserId String?
+  status            AutomationExecutionStatus @default(PENDING)
+  failureReason     String?
+  failureDetail     String?
+  outcomeJson       Json?
+  payloadJson       Json
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime                  @default(now())
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rule   AutomationRule @relation(fields: [ruleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([tenantId, idempotencyKey])
+  /// The execution log, newest first.
+  @@index([tenantId, createdAt])
+  /// A rule's executions, newest first.
+  @@index([tenantId, ruleId, createdAt])
+  /// The revisit refusal (decision 621): this rule and entity under one root.
+  @@index([tenantId, rootExecutionId, ruleId, entityId])
+  /// The watchdog: running and pending executions by their start.
+  @@index([tenantId, status, startedAt])
+  @@index([ruleId, tenantId])
+}
+
+/// The item a "Create work item" action made for one source (decision 626):
+/// while it is open and live, the rule makes no second one for the same
+/// source. Cascades with the rule and with the item's purge.
+model AutomationCreatedWorkItem {
+  id             String   @id @default(cuid())
+  tenantId       String
+  ruleId         String
+  /// The id of the event's entity the item was made for.
+  sourceEntityId String
+  workItemId     String
+  createdAt      DateTime @default(now())
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rule     AutomationRule @relation(fields: [ruleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  workItem WorkItem       @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, ruleId, sourceEntityId])
+  @@index([ruleId, tenantId])
+  @@index([workItemId, tenantId])
+}
+
+/// The workspace's execution limits (decision 622): no row is the defaults,
+/// 5,000 executions an hour for the workspace and 500 for one rule; an
+/// Admin may lower either (CHECKed 1 to the default).
+model TenantAutomationSettings {
+  tenantId             String   @id
+  workspaceHourlyLimit Int      @default(5000)
+  ruleHourlyLimit      Int      @default(500)
+  version              Int      @default(1)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Executions counted per hour (decision 622): one row for the workspace
+/// (`scope` `workspace`) and one per rule (`rule:<id>`), incremented under the
+/// row's lock when an execution is claimed. `limitBellAt` is set once an
+/// hour when the limit is first reached, so one bell goes out. Rows older
+/// than a day are removed by the execution purge.
+model TenantAutomationUsage {
+  tenantId       String
+  scope          String
+  hourStart      DateTime
+  executionCount Int       @default(0)
+  limitBellAt    DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, scope, hourStart])
+}

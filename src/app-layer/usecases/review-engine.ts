@@ -31,6 +31,7 @@
  * Written fresh for Islestone. "Zero is never complete" is inflect-compliance's
  * legacy-access invariant 5 (its `CLAUDE.md`), pattern only, no code copied.
  */
+import { emitAutomationEvent } from '../automation';
 import type { ReviewStepMode } from '@prisma/client';
 
 import { logEvent } from '../events/audit';
@@ -302,6 +303,22 @@ async function auditRoundEnded(
         detailsJson: { category: 'custom', event: 'review_round_ended', roundId: round.id, roundNumber: round.number, reason, ...extra },
         metadata: { roundId: round.id, reason },
     });
+    // A round's end by its own verdict is an automation event (5.1a); a
+    // withdrawal, a close and a delete are not (the item's own events say so).
+    if (reason === 'COMPLETED' || reason === 'RETURNED') {
+        await emitAutomationEvent(
+            ctx,
+            {
+                event: reason === 'COMPLETED' ? 'REVIEW_ROUND_COMPLETED' : 'REVIEW_ROUND_RETURNED',
+                entityType: 'WorkItemReviewRound',
+                entityId: round.id,
+                stableKey: `${round.id}:${reason}`,
+                ...(ctx.userId ? { actorUserId: ctx.userId } : {}),
+                data: { projectId: item.projectId, workItemId: item.id, roundNumber: round.number },
+            },
+            db,
+        );
+    }
 }
 
 /**

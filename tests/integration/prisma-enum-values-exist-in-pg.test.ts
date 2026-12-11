@@ -164,6 +164,12 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'AttachmentParent',
             'AttachmentPlacement',
             'AuditOutboxStatus',
+            // Sub-phase 5.1a: automations.
+            'AutomationActionType',
+            'AutomationExecutionCause',
+            'AutomationExecutionStatus',
+            'AutomationRuleHold',
+            'AutomationRuleStatus',
             'BillableRateLevel',
             'CalendarConnectionState',
             'CalendarProvider',
@@ -252,8 +258,10 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // ChecklistRecordStatus 3, CheckResultValue 3, AttachmentParent +1,
         // NotificationType +1 and EmailNotificationType +1 (4.5b); AttachmentParent +1,
         // AttachmentPlacement +1, NotificationType +1 and EmailNotificationType +1 (4.5c);
-        // CanvasKind 2 (4.6a).
-        expect(values).toBe(232);
+        // CanvasKind 2 (4.6a); NotificationType +4, EmailNotificationType +1,
+        // AutomationRuleStatus 4, AutomationRuleHold 3, AutomationActionType 5,
+        // AutomationExecutionStatus 7 and AutomationExecutionCause 3 (5.1a).
+        expect(values).toBe(259);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

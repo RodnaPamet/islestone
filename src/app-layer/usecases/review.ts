@@ -22,6 +22,7 @@
  * inflect-compliance's `decidePolicyApproval` pattern, pattern only, no code
  * copied.
  */
+import { emitAutomationEvent } from '../automation';
 import { logEvent } from '../events/audit';
 import { REVIEW_LIMITS } from '../domain/review-steps';
 import { formatKey } from '../domain/work-item-key';
@@ -369,6 +370,18 @@ export async function sendWorkItemReview(ctx: RequestContext, workItemId: string
             detailsJson: { category: 'custom', event: 'review_round_started', roundId: round.id, roundNumber: round.number, stepCount: round.steps.length },
             metadata: { roundId: round.id },
         });
+        await emitAutomationEvent(
+            ctx,
+            {
+                event: 'REVIEW_ROUND_SENT',
+                entityType: 'WorkItemReviewRound',
+                entityId: round.id,
+                stableKey: `${round.id}:SENT`,
+                ...(ctx.userId ? { actorUserId: ctx.userId } : {}),
+                data: { projectId: item.projectId, workItemId, roundNumber: round.number },
+            },
+            db,
+        );
         return out;
     });
     return afterReviewWrite(ctx, workItemId, notices);

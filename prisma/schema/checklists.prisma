@@ -77,7 +77,7 @@ model ChecklistVersion {
   tenant    Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   checklist Checklist          @relation(fields: [checklistId, tenantId], references: [id, tenantId], onDelete: Cascade)
   sections  ChecklistSection[]
-  records ChecklistRecord[]
+  records   ChecklistRecord[]
 
   @@unique([id, tenantId])
   /// Target of 4.5b's record key `(versionId, checklistId, tenantId)`.
@@ -91,7 +91,7 @@ model ChecklistVersion {
 /// Group). Its `sectionKey` is kept from version to version for "the same
 /// section"; a key a save drops is never used again.
 model ChecklistSection {
-  id                  String           @id @default(cuid())
+  id                  String  @id @default(cuid())
   tenantId            String
   versionId           String
   /// Opaque, 1..64 characters, unique in its version.
@@ -102,7 +102,7 @@ model ChecklistSection {
   title               String
   /// The section needs one named person's sign-off before the sections after
   /// it open (4.5b; decision 470). At most one per section.
-  signOffRequired     Boolean          @default(false)
+  signOffRequired     Boolean @default(false)
   /// A project checklist's suggested signer: no FK, re-checked when a
   /// record starts (4.5b); only with `signOffRequired` (CHECK).
   defaultSignerUserId String?
@@ -111,9 +111,9 @@ model ChecklistSection {
   /// over a move (4.5b).
   contentHash         String
 
-  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  version ChecklistVersion @relation(fields: [versionId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  checks  ChecklistCheck[]
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  version  ChecklistVersion   @relation(fields: [versionId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  checks   ChecklistCheck[]
   signOffs ChecklistSignOff[]
 
   @@unique([id, versionId, tenantId])
@@ -127,30 +127,30 @@ model ChecklistSection {
 /// Question or Checkpoint). Its `checkKey` is kept from version to version for
 /// "the same check" (4.5b's move carries results by it).
 model ChecklistCheck {
-  id                  String           @id @default(cuid())
-  tenantId            String
-  versionId           String
+  id                   String  @id @default(cuid())
+  tenantId             String
+  versionId            String
   /// The section of the same version: `(sectionId, versionId, tenantId)` →
   /// `ChecklistSection(id, versionId, tenantId)`.
-  sectionId           String
+  sectionId            String
   /// Opaque, 1..64 characters, unique in its version.
-  checkKey            String
+  checkKey             String
   /// The check's place in its version, 0..299 (at most 300 checks, CHECK),
   /// in section order.
-  position            Int
+  position             Int
   /// Plaintext, sanitised, 1..500 characters (CHECK).
-  title               String
+  title                String
   /// Encrypted (the manifest), sanitised, at most 5,000 characters.
-  guidance            String?
+  guidance             String?
   /// Pass and Fail need evidence (4.5b; rule 7).
-  evidenceRequired    Boolean          @default(false)
+  evidenceRequired     Boolean @default(false)
   /// A Fail is never stored without a work item (4.5b; decision 469).
-  failNeedsWorkItem   Boolean          @default(false)
+  failNeedsWorkItem    Boolean @default(false)
   /// Not applicable may be chosen.
-  notApplicableAllowed Boolean         @default(true)
+  notApplicableAllowed Boolean @default(true)
   /// The failure item's default type: no FK, a deleted type falls back to the
   /// project's default (4.5b).
-  workItemTypeId      String?
+  workItemTypeId       String?
 
   tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   section ChecklistSection @relation(fields: [sectionId, versionId, tenantId], references: [id, versionId, tenantId], onDelete: Cascade)
@@ -178,43 +178,43 @@ model ChecklistCheck {
 /// DELETE on any of the three tables: a record is cancelled, never
 /// deleted; its rows go only with its project or its workspace.
 model ChecklistRecord {
-  id                      String                     @id @default(cuid())
-  tenantId                String
+  id                          String                @id @default(cuid())
+  tenantId                    String
   /// Always set: `(projectId, tenantId)` → `Project`, cascading with its hard
   /// delete (rule 8).
-  projectId               String
+  projectId                   String
   /// The version it runs, with its checklist: `(versionId, checklistId,
   /// tenantId)` → `ChecklistVersion(id, checklistId, tenantId)`, NO ACTION so
   /// a project's or a workspace's cascade passes. Changed only by the move
   /// (decision 468), under the move marker.
-  checklistId             String
-  versionId               String
+  checklistId                 String
+  versionId                   String
   /// The work item it was run against: a plain column, no FK (the item's
   /// purge leaves the record; rule 1). Fixed at the start.
-  workItemId              String?
+  workItemId                  String?
   /// Plaintext, sanitised, at most 200 characters (CHECK).
-  name                    String?
-  status                  ChecklistRecordStatus @default(STARTED)
+  name                        String?
+  status                      ChecklistRecordStatus @default(STARTED)
   /// Who is told when it completes (4.5c sends): `(recipientListId, tenantId)`
   /// → `RecipientList`, NO ACTION (lists are never deleted).
-  recipientListId         String?
+  recipientListId             String?
   /// Actor stamps: plain columns, no FK.
-  startedByUserId         String
-  startedAt               DateTime                   @default(now())
-  completedByUserId       String?
-  completedAt             DateTime?
-  cancelledByUserId       String?
-  cancelledAt             DateTime?
+  startedByUserId             String
+  startedAt                   DateTime              @default(now())
+  completedByUserId           String?
+  completedAt                 DateTime?
+  cancelledByUserId           String?
+  cancelledAt                 DateTime?
   /// Encrypted (the manifest), sanitised, at most 2,000 characters.
-  cancelReason            String?
+  cancelReason                String?
   /// Set at completion: SHA-256 (hex) of the record's canonical content.
-  contentHash             String?
+  contentHash                 String?
   /// A completed record of the same checklist and project this one
   /// corrects (rule 9): a plain column, checked when it is named.
   supersedesChecklistRecordId String?
   /// The `If-Match` token of the record's own writes.
-  version                 Int                        @default(1)
-  updatedAt               DateTime                   @updatedAt
+  version                     Int                   @default(1)
+  updatedAt                   DateTime              @updatedAt
 
   tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project          Project            @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
@@ -247,7 +247,7 @@ model ChecklistRecord {
 model CheckResult {
   id                     String           @id @default(cuid())
   tenantId               String
-  recordId          String
+  recordId               String
   /// The check of a version: `(checkId, versionId, tenantId)` →
   /// `ChecklistCheck(id, versionId, tenantId)`, NO ACTION. The record's
   /// current version for a live result (the trigger
@@ -273,9 +273,9 @@ model CheckResult {
   /// The `If-Match` token of one result (0 while no row exists).
   version                Int              @default(1)
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  record ChecklistRecord @relation(fields: [recordId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  check       ChecklistCheck       @relation(fields: [checkId, versionId, tenantId], references: [id, versionId, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  record      ChecklistRecord @relation(fields: [recordId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  check       ChecklistCheck  @relation(fields: [checkId, versionId, tenantId], references: [id, versionId, tenantId], onDelete: NoAction, onUpdate: NoAction)
   attachments Attachment[]
 
   @@unique([id, tenantId])
@@ -296,7 +296,7 @@ model CheckResult {
 model ChecklistSignOff {
   id                   String    @id @default(cuid())
   tenantId             String
-  recordId        String
+  recordId             String
   /// The section of a version: `(sectionId, versionId, tenantId)` →
   /// `ChecklistSection(id, versionId, tenantId)`, NO ACTION.
   versionId            String
@@ -315,10 +315,10 @@ model ChecklistSignOff {
   carriedFromSignOffId String?
   createdAt            DateTime  @default(now())
 
-  tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  record ChecklistRecord @relation(fields: [recordId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  section     ChecklistSection     @relation(fields: [sectionId, versionId, tenantId], references: [id, versionId, tenantId], onDelete: NoAction, onUpdate: NoAction)
-  signer      User?                @relation("ChecklistSignOffSigner", fields: [signerUserId], references: [id], onDelete: SetNull)
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  record  ChecklistRecord  @relation(fields: [recordId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  section ChecklistSection @relation(fields: [sectionId, versionId, tenantId], references: [id, versionId, tenantId], onDelete: NoAction, onUpdate: NoAction)
+  signer  User?            @relation("ChecklistSignOffSigner", fields: [signerUserId], references: [id], onDelete: SetNull)
 
   @@unique([recordId, sectionId])
   /// A record's sign-offs.

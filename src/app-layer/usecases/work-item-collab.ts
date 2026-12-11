@@ -30,6 +30,8 @@
  *     mentioning when a person writes it (decision 374); the responses carry
  *     the document in `body` (`itemTextFromStored`).
  */
+import { emitAutomationEvent } from '../automation';
+import { emitWorkItemEvent } from '../automation/emit-item';
 import { logEvent } from '../events/audit';
 import { commentDeleteBasis, isMarkedAnswer, mayEditComment } from '../policies/comment.policies';
 import { LabelRepository } from '../repositories/LabelRepository';
@@ -152,6 +154,19 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
             metadata: { workItemId },
         });
         const m = await recordMentionsInTx(db, ctx, { workItemId, projectId: item.projectId, key: keyOf(item), commentId: created.id }, text.mentionIds);
+        // An automation's own comment emits too (the map's rule 3); the depth limit bounds it.
+        await emitAutomationEvent(
+            ctx,
+            {
+                event: 'COMMENT_ADDED',
+                entityType: 'Comment',
+                entityId: created.id,
+                stableKey: created.id,
+                ...(ctx.userId ? { actorUserId: ctx.userId } : {}),
+                data: { projectId: item.projectId, workItemId, authorUserId: ctx.userId },
+            },
+            db,
+        );
         return { comment: created, item, mentioned: m.notify, mentions: m.recorded, files };
     });
     // After the commit: the mention bells, then the watchers (not the people just mentioned).
@@ -480,6 +495,7 @@ export async function addWorkItemLabels(ctx: RequestContext, workItemId: string,
                 detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['labels'] },
                 metadata: { added: ids },
             });
+            await emitWorkItemEvent(ctx, 'WORK_ITEM_LABELS_CHANGED', item, item.version + 1, { added: ids, removed: [] }, db);
         }
         return LabelRepository.listForItem(db, ctx, workItemId);
     });
@@ -504,6 +520,7 @@ export async function removeWorkItemLabel(ctx: RequestContext, workItemId: strin
             detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['labels'] },
             metadata: { removed: [labelId] },
         });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_LABELS_CHANGED', item, item.version + 1, { added: [], removed: [labelId] }, db);
         return LabelRepository.listForItem(db, ctx, workItemId);
     });
 }

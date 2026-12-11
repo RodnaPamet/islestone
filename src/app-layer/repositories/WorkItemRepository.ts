@@ -1936,7 +1936,7 @@ export class WorkItemRepository {
             },
             orderBy: { id: 'asc' },
             take,
-            select: { id: true, number: true, project: { select: { keyPrefix: true } } },
+            select: { id: true, number: true, projectId: true, teamId: true, version: true, project: { select: { keyPrefix: true } } },
         });
     }
 

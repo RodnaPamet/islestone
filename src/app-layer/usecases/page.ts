@@ -32,6 +32,7 @@
  *
  * Written fresh for Islestone.
  */
+import { emitAutomationEvent, type EmitAutomationEvent } from '../automation';
 import { randomUUID } from 'node:crypto';
 
 import { logEvent } from '../events/audit';
@@ -377,8 +378,35 @@ export async function createPage(ctx: RequestContext, input: CreatePageInput): P
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'created', summary: 'PAGE_CREATED' },
                 metadata: { projectId, parentId, kind, ...(canvasKind ? { canvasKind } : {}), creatorWatching: creator.size > 0 },
             });
+            await emitPageEvent(ctx, db, 'PAGE_CREATED', { id: page.id, projectId, kind }, `${page.id}:created`, { parentId });
             return toPageDto(page);
         }),
+    );
+}
+
+/**
+ * A page's automation event (5.1a, decision 618), recorded in the write's
+ * transaction and dispatched after its commit; never a title or the text.
+ */
+export async function emitPageEvent(
+    ctx: RequestContext,
+    db: PrismaTx,
+    event: 'PAGE_CREATED' | 'PAGE_RENAMED' | 'PAGE_MOVED' | 'PAGE_DELETED' | 'PAGE_RESTORED' | 'PAGE_EDITED' | 'PAGE_COMMENT_ADDED',
+    page: { id: string; projectId: string | null; kind: 'TEXT' | 'CANVAS' },
+    stableKey: string,
+    extra: Record<string, unknown> = {},
+): Promise<void> {
+    await emitAutomationEvent(
+        ctx,
+        {
+            event,
+            entityType: 'Page',
+            entityId: page.id,
+            stableKey,
+            ...(ctx.userId ? { actorUserId: ctx.userId } : {}),
+            data: { projectId: page.projectId, kind: page.kind, ...extra },
+        } as unknown as EmitAutomationEvent,
+        db,
     );
 }
 
@@ -413,6 +441,7 @@ export async function renamePage(ctx: RequestContext, id: string, rawTitle: stri
             detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'updated', changedFields: ['title'] },
             metadata: { fromTitle: page.title, toTitle: title },
         });
+        await emitPageEvent(ctx, db, 'PAGE_RENAMED', page, `${page.id}:v${expectedVersion + 1}`);
         return toPageDto((await PageRepository.getAny(db, ctx, page.id))!);
     });
 }
@@ -487,6 +516,7 @@ export async function movePage(ctx: RequestContext, id: string, input: MovePageI
                     ...(changesTree ? { pagesMoved: locked.length } : {}),
                 },
             });
+            await emitPageEvent(ctx, db, 'PAGE_MOVED', { id: page.id, projectId, kind: page.kind }, `${page.id}:moved:v${page.version}`, { parentId, fromProjectId: page.projectId });
             return { page: toPageDto((await PageRepository.getAny(db, ctx, page.id))!) };
         }),
     );
@@ -521,6 +551,8 @@ export async function deletePage(ctx: RequestContext, id: string): Promise<{ del
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'deleted', summary: 'PAGE_DELETED' },
                 metadata: { deletionId, projectId: page.projectId, pages },
             });
+            // One event per group, its root (the map's event table).
+            await emitPageEvent(ctx, db, 'PAGE_DELETED', page, `${page.id}:deleted:${deletionId}`);
             return { deleted: true as const, deletionId, pages };
         }),
     );
@@ -579,6 +611,7 @@ export async function restorePage(ctx: RequestContext, id: string): Promise<Page
                 detailsJson: { category: 'entity_lifecycle', entityName: 'Page', operation: 'restored', summary: 'PAGE_RESTORED' },
                 metadata: { deletionId: page.deletionId, pages, ...(replaced ? { replaced: true } : {}) },
             });
+            await emitPageEvent(ctx, db, 'PAGE_RESTORED', page, `${page.id}:restored:${page.deletionId}`);
             return toPageDto((await PageRepository.getAny(db, ctx, page.id))!);
         }),
     );

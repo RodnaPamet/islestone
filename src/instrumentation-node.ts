@@ -208,6 +208,10 @@ async function startObservabilityAndServices(): Promise<void> {
     await initTelemetry();
     initSentry();
     initMailerFromEnv();
+    // Automation events (5.1a): the bus enqueues one dispatch job per
+    // committed event; without it every event is dropped at debug level.
+    const { installAutomationBusDispatcher } = await import('@/app-layer/automation/bus-bootstrap');
+    installAutomationBusDispatcher('web');
     // SIGTERM/SIGINT: drain the audit-stream buffers (`flushAllAuditStreams`,
     // the irreversible loss), then the OTel exporters, then Sentry. Idempotent
     // under HMR; never calls process.exit (`next start` owns the process).

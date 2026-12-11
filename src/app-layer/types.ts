@@ -60,6 +60,24 @@ export interface RequestContext {
      * second edit then.
      */
     apiKeyId?: string;
+
+    /**
+     * Set only on an automation execution's context (sub-phase 5.1a, owner
+     * decision 617): the rule, the execution, the root execution of the
+     * cascade and this execution's depth. Every event the execution's writes
+     * cause carries `rootExecutionId` and `depth` (decision 621), so two rules
+     * answering each other's writes stop at the depth limit. Absent for every
+     * context no rule started.
+     */
+    automation?: AutomationContextMark;
+}
+
+/** What an automation execution's context carries (decisions 617 and 621). */
+export interface AutomationContextMark {
+    ruleId: string;
+    executionId: string;
+    rootExecutionId: string;
+    depth: number;
 }
 
 export interface PaginatedResult<T> {

@@ -899,6 +899,60 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         note: "Rename, change the people of, archive or restore a project's recipient list.",
     },
 
+    // ── Automations (sub-phase 5.1a; owner decision 616) ──
+    // Reads take `automations.view` (Owners, Admins, Members); every write
+    // takes `automations.manage` (Owners, Admins). The usecase also asks that
+    // a rule's saver holds the keys its action will act with (decision 617)
+    // and is a person (the map's rule 10).
+    {
+        path: new RegExp(`^${T}\\/automation-rules(\\/[^\\/]+(\\/executions)?)?$`),
+        methods: ['GET'],
+        permission: 'automations.view',
+        note: 'The automation rules, one rule, and one rule\'s execution log.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-rules$`),
+        methods: ['POST'],
+        permission: 'automations.manage',
+        note: 'Create an automation rule.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-rules\\/[^\\/]+$`),
+        methods: ['PATCH', 'DELETE'],
+        permission: 'automations.manage',
+        note: 'Change, turn on or off, or archive an automation rule.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-rules\\/[^\\/]+\\/re-trigger$`),
+        methods: ['POST'],
+        permission: 'automations.manage',
+        note: 'Run a rule again on an earlier execution\'s event (decision 623).',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-executions(\\/[^\\/]+)?$`),
+        methods: ['GET'],
+        permission: 'automations.view',
+        note: 'The workspace\'s execution log and one execution.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-executions\\/[^\\/]+$`),
+        methods: ['PATCH'],
+        permission: 'automations.manage',
+        note: 'Cancel an execution not yet finished.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-settings$`),
+        methods: ['GET'],
+        permission: 'automations.view',
+        note: 'The workspace\'s automation execution limits.',
+    },
+    {
+        path: new RegExp(`^${T}\\/automation-settings$`),
+        methods: ['PUT'],
+        permission: 'automations.manage',
+        note: 'Lower the workspace\'s automation execution limits (decision 622).',
+    },
+
     // ── Checklist records (sub-phase 4.5b; owner decision 467) ──
     // Reads take `checklists.view`; starting, recording, evidence, naming a
     // signer, the move, completion and cancel take `checklists.record` (the

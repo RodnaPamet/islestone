@@ -18,10 +18,10 @@
  */
 import type { RequestContext } from '../types';
 import { forbidden } from '@/lib/errors/types';
-import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import type { TimeAffordances } from '@/lib/time/types';
+import { actsAsPerson } from './person-only.policies';
 
-export type TimeViewer = Pick<RequestContext, 'permissions' | 'appPermissions'> & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId'>>;
+export type TimeViewer = Pick<RequestContext, 'permissions' | 'appPermissions'> & Partial<Pick<RequestContext, 'apiKeyId' | 'actorType' | 'userId' | 'automation'>>;
 
 function key(ctx: TimeViewer, action: 'view' | 'track' | 'approve' | 'rates', coarse: boolean): boolean {
     if (!ctx.appPermissions) return coarse;
@@ -54,7 +54,7 @@ export function mayManageRates(ctx: TimeViewer): boolean {
  * user.
  */
 export function recordsTimeAsPerson(ctx: TimeViewer): boolean {
-    return !ctx.apiKeyId && (ctx.actorType === undefined || ctx.actorType === 'USER') && !(ctx.userId && isTenantSystemUserId(ctx.userId));
+    return actsAsPerson(ctx);
 }
 
 /** What the Time pages offer the caller (asked on the server; never in a component). */

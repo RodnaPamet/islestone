@@ -18,9 +18,9 @@
  */
 import type { RequestContext } from '../types';
 import { forbidden } from '@/lib/errors/types';
-import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 import type { AnalyticsAffordances } from '@/lib/analytics/types';
 import type { DashboardPageAffordances, DashboardViewerAffordances, DashboardVisibilityName } from '@/lib/analytics/dashboard';
+import { actsAsPerson, type PersonCheckContext } from './person-only.policies';
 
 export type AnalyticsViewer = Pick<RequestContext, 'permissions' | 'appPermissions'>;
 
@@ -51,8 +51,8 @@ export function mayReadAnalyticsPeople(ctx: AnalyticsViewer): boolean {
  * system user is nobody. Phase 6 adds the agent term when `RequestContext`
  * gains it.
  */
-export function readsWaitingAsPerson(ctx: Pick<RequestContext, 'apiKeyId' | 'userId'>): boolean {
-    return !ctx.apiKeyId && !isTenantSystemUserId(ctx.userId);
+export function readsWaitingAsPerson(ctx: PersonCheckContext): boolean {
+    return actsAsPerson(ctx);
 }
 
 /** What the Analytics page offers the caller (asked on the server; never in a component). */

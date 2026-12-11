@@ -243,6 +243,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             ]),
         );
         expect(sweep.perField.map((f) => `${f.model}.${f.field}`).sort()).toEqual([
+            // Sub-phase 5.1a: a rule's action configuration (decision 624's words, a comment, a title).
+            'AutomationRule.actionConfigJson',
             // Roadmap 3.3b (decision 238): a member's calendar token blob.
             'CalendarConnection.tokenEncrypted',
             // Sub-phase 4.5b: a check result's remark.

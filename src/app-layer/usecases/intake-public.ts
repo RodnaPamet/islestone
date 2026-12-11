@@ -315,7 +315,7 @@ export async function submitPublicIntakeRequest(publicId: string, raw: unknown, 
             actorUserId: ctx.userId,
             stableKey: row.id,
             data: { projectId: form.projectId, channel: 'PUBLIC_FORM', status: 'PENDING', formId: form.id, workItemId: null, declineReason: null },
-        });
+        }, db);
         if (confirmToken && email) {
             // At most one per address per form per day: the dedupe entity is
             // the form. The confirmation page is outside the app (the

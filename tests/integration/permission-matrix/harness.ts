@@ -52,6 +52,9 @@ import { archiveRecipientList, createRecipientList } from '@/app-layer/usecases/
 import { setWorkItemRecurrence } from '@/app-layer/usecases/recurrence';
 import { getWorkItemReview, sendWorkItemReview, setWorkItemReviewSteps } from '@/app-layer/usecases/review';
 import { createDashboard } from '@/app-layer/usecases/dashboard';
+import { createAutomationRule } from '@/app-layer/usecases/automation-rule';
+import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
+import { runInTenantContext } from '@/lib/db-context';
 import { createEquipment } from '@/app-layer/usecases/electrical-equipment';
 import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
 import { createSavedView } from '@/app-layer/usecases/saved-view';
@@ -397,6 +400,41 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const timeOffDay = day(Number(nextSeq()));
             await setTimeOffDays(ctxAs(w, 'ANN'), { days: [{ day: timeOffDay, minutes: 240, type: 'SICK' }] });
             return { timeOffDay, timeOffUserId: w.users.ANN };
+        }
+        case 'freshRule':
+        case 'freshExecution': {
+            const rule = await createAutomationRule(owner, {
+                name: `Matrix rule ${nextSeq()}`,
+                triggerEvent: 'WORK_ITEM_CREATED',
+                actionType: 'NOTIFY',
+                actionConfig: { words: 'A new item', roles: ['ASSIGNEE'] },
+                status: 'ENABLED',
+            });
+            if (name === 'freshRule') return { ruleId: rule.id, version: String(rule.version) };
+            // A pending execution, as the dispatcher records one before it claims it.
+            const executionId = await runInTenantContext(owner, (db) =>
+                AutomationExecutionRepository.insertOnce(
+                    db,
+                    w.tenantId,
+                    {
+                        ruleId: rule.id,
+                        ruleVersion: rule.version,
+                        triggerEvent: 'WORK_ITEM_CREATED',
+                        entityType: 'WorkItem',
+                        entityId: s.workItemId!,
+                        idempotencyKey: `${rule.id}:matrix:${nextSeq()}`,
+                        rootExecutionId: null,
+                        sourceExecutionId: null,
+                        depth: 0,
+                        triggeredBy: 'EVENT',
+                        triggeredByUserId: null,
+                        payloadJson: { event: 'WORK_ITEM_CREATED', entityType: 'WorkItem', entityId: s.workItemId!, stableKey: `${s.workItemId}:matrix`, data: { projectId: s.projectId } },
+                        status: 'PENDING',
+                    },
+                    new Date(),
+                ),
+            );
+            return { ruleId: rule.id, executionId: executionId!, version: String(rule.version) };
         }
         case 'freshWorkspaceChecklist':
         case 'archivedWorkspaceChecklist':

@@ -108,28 +108,28 @@ model NotificationPreference {
 /// One outbound email, written in the transaction of the event that caused
 /// it and sent later by `processOutbox` (claim before send).
 model NotificationOutbox {
-  id        String                @id @default(cuid())
-  tenantId  String
-  type      EmailNotificationType
+  id           String                @id @default(cuid())
+  tenantId     String
+  type         EmailNotificationType
   /// The recipient address, ENCRYPTED at rest in place by the PII extension
   /// (src/lib/security/pii-middleware.ts), like `User.email`.
-  toEmail   String
-  subject   String
-  bodyText  String
-  bodyHtml  String?
+  toEmail      String
+  subject      String
+  bodyText     String
+  bodyHtml     String?
   /// A Reply-To for the message (2.6c: an emailed request's acknowledgement
   /// carries its reply address, so a reply threads onto the request). Our
   /// own intake address, not personal data.
-  replyTo   String?
-  status    EmailOutboxStatus     @default(PENDING)
+  replyTo      String?
+  status       EmailOutboxStatus     @default(PENDING)
   /// The claim's optimistic-concurrency token as well as the retry count.
-  attempts  Int                   @default(0)
-  lastError String?
-  sendAfter DateTime              @default(now())
-  createdAt DateTime              @default(now())
-  sentAt    DateTime?
+  attempts     Int                   @default(0)
+  lastError    String?
+  sendAfter    DateTime              @default(now())
+  createdAt    DateTime              @default(now())
+  sentAt       DateTime?
   /// Hashed recipient, never the raw address (`buildDedupeKey`).
-  dedupeKey String                @unique
+  dedupeKey    String                @unique
   /// Sub-phase 4.5c (decision 475): the checklist record's PDF the
   /// `CHECKLIST_RECORD_COMPLETED` email attaches, resolved by `processOutbox`
   /// when it sends (attached only when CLEAN and at most 10 MB, else linked).
@@ -137,8 +137,8 @@ model NotificationOutbox {
   /// ("attachmentId")` in SQL; a CHECK allows it on that type alone and a
   /// trigger only a checklist record's GENERATED file. Never the bytes.
   attachmentId String?
-  tenant    Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  attachment Attachment?          @relation(fields: [attachmentId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attachment   Attachment?           @relation(fields: [attachmentId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([status, sendAfter])
   @@index([tenantId])
@@ -209,19 +209,19 @@ model RecipientList {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  tenant          Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project         Project?                         @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  members         RecipientListMember[]
+  tenant           Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project          Project?                         @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  members          RecipientListMember[]
   /// The project intakes that name this list (2.7e, decision 142).
-  intakes         ProjectIntake[]
+  intakes          ProjectIntake[]
   /// The review steps that name this list (2.8a, decision 154).
-  reviewSteps     WorkItemReviewStepList[]
+  reviewSteps      WorkItemReviewStepList[]
   /// The default review steps of types that name this list (2.8c, decision 159).
-  typeReviewSteps WorkItemTypeReviewStepReviewer[]
+  typeReviewSteps  WorkItemTypeReviewStepReviewer[]
   /// The time tracking settings that name this list for submitted weeks (3.4c, decision 269).
-  timeSettings    TenantTimeSettings[]
+  timeSettings     TenantTimeSettings[]
   /// The checklists that name this list as their records' default (4.5a, rule 14).
-  checklists      Checklist[]
+  checklists       Checklist[]
   /// The records that name this list (4.5b).
   checklistRecords ChecklistRecord[]
 

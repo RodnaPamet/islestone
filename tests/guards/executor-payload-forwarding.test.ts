@@ -54,6 +54,10 @@ describe('GUARD: executors read their payload', () => {
         expect(regs.map((r) => r.job).sort()).toEqual([
             'attachment-purge',
             'audit-outbox-flush',
+            'automation-event-dispatch',
+            'automation-execution-purge',
+            'automation-rule-chain-dispatch',
+            'automation-watchdog',
             'calendar-sync-connection',
             'calendar-sync-dispatch',
             'calendar-teardown',

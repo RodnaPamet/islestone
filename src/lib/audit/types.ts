@@ -15,8 +15,10 @@
  * - USER:   authenticated human via UI/API
  * - SYSTEM: automated middleware (e.g., Prisma audit middleware, soft-delete)
  * - JOB:    background job or scheduled task (purge, retention sweep)
+ * - AUTOMATION: an automation rule's execution, acting as the workspace's
+ *   system user with its action's keys alone (sub-phase 5.1a, decision 617)
  */
-export type ActorType = 'USER' | 'SYSTEM' | 'JOB';
+export type ActorType = 'USER' | 'SYSTEM' | 'JOB' | 'AUTOMATION';
 
 // ─── Audit Event Categories ────────────────────────────────────────
 
