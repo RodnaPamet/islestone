@@ -12,6 +12,10 @@
  * picked in a string's inspector and its values copied onto the shape; a
  * later change to the entry changes nothing on the canvas until "Update from
  * library" copies it again.
+ *
+ * The checks (4.6c, decisions 406 and 407): beside the drawing, headed by the
+ * fixed notice; the loose fuse is warned about and marked on the canvas; a
+ * design basis value typed in the panel is kept with the drawing.
  */
 import type { Page } from '@playwright/test';
 
@@ -91,6 +95,26 @@ test.describe('electrical design', () => {
                 await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
                 await expect(regionOf(page).locator('.tl-shape')).toHaveCount(10, { timeout: 5_000 });
                 await expect(regionOf(page).locator('.tl-shape').filter({ hasText: 'F1' })).toHaveCount(1, { timeout: 5_000 });
+            }).toPass({ timeout: 60_000 });
+        });
+
+        await test.step('the checks: the notice, the loose fuse warned and marked, a design basis value kept', async () => {
+            const panel = page.getByRole('complementary', { name: 'Electrical design' });
+            await panel.getByRole('radio', { name: /Checks/ }).click();
+            const checks = panel.getByTestId('electrical-checks');
+            await expect(checks.getByTestId('electrical-checks-notice')).toContainText('They are not a design verification');
+            await expect(checks.getByRole('status')).toContainText('1 warning,');
+            await expect(checks.getByRole('region', { name: 'Warnings' }).getByText('Symbol not connected')).toBeVisible();
+            await expect(regionOf(page).getByTestId('electrical-marker')).toHaveCount(1);
+            const field = checks.getByLabel('Lowest design temperature (°C)');
+            await field.fill('-12');
+            await field.press('Enter');
+            await expect(field).toHaveValue('-12');
+            await expect(async () => {
+                await page.reload();
+                await expect(regionOf(page).locator('.tl-container')).toBeVisible({ timeout: 30_000 });
+                await page.getByRole('complementary', { name: 'Electrical design' }).getByRole('radio', { name: /Checks/ }).click();
+                await expect(page.getByTestId('electrical-checks').getByLabel('Lowest design temperature (°C)')).toHaveValue('-12', { timeout: 5_000 });
             }).toPass({ timeout: 60_000 });
         });
 

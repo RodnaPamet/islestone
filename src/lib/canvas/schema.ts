@@ -21,7 +21,8 @@
  *     `image`, `video`, `embed`, `bookmark`, `highlight` or `group`.
  *   - Props: every kind's props by name, strict (an unknown prop refuses the
  *     record); positions and sizes finite within ±10,000,000; styles from
- *     tldraw's own closed lists; `meta` empty (Islestone writes none).
+ *     tldraw's own closed lists; `meta` empty (Islestone writes none) but
+ *     the document record's design basis (4.6c).
  *   - Text: tldraw's rich text (Tiptap JSON) restricted to paragraphs, hard
  *     breaks, bullet and ordered lists nested at most three deep (owner
  *     decision 505), bold, italic, code, highlight and links whose target passes
@@ -45,7 +46,10 @@
  * frames and work item shapes; their props come from one table
  * (`src/lib/electrical/spec.ts`), and the kind is `Page.canvasKind`. Since
  * 4.6b (revision 5) a symbol an equipment library entry was picked onto
- * carries that entry's id, `equipmentId`.
+ * carries that entry's id, `equipmentId`. Since 4.6c (revision 6) the
+ * document record's `meta` may hold the drawing's design basis (the
+ * temperatures and voltage drop limits its checks read), and an inverter its
+ * maximum DC/AC ratio.
  *
  * `CANVAS_SCHEMA_REVISION` is `PageContent.schemaRevision` for a canvas, and
  * travels in the document's `meta` map beside tldraw's own store schema; a
@@ -56,6 +60,7 @@
 import { z } from 'zod';
 
 import {
+    canvasDocumentMetaSchema,
     CONDUCTOR_SHAPE_TYPE,
     conductorPropsSchema,
     ELECTRICAL_SHAPE_TYPE,
@@ -74,11 +79,12 @@ import { CANVAS_KINDS, canvasKindOf, type CanvasKind } from './kind';
  * canvas). 1: 4.2b's whiteboard shapes; 2: 4.2c's work item shape; 3:
  * 4.4c's images; 4: 4.6a's electrical symbols, conductors and terminal
  * bindings; 5: 4.6b's `equipmentId` on the symbols the equipment library's
- * entries are picked onto. A stored document at an earlier revision is carried forward by
+ * entries are picked onto; 6: 4.6c's design basis on the document record and
+ * an inverter's `maxDcAcRatio`. A stored document at an earlier revision is carried forward by
  * the collaboration server when it loads it (`upgradeCanvasDoc`,
  * `schema-upgrade.ts`).
  */
-export const CANVAS_SCHEMA_REVISION = 5;
+export const CANVAS_SCHEMA_REVISION = 6;
 
 /** The Yjs document's two maps (ADR 0016 §3): one entry per record, and the schema. */
 export const CANVAS_RECORDS_MAP = 'records';
@@ -489,7 +495,8 @@ const documentRecord = z.object({
     typeName: z.literal('document'),
     gridSize: z.number().gt(0).lte(1_000),
     name: z.string().max(200),
-    meta: emptyMeta,
+    // Empty, or (4.6c) an electrical design's design basis.
+    meta: canvasDocumentMetaSchema,
 }).strict();
 
 const pageRecord = z.object({

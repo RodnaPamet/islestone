@@ -215,6 +215,9 @@ import type { WorkItemViewConfig } from '@/lib/work-items/types';
 import { CanvasTools, type TidyUpDirection } from './CanvasTools';
 import { CONDUCTOR_TOOL_ID, createElectricalTldraw, type ConductorShape, type ElectricalShape } from './electrical/electrical-tldraw';
 import { ElectricalPanel, type ElectricalPropsChange, type ElectricalSelection } from './electrical/ElectricalPanel';
+import { watchElectricalChecks, writeDesignBasis } from './electrical/electrical-checks-editor';
+import { warnedShapes, type ElectricalChecksReport } from '@/lib/electrical/checks/run';
+import type { DesignBasis, DesignBasisFieldName } from '@/lib/electrical/spec';
 import type { CanvasExportFormat, CanvasExportTheme } from './export/canvas-export';
 import {
     AddWorkItemDialog,
@@ -332,7 +335,54 @@ function DiffOutlines() {
         </svg>
     );
 }
-const TLDRAW_COMPONENTS: TLComponents = { Toolbar: CanvasToolbar, OnTheCanvas: DiffOutlines };
+/**
+ * The electrical checks' markers (4.6c, the map's "symbols with a warning get
+ * a marker"): a small "!" at the top right of each shape a warning is about,
+ * the same size at any zoom. Drawn on the canvas, never exported (an export
+ * draws shapes only) and hidden from assistive technology: the checks' list
+ * in the side panel says the same in words.
+ */
+const ElectricalWarningsContext = createContext<ReadonlySet<string>>(new Set());
+function ElectricalMarkers() {
+    const warned = useContext(ElectricalWarningsContext);
+    const editor = useEditor();
+    const marks = useValue(
+        'electrical check markers',
+        () => {
+            if (warned.size === 0) return { zoom: 1, at: [] as Array<{ id: string; x: number; y: number }> };
+            const at: Array<{ id: string; x: number; y: number }> = [];
+            for (const id of warned) {
+                const b = editor.getShapePageBounds(id as TLShapeId);
+                if (b) at.push({ id, x: b.maxX, y: b.minY });
+            }
+            return { zoom: editor.getZoomLevel(), at };
+        },
+        [editor, warned],
+    );
+    if (marks.at.length === 0) return null;
+    const r = 8 / marks.zoom;
+    return (
+        <svg className="isl-electrical-markers" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible', pointerEvents: 'none' }} aria-hidden="true">
+            {marks.at.map((m) => (
+                <g key={m.id} transform={`translate(${m.x} ${m.y})`} data-testid="electrical-marker" data-shape-id={m.id}>
+                    <circle r={r} fill="var(--color-content-warning, #7a4e06)" stroke="var(--color-bg-default, #ffffff)" strokeWidth={1.5 / marks.zoom} />
+                    <text y={r * 0.45} textAnchor="middle" fontSize={r * 1.3} fontWeight={700} fill="var(--color-bg-default, #ffffff)">
+                        !
+                    </text>
+                </g>
+            ))}
+        </svg>
+    );
+}
+function CanvasOverlays() {
+    return (
+        <>
+            <DiffOutlines />
+            <ElectricalMarkers />
+        </>
+    );
+}
+const TLDRAW_COMPONENTS: TLComponents = { Toolbar: CanvasToolbar, OnTheCanvas: CanvasOverlays };
 
 /**
  * What an exported work item shape shows (4.2d): the key and title this
@@ -720,6 +770,8 @@ function CanvasEditorBody({
     const [dialog, setDialog] = useState<Dialog>(null);
     const [electricalSelection, setElectricalSelection] = useState<ElectricalSelection | null>(null);
     const [conductorToolActive, setConductorToolActive] = useState(false);
+    const [electricalChecks, setElectricalChecks] = useState<ElectricalChecksReport | null>(null);
+    const [designBasis, setDesignBasis] = useState<DesignBasis>({});
     const refs = useCanvasItemRefs();
     // What an exported item shape shows: the key and title this reader sees (4.2d).
     useEffect(() => {
@@ -1016,7 +1068,29 @@ function CanvasEditorBody({
         onStarterPlaced?.();
     }, [canvasKind, mode, onStarterPlaced, starter]);
 
+    /** A design basis value typed in the checks (4.6c): the person's own edit of the document record. */
+    const changeDesignBasis = useCallback((name: DesignBasisFieldName, value: number | undefined) => {
+        const editor = editorRef.current;
+        if (!editor || bindingRef.current?.status().mode !== 'editing') return;
+        writeDesignBasis(editor, name, value);
+    }, []);
+    /** A check's "Show on the canvas": its shapes selected and in view. */
+    const showShapes = useCallback((ids: string[]) => {
+        const editor = editorRef.current;
+        if (!editor) return;
+        const present = ids.filter((id) => editor.getShape(id as TLShapeId)) as TLShapeId[];
+        if (present.length === 0) return;
+        editor.select(...present);
+        editor.zoomToSelection({ animation: { duration: 200 } });
+    }, []);
+
     const showElectrical = variant === 'editor' && canvasKind === 'electricalDesign' && electrical?.tools === true;
+    // Read once by the editor's mount (the checks run only where the panel shows them).
+    const showElectricalRef = useRef(showElectrical);
+    useLayoutEffect(() => {
+        showElectricalRef.current = showElectrical;
+    }, [showElectrical]);
+    const warned = useMemo(() => (showElectrical && electricalChecks ? warnedShapes(electricalChecks.results) : new Set<string>()), [electricalChecks, showElectrical]);
     const showBar = variant === 'editor' && !!items;
     const showTools = variant === 'editor' && !!tools && (tools.tidyUp || tools.export);
     const room = itemShapeRoom(itemShapeCount);
@@ -1052,6 +1126,7 @@ function CanvasEditorBody({
             <div className="flex min-h-0 w-full flex-1">
                 <div className="min-h-0 min-w-0 flex-1">
                 <CanvasKindContext.Provider value={canvasKind}>
+                <ElectricalWarningsContext.Provider value={warned}>
                 <CanvasImagesContext.Provider value={takesImages}>
                 <Tldraw
                     user={user}
@@ -1155,6 +1230,14 @@ function CanvasEditorBody({
                             }
                             setConductorToolActive(editor.getCurrentToolId() === CONDUCTOR_TOOL_ID);
                         });
+                        // The electrical checks (4.6c): run again whenever a value or a terminal binding changes, never stored.
+                        const stopChecks =
+                            canvasKind === 'electricalDesign' && showElectricalRef.current
+                                ? watchElectricalChecks(editor, react, (report, basis) => {
+                                      setElectricalChecks(report);
+                                      setDesignBasis(basis);
+                                  })
+                                : () => undefined;
                         if (variant === 'preview') {
                             fitToContent(editor);
                             if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => fitToContent(editor));
@@ -1163,6 +1246,7 @@ function CanvasEditorBody({
                             stopItems();
                             stopSelection();
                             stopElectrical();
+                            stopChecks();
                             stopOwn();
                             stopPeers();
                             binding.destroy();
@@ -1172,6 +1256,7 @@ function CanvasEditorBody({
                     }}
                 />
                 </CanvasImagesContext.Provider>
+                </ElectricalWarningsContext.Provider>
                 </CanvasKindContext.Provider>
                 </div>
                 {showElectrical && (
@@ -1185,6 +1270,10 @@ function CanvasEditorBody({
                         onChange={changeElectrical}
                         onTurn={turnSymbol}
                         library
+                        checks={electricalChecks}
+                        designBasis={designBasis}
+                        onDesignBasisChange={changeDesignBasis}
+                        onShowShapes={showShapes}
                     />
                 )}
             </div>

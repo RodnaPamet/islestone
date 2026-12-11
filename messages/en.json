@@ -4925,7 +4925,10 @@
             "label": "Electrical design",
             "paletteHeading": "Symbols",
             "conductorTool": "Conductor",
-            "conductorHint": "Drag from one terminal to another to draw a conductor; an end dropped on a terminal is joined to it."
+            "conductorHint": "Drag from one terminal to another to draw a conductor; an end dropped on a terminal is joined to it.",
+            "view": "Show the symbols or the checks",
+            "viewSymbols": "Symbols",
+            "viewChecks": "Checks"
         },
         "inspector": {
             "heading": "Inspector",
@@ -5091,7 +5094,8 @@
             "material": "Conductor material",
             "lengthM": "Length",
             "cableType": "Cable type",
-            "installationMethod": "Installation method"
+            "installationMethod": "Installation method",
+            "maxDcAcRatio": "Maximum DC/AC ratio"
         },
         "units": {
             "V": "V",
@@ -5108,7 +5112,9 @@
             "mm2": "mm²",
             "pctPerK": "%/K",
             "deg": "°",
-            "ohm": "Ω"
+            "ohm": "Ω",
+            "degC": "°C",
+            "pct": "%"
         },
         "options": {
             "system": {
@@ -5163,6 +5169,174 @@
             "material": {
                 "Cu": "Copper",
                 "Al": "Aluminium"
+            }
+        },
+        "designBasis": {
+            "heading": "Design basis",
+            "hint": "The site's temperatures and the voltage drop you allow. The checks read them from here; a check that needs one left empty is \"Not checked\".",
+            "minDesignTempC": "Lowest design temperature",
+            "minDesignTempCHint": "The coldest the modules will be: the site's lowest air temperature.",
+            "maxCellTempC": "Highest cell temperature",
+            "maxCellTempCHint": "The hottest a module's cells will be in sun.",
+            "voltageDropLimitDcPct": "Voltage drop limit, DC",
+            "voltageDropLimitDcPctHint": "The most a DC conductor may drop, as a share of its circuit's voltage.",
+            "voltageDropLimitAcPct": "Voltage drop limit, AC",
+            "voltageDropLimitAcPctHint": "The most an AC conductor may drop, as a share of its circuit's voltage."
+        },
+        "checks": {
+            "heading": "Electrical checks",
+            "notice": "These checks are arithmetic on the values in this drawing, to help you spot common mistakes. They are not a design verification and do not show compliance with any standard or with your network operator's requirements. A qualified designer must check the design before it is built.",
+            "counts": "{warning, plural, one {# warning} other {# warnings}}, {notChecked} not checked, {withinLimits} within limits",
+            "empty": "Nothing to check yet: place symbols and join them with conductors.",
+            "status": {
+                "warning": "Warning",
+                "notChecked": "Not checked",
+                "withinLimits": "Within limits"
+            },
+            "groups": {
+                "warning": "Warnings",
+                "notChecked": "Not checked",
+                "withinLimits": "Within limits"
+            },
+            "show": "Show on the canvas",
+            "showLabel": "Show {title} on the canvas",
+            "inputs": "From",
+            "computed": "Computed",
+            "limits": "Limit",
+            "needs": "Needs: {list}",
+            "terminal": "Terminal {terminal}",
+            "about": "About: {names}",
+            "conductor": "Conductor",
+            "basis": {
+                "drawing": "From the drawing's connections",
+                "manufacturer": "Against the manufacturer's limit",
+                "standard": "Rule after {reference}"
+            },
+            "part": {
+                "breaker": "a breaker on the inverter's AC circuit",
+                "strings": "strings on its DC circuit"
+            },
+            "values": {
+                "vocMax": "Highest string voltage (Voc,max)",
+                "vmpHot": "Lowest working voltage (Vmp, hottest cell)",
+                "vmpCold": "Highest working voltage (Vmp, coldest cell)",
+                "designCurrent": "Design short-circuit current",
+                "operatingCurrent": "Operating current",
+                "reverseCurrent": "Reverse current into one string",
+                "strings": "Strings in parallel",
+                "ratio": "DC/AC ratio",
+                "arrayPower": "Array power (STC)",
+                "voltageDrop": "Voltage drop",
+                "current": "Current",
+                "voltage": "Circuit voltage",
+                "conductorSystem": "Conductor's system",
+                "terminalSystem": "Terminal's system"
+            },
+            "check": {
+                "unconnectedSymbol": {
+                    "title": "Symbol not connected",
+                    "explain": "No conductor reaches any of its terminals."
+                },
+                "unconnectedTerminal": {
+                    "title": "Terminal not connected",
+                    "explain": "A terminal this symbol needs joined has no conductor."
+                },
+                "looseConductorEnd": {
+                    "title": "Conductor with a loose end",
+                    "reason": {
+                        "start": "Its first end is not on a terminal.",
+                        "end": "Its second end is not on a terminal.",
+                        "bothEnds": "Neither end is on a terminal."
+                    }
+                },
+                "systemMismatch": {
+                    "title": "Conductor on the wrong kind of terminal",
+                    "reason": {
+                        "dcAc": "A DC conductor meets an AC terminal, or an AC conductor a DC one.",
+                        "earth": "A protective earth conductor meets a live terminal, or a live conductor an earth terminal.",
+                        "data": "A data conductor meets a power terminal, or a power conductor a data one.",
+                        "threePhase": "A three-phase conductor meets a single-phase terminal."
+                    }
+                },
+                "outputsJoined": {
+                    "title": "Outputs joined directly",
+                    "explain": "Two outputs meet without a combiner box, a busbar or a board between them."
+                },
+                "stringOnTwoInputs": {
+                    "title": "String on two inputs",
+                    "explain": "One string reaches two MPPT inputs."
+                },
+                "mixedStringsOnInput": {
+                    "title": "Different strings on one input",
+                    "reason": {
+                        "model": "The strings on this MPPT input are of different modules.",
+                        "length": "The strings on this MPPT input have different numbers of modules.",
+                        "orientation": "The strings on this MPPT input face different ways. Some inverters allow it; check the datasheet."
+                    }
+                },
+                "stringVoltageInverter": {
+                    "title": "String voltage against the inverter's maximum",
+                    "formula": "Voc,max = Ns × Voc × (1 + βVoc × (Tmin − 25 °C)) ≤ the maximum DC input voltage",
+                    "reason": {
+                        "optimiser": "Optimisers set this input's string voltage, so it is not checked here."
+                    }
+                },
+                "stringVoltageModule": {
+                    "title": "String voltage against the module's maximum system voltage",
+                    "formula": "Voc,max = Ns × Voc × (1 + βVoc × (Tmin − 25 °C)) ≤ the maximum system voltage"
+                },
+                "mpptWindow": {
+                    "title": "String voltage in the MPPT window",
+                    "formula": "Ns × Vmp × (1 + βVoc × (Tcell,max − 25 °C)) ≥ the MPPT minimum (and the start voltage); Ns × Vmp × (1 + βVoc × (Tmin − 25 °C)) ≤ the MPPT maximum. The Voc coefficient stands in for Vmp's."
+                },
+                "mpptShortCircuitCurrent": {
+                    "title": "Short-circuit current on an MPPT input",
+                    "formula": "1.25 × Σ (Np × Isc) ≤ the input's maximum short-circuit current"
+                },
+                "mpptOperatingCurrent": {
+                    "title": "Operating current on an MPPT input",
+                    "formula": "Σ (Np × Imp) ≤ the input's maximum current"
+                },
+                "dcAcRatio": {
+                    "title": "DC/AC ratio",
+                    "formula": "Σ (Ns × Np × Pmax) ÷ the rated AC power ≤ the ratio the manufacturer allows"
+                },
+                "stringFuses": {
+                    "title": "String fuses",
+                    "formula": "Fuses are needed where 1.25 × (Σ (Np × Isc) − Isc) exceeds the module's maximum series fuse; a fuse's rating is at most that",
+                    "reason": {
+                        "notNeeded": "No string can be fed a reverse current above its module's rating.",
+                        "fusesNeeded": "A string here can be fed a reverse current above its module's rating, and no fuse is drawn on its branch.",
+                        "fuseRating": "A string fuse is rated above the module's maximum series fuse.",
+                        "fused": "Each string that needs one has a fuse within the module's rating."
+                    }
+                },
+                "voltageDrop": {
+                    "title": "Voltage drop",
+                    "formula": "DC and single-phase: ΔU = 2 × L × I × ρ ÷ S; three-phase: ΔU = √3 × L × I × ρ ÷ S (power factor 1); ρ 0.0225 Ω·mm²/m copper, 0.036 aluminium; as a share of the circuit's voltage",
+                    "reason": {
+                        "looseEnd": "The conductor has a loose end.",
+                        "loop": "The circuit closes on itself, so the current cannot be told.",
+                        "noSource": "What feeds this conductor cannot be told from the drawing (a load circuit, or no grid connection or input on the other side).",
+                        "optimiser": "Optimisers set this circuit's current."
+                    }
+                },
+                "breakerInverter": {
+                    "title": "Breaker against the inverter's current",
+                    "formula": "The inverter's maximum AC current ≤ the breaker's rated current (Ib ≤ In)"
+                },
+                "rcdType": {
+                    "title": "RCD type",
+                    "formula": "The RCD on the inverter's AC circuit is of the type its manufacturer asks for (B covers A)",
+                    "reason": {
+                        "noneRequired": "The inverter's manufacturer asks for no RCD type.",
+                        "noRcd": "The inverter's manufacturer asks for an RCD type, and none is drawn on its AC circuit."
+                    }
+                },
+                "spdVoltage": {
+                    "title": "DC surge protective device voltage",
+                    "formula": "The SPD's Ucpv ≥ the highest Voc,max of the strings on its circuit"
+                }
             }
         }
     }

@@ -40,6 +40,7 @@ import {
     ASSET,
     BINDING_START,
     CONDUCTOR,
+    DOCUMENT,
     ELECTRICAL_RECORDS,
     EVERY_SHAPE,
     FRAME,
@@ -103,6 +104,19 @@ describe('the canvas schema', () => {
             expect(() => tlValidate(extra)).toThrow();
             expect(parseCanvasRecord(extra)).toEqual({ ok: false, reason: 'invalid' });
         }
+    });
+
+    it("holds an electrical design's design basis in the document's meta, strict and bounded (4.6c), and tldraw takes it", () => {
+        const withMeta = (meta: unknown) => ({ ...DOCUMENT, meta });
+        const basis = { minDesignTempC: -15, maxCellTempC: 70, voltageDropLimitDcPct: 1, voltageDropLimitAcPct: 3 };
+        expect(parseCanvasRecord(withMeta({ designBasis: basis }))).toMatchObject({ ok: true });
+        expect(() => tlValidate(withMeta({ designBasis: basis }))).not.toThrow();
+        expect(parseCanvasRecord(withMeta({ designBasis: {} }))).toMatchObject({ ok: true });
+        expect(parseCanvasRecord(withMeta({ designBasis: { minDesignTempC: -61 } }))).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord(withMeta({ designBasis: { voltageDropLimitAcPct: 0 } }))).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord(withMeta({ designBasis: { minDesignTempC: '-10' } }))).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord(withMeta({ designBasis: { windSpeed: 30 } }))).toEqual({ ok: false, reason: 'invalid' });
+        expect(parseCanvasRecord(withMeta({ other: 1 }))).toEqual({ ok: false, reason: 'invalid' });
     });
 
     it('refuses record types and shape kinds it does not hold', () => {

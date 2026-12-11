@@ -143,6 +143,17 @@ export function bindConductorEnd(editor: TL.Editor, runtime: Pick<ElectricalTldr
     });
 }
 
+/**
+ * What a conductor takes part in (tldraw asks both shapes' utils before it
+ * creates a binding): its own ends' terminal bindings, and nothing else, so
+ * an arrow never binds to it. Until 4.6c the util refused every binding, so
+ * tldraw dropped each terminal binding the starter or a dragged end made and
+ * no conductor was ever joined in a live editor (the checks found it).
+ */
+export function conductorCanBind({ fromShapeType, bindingType }: Pick<TL.TLShapeUtilCanBindOpts, 'fromShapeType' | 'bindingType'>): boolean {
+    return bindingType === TERMINAL_BINDING_TYPE && fromShapeType === CONDUCTOR_SHAPE_TYPE;
+}
+
 /** The designation drawn beside a symbol (above its box) or a conductor (at its middle). */
 function Designation({ x, y, text, anchor = 'start' }: { x: number; y: number; text: string; anchor?: 'start' | 'middle' }) {
     if (!text) return null;
@@ -227,8 +238,8 @@ export function createElectricalTldraw(tl: ElectricalTldrawRuntime) {
         override canResize() {
             return false;
         }
-        override canBind() {
-            return false;
+        override canBind(opts: TL.TLShapeUtilCanBindOpts) {
+            return conductorCanBind(opts);
         }
         override hideResizeHandles() {
             return true;

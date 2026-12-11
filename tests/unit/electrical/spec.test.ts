@@ -8,6 +8,10 @@ import fc from 'fast-check';
 
 import {
     BOARD_WAY_TERMINALS_MAX,
+    canvasDocumentMetaSchema,
+    DESIGN_BASIS_FIELDS,
+    designBasisOf,
+    designBasisSchema,
     CONDUCTOR_FIELDS,
     CONDUCTOR_SHAPE_PROPS,
     conductorPropsSchema,
@@ -146,5 +150,82 @@ describe('the conductor', () => {
             expect(conductorPropsSchema.safeParse(bad).success).toBe(false);
             expect(tldrawAccepts(CONDUCTOR_SHAPE_PROPS, bad)).toBe(false);
         }
+    });
+});
+
+describe('what the checks read from the spec (4.6c)', () => {
+    const counts = fc.record({
+        ways: fc.integer({ min: 1, max: 12 }),
+        inputs: fc.integer({ min: 1, max: 12 }),
+        mpptInputs: fc.integer({ min: 1, max: 8 }),
+        taps: fc.integer({ min: 1, max: 8 }),
+        connections: fc.integer({ min: 1, max: 8 }),
+        dataPorts: fc.integer({ min: 1, max: 4 }),
+        acSystem: fc.constantFrom('AC1', 'AC3'),
+        acConnection: fc.constantFrom('AC1', 'AC3'),
+        system: fc.constantFrom('DC', 'AC1', 'AC3'),
+    });
+
+    it("joins only a symbol's own terminals, each in one group, and never an earth or data terminal to a live one", () => {
+        assertFuzz(
+            fc.property(fc.constantFrom(...ELECTRICAL_SYMBOL_IDS), counts, (symbol, values) => {
+                const props = { ...values, symbol };
+                const terminals = electricalTerminals(props);
+                const ids = new Set(terminals.map((tm) => tm.id));
+                const groups = (ELECTRICAL_SYMBOLS[symbol] as { joins?(v: unknown): string[][] }).joins?.(props) ?? [];
+                const seen = new Set<string>();
+                for (const group of groups) {
+                    const systems = new Set(group.map((id) => terminals.find((tm) => tm.id === id)?.system));
+                    for (const id of group) {
+                        expect(ids.has(id)).toBe(true);
+                        expect(seen.has(id)).toBe(false);
+                        seen.add(id);
+                    }
+                    const earthOrData = [...systems].some((s) => s === 'PE' || s === 'DATA');
+                    if (earthOrData) expect(systems.size).toBe(1);
+                }
+            }),
+        );
+    });
+
+    it('requires the terminals a single-line diagram cannot leave free, and no earth or data terminal but an earth\'s own', () => {
+        const required = (symbol: (typeof ELECTRICAL_SYMBOL_IDS)[number]) =>
+            electricalTerminals({ symbol })
+                .filter((tm) => tm.required)
+                .map((tm) => tm.id);
+        expect(required('pv-string')).toEqual(['dc']);
+        expect(required('fuse')).toEqual(['a', 'b']);
+        expect(required('inverter')).toEqual(['ac']);
+        expect(required('hybrid-inverter')).toEqual([]);
+        expect(required('spd')).toEqual(['line', 'pe']);
+        expect(required('earth-electrode')).toEqual(['pe']);
+        for (const symbol of ELECTRICAL_SYMBOL_IDS) {
+            for (const tm of electricalTerminals({ symbol })) {
+                if (tm.required && (tm.system === 'PE' || tm.system === 'DATA')) expect(['spd', 'earth-electrode']).toContain(symbol);
+                if (tm.system === 'DATA') expect(tm.required).toBeFalsy();
+            }
+        }
+    });
+
+    it("bounds the design basis and refuses anything else in the document's meta", () => {
+        for (const [name, spec] of Object.entries(DESIGN_BASIS_FIELDS)) {
+            expect(designBasisSchema.safeParse({ [name]: spec.min }).success).toBe(true);
+            expect(designBasisSchema.safeParse({ [name]: spec.max }).success).toBe(true);
+            expect(designBasisSchema.safeParse({ [name]: spec.max + 1 }).success).toBe(false);
+            expect(designBasisSchema.safeParse({ [name]: spec.min - 1 }).success).toBe(false);
+        }
+        expect(designBasisSchema.safeParse({ snowLoad: 1 }).success).toBe(false);
+        expect(canvasDocumentMetaSchema.safeParse({}).success).toBe(true);
+        expect(canvasDocumentMetaSchema.safeParse({ designBasis: { minDesignTempC: -10 }, other: true }).success).toBe(false);
+        expect(designBasisOf({ designBasis: { minDesignTempC: -10, maxCellTempC: 70 } })).toEqual({ minDesignTempC: -10, maxCellTempC: 70 });
+        expect(designBasisOf({ designBasis: { minDesignTempC: 'cold' } })).toEqual({});
+        expect(designBasisOf(null)).toEqual({});
+    });
+
+    it('lets an inverter state the DC/AC ratio its manufacturer allows', () => {
+        expect(ELECTRICAL_SYMBOLS.inverter.fields.find((f) => f.name === 'maxDcAcRatio')).toMatchObject({ neededForChecks: true });
+        expect(ELECTRICAL_SYMBOLS['hybrid-inverter'].fields.map((f) => f.name)).toContain('maxDcAcRatio');
+        expect(electricalPropsSchema.safeParse({ symbol: 'inverter', designation: '', maxDcAcRatio: 1.3 }).success).toBe(true);
+        expect(electricalPropsSchema.safeParse({ symbol: 'inverter', designation: '', maxDcAcRatio: 6 }).success).toBe(false);
     });
 });
