@@ -500,7 +500,7 @@ export async function notifyAutomationCreatorLeft(ctx: RequestContext, userId: s
             const slug = await resolveTenantSlugForLinks(db, ctx);
             const written = await ringAutomationManagers(db, ctx.tenantId, 'AUTOMATION_AUTHOR_LEFT', {
                 body: `The person who created ${named}${more} has left this workspace. The rules keep running as Automation.`,
-                linkUrl: slug ? `/t/${slug}/settings` : null,
+                linkUrl: slug ? `/t/${slug}/automations` : null,
                 dedupe: `creator-left:${userId}`,
             });
             return written.created;

@@ -16,7 +16,7 @@
 import type { Role } from '@prisma/client';
 import { useTranslations } from 'next-intl';
 
-import { Bell, CalendarRefresh, SquareCheck, ChartArea2, Gauge6, Timer2, EnvelopeArrowRight, Folder, GridLayoutRows, InputField, MarketingTarget, Page2, UserCheck, Views } from '@inflect/ui/components/ui/icons/nucleo';
+import { Bell, CalendarRefresh, SquareCheck, ChartArea2, Gauge6, Timer2, EnvelopeArrowRight, Folder, GridLayoutRows, InputField, MarketingTarget, Page2, UserCheck, Views, Workflow } from '@inflect/ui/components/ui/icons/nucleo';
 import { membershipOpensAdminConsole } from '@/lib/auth/edge-admin-roles';
 import type { PermissionSet } from '@/lib/permissions';
 import { usePendingIntakeCount } from '@/components/intake/data/intake-data';
@@ -52,6 +52,10 @@ export const NAV_PATHS = {
     pages: '/pages',
     // Sub-phase 4.5a (decision 479): the Checklists page; its Records tab with 4.5b.
     checklists: '/checklists',
+    // Sub-phase 5.1b: the Automations page (rules), its Execution log and Analytics tabs.
+    automations: '/automations',
+    automationExecutions: '/automations/executions',
+    automationAnalytics: '/automations/analytics',
     settings: '/settings',
 } as const;
 
@@ -70,6 +74,9 @@ export const PAGES_IN_SIDEBAR = true;
 
 /** The Pages entry's area: every page under it (a page's own URL is `/pages/<id>`, 4.1a). */
 export const PAGES_AREA = '/pages';
+
+/** The Automations entry's area: its three tabs (5.1b). */
+export const AUTOMATIONS_AREA = '/automations';
 
 /** The Analytics entry's area: every page under it (3.6a; 3.6d's dashboards join it). */
 export const ANALYTICS_AREA = '/analytics';
@@ -192,6 +199,15 @@ export function useNavSections(): NavSectionDef[] {
                 },
                 // Sub-phase 4.5a (decisions 467 and 479: `checklists.view`): the Checklists page.
                 { key: 'checklists', href: tenantHref(NAV_PATHS.checklists), label: t('checklists'), icon: SquareCheck, visible: perms.checklists?.view === true, activePrefix: tenantHref(NAV_PATHS.checklists) },
+                // Sub-phase 5.1b (decision 616: `automations.view`): rules, the execution log and analytics.
+                {
+                    key: 'automations',
+                    href: tenantHref(NAV_PATHS.automations),
+                    label: t('automations'),
+                    icon: Workflow,
+                    visible: perms.automations?.view === true,
+                    activePrefix: tenantHref(AUTOMATIONS_AREA),
+                },
                 // Every member who sees projects may send a request through an open form.
                 { key: 'forms', href: tenantHref(NAV_PATHS.forms), label: t('forms'), icon: InputField, visible: perms.projects?.view === true },
                 { key: 'views', href: tenantHref(NAV_PATHS.views), label: t('views'), icon: Views, visible: perms.views?.view === true },

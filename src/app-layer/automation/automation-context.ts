@@ -27,34 +27,15 @@
  * `resolveActorCtx` (`action-executor.ts` L36–L119 at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e), which acted as the rule's author.
  */
+import { AUTOMATION_ACTION_KEYS, AUTOMATION_READ_KEYS, actionKeysFor } from '@/lib/automation/action-keys';
 import { getPermissionsForRole, type PermissionSet } from '@/lib/permissions';
 import type { PermissionKey } from '@/lib/security/permission-key';
 
 import { buildTenantSystemJobContext } from '../context-system';
-import type { AutomationActionConfig, AutomationActionTypeName } from '../schemas/automation.schemas';
+import type { AutomationActionConfig } from '../schemas/automation.schemas';
 import type { AutomationContextMark, RequestContext } from '../types';
 
-/** Each action's own keys (decision 617): asked of the saver, and the only keys its execution holds. */
-export const AUTOMATION_ACTION_KEYS: Readonly<Record<AutomationActionTypeName, readonly PermissionKey[]>> = {
-    NOTIFY: [],
-    SET_FIELD: ['work_items.edit'],
-    ASSIGN: ['work_items.assign'],
-    ADD_COMMENT: ['work_items.comment'],
-    CREATE_WORK_ITEM: ['work_items.create', 'projects.view'],
-};
-
-/** The reads every execution needs to find and test the item it acts on. */
-export const AUTOMATION_READ_KEYS: readonly PermissionKey[] = ['work_items.view', 'projects.view'];
-
-/**
- * The keys one rule's action needs: its type's, plus `goals.view` for a Set
- * field that names a goal (setting a goal asks it, decision 211).
- */
-export function actionKeysFor(action: AutomationActionConfig): PermissionKey[] {
-    const keys = [...AUTOMATION_ACTION_KEYS[action.actionType]];
-    if (action.actionType === 'SET_FIELD' && action.config.field === 'goal' && action.config.goalId !== null) keys.push('goals.view');
-    return keys;
-}
+export { AUTOMATION_ACTION_KEYS, AUTOMATION_READ_KEYS, actionKeysFor };
 
 /** A permission set holding exactly `keys` (every other key false). */
 export function permissionsHolding(keys: readonly PermissionKey[]): PermissionSet {

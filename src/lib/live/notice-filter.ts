@@ -66,6 +66,8 @@ export function noticeReaches(notice: ChangeNotice, viewer: NoticeViewer): boole
             return p.checklists.view && (notice.projectId === undefined || sees(viewer, notice.projectId));
         case 'checklistRecord':
             return p.checklists.view && sees(viewer, notice.projectId);
+        case 'automationRule':
+            return p.automations.view && (notice.projectId === undefined || sees(viewer, notice.projectId));
         default: {
             // A kind this server does not know is never written.
             const unknown: never = notice;

@@ -323,8 +323,10 @@ describeFn('automations: the engine (5.1a)', () => {
         expect(digests).toHaveLength(1);
         expect(digests[0]!.bodyText).toContain(`Labels changed on ${created.key}`);
         // One bell to each holder of automations.manage (the owner and the admin), once this hour.
-        const bells = await prisma.notification.findMany({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_LIMIT_REACHED' }, select: { userId: true } });
+        const bells = await prisma.notification.findMany({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_LIMIT_REACHED' }, select: { userId: true, linkUrl: true } });
         expect(bells.map((b) => b.userId).sort()).toEqual([admin.userId, ws.owner.userId].sort());
+        // Decision 639 (5.1b): the bell opens the rule on the Automations page.
+        expect(bells.every((b) => b.linkUrl?.endsWith(`/t/${TAG}/automations?rule=${rule.id}`))).toBe(true);
         await setAutomationSettings(ws.owner, { workspaceHourlyLimit: 5000, ruleHourlyLimit: 500 }, undefined);
     });
 
@@ -354,7 +356,9 @@ describeFn('automations: the engine (5.1a)', () => {
         const held = await getAutomationRule(ws.owner, rule.id);
         expect(held.held).toMatchObject({ reason: 'REPEATED_FAILURES' });
         expect(await prisma.auditLog.count({ where: { tenantId: ws.tenantId, entityId: rule.id, action: 'AUTOMATION_RULE_HELD' } })).toBe(1);
-        expect(await prisma.notification.count({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_RULE_HELD' } })).toBeGreaterThanOrEqual(2);
+        const heldBells = await prisma.notification.findMany({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_RULE_HELD' }, select: { linkUrl: true } });
+        expect(heldBells.length).toBeGreaterThanOrEqual(2);
+        expect(heldBells.every((b) => b.linkUrl?.endsWith(`/t/${TAG}/automations?rule=${rule.id}`))).toBe(true);
 
         // A held rule is not run again; turning it on clears the hold, and "Run again" replays one execution.
         await expect(retriggerAutomationRule(ws.owner, rule.id, runs[0]!.id)).rejects.toMatchObject({ status: 409 });
@@ -458,8 +462,9 @@ describeFn('automations: the engine (5.1a)', () => {
         const second = await prisma.user.create({ data: { email: `admin2-${TAG}@example.test`, name: 'Ben Admin' } });
         await prisma.tenantMembership.create({ data: { tenantId: ws.tenantId, userId: second.id, role: 'ADMIN' } });
         await removeTenantMember(ws.owner, { membershipId: adminMembershipId });
-        const bells = await prisma.notification.findMany({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_AUTHOR_LEFT' }, select: { userId: true } });
+        const bells = await prisma.notification.findMany({ where: { tenantId: ws.tenantId, type: 'AUTOMATION_AUTHOR_LEFT' }, select: { userId: true, linkUrl: true } });
         expect(bells.map((b) => b.userId).sort()).toEqual([ws.owner.userId, second.id].sort());
+        expect(bells.every((b) => b.linkUrl?.endsWith(`/t/${TAG}/automations`))).toBe(true);
     });
 
     it('updates the item through the versioned write, never past a person’s change', async () => {

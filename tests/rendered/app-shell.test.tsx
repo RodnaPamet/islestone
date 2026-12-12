@@ -142,6 +142,8 @@ describe('the application shell', () => {
             // Sub-phase 4.1b: Pages, held back since 4.1a.
             ['Pages', '/t/acme/pages'],
             ['Checklists', '/t/acme/checklists'],
+            // Sub-phase 5.1b: Automations (an OWNER reads automations).
+            ['Automations', '/t/acme/automations'],
             ['Forms', '/t/acme/forms'],
             ['Views', '/t/acme/views'],
         ]);

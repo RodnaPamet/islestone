@@ -1320,6 +1320,12 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: 'automation-rules/[ruleId]/re-trigger/route.ts', method: 'POST', key: 'automations.manage', subject: 'a rule run again on an execution', fixture: 'freshExecution',
             body: (s) => ({ executionId: s.executionId }), expect: ADMIN,
         },
+        // 5.1b: "Test" writes nothing and is a reader's; the Analytics tab is a reader's.
+        {
+            route: 'automation-rules/[ruleId]/dry-run/route.ts', method: 'POST', key: 'automations.view', subject: 'a rule tested on an execution', fixture: 'freshExecution',
+            body: (s) => ({ executionId: s.executionId }), expect: AUTOMATION_VIEW,
+        },
+        { route: 'automation-analytics/route.ts', method: 'GET', key: 'automations.view', subject: "the workspace's automation analytics", fixture: 'freshExecution', expect: AUTOMATION_VIEW },
         { route: 'automation-executions/route.ts', method: 'GET', key: 'automations.view', subject: "the workspace's execution log", fixture: 'freshExecution', reveals: (s) => s.executionId!, expect: AUTOMATION_VIEW },
         { route: 'automation-executions/[executionId]/route.ts', method: 'GET', key: 'automations.view', subject: 'an execution', fixture: 'freshExecution', expect: AUTOMATION_VIEW },
         {

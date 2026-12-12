@@ -204,6 +204,20 @@ export class AutomationExecutionRepository {
         });
     }
 
+    /**
+     * The Analytics tab's read (5.1b): the window's executions, newest first,
+     * at most `take` (the caller reads one past its bound to say it was cut),
+     * codes and times only. On `(tenantId, createdAt)`.
+     */
+    static async inWindow(db: PrismaTx, tenantId: string, since: Date, take: number) {
+        return db.automationExecution.findMany({
+            where: { tenantId, createdAt: { gte: since } },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take,
+            select: { ruleId: true, status: true, failureReason: true, startedAt: true, finishedAt: true, createdAt: true },
+        });
+    }
+
     /** RUNNING executions started before `startedBefore`, with their rule's timeout, at most `take` (the watchdog). */
     static async runningSince(db: PrismaTx, tenantId: string, startedBefore: Date, take: number) {
         return db.automationExecution.findMany({

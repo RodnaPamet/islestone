@@ -145,14 +145,15 @@ export function eventFromPayload(tenantId: string, payload: unknown): Serialized
     };
 }
 
-function triggerMatches(rule: AutomationRuleRow, event: SerializedAutomationEvent): boolean {
+/** Does the rule's trigger filter pass on the event's own data? (Also "Test", 5.1b.) */
+export function triggerMatches(rule: AutomationRuleRow, event: SerializedAutomationEvent): boolean {
     const filter = rule.triggerFilterJson;
     if (filter === null || filter === undefined) return true;
     if (!isFilterGroup(filter)) return false;
     return matchesFilter(filterableData(event), filter);
 }
 
-function conditionsOf(rule: AutomationRuleRow): Record<string, string[]> | null {
+export function conditionsOf(rule: AutomationRuleRow): Record<string, string[]> | null {
     const c = rule.conditionJson;
     if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
     const out: Record<string, string[]> = {};
@@ -190,7 +191,10 @@ export async function dispatchAutomationEvent(payload: AutomationEventDispatchPa
     if (candidates.length > AUTOMATION_FANOUT_READ) {
         logger.warn('automation event matched more rules than are read', { component: 'automation', event: event.event, read: AUTOMATION_FANOUT_READ });
     }
-    const matching = candidates.slice(0, AUTOMATION_FANOUT_READ).filter((r) => triggerMatches(r, event));
+    // "Run now" on an item (5.1b) names one rule and an event made from the item, whose own
+    // fields are not the trigger's: its filter is set aside, its conditions still apply.
+    const runNow = payload.runNow === true && payload.targetRuleId !== undefined;
+    const matching = candidates.slice(0, AUTOMATION_FANOUT_READ).filter((r) => (runNow ? r.id === payload.targetRuleId : triggerMatches(r, event)));
     const mark = chainMarkOf(event.data);
     const manual = payload.triggeredBy === 'MANUAL';
     const outcomes: RunOutcome[] = [];
@@ -413,8 +417,10 @@ export async function enqueueChainedRule(tenantId: string, ruleId: string, sourc
     }
 }
 
-function ruleLink(slug: string | null): string | null {
-    return slug ? `/t/${slug}/settings` : null;
+/** The Automations page, opened on the rule (decision 639: since 5.1b the bells link to the rule, no longer to Settings). */
+function ruleLink(slug: string | null, ruleId: string | null): string | null {
+    if (!slug) return null;
+    return ruleId ? `/t/${slug}/automations?rule=${encodeURIComponent(ruleId)}` : `/t/${slug}/automations`;
 }
 
 async function ringRuleHeld(engine: RequestContext, slug: string | null, rule: AutomationRuleRow, held: AutomationRuleHold): Promise<void> {
@@ -428,7 +434,7 @@ async function ringRuleHeld(engine: RequestContext, slug: string | null, rule: A
         await runInTenantContext(engine, (db) =>
             ringAutomationManagers(db, engine.tenantId, 'AUTOMATION_RULE_HELD', {
                 body: `The rule "${rule.name}" is on hold: ${why}.`,
-                linkUrl: ruleLink(slug),
+                linkUrl: ruleLink(slug, rule.id),
                 dedupe: `${rule.id}:held:${rule.version}:${held}`,
             }),
         );
@@ -446,7 +452,7 @@ async function ringLimitReached(engine: RequestContext, slug: string | null, rul
         await runInTenantContext(engine, (db) =>
             ringAutomationManagers(db, engine.tenantId, 'AUTOMATION_LIMIT_REACHED', {
                 body,
-                linkUrl: ruleLink(slug),
+                linkUrl: ruleLink(slug, scope === 'workspace' ? null : rule.id),
                 dedupe: `${scope === 'workspace' ? 'workspace' : rule.id}:${hourStart.toISOString()}`,
             }),
         );

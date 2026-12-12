@@ -470,6 +470,8 @@ export interface AutomationEventDispatchPayload {
     targetRuleId?: string;
     triggeredBy?: 'EVENT' | 'MANUAL';
     triggeredByUserId?: string;
+    /** "Run now" on an item (5.1b): only `targetRuleId` runs, its trigger filter set aside (the event is made from the item, not emitted). */
+    runNow?: boolean;
 }
 
 /**

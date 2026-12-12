@@ -15,6 +15,8 @@
 import type { AutomationActionType, AutomationRuleHold, AutomationRuleStatus, Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
+import { recordNotice } from '@/lib/live/collector';
+import type { ChangeNotice } from '@/lib/live/notice-schema';
 
 /** At most this many rules are listed in one read (the rules page pages them in 5.1b). */
 export const AUTOMATION_RULE_LIST_MAX = 500;
@@ -76,6 +78,11 @@ export interface AutomationRuleListFilters {
     held?: boolean;
 }
 
+/** The content-free `automationRule` change notice (5.1b): the Automations page's reads hear it. */
+function ruleNotice(row: { id: string; projectId: string | null }): ChangeNotice {
+    return row.projectId ? { kind: 'automationRule', id: row.id, projectId: row.projectId } : { kind: 'automationRule', id: row.id };
+}
+
 export class AutomationRuleRepository {
     /**
      * The workspace's rule lock (`automation-rules:<tenantId>`): taken first by
@@ -87,7 +94,7 @@ export class AutomationRuleRepository {
     }
 
     static async create(db: PrismaTx, tenantId: string, actorUserId: string, data: AutomationRuleWrite): Promise<AutomationRuleRow> {
-        return db.automationRule.create({
+        const row = await db.automationRule.create({
             data: {
                 tenantId,
                 projectId: data.projectId ?? null,
@@ -109,6 +116,8 @@ export class AutomationRuleRepository {
             },
             select: RULE_SELECT,
         });
+        recordNotice(db, tenantId, ruleNotice(row));
+        return row;
     }
 
     static async getById(db: PrismaTx, tenantId: string, id: string): Promise<AutomationRuleRow | null> {
@@ -190,7 +199,9 @@ export class AutomationRuleRepository {
             data: { ...data, updatedByUserId: actorUserId, version: { increment: 1 } },
         });
         if (count === 0) return null;
-        return AutomationRuleRepository.getById(db, tenantId, id);
+        const row = await AutomationRuleRepository.getById(db, tenantId, id);
+        if (row) recordNotice(db, tenantId, ruleNotice(row));
+        return row;
     }
 
     /**
@@ -218,7 +229,26 @@ export class AutomationRuleRepository {
             where: { id, tenantId, status: 'ENABLED', heldAt: null, deletedAt: null },
             data: { heldAt: at, holdReason: reason, version: { increment: 1 } },
         });
-        return count > 0;
+        if (count === 0) return false;
+        const row = await db.automationRule.findFirst({ where: { id, tenantId }, select: { id: true, projectId: true } });
+        if (row) recordNotice(db, tenantId, ruleNotice(row));
+        return true;
+    }
+
+    /** The Analytics tab's rule counts (5.1b): live rules, those On, and those on hold. */
+    static async counts(db: PrismaTx, tenantId: string): Promise<{ total: number; enabled: number; held: number }> {
+        const [total, enabled, held] = await Promise.all([
+            db.automationRule.count({ where: { tenantId, deletedAt: null } }),
+            db.automationRule.count({ where: { tenantId, deletedAt: null, status: 'ENABLED', heldAt: null } }),
+            db.automationRule.count({ where: { tenantId, deletedAt: null, heldAt: { not: null } } }),
+        ]);
+        return { total, enabled, held };
+    }
+
+    /** Rules' names by id (the Analytics tab and an item's Activity, 5.1b), archived ones included. */
+    static async namesByIds(db: PrismaTx, tenantId: string, ids: readonly string[]): Promise<Array<{ id: string; name: string }>> {
+        if (ids.length === 0) return [];
+        return db.automationRule.findMany({ where: { tenantId, id: { in: [...ids] } }, take: ids.length, select: { id: true, name: true } });
     }
 
     /** The live rules a person created (decision 631), at most `take`. */
