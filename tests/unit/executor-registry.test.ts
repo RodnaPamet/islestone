@@ -42,6 +42,7 @@ const reg = executorRegistry as unknown as {
 describe('executorRegistry — default registrations', () => {
     it('auto-registers exactly the built-in executors at import time', () => {
         expect(reg.listRegistered().sort()).toEqual([
+            'api-key-expiry',
             'attachment-purge',
             'audit-outbox-flush',
             'automation-event-dispatch',

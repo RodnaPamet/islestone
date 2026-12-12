@@ -17,8 +17,11 @@
  * - JOB:    background job or scheduled task (purge, retention sweep)
  * - AUTOMATION: an automation rule's execution, acting as the workspace's
  *   system user with its action's keys alone (sub-phase 5.1a, decision 617)
+ * - API_KEY: a request to the public API (`/api/v1/`) with an API key, acting
+ *   for the member who made it and narrowed by its scopes and projects
+ *   (sub-phase 5.2a, decision 645)
  */
-export type ActorType = 'USER' | 'SYSTEM' | 'JOB' | 'AUTOMATION';
+export type ActorType = 'USER' | 'SYSTEM' | 'JOB' | 'AUTOMATION' | 'API_KEY';
 
 // ─── Audit Event Categories ────────────────────────────────────────
 

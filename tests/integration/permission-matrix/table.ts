@@ -205,7 +205,9 @@ export type FixtureName =
     | 'annChecklistRecordBehind'
     | 'ownChecklistRecordBehind'
     | 'freshRule'
-    | 'freshExecution';
+    | 'freshExecution'
+    | 'ownApiKey'
+    | 'othersApiKey';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations';
@@ -298,6 +300,15 @@ const MEMBER_WRITE = c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'denied');
 /** `admin.manage`, `admin.members`, `projects.archive`, `intake.manage`: OWNER and ADMIN. */
 const ADMIN = c('ok', 'ok', 'denied', 'denied', g('denied'), 'denied', 'denied');
 /** `admin.tenant_lifecycle`: OWNER only. */
+/**
+ * API keys (sub-phase 5.2a, decision 646): Owners, Admins and Members create and manage their own; a Viewer
+ * and a Guest hold neither key. `member-no-edit` keeps its Member base's `api_keys.create`.
+ */
+const API_KEYS = c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'denied');
+/** Every person's keys, or another person's (decision 646: `api_keys.manage`, Owners and Admins): refused past the route's key, audited. */
+const API_KEYS_MANAGE = c('ok', 'ok', 'refused', 'denied', g('denied'), 'refused', 'denied');
+/** Replacing another person's key: only the key's own person replaces it, so the key is a 404 to everyone else. */
+const API_KEY_OTHERS_REPLACE = c('hidden', 'hidden', 'hidden', 'denied', g('denied'), 'hidden', 'denied');
 const OWNER_ONLY = c('ok', 'denied', 'denied', 'denied', g('denied'), 'denied', 'denied');
 /** `intake.view` / `intake.triage`: OWNER, ADMIN, MEMBER and the narrowed member. */
 const INTAKE = c('ok', 'ok', 'ok', 'denied', g('denied'), 'ok', 'denied');
@@ -824,6 +835,14 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
     ],
 
     'admin-security': [
+        // Sub-phase 5.2a (decision 646): the caller's own API keys under api_keys.create; every person's under api_keys.manage.
+        { route: 'api-keys/route.ts', method: 'GET', key: 'api_keys.create', subject: "the caller's own API keys", fixture: 'ownApiKey', reveals: (s) => s.keyId!, expect: API_KEYS },
+        { route: 'api-keys/route.ts', method: 'GET', key: 'api_keys.create', subject: "every person's API keys (api_keys.manage)", fixture: 'othersApiKey', query: () => ({ all: 'true' }), reveals: (s) => s.keyId!, expect: API_KEYS_MANAGE },
+        { route: 'api-keys/route.ts', method: 'POST', key: 'api_keys.create', subject: 'a new API key', body: (s) => ({ name: `Key ${s.seq}`, scopes: ['workspace:read'] }), expect: API_KEYS },
+        { route: 'api-keys/[keyId]/route.ts', method: 'DELETE', key: 'api_keys.create', subject: "the caller's own API key", fixture: 'ownApiKey', expect: API_KEYS },
+        { route: 'api-keys/[keyId]/route.ts', method: 'DELETE', key: 'api_keys.create', subject: "another person's API key (api_keys.manage)", fixture: 'othersApiKey', expect: API_KEYS_MANAGE },
+        { route: 'api-keys/[keyId]/replace/route.ts', method: 'POST', key: 'api_keys.create', subject: "the caller's own API key replaced", fixture: 'ownApiKey', body: () => ({}), expect: API_KEYS },
+        { route: 'api-keys/[keyId]/replace/route.ts', method: 'POST', key: 'api_keys.create', subject: "another person's API key replaced", fixture: 'othersApiKey', body: () => ({}), expect: API_KEY_OTHERS_REPLACE },
         { route: 'admin/invites/route.ts', method: 'GET', key: 'admin.members', subject: 'the pending invites', expect: ADMIN },
         { route: 'admin/invites/route.ts', method: 'POST', key: 'admin.members', subject: 'a new invite', body: (s) => ({ email: `invitee-${s.seq}@example.test`, role: 'MEMBER' }), expect: ADMIN },
         { route: 'admin/invites/[inviteId]/route.ts', method: 'DELETE', key: 'admin.members', subject: 'a fresh invite', fixture: 'freshInvite', expect: ADMIN },
@@ -1432,5 +1451,11 @@ export function guestTripwire(state: GuestRuleState, pinnedSha: string, cells: r
  * this value without rewriting the guest cells: it is the tripwire. (What a
  * guest HOLDS is the `guestHoldsNothing` signal, read from the running
  * permission code, not hashed.)
+ *
+ * Re-pinned once by sub-phase 5.2a: an API key limited to projects
+ * (decision 648) narrows a workspace-wide member's visibility to its
+ * projects; the guest path and its empty grant are unchanged, and the guest
+ * cells were read again against it (a guest holds no `api_keys` key, so it
+ * mints no key, and a key of a guest would see no project).
  */
-export const PRE_8_4_VISIBILITY_SHA = '639c2f460d458db8e1b353b07a987b28fc80ddd7320bedbf7bbd624f1f329966';
+export const PRE_8_4_VISIBILITY_SHA = '5642bf765d138ca54e1ea0c39cabea94f54559fb61ff9aa73acb3236d75aa684';

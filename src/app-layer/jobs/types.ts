@@ -300,6 +300,11 @@ export interface NotificationPurgePayload {
  * The Monday timesheet reminder (sub-phase 3.4c, owner decision 276): every
  * live workspace with approval on, or the one named.
  */
+/** API key expiry reminders (sub-phase 5.2a): daily, every live workspace; `tenantId` narrows a manual run. */
+export interface ApiKeyExpiryPayload {
+    tenantId?: string;
+}
+
 export interface TimesheetReminderPayload {
     tenantId?: string;
 }
@@ -540,6 +545,7 @@ export interface JobPayloadMap {
     'notification-digest': NotificationDigestPayload;
     'notification-purge': NotificationPurgePayload;
     'timesheet-reminder': TimesheetReminderPayload;
+    'api-key-expiry': ApiKeyExpiryPayload;
     'search-index-rebuild': SearchIndexRebuildPayload;
     'rich-text-conversion': RichTextConversionPayload;
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
@@ -706,6 +712,14 @@ export const JOB_DEFAULTS: Record<JobName, {
     },
     'notification-purge': {
         // Two attempts: a retry deletes only what is still past its window.
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'api-key-expiry': {
+        // Two attempts: a retry writes only the bells still missing (each is
+        // deduplicated per key and expiry).
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,

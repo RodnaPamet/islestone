@@ -3,7 +3,7 @@ import type { NextRequest } from 'next/server';
 
 import { getSessionOrThrow } from '@/lib/auth/session';
 import { assertWorkspaceMfaSatisfied } from '@/lib/auth/workspace-mfa-gate';
-import { badRequest, notFound } from '@/lib/errors/types';
+import { badRequest, notFound, unauthorized } from '@/lib/errors/types';
 import { mergeRequestContext } from '@/lib/observability/context';
 import { logger } from '@/lib/observability/logger';
 import { getOrgPermissions } from '@/lib/permissions';
@@ -20,8 +20,11 @@ import type { OrgContext, RequestContext } from './types';
  * workspace MFA check in BOTH this file and the page-side twin
  * (`src/lib/server/tenant-context.server.ts`). The other gates
  * inflect-compliance runs here wait for their sub-phases, and land in both
- * files together: API-key authentication with its tenant-slug check (5.2),
- * and the SSO session scope, the Entra gate and "Enforce SSO" (8.3).
+ * files together: the SSO session scope, the Entra gate and "Enforce SSO"
+ * (8.3). API keys (5.2a) never reach these builders: an API key calls the
+ * public API (`/api/v1/`, `src/lib/api/v1/context.ts`), and a request to the
+ * internal API that carries one is a 401 here as at the edge (decision 641;
+ * ADR 0004 item 15: a Bearer key never falls back to the cookie).
  */
 
 /**
@@ -47,6 +50,13 @@ export async function getTenantCtx(
     params: { tenantSlug: string },
     req?: NextRequest
 ): Promise<RequestContext> {
+    // Decision 641: the internal API refuses an API key, whatever cookie rides
+    // beside it (the edge refuses it first; this holds a caller the edge did
+    // not see, such as a test calling the handler).
+    const auth = req?.headers.get('authorization') ?? null;
+    if (auth && /^bearer\s+islk_/i.test(auth.trim())) {
+        throw unauthorized('An API key calls the public API at /api/v1/, not this one.');
+    }
     const session = await getSessionOrThrow();
     const requestId = getRequestId(req);
 

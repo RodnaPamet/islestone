@@ -22,6 +22,7 @@ import { SCHEDULED_JOBS } from '@/app-layer/jobs/schedules';
  * from this list rather than a literal.
  */
 const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
+    'api-key-expiry',
     'attachment-purge',
     'audit-outbox-flush',
     'automation-execution-purge',

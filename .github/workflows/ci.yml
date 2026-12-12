@@ -97,6 +97,10 @@ jobs:
       # The plain-ESM script tests (tests/unit/**/*.test.mjs) run under node --test,
       # which Jest's projects do not match.
       - run: npm run test:scripts
+      # The public API's OpenAPI document (sub-phase 5.2a, owner decision 644): the committed
+      # public/api/v1/openapi.json must be a fresh build of V1_ROUTES and its schemas, byte for byte.
+      - name: The committed OpenAPI document is a fresh build
+        run: npm run openapi:v1 -- --check
 
   integration-shard:
     name: Integration (shard ${{ matrix.shard }}/2)

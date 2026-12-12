@@ -1597,6 +1597,29 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'analytics.view',
         note: 'The 50, 85 and 95 percent likely dates of a scope\'s open items, the chance by its due date and its own record (decisions 318 to 325).',
     },
+    // ── API keys (sub-phase 5.2a; owner decisions 645 to 651) ─────────
+    // api_keys.create on every route: one's own keys. The usecase asks
+    // api_keys.manage for every key (`?all=true`) and for revoking another
+    // person's key, audited AUTHZ_DENIED when refused. manage never stands
+    // without create (custom-roles.ts refuses the save).
+    {
+        path: new RegExp(`^${T}\\/api-keys$`),
+        methods: ['GET', 'POST'],
+        permission: 'api_keys.create',
+        note: "One's own API keys (every key with ?all=true, api_keys.manage asked in the usecase), and make one (a person only; the secret answered once).",
+    },
+    {
+        path: new RegExp(`^${T}\\/api-keys\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'api_keys.create',
+        note: "Revoke a key: one's own, or another person's with api_keys.manage (asked and audited in the usecase).",
+    },
+    {
+        path: new RegExp(`^${T}\\/api-keys\\/[^\\/]+\\/replace$`),
+        methods: ['POST'],
+        permission: 'api_keys.create',
+        note: '"Replace key": one\'s own live key; the old one expires 24 hours later (decision 649).',
+    },
     // ── Dashboards (sub-phase 3.6d; owner decisions 326 to 329) ──────
     // analytics.view on every route; the usecase asks analytics.share for a shared
     // dashboard and admits only its creator to change one (audited when refused).

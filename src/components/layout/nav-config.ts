@@ -94,6 +94,31 @@ export function mayOpenSettings(perms: PermissionSet, membershipRole: Role | und
     return perms.admin.view === true && membershipOpensAdminConsole(membershipRole);
 }
 
+/** Settings → API keys (5.2a, decision 651): the one Settings page with a gate of its own. */
+export const SETTINGS_API_KEYS_PATH = '/settings/api-keys';
+
+/**
+ * Whether the signed-in member may open Settings → API keys (5.2a; decision
+ * 651; the map's rule 28): `api_keys.create` (their own keys) or
+ * `api_keys.manage` (every key). No membership-role term: the key routes sit
+ * at `/api/t/<slug>/api-keys`, outside `/admin`. Never a widened
+ * `mayOpenSettings`; the page asks the same on the server.
+ */
+export function mayOpenApiKeySettings(perms: PermissionSet): boolean {
+    return perms.api_keys?.create === true || perms.api_keys?.manage === true;
+}
+
+/**
+ * Where the gear and the palette's Settings row lead (5.2a, decision 651):
+ * Settings under `mayOpenSettings`, else Settings → API keys under
+ * `mayOpenApiKeySettings`, else nowhere (no gear, no row).
+ */
+export function settingsLandingOf(perms: PermissionSet, membershipRole: Role | undefined): string | null {
+    if (mayOpenSettings(perms, membershipRole)) return NAV_PATHS.settings;
+    if (mayOpenApiKeySettings(perms)) return SETTINGS_API_KEYS_PATH;
+    return null;
+}
+
 export interface NavItemDef {
     /** Which route this is; its test id is `nav-<key>`. */
     key: NavRouteKey;
@@ -232,6 +257,13 @@ export function useMayOpenSettings(): boolean {
     const perms = usePermissions();
     const { membershipRole } = useTenantContext();
     return mayOpenSettings(perms, membershipRole);
+}
+
+/** Where the current member's gear and palette row lead, or null (see `settingsLandingOf`). */
+export function useSettingsLanding(): string | null {
+    const perms = usePermissions();
+    const { membershipRole } = useTenantContext();
+    return settingsLandingOf(perms, membershipRole);
 }
 
 /**

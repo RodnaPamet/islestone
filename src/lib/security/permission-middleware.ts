@@ -27,10 +27,12 @@
  * codebase.
  *
  * Copied from inflect-compliance `src/lib/security/permission-middleware.ts`
- * at 5528464fc54a8681956f3b9ce23ca9c075f0420e. The per-request coarse-tier
- * raise for API keys (`raiseApiKeyCoarseTier`) returns with API keys in
- * sub-phase 5.2; until then the handler receives the resolved context as
- * is.
+ * at 5528464fc54a8681956f3b9ce23ca9c075f0420e. inflect's per-request
+ * coarse-tier raise for API keys (`raiseApiKeyCoarseTier`) is not ported
+ * (sub-phase 5.2a, the map's rule 13): a key never reaches a route this
+ * wraps (`/api/t/**` refuses a key, decision 641), and on `/api/v1/` a key's
+ * coarse flags come from its intersected set (`coarseFlagsForKey`). The handler
+ * receives the resolved context as is.
  */
 
 import type { NextRequest, NextResponse } from 'next/server';
@@ -196,11 +198,9 @@ export function requirePermission<
             path: safePath(req),
         });
 
-        // Sub-phase 5.2 raises an API key's coarse tier here for this request
-        // (`raiseApiKeyCoarseTier`); a session context passes unchanged.
-        const handlerCtx = ctx;
-
-        return handler(req, { ...routeArgs, params: resolvedParams }, handlerCtx) as Promise<TResponse>;
+        // No coarse-tier raise (sub-phase 5.2a, rule 13): only a session
+        // reaches here, and its context passes unchanged.
+        return handler(req, { ...routeArgs, params: resolvedParams }, ctx) as Promise<TResponse>;
     };
 }
 

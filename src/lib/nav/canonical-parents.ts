@@ -69,6 +69,7 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     '/settings/notifications': { href: '/settings', label: 'Settings' },
     // Sub-phase 2.7e. A project's lists fall back to the project.
     '/settings/recipient-lists': { href: '/settings', label: 'Settings' },
+    '/settings/api-keys': { href: '/settings', label: 'Settings' },
     '/projects/[projectKey]/recipient-lists': { href: '/projects/[projectKey]', label: 'Project' },
     // Sub-phase 3.2b: a goal's page falls back to Goals, an initiative's to Initiatives.
     '/roadmap/goals/[goalId]': { href: '/roadmap/goals', label: 'Goals' },

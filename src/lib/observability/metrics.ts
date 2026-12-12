@@ -1186,6 +1186,7 @@ export function startCollabConnectionsReporting(source: () => { page: number; it
 let _liveNotices: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveStreamCloses: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _apiKeyRefusals: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveRefetches: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _liveStreamsGaugeRegistered = false;
 let _liveStreamsSource: (() => number) | null = null;
@@ -1265,4 +1266,21 @@ export function startLiveStreamsReporting(source: () => number): void {
             if (read) result.observe(read());
         });
     });
+}
+
+/**
+ * A presented API key that could not be used (sub-phase 5.2a; docs/porting/
+ * maps/5.2.md, "Privacy, audit and encryption"): an unknown, revoked or
+ * expired key, a deleted workspace or a member who is not active. Each is a
+ * 401 with no audit row (an unknown key names no workspace); this is the one
+ * place they are counted. By reason only, never a key, a prefix or a workspace.
+ */
+export function recordApiKeyRefusal(reason: string): void {
+    if (!_apiKeyRefusals) {
+        _apiKeyRefusals = getMeter().createCounter('api.key_refusals', {
+            description: 'API keys refused at the public API, by reason',
+            unit: '1',
+        });
+    }
+    _apiKeyRefusals.add(1, { reason });
 }

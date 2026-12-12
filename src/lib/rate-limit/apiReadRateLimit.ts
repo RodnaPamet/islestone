@@ -28,7 +28,7 @@ import { NextResponse } from 'next/server';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 import { env } from '@/env';
-import { API_READ_LIMIT } from '@/lib/security/rate-limit';
+import { API_READ_LIMIT, type RateLimitConfig } from '@/lib/security/rate-limit';
 import { edgeLogger } from '@/lib/observability/edge-logger';
 
 // ─── Exclusions ─────────────────────────────────────────────────────
@@ -95,7 +95,9 @@ export function extractTenantSlug(pathname: string): string | null {
 
 const _memoryCache = new Map<string, { count: number; resetAt: number }>();
 
-let _limiter: Ratelimit | null = null;
+let _redis: Redis | null = null;
+/** One Upstash limiter per budget (the read tier's, and since 5.2a the API key containment bucket's). */
+const _limiters = new Map<string, Ratelimit>();
 let _initialized = false;
 
 function init() {
@@ -103,20 +105,12 @@ function init() {
     _initialized = true;
     if (env.RATE_LIMIT_MODE !== 'upstash') return;
     try {
-        const redis = new Redis({
+        _redis = new Redis({
             // Through the env module, not `Redis.fromEnv()`, which reads
             // `process.env` itself (Islestone's env rule). In production,
             // `src/env.ts` refuses `upstash` without both values (issue #17).
             url: env.UPSTASH_REDIS_REST_URL ?? '',
             token: env.UPSTASH_REDIS_REST_TOKEN ?? '',
-        });
-        _limiter = new Ratelimit({
-            redis,
-            limiter: Ratelimit.slidingWindow(
-                API_READ_LIMIT.maxAttempts,
-                `${API_READ_LIMIT.windowMs} ms`,
-            ),
-            prefix: 'rl:api-read',
         });
     } catch (err) {
         edgeLogger.error('Failed to initialize Upstash for API read rate limit', {
@@ -124,6 +118,21 @@ function init() {
             err: String(err),
         });
     }
+}
+
+function limiterFor(config: RateLimitConfig): Ratelimit | null {
+    if (!_redis) return null;
+    const id = `${config.maxAttempts}:${config.windowMs}`;
+    let limiter = _limiters.get(id);
+    if (!limiter) {
+        limiter = new Ratelimit({
+            redis: _redis,
+            limiter: Ratelimit.slidingWindow(config.maxAttempts, `${config.windowMs} ms`),
+            prefix: config === API_READ_LIMIT ? 'rl:api-read' : `rl:api-read:${id}`,
+        });
+        _limiters.set(id, limiter);
+    }
+    return limiter;
 }
 
 function getClientIp(req: NextRequest): string {
@@ -159,19 +168,19 @@ interface ReadCheck {
     retryAfter: number;
 }
 
-function checkMemory(key: string): ReadCheck {
+function checkMemory(key: string, config: RateLimitConfig): ReadCheck {
     const now = Date.now();
     let record = _memoryCache.get(key);
     if (!record || now > record.resetAt) {
-        record = { count: 0, resetAt: now + API_READ_LIMIT.windowMs };
+        record = { count: 0, resetAt: now + config.windowMs };
     }
     record.count++;
     _memoryCache.set(key, record);
-    const remaining = Math.max(0, API_READ_LIMIT.maxAttempts - record.count);
-    const ok = record.count <= API_READ_LIMIT.maxAttempts;
+    const remaining = Math.max(0, config.maxAttempts - record.count);
+    const ok = record.count <= config.maxAttempts;
     return {
         ok,
-        limit: API_READ_LIMIT.maxAttempts,
+        limit: config.maxAttempts,
         remaining,
         reset: record.resetAt,
         retryAfter: ok ? 0 : Math.max(1, Math.ceil((record.resetAt - now) / 1000)),
@@ -184,7 +193,8 @@ function checkMemory(key: string): ReadCheck {
 export function _clearApiReadRateLimitMemory(): void {
     _memoryCache.clear();
     _initialized = false;
-    _limiter = null;
+    _redis = null;
+    _limiters.clear();
 }
 
 /**
@@ -217,19 +227,26 @@ export async function checkApiReadRateLimit(
     req: NextRequest,
     userId: string | null,
     tenantSlug: string | null,
+    /**
+     * The budget, the read tier's by default. Sub-phase 5.2a passes
+     * `API_KEY_IP_LIMIT` for the containment bucket of key-bearing `/api/v1/`
+     * requests (owner decision 650: 600 a minute per address).
+     */
+    config: RateLimitConfig = API_READ_LIMIT,
 ): Promise<ApiReadRateLimitResult> {
     if (isBypassed()) return { ok: true };
 
     init();
     const ip = getClientIp(req);
     const key = buildKey(tenantSlug, ip, userId);
+    const limiter = env.RATE_LIMIT_MODE === 'upstash' ? limiterFor(config) : null;
 
     let check: ReadCheck;
     try {
-        if (env.RATE_LIMIT_MODE !== 'upstash' || !_limiter) {
-            check = checkMemory(key);
+        if (!limiter) {
+            check = checkMemory(key, config);
         } else {
-            const r = await _limiter.limit(key);
+            const r = await limiter.limit(key);
             check = {
                 ok: r.success,
                 limit: r.limit,

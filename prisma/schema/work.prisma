@@ -137,6 +137,8 @@ model Project {
   timeEntries          TimeEntry[]
   /// The project's billable rates (3.4d; decision 272).
   billableRates        BillableRate[]
+  // Sub-phase 5.2a: the API keys limited to this project (decision 648).
+  apiKeyProjects       TenantApiKeyProject[]
   /// The project's page tree (4.1a, decision 341); cascades with the purge.
   pages                Page[]
   /// The project's checklists (4.5a); cascade with the purge.
@@ -144,7 +146,7 @@ model Project {
   /// The project's checklist records (4.5b); cascade with the purge.
   checklistRecords     ChecklistRecord[]
   /// The project's automation rules (5.1a, decision 616); cascade with the purge.
-  automationRule      AutomationRule[]
+  automationRule       AutomationRule[]
 
   @@unique([id, tenantId])
   /// Target of WorkItem's composite FK: an item's team is its project's team.

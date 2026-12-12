@@ -8,7 +8,7 @@ import { Tooltip } from '@inflect/ui/components/ui/tooltip';
 import { useCommandPalette } from '@/components/command-palette/command-palette-provider';
 import { Gear, Menu3, UserArrowRight } from '@inflect/ui/components/ui/icons/nucleo';
 import { cn } from '@inflect/ui/lib/cn';
-import { NAV_PATHS, useMayOpenSettings, useNavSections } from './nav-config';
+import { useNavSections, useSettingsLanding } from './nav-config';
 import { NavItem } from './nav-item';
 import { NavSection } from './nav-section';
 import { useSidebarCollapsed } from './sidebar-collapse-context';
@@ -46,7 +46,7 @@ export function SidebarContent({ user, onLogout, onNavClick, onToggleCollapse }:
     const tRoles = useTranslations('roles');
     const tenant = useTenantContext();
     const tenantHref = useTenantHref();
-    const mayOpenSettings = useMayOpenSettings();
+    const settingsLanding = useSettingsLanding();
     const sections = useNavSections();
     const { open: openPalette } = useCommandPalette();
     // Icon-rail mode (desktop). The mobile drawer's provider always reports
@@ -218,11 +218,13 @@ export function SidebarContent({ user, onLogout, onNavClick, onToggleCollapse }:
                         {/* `admin.view` AND the membership's own role, as the
                             edge reads it: a custom role's `admin.view` on a
                             Member or Viewer membership does not open Settings
-                            (`mayOpenSettings`). */}
-                        {mayOpenSettings && (
+                            (`mayOpenSettings`). A holder of an `api_keys` key
+                            alone is led to Settings → API keys (5.2a,
+                            `settingsLandingOf`). */}
+                        {settingsLanding !== null && (
                             <Tooltip content={tn('settings')} side={collapsed ? 'right' : 'top'}>
                                 <Link
-                                    href={tenantHref(NAV_PATHS.settings)}
+                                    href={tenantHref(settingsLanding)}
                                     aria-label={tn('settings')}
                                     id="settings-icon-link"
                                     data-testid="nav-settings-icon"

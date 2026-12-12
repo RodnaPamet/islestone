@@ -25,6 +25,7 @@ import type { PrismaClient } from '@prisma/client';
 import { __awaitAuditFlushesInFlight, flushAllAuditStreams, streamAuditEvent } from '@/app-layer/events/audit-stream';
 import type { RequestContext } from '@/app-layer/types';
 import { createProject } from '@/app-layer/usecases/project';
+import { generateApiKey } from '@/lib/auth/api-key-auth';
 
 const getTenantCtxMock = jest.fn<Promise<RequestContext>, [unknown, unknown]>();
 jest.mock('@/app-layer/context', () => ({
@@ -130,6 +131,27 @@ async function approvalOn(direct: PrismaClient, w: PerfWorld): Promise<void> {
 
 /** One submitted week of the heavy member per run (and the warm-up), for the approver to decide; their ids by run. */
 const submittedSheets = new Map<number, string>();
+
+/** The heavy member's API key (5.2a): made on the direct connection, its secret kept for the scenario's header. */
+const PERF_API_KEY = generateApiKey();
+const PERF_API_KEY_ID = 'perf-api-key-5-2a';
+
+async function heavyMemberApiKey(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    await direct.$executeRawUnsafe(
+        `INSERT INTO "TenantApiKey" ("id", "tenantId", "userId", "createdByUserId", "name", "keyPrefix", "keyHash", "scopes", "limitedToProjects", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $3, 'Perf', $4, $5, ARRAY['work_items:read'], false, now(), now())
+         ON CONFLICT ("id") DO NOTHING`,
+        PERF_API_KEY_ID,
+        w.tenantId,
+        w.heavyUserId,
+        PERF_API_KEY.keyPrefix,
+        PERF_API_KEY.keyHash,
+    );
+}
+
+async function removeHeavyMemberApiKey(direct: PrismaClient): Promise<void> {
+    await direct.$executeRawUnsafe(`DELETE FROM "TenantApiKey" WHERE "id" = $1`, PERF_API_KEY_ID);
+}
 async function heavyMemberSubmittedWeeks(direct: PrismaClient, w: PerfWorld): Promise<void> {
     await approvalOn(direct, w);
     // Written once: the waiting weeks' read lists them, the approval decides them.
@@ -295,6 +317,20 @@ const SCENARIOS: Scenario[] = [
     // The list's reads (the list, a board column, My Work and the two live reads below) each read the paperclip's
     // count after the page: one grouped statement over the page's ids (owner decision 517 raised these five from 8 to 9).
     { name: 'list: one project, first page', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.projectId}&limit=50`, budget: 9 },
+    // Sub-phase 5.2a (docs/porting/maps/5.2.md, "Performance"): the public API's list is the internal list's plus the
+    // key's verification, one statement (the key by its hash joined with its membership; its last use is stamped at
+    // most once a minute, by the warm-up run here).
+    {
+        name: 'api v1: one project, first page, by an API key',
+        file: 'src/app/api/v1/work-items/route.ts',
+        method: 'GET',
+        path: (w) => `/work-items?projectId=${w.projectId}&limit=50`,
+        headers: () => ({ authorization: `Bearer ${PERF_API_KEY.plaintext}` }),
+        setup: heavyMemberApiKey,
+        teardown: removeHeavyMemberApiKey,
+        budget: 10,
+        answers: (b) => (JSON.parse(b) as { items: unknown[] }).items.length > 0,
+    },
     { name: 'board: one column of the large project', file: `${ROUTES}/work-items/route.ts`, method: 'GET', path: (w) => `/work-items?projectId=${w.bigProjectId}&stateId=${w.stateId}&limit=50`, budget: 9 },
     { name: 'search: the command palette', file: `${ROUTES}/search/route.ts`, method: 'GET', path: () => `/search?q=${encodeURIComponent('задачата проекта')}&limit=20`, budget: 6 },
     // The palette's Pages group (4.1f), a route of its own so `/search` keeps its 6: the binding, the titles, the
