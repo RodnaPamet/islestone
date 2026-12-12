@@ -160,6 +160,8 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // ratcheted as enums land.
         const enums = schemaEnums();
         expect(enums.map((e) => e.name).sort()).toEqual([
+            // Sub-phase 5.2a: API keys.
+            'ApiKeyRevokedReason',
             // Sub-phase 4.4a: files.
             'AttachmentParent',
             'AttachmentPlacement',
@@ -260,8 +262,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // AttachmentPlacement +1, NotificationType +1 and EmailNotificationType +1 (4.5c);
         // CanvasKind 2 (4.6a); NotificationType +4, EmailNotificationType +1,
         // AutomationRuleStatus 4, AutomationRuleHold 3, AutomationActionType 5,
-        // AutomationExecutionStatus 7 and AutomationExecutionCause 3 (5.1a).
-        expect(values).toBe(259);
+        // AutomationExecutionStatus 7 and AutomationExecutionCause 3 (5.1a);
+        // NotificationType +2 and ApiKeyRevokedReason 4 (5.2a).
+        expect(values).toBe(265);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

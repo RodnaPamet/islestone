@@ -54,12 +54,22 @@ export interface RequestContext {
     appPermissions: PermissionSet;
 
     /**
-     * The API key that authenticated the request. Always undefined until
-     * sub-phase 5.2 ports API keys; the policies and the MFA usecases that
-     * refuse a credential-borne context already read it, so they need no
-     * second edit then.
+     * The API key that authenticated the request (sub-phase 5.2a): set only on
+     * a public API request (`/api/v1/`, `withApiKey`), whose context acts for
+     * the key's member (decision 645) with `actorType: 'API_KEY'`. The policies
+     * and the MFA usecases that refuse a credential-borne context read it
+     * (`actsAsPerson`), and every audit entry the request writes carries it
+     * (`withApiKeyStamp`).
      */
     apiKeyId?: string;
+
+    /**
+     * The projects an API key is limited to (decision 648), set only when the
+     * key is limited: `resolveProjectVisibility` keeps the member's visible
+     * projects that are among them, so a key whose projects are all gone sees
+     * none. Absent for every other context.
+     */
+    apiKeyProjectIds?: readonly string[];
 
     /**
      * Set only on an automation execution's context (sub-phase 5.1a, owner

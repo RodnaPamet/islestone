@@ -42,12 +42,21 @@ export async function visibleProjects(ctx: RequestContext, _db?: PrismaTx): Prom
     return resolveProjectVisibility(ctx);
 }
 
-/** The synchronous part of {@link visibleProjects}, for tests and pure callers. */
-export function resolveProjectVisibility(ctx: Pick<RequestContext, 'role' | 'membershipRole'>): ProjectVisibility {
+/**
+ * The synchronous part of {@link visibleProjects}, for tests and pure callers.
+ *
+ * An API key limited to projects (sub-phase 5.2a, owner decision 648) narrows
+ * the member's visibility to its projects: never wider than the member's, and
+ * a key whose projects are all gone sees none, never every one.
+ */
+export function resolveProjectVisibility(ctx: Pick<RequestContext, 'role' | 'membershipRole' | 'apiKeyProjectIds'>): ProjectVisibility {
     const own = ctx.membershipRole ?? ctx.role;
-    if (ALL_PROJECT_ROLES.has(ctx.role) && ALL_PROJECT_ROLES.has(own)) return { kind: 'ALL' };
+    if (ALL_PROJECT_ROLES.has(ctx.role) && ALL_PROJECT_ROLES.has(own)) {
+        return ctx.apiKeyProjectIds === undefined ? { kind: 'ALL' } : { kind: 'GRANTED', projectIds: [...ctx.apiKeyProjectIds] };
+    }
     // GUEST, or a role this code does not know: the granted projects only.
-    // No grant table exists before 8.4, so the grant is empty.
+    // No grant table exists before 8.4, so the grant is empty (and a key of
+    // such a member, limited or not, sees no project either).
     return { kind: 'GRANTED', projectIds: [] };
 }
 

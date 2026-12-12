@@ -57,6 +57,7 @@ import { clearPersonValuesInTx } from './custom-field';
 import { GoalRepository } from '../repositories/GoalRepository';
 import { InitiativeRepository } from '../repositories/InitiativeRepository';
 import { deletePersonalDashboardsOfRemovedMember } from './dashboard';
+import { revokeApiKeysOfRemovedMember } from './api-keys';
 import { stopTimerOfRemovedMemberInTx } from './time-entry';
 import { WorkItemTemplateRepository } from '../repositories/TemplateRepository';
 import { clearSignOffsOfRemovedMemberInTx, emitSignOffRings, type SignOffRing } from './checklist-record';
@@ -754,6 +755,12 @@ export async function removeTenantMember(
         // ("Created by a former member"). After the membership's lock, so a dashboard a
         // create was writing as the lock was taken is deleted too.
         await deletePersonalDashboardsOfRemovedMember(db, ctx, membership.id, membership.userId);
+
+        // Sub-phase 5.2a (decision 645): every live API key of theirs is revoked
+        // `MEMBER_REMOVED`. After the membership's lock, so a key a create was
+        // writing as the lock was taken (it reads its person `FOR KEY SHARE`) is
+        // revoked too; the rows stay for the audit trail.
+        await revokeApiKeysOfRemovedMember(db, ctx, membership.userId);
 
         // Sub-phase 3.4b: their running timer stops and is recorded (the map's rule); their
         // entries stay, kept for the workspace's life (decision 277), audited in time-entry.ts.

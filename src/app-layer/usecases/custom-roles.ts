@@ -208,6 +208,7 @@ export async function createCustomRole(ctx: RequestContext, input: CreateCustomR
     // A role may not contain more authority than its author holds.
     assertGrantWithinOwnAuthority(ctx, input.grantsJson, input.baseRole);
     assertAdminBaseOnlyPermissions(input.grantsJson, input.baseRole);
+    assertApiKeysManageWithCreate(input.grantsJson, input.baseRole);
 
     return runInTenantContext(ctx, async (db) => {
         // Check for a duplicate name among the tenant's LIVE roles.
@@ -354,6 +355,10 @@ export async function updateCustomRole(
         // refused for a grant the rename does not touch.
         if (input.grantsJson !== undefined || input.baseRole !== undefined) {
             assertAdminBaseOnlyPermissions(
+                input.grantsJson !== undefined ? input.grantsJson : existing.grantsJson,
+                input.baseRole !== undefined ? input.baseRole : existing.baseRole,
+            );
+            assertApiKeysManageWithCreate(
                 input.grantsJson !== undefined ? input.grantsJson : existing.grantsJson,
                 input.baseRole !== undefined ? input.baseRole : existing.baseRole,
             );
@@ -537,6 +542,26 @@ function assertAdminBaseOnlyPermissions(grantsJson: unknown, baseRole: Role): vo
             `Only a custom role based on Admin can hold: ${refused.join(', ')}. Switch them off, or base the role on Admin.`,
             { reason: PERMISSION_NEEDS_ADMIN_BASE, permissions: refused },
         );
+    }
+}
+
+/** The refusal of `assertApiKeysManageWithCreate` (sub-phase 5.2a). */
+export const API_KEYS_MANAGE_NEEDS_CREATE = 'API_KEYS_MANAGE_NEEDS_CREATE' as const;
+
+/**
+ * `api_keys.manage` never stands without `api_keys.create` (sub-phase 5.2a;
+ * docs/porting/maps/5.2.md, the `api-keys` route row). The key routes take
+ * `api_keys.create` and ask `manage` in the usecase for another person's key,
+ * so a role holding `manage` alone would be refused at the route for the very
+ * page `manage` is for. Every built-in role that holds `manage` holds both;
+ * a custom role's save that would hold `manage` alone is refused.
+ */
+function assertApiKeysManageWithCreate(grantsJson: unknown, baseRole: Role): void {
+    const set = parsePermissionsJson(grantsJson, baseRole);
+    if (set.api_keys.manage && !set.api_keys.create) {
+        throw badRequest('A role that manages every API key must also create its own: switch on "Create API keys", or switch off "Manage API keys".', {
+            reason: API_KEYS_MANAGE_NEEDS_CREATE,
+        });
     }
 }
 

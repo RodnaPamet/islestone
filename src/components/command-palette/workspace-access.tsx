@@ -10,8 +10,9 @@
  * (`RegisterPaletteWorkspaceAccess`, mounted by `AppShell`), as the assistant
  * launcher registers its presence (`assistant-open-context.tsx`). The answer
  * is `mayOpenSettings` from `@/components/layout/nav-config`, the rule the
- * sidebar's gear and the Settings page itself apply; nothing here restates
- * it.
+ * sidebar's gear and the Settings page itself apply, and since 5.2a
+ * `settingsLandingOf` (a holder of an `api_keys` key alone is led to
+ * Settings → API keys, decision 651); nothing here restates either.
  *
  * It is keyed by workspace slug, and the palette uses it only for the
  * workspace in the URL: during a switch, a stale answer for the previous
@@ -32,12 +33,14 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { mayReadPagesOf, timeLandingOf, useMayOpenSettings, useMayOpenTime } from '@/components/layout/nav-config';
+import { mayReadPagesOf, timeLandingOf, useMayOpenTime, useSettingsLanding } from '@/components/layout/nav-config';
 import { usePermissions, useTenantContext } from '@/lib/tenant-context-provider';
 
 export interface PaletteWorkspaceAccess {
     tenantSlug: string;
     mayOpenSettings: boolean;
+    /** Where the Settings row leads (the gear's `settingsLandingOf`, 5.2a): Settings, Settings → API keys, or none. */
+    settingsLanding?: string | null;
     /** The Time entry's rule (the sidebar's): `time.track`, `time.approve` or (3.4d) `time.view`. */
     mayOpenTime?: boolean;
     /** Where the Time entry opens (the sidebar's `timeLandingOf`): My time, or Time totals for a `time.view` holder alone. */
@@ -88,7 +91,8 @@ export function usePaletteWorkspaceAccess(tenantSlug: string | null): PaletteWor
 export function RegisterPaletteWorkspaceAccess() {
     const setAccess = useContext(PaletteWorkspaceAccessContext)?.setAccess;
     const { tenantSlug } = useTenantContext();
-    const mayOpenSettings = useMayOpenSettings();
+    const settingsLanding = useSettingsLanding();
+    const mayOpenSettings = settingsLanding !== null;
     const mayOpenTime = useMayOpenTime();
     const perms = usePermissions();
     const timeLanding = timeLandingOf(perms);
@@ -96,9 +100,9 @@ export function RegisterPaletteWorkspaceAccess() {
     const mayReadWorkItems = perms.work_items?.view === true;
     useEffect(() => {
         if (!setAccess) return;
-        setAccess({ tenantSlug, mayOpenSettings, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems });
+        setAccess({ tenantSlug, mayOpenSettings, settingsLanding, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems });
         return () => setAccess(null);
-    }, [setAccess, tenantSlug, mayOpenSettings, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems]);
+    }, [setAccess, tenantSlug, mayOpenSettings, settingsLanding, mayOpenTime, timeLanding, mayReadPages, mayReadWorkItems]);
     return null;
 }
 

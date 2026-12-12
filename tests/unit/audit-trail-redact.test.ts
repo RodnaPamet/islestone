@@ -37,6 +37,7 @@ describe('Audit Redaction — isSensitiveField', () => {
         'cookie',
         'salt',
         'ssn',
+        'keyHash',
     ];
 
     it.each(SENSITIVE)('detects "%s" as sensitive', (field) => {
@@ -54,6 +55,7 @@ describe('Audit Redaction — isSensitiveField', () => {
         'createdAt',
         'updatedAt',
         'description',
+        'keyPrefix',
     ];
 
     it.each(NOT_SENSITIVE)('does NOT detect "%s" as sensitive', (field) => {

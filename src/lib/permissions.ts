@@ -89,6 +89,15 @@ export type PermissionSet = {
     checklists: { view: boolean; record: boolean; manage: boolean };
     automations: { view: boolean; manage: boolean };
     integrations: { view: boolean; manage: boolean };
+    /**
+     * API keys (sub-phase 5.2a, owner decision 646; ADR 0020): `create` one's
+     * own keys (and see, replace and revoke them), `manage` see and revoke every
+     * key in the workspace. `manage` never stands without `create`: every
+     * built-in role that holds it holds both, and a custom role's save refuses
+     * it alone. A new domain: a custom role stored before it reads it as all
+     * false (`parsePermissionsJson`).
+     */
+    api_keys: { create: boolean; manage: boolean };
     /** Consumed from Phase 6 (ADR 0003): read, delegate work to, manage agents. */
     agents: { view: boolean; delegate: boolean; manage: boolean };
     billing: { view: boolean; manage: boolean };
@@ -130,6 +139,7 @@ export const PERMISSION_SCHEMA = {
     checklists: ['view', 'record', 'manage'],
     automations: ['view', 'manage'],
     integrations: ['view', 'manage'],
+    api_keys: ['create', 'manage'],
     agents: ['view', 'delegate', 'manage'],
     billing: ['view', 'manage'],
     admin: ['view', 'manage', 'members', 'sso', 'scim', 'tenant_lifecycle', 'owner_management'],
@@ -173,7 +183,8 @@ const ALL_DOMAINS: Grants = Object.fromEntries(
  *           (decision 213), time view/track (decision 265), workload view/time_off
  *           (decision 298), analytics view/share (decision 329), pages (all, decision 339;
  *           canvases too, decision 377), checklists (all, decision 467), automations and
- *           integrations view, agents view/delegate, workspace view.
+ *           integrations view, API keys create (decision 646), agents
+ *           view/delegate, workspace view.
  *   VIEWER  reads every project (`view` on the work domains, goals, time, pages,
  *           checklists and agents),
  *           records its own time off (`workload.view` and `workload.time_off`,
@@ -226,6 +237,8 @@ export function getPermissionsForRole(role: Role): PermissionSet {
                 checklists: 'all',
                 automations: ['view'],
                 integrations: ['view'],
+                // Decision 646: a member makes and manages their own API keys.
+                api_keys: ['create'],
                 agents: ['view', 'delegate'],
             });
         case 'VIEWER':
@@ -415,12 +428,23 @@ export function validatePermissionsJson(json: unknown): string[] {
 const DERIVED_FROM: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
 
 /**
+ * Domains a stored custom-role blob that predates them reads as all false,
+ * not as its base role's defaults. A domain that hands out a standing
+ * credential must not appear on a role nobody re-saved: `api_keys` (sub-phase
+ * 5.2a, owner decision 646) would otherwise give every custom role built on
+ * Admin `api_keys.manage` and every one built on Member `api_keys.create` the
+ * day it shipped. A blob that names the domain is read as it says.
+ */
+const ABSENT_DOMAIN_READS_FALSE: ReadonlySet<keyof PermissionSet> = new Set<keyof PermissionSet>(['api_keys']);
+
+/**
  * Safely parses a custom role's `grantsJson` blob from the database into a typed PermissionSet.
  * Falls back to the baseRole's defaults for any missing or invalid fields.
  *
  * Used at read-time to ensure the runtime always has a complete, valid PermissionSet
  * even if the stored JSON is partially malformed (defensive programming). A key
- * named in `DERIVED_FROM` falls back to its source key in the blob first.
+ * named in `DERIVED_FROM` falls back to its source key in the blob first, and a
+ * domain in `ABSENT_DOMAIN_READS_FALSE` the blob does not name reads all false.
  */
 export function parsePermissionsJson(json: unknown, baseRole: Role): PermissionSet {
     const defaults = getPermissionsForRole(baseRole);
@@ -433,6 +457,12 @@ export function parsePermissionsJson(json: unknown, baseRole: Role): PermissionS
     const result = { ...defaults };
 
     for (const domain of Object.keys(PERMISSION_SCHEMA) as (keyof PermissionSet)[]) {
+        if (ABSENT_DOMAIN_READS_FALSE.has(domain) && !(domain in obj && typeof obj[domain] === 'object' && obj[domain] !== null)) {
+            (result as Record<keyof PermissionSet, Record<string, boolean>>)[domain] = Object.fromEntries(
+                PERMISSION_SCHEMA[domain].map((action) => [action, false]),
+            );
+            continue;
+        }
         if (domain in obj && typeof obj[domain] === 'object' && obj[domain] !== null) {
             const actions = PERMISSION_SCHEMA[domain];
             const domainResult: Record<string, boolean> = { ...defaults[domain] };

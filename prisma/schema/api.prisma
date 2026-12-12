@@ -1,0 +1,74 @@
+// Sub-phase 5.2a: API keys (docs/porting/maps/5.2.md, "API keys" and "The
+// model"; ADR 0020; owner decisions 641 to 651).
+//
+//   `TenantApiKey` — a secret a program presents to the public API at
+//   `/api/v1/`, acting for the member who made it (decision 645), narrowed by
+//   its scopes (decision 647) and, optionally, its projects (decision 648).
+//   Stored as the SHA-256 of the whole key; the plaintext is shown once.
+//   Revoked, never deleted: `app_user` holds no DELETE.
+//   `TenantApiKeyProject` — the projects a key is limited to.
+//
+// What Prisma cannot declare lives in migration `20270121120200_api_keys`:
+// the CHECKs (the name's length, the key's shapes, an expiry after creation
+// and at most 366 days later, the revocation's three columns both or none,
+// the project limit's flag), the partial index over keys that expire, and the
+// grants without DELETE.
+
+/// An API key (5.2a). It acts for `userId` (decision 645).
+model TenantApiKey {
+  id                String               @id @default(cuid())
+  tenantId          String
+  /// The member it acts for; FK to `User` RESTRICT and no membership FK, so a
+  /// removed member's revoked key stays for the audit trail.
+  userId            String
+  /// An actor stamp, no FK: the person who made it (today always `userId`).
+  createdByUserId   String
+  /// 1 to 100 characters, sanitised plaintext (CHECK).
+  name              String
+  /// The first 12 characters of the key, for display (`islk_` and 7 more).
+  keyPrefix         String
+  /// The hex SHA-256 of the whole key. Never shown, logged or audited.
+  keyHash           String               @unique
+  /// The key's scopes (`src/lib/api-keys/scopes.ts`), checked on write.
+  scopes            String[]
+  /// Limited to the projects in `TenantApiKeyProject` (decision 648); a key so
+  /// limited whose projects are all gone sees no project, never every one.
+  limitedToProjects Boolean              @default(false)
+  /// NULL: no expiry (decision 649). Else after `createdAt` and at most 366
+  /// days later (CHECK).
+  expiresAt         DateTime?
+  revokedAt         DateTime?
+  /// An actor stamp, no FK.
+  revokedByUserId   String?
+  revokedReason     ApiKeyRevokedReason?
+  /// Written at most once a minute by a conditional update (rule 12).
+  lastUsedAt        DateTime?
+  /// The key this one replaced ("Replace key"), no FK.
+  replacesKeyId     String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user     User                  @relation("TenantApiKeyPerson", fields: [userId], references: [id], onDelete: Restrict)
+  projects TenantApiKeyProject[]
+
+  @@unique([id, tenantId])
+  /// A person's keys, newest first (the Settings page and the cap).
+  @@index([tenantId, userId, createdAt])
+  /// Every key of the workspace (a manager's list and the workspace cap).
+  @@index([tenantId, createdAt])
+}
+
+/// A project an API key is limited to (decision 648, at most 50 a key).
+model TenantApiKeyProject {
+  tenantId  String
+  apiKeyId  String
+  projectId String
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apiKey  TenantApiKey @relation(fields: [apiKeyId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  project Project      @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@id([apiKeyId, projectId])
+  @@index([tenantId, projectId])
+}

@@ -287,6 +287,22 @@ export function enforceApiKeyRateLimit(
     return { key, result };
 }
 
+/**
+ * The per-workspace budget across all of a workspace's API keys (sub-phase
+ * 5.2a, owner decision 650): `api-key-workspace:tenant:<tenantId>`, the
+ * VERIFIED key's workspace. Same contract as {@link enforceApiKeyRateLimit}.
+ */
+export function enforceApiKeyWorkspaceRateLimit(tenantId: string, config: RateLimitConfig): RateLimitEnforcement {
+    const scope = 'api-key-workspace';
+    const key = `${scope}:tenant:${tenantId}`;
+    const result = checkRateLimit(key, config, 1);
+    if (!result.allowed) {
+        logger.warn('rate-limit.blocked', { component: 'rate-limit-middleware', scope, retryAfterMs: result.retryAfterMs });
+        return { key, result, response: buildTooManyRequestsResponse(scope, config, result) };
+    }
+    return { key, result };
+}
+
 // ─── Route-handler wrapper ───────────────────────────────────────────
 
 export interface WithRateLimitOptions {
@@ -396,6 +412,10 @@ export {
     API_MUTATION_LIMIT,
     API_READ_LIMIT,
     API_KEY_CREATE_LIMIT,
+    API_KEY_IP_LIMIT,
+    API_KEY_READ_LIMIT,
+    API_KEY_WRITE_LIMIT,
+    API_KEY_WORKSPACE_LIMIT,
     EMAIL_DISPATCH_LIMIT,
     MFA_VERIFY_LIMIT,
     MFA_ENROLL_VERIFY_LIMIT,

@@ -117,6 +117,7 @@ export function usePaletteCommands(tenantSlug: string | null): PaletteCommand[] 
     // Fail closed: no registered answer for this workspace, no Settings row.
     const access = usePaletteWorkspaceAccess(tenantSlug);
     const mayOpenSettings = access?.mayOpenSettings === true;
+    const settingsLanding = access?.settingsLanding ?? NAV_PATHS.settings;
     // Sub-phase 3.4b: the Time entry and the timer's actions, registered by the shell.
     const mayOpenTime = access?.mayOpenTime === true;
     const timeLanding = access?.timeLanding ?? NAV_PATHS.time;
@@ -239,7 +240,7 @@ export function usePaletteCommands(tenantSlug: string | null): PaletteCommand[] 
                 label: t('goToSettings'),
                 matchLabel: 'Settings',
                 icon: Settings,
-                href: href(NAV_PATHS.settings),
+                href: href(settingsLanding),
                 keywords: ['admin', 'members'],
             });
         }
@@ -289,7 +290,7 @@ export function usePaletteCommands(tenantSlug: string | null): PaletteCommand[] 
             },
         );
         return commands;
-    }, [t, tenantSlug, mayOpenSettings, mayOpenTime, timeLanding, timer, toggleTheme, doSignOut, assistantAvailable, openAssistant]);
+    }, [t, tenantSlug, mayOpenSettings, settingsLanding, mayOpenTime, timeLanding, timer, toggleTheme, doSignOut, assistantAvailable, openAssistant]);
 }
 
 /**
