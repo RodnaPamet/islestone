@@ -304,6 +304,12 @@ the edge and in `getTenantCtx` (ADR 0020), so no rotation is ever enqueued by
 a key. A key's secret is never encrypted or rotated either: only its SHA-256
 is stored (`TenantApiKey.keyHash`), with nothing to decrypt.
 
+An idempotent request's kept answer (sub-phase 5.2b, decision 643) is
+`ApiIdempotentRequest.responseBodyEncrypted`, in the manifest under the
+workspace's DEK, CHECKed to a ciphertext shape; the request's value and body
+are stored only as SHA-256 hashes. The rows live at most 24 hours, so a
+rotation's sweep re-wraps whatever is there and the purge removes the rest.
+
 ### Who a rotation acts as
 
 Owner decision, 2026-11-19, for both rotations

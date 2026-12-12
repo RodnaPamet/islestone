@@ -24,7 +24,7 @@ import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 
 import { API_VERSION, API_VERSION_HEADER } from '@/lib/api-version';
-import { V1_ROUTES, type V1Route } from '@/lib/api/v1/routes';
+import { V1_ROUTES, isIdempotent, type V1Route } from '@/lib/api/v1/routes';
 import { ErrorResponse, v1Schemas } from '@/lib/api/v1/schemas';
 import { API_KEY_SCOPES } from '@/lib/api-keys/scopes';
 
@@ -103,12 +103,51 @@ const ERROR_RESPONSES: Record<string, string> = {
     '429': 'Too many requests; `Retry-After` says when to try again.',
 };
 
+/** What a write may also answer (5.2b). */
+const WRITE_ERROR_RESPONSES: Record<string, string> = {
+    '409': 'A conflict: `VERSION_CONFLICT` (the version in `If-Match` is not the current one), `IDEMPOTENCY_KEY_IN_USE`, or a rule of the write (its `details.reason`).',
+    '413': 'The request body is larger than 1,000,000 bytes.',
+    '422': '`IDEMPOTENCY_KEY_REUSED`: the `Idempotency-Key` was used in the last 24 hours for a different request.',
+    '428': 'A title or description change names no version in `If-Match`.',
+};
+
+function headerParams(route: V1Route): Json[] {
+    const out: Json[] = [];
+    if (route.ifMatch) {
+        out.push({
+            name: 'If-Match',
+            in: 'header',
+            required: false,
+            description:
+                route.ifMatch === 'per-field'
+                    ? 'The version you edited (the `version` field, or the `ETag` of your read). Required when the change names `title` or `description`; a stale one is 409 `VERSION_CONFLICT`.'
+                    : 'The version you edited (the `version` field, or the `ETag` of your read). Optional; a stale one is 409 `VERSION_CONFLICT`.',
+            schema: { type: 'string' },
+        });
+    }
+    if (isIdempotent(route)) {
+        out.push({
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: false,
+            description:
+                'Kept 24 hours for the API key: the same key with the same request replays the first success (`Idempotent-Replayed: true`); with a different request it is 422 `IDEMPOTENCY_KEY_REUSED`; while the first is still running, 409 `IDEMPOTENCY_KEY_IN_USE`. An error answer frees the key. 1 to 255 visible ASCII characters, such as a UUID.',
+            schema: { type: 'string', minLength: 1, maxLength: 255 },
+        });
+    }
+    return out;
+}
+
 function operation(route: V1Route): Json {
+    const ok = String(route.status ?? 200);
     const responses: { [k: string]: Json } = {
-        '200': { description: 'OK', content: { 'application/json': { schema: schemaOrRef(route.response) } } },
+        [ok]: { description: ok === '201' ? 'Created' : 'OK', content: { 'application/json': { schema: schemaOrRef(route.response) } } },
     };
-    for (const [code, description] of Object.entries(ERROR_RESPONSES)) {
+    const errors = route.method === 'GET' ? ERROR_RESPONSES : { ...ERROR_RESPONSES, ...WRITE_ERROR_RESPONSES };
+    for (const [code, description] of Object.entries(errors).sort(([a], [b]) => a.localeCompare(b))) {
         if (code === '404' && !route.path.includes('{')) continue;
+        if (code === '422' && !isIdempotent(route)) continue;
+        if (code === '428' && route.ifMatch !== 'per-field') continue;
         responses[code] = { description, content: { 'application/json': { schema: { $ref: REF(idOf(ErrorResponse)!) } } } };
     }
     return {
@@ -120,7 +159,8 @@ function operation(route: V1Route): Json {
             : { description: `Scope: \`${route.scope}\`.` }),
         security: [{ apiKey: [] }],
         'x-islestone-scope': route.scope,
-        parameters: [...pathParams(route.path, route), ...queryParams(route)],
+        parameters: [...pathParams(route.path, route), ...queryParams(route), ...headerParams(route)],
+        ...(route.request ? { requestBody: { required: true, content: { 'application/json': { schema: schemaOrRef(route.request) } } } } : {}),
         responses,
     };
 }

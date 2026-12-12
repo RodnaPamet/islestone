@@ -73,8 +73,9 @@ describeFn('rich text in work items (4.1g)', () => {
         };
         owner = await mk('OWNER', 'Olive');
         member = await mk('MEMBER', 'Max');
-        // A key acting for the owner: a machine's write (decision 129).
-        machine = { ...owner, apiKeyId: 'key-1' };
+        // A job: a machine's write (decision 129). A person's own API key is
+        // not one since 5.2b: it writes as its person (tests/integration/api-v1-writes.test.ts).
+        machine = { ...owner, actorType: 'JOB' };
         const team = await createTeam(owner, { name: 'Core' });
         projectId = (await createProject(owner, { teamId: team.id, name: 'Support', keyPrefix: 'RTX' })).id;
         typeId = (await listWorkItemTypes(owner))[0]!.id;

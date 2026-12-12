@@ -271,6 +271,7 @@ describe('the schema speaks ADR 0006', () => {
         const ids = schemaIdentifiers(schema);
         expect(ids.filter((i) => i.kind === 'model').map((i) => i.name).sort()).toEqual([
             'Account',
+            'ApiIdempotentRequest',
             'Attachment',
             'AttachmentSearchVector',
             'AuditLog',

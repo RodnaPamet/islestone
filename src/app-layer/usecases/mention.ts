@@ -46,6 +46,7 @@ import type { RequestContext } from '../types';
 import type { PrismaTx } from '@/lib/db-context';
 import { permissionsForMembership } from '@/lib/permissions';
 import { actsAsPerson } from '../policies/person-only.policies';
+import { isTenantSystemUserId } from '@/lib/tenant-system-user';
 
 export interface MentionSource {
     workItemId: string;
@@ -57,12 +58,21 @@ export interface MentionSource {
 }
 
 /**
- * Is the caller a person writing their own text (decision 129)? An API key
- * (5.2) or an agent acts for a person but does not speak as them, and the
- * workspace's system user is nobody.
+ * Is the caller a person writing their own text (decision 129)? A signed-in
+ * person, or since 5.2b a person's own API key: a key acts for the member who
+ * made it (decision 645), so the text it sends is that member's, and its
+ * mention nodes and a plain string's tokens mention people as theirs would
+ * (the 5.2 map's "Shapes", decisions 374 and 645). An automation, a job and
+ * the workspace's system user are nobody; an agent (Phase 6) will be no
+ * person either, though it may carry a key.
  */
 export function writesAsPerson(ctx: RequestContext): boolean {
-    return actsAsPerson(ctx);
+    return actsAsPerson(ctx) || writesThroughOwnKey(ctx);
+}
+
+/** A person's own API key, and nothing else that carries one (`actorType` `API_KEY`, no automation mark). */
+function writesThroughOwnKey(ctx: RequestContext): boolean {
+    return Boolean(ctx.apiKeyId) && ctx.actorType === 'API_KEY' && !ctx.automation && !isTenantSystemUserId(ctx.userId);
 }
 
 /**

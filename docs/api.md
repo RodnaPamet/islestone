@@ -1,6 +1,6 @@
 # The public API
 
-Islestone's public API, version 1, for programs: a sync job, a report, an integration of your own. It is reached only with an API key, at `/api/v1/`, and its contract is the OpenAPI document at [`/api/v1/openapi.json`](../public/api/v1/openapi.json) (OpenAPI 3.1). Sub-phase 5.2a built the keys and the reads; writes come with 5.2b and webhooks with 5.2c. The decisions are ADR 0020 (owner decisions 641 to 660) and the porting map `docs/porting/maps/5.2.md`.
+Islestone's public API, version 1, for programs: a sync job, a report, an integration of your own. It is reached only with an API key, at `/api/v1/`, and its contract is the OpenAPI document at [`/api/v1/openapi.json`](../public/api/v1/openapi.json) (OpenAPI 3.1). Sub-phase 5.2a built the keys and the reads, 5.2b the writes and idempotent requests; webhooks come with 5.2c. The decisions are ADR 0020 (owner decisions 641 to 660) and the porting map `docs/porting/maps/5.2.md`.
 
 The internal API under `/api/t/<workspace>/…` is the app's own: it changes whenever the app does, and it answers 401 to a request carrying an API key.
 
@@ -11,13 +11,13 @@ Make a key in **Settings → API keys** ("API key"). You choose:
 - **A name**, 1 to 100 characters, to recognise it later.
 - **Scopes**, at least one, from a closed list. You can name only the scopes whose permissions you hold.
 
-  | Scope | What it reads (5.2a) |
+  | Scope | What it allows |
   |---|---|
-  | `workspace:read` | Projects, teams and their statuses, work item types, labels, cycles, milestones, custom fields and members |
-  | `work_items:read` | Work items with their relations, links and comments |
-  | `work_items:write` | Creating and changing work items (5.2b) |
-  | `comments:write` | Commenting on work items (5.2b) |
-  | `work_items:delete` | Deleting and restoring work items (5.2b) |
+  | `workspace:read` | Reading projects, teams and their statuses, work item types, labels, cycles, milestones, custom fields and members |
+  | `work_items:read` | Reading work items with their relations, links and comments |
+  | `work_items:write` | Creating and changing work items: their fields, assignee, waiting on, cycle, milestone, labels, custom-field values, relations and links |
+  | `comments:write` | Commenting on work items, and changing or deleting your own comments |
+  | `work_items:delete` | Deleting and restoring work items |
 
 - **Projects**: every project you can see, or at most 50 named ones. A key limited to projects sees only those; if they are all deleted it sees nothing.
 - **Expiry**: none, or the key's last day, at most 365 days ahead. You are reminded in the app seven days before a key expires.
@@ -41,7 +41,7 @@ curl -H "Authorization: Bearer $ISLESTONE_API_KEY" https://islestone.cloud/api/v
 - **Ids and keys.** Every object has an `id`. A work item's path parameter also takes its key (`ISL-123`), including a key it had before it moved project.
 - **Names are the app's words**: a work item's status is `statusId` and `statusCategory`, never a model name.
 - **Dates**: date-only fields (`dueDate`, `startDate`, a cycle's `startsOn`) are `YYYY-MM-DD` and carry no time zone; timestamps are ISO 8601 in UTC.
-- **Rich text**: a description or comment is answered twice, as an item-text document (`description`, `body`) and as its plain text (`descriptionText`, `bodyText`).
+- **Rich text**: a description or comment is answered twice, as an item-text document (`description`, `body`) and as its plain text (`descriptionText`, `bodyText`). A write takes either: a document, or a plain string, converted by its lines (never read as Markdown). A string's `<@memberId>` tokens mention those members, as your own text in the app would: the key writes as you.
 
 ### The routes
 
@@ -63,8 +63,44 @@ curl -H "Authorization: Bearer $ISLESTONE_API_KEY" https://islestone.cloud/api/v
 | `GET /work-items/{workItemId}/relations` | `work_items:read` | Its relations |
 | `GET /work-items/{workItemId}/links` | `work_items:read` | Its links |
 | `GET /work-items/{workItemId}/comments` | `work_items:read` | A page of its comments, oldest first |
+| `POST /work-items` | `work_items:write` | Creates a work item (201) |
+| `PATCH /work-items/{workItemId}` | `work_items:write` | Changes its title, description, priority, type or dates, or its status alone |
+| `DELETE /work-items/{workItemId}` | `work_items:delete` | Deletes it with its sub-items (`deletedCount`) |
+| `POST /work-items/{workItemId}/restore` | `work_items:delete` | Restores a deleted item, by its id, with what was deleted with it |
+| `PUT /work-items/{workItemId}/assignee` | `work_items:write` | Assigns it (`assigneeId`, `null` for nobody) |
+| `PUT /work-items/{workItemId}/waiting-on` | `work_items:write` | Names the member an open item waits on (`waitingOnId`, or `null`) |
+| `PUT /work-items/{workItemId}/cycle` | `work_items:write` | Puts it in a cycle of its team that is not completed (`cycleId`, or `null`) |
+| `PUT /work-items/{workItemId}/milestone` | `work_items:write` | Puts it in a milestone of its project (`milestoneId`, or `null`) |
+| `PUT /work-items/{workItemId}/labels` | `work_items:write` | Replaces its labels with the ones named (`labelIds`) |
+| `PUT /work-items/{workItemId}/custom-fields/{fieldId}` | `work_items:write` | Sets one custom field's value, parsed against its type (`value`, `null` clears it) |
+| `POST /work-items/{workItemId}/relations` | `work_items:write` | Relates it to another item, by id or key: `BLOCKS`, `RELATES` or `DUPLICATES` (201) |
+| `DELETE /work-items/{workItemId}/relations/{relationId}` | `work_items:write` | Removes one of its relations |
+| `POST /work-items/{workItemId}/links` | `work_items:write` | Links a URL, pull request or commit (201) |
+| `DELETE /work-items/{workItemId}/links/{linkId}` | `work_items:write` | Removes one of its links |
+| `POST /work-items/{workItemId}/comments` | `comments:write` | Comments on it (201) |
+| `PATCH /work-items/{workItemId}/comments/{commentId}` | `comments:write` | Changes your own comment |
+| `DELETE /work-items/{workItemId}/comments/{commentId}` | `comments:write` | Deletes your own comment |
 
 The document lists every parameter and field. `GET /work-items` takes the list's filters (`projectId`, `teamId`, `typeId`, `statusId`, `statusCategory`, `priority`, `labelId`, `parentId`, `assigneeId`, `createdById`, `cycleId`, `milestoneId`, `waitingOnId`, `due`, `q`, `includeArchived`) and an order (`order`, `dir`).
+
+### Writes
+
+Every write goes through the same rules a person's change in the app does: the item's type's field set (400 `FIELD_SET_UNMET` naming the fields a create or a change leaves out, 400 `FIELD_HIDDEN` for a field the type hides), a project that is archived (409 `PROJECT_ARCHIVED`), a closed item for waiting on (409 `ITEM_CLOSED`), a start after the due date (400 `START_AFTER_DUE`), the blocks cycle (409), the item's bells, its watchers' notices, its Activity and the workspace's automations. The audit trail records each write as yours, made through the key (`via: api_key` and the key's id). What only a person may do is not in v1: an estimate, an item's answer, a review response, time.
+
+- **A body** is JSON, at most 1,000,000 bytes (413 above). A field the route does not take is a 400, never ignored.
+- **Status alone.** `PATCH /work-items/{id}` changes the status (`statusId`, another status of the item's team) only when it names nothing else; with another field it is 400 `STATUS_CHANGED_ALONE`. Send two requests.
+- **Versions.** A work item's answer carries `version` and an `ETag: "<version>"`. Send it back as `If-Match: "<version>"`: a title or description change without it is 428, and any change naming a version the item has moved past is 409 `VERSION_CONFLICT` (read it again, then decide). The other changes take `If-Match` when you name it and do not need it.
+- **Your own comments.** A key changes and deletes only its person's comments (403 otherwise), and never moderates another member's, even an Owner's key. An item's marked answer cannot be changed or deleted (409 `ANSWER_LOCKED`).
+
+### Idempotent requests
+
+A `POST` may carry `Idempotency-Key: <value>`, 1 to 255 visible ASCII characters (a UUID is usual; 400 `IDEMPOTENCY_KEY_INVALID` otherwise). Send the same value when you send the same request again after a timeout or a dropped connection:
+
+- the same value, method, path and body (byte for byte) within 24 hours answers the first request's answer again, with `Idempotent-Replayed: true`, and writes nothing;
+- the same value with a different request is 422 `IDEMPOTENCY_KEY_REUSED`;
+- the same value while the first request is still being answered is 409 `IDEMPOTENCY_KEY_IN_USE`: wait, then send it again.
+
+Only a success is kept. A request answered with an error frees its value, so you can fix the request and send it with the same value. A value is your key's alone (another key's same value is another request), and after 24 hours it is new again. Islestone keeps the value's and the request's SHA-256 and the answer encrypted, never the value or the body. `PATCH`, `PUT` and `DELETE` ignore the header: send them again as they are.
 
 ### Pages
 
@@ -80,11 +116,17 @@ Every error is the same envelope:
 
 | Status | When |
 |---|---|
-| 400 | A parameter is not valid (`details` names it) |
+| 400 | A parameter or body is not valid (`details` names it) |
 | 401 | The key is missing, malformed, unknown, revoked or expired, or its person is not active. The message never says which. |
 | 403 | The key lacks the route's scope, or its person lacks the permission behind it. Recorded in the workspace's audit trail. |
 | 404 | Not found, or not visible to the key (another workspace's, another project's, deleted) |
+| 409 | A conflict: a stale version (`VERSION_CONFLICT`), an archived project, an idempotent request still being answered (`IDEMPOTENCY_KEY_IN_USE`) |
+| 413 | The body is larger than 1,000,000 bytes |
+| 422 | An `Idempotency-Key` used for a different request (`IDEMPOTENCY_KEY_REUSED`) |
+| 428 | A title or description change without `If-Match` |
 | 429 | A limit was reached; `Retry-After` says how many seconds to wait |
+
+A refusal's reason is `error.details.reason` where the status alone does not say it (`VERSION_CONFLICT`, `FIELD_SET_UNMET`, `FIELD_HIDDEN`, `STATUS_CHANGED_ALONE`, `IDEMPOTENCY_KEY_INVALID`, a scope's `SCOPE_REQUIRED`), and `error.code` for the idempotency conflicts (`IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_IN_USE`).
 
 Every response carries `X-API-Version`, the date of the error contract.
 
@@ -94,7 +136,7 @@ Every response carries `X-API-Version`, the date of the error contract.
 |---|---|
 | One address, before the key is checked | 600 requests a minute |
 | One key, reads | 120 a minute |
-| One key, writes (5.2b) | 60 a minute |
+| One key, writes | 60 a minute |
 | One workspace, every key together | 1,200 a minute |
 
 ## Versioning
@@ -106,4 +148,6 @@ v1 changes only additively: a new route, a new optional parameter, a new field. 
 - Every v1 route is a row of `V1_ROUTES` (`src/lib/api/v1/routes.ts`) and a file `src/app/api/v1/<path>/route.ts` exporting `withApiKey('<scope>', handler)` with the row's scope written literally (`tests/unit/api-v1/routes.test.ts` holds both). The handler calls the usecase a person's route calls with the key's context, never a repository.
 - Responses go through `src/lib/api/v1/serialize.ts`, the one place model names become API names (ADR 0006), and are described by the Zod schemas in `src/lib/api/v1/schemas.ts`.
 - `npm run openapi:v1` rebuilds `public/api/v1/openapi.json`; commit it with the change. `npm run openapi:v1 -- --check` is CI's check.
-- `tests/integration/api-v1-matrix/` drives every row through its handler: its scope answers the documented shape, the other scope is a 403, a Viewer's key reads, another workspace's id is a 404.
+- `tests/integration/api-v1-matrix/` drives every row through its handler. Reads (`scopes.test.ts`): its scope answers the documented shape, the other scope is a 403, a Viewer's key reads, another workspace's id is a 404. Writes (`writes.test.ts`): its scope alone answers the row's status and shape, every other scope and a read-only key are a 403, a Viewer's key is a 403, another workspace's ids and a key limited to another project are a 404; a write row without its case there fails the suite.
+- A write row names its request schema (`request`), its status (`status`, 201 for a create) and whether `If-Match` is asked (`ifMatch`); every POST row is idempotent (`isIdempotent`). The handler reads the parsed body from `withApiKey`'s `body` and answers `created(...)` for a 201.
+- Idempotent requests are `src/app-layer/usecases/api-idempotency.ts` over `ApiIdempotentRequest` (row-level security; its answer in the encryption manifest), claimed before the handler and finished or released after it by `withApiKey`; the hourly `api-idempotency-purge` job deletes the rows past their expiry (`tests/integration/api-v1-writes.test.ts`).

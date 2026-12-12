@@ -330,3 +330,105 @@ export const WorkItemListQuery = z
     .strict();
 
 export type WorkItemListQueryInput = z.infer<typeof WorkItemListQuery>;
+
+// ─── Writes (5.2b) ──────────────────────────────────────────────────
+
+/** A write's answer when the thing is gone: its id and `deleted: true`. */
+export const Deleted = component('Deleted', z.object({ id: Id, deleted: z.literal(true) }));
+
+/** A work item's delete: the item and its sub-items, `deletedCount` in all; restored together. */
+export const WorkItemDeleted = component('WorkItemDeleted', z.object({ id: Id, deleted: z.literal(true), deletedCount: z.number().int() }));
+
+const WriteId = z.string().min(1).max(64);
+const WriteDate = DateOnly.describe('A date, YYYY-MM-DD.');
+
+/**
+ * Item text in a request (ADR 0015 §8, decisions 370 and 372): an item-text
+ * document, or a plain string converted by its lines (never Markdown). A
+ * string's `<@memberId>` tokens mention people: the key writes as its person.
+ */
+function itemTextInput(maxString: number) {
+    return z.union([z.string().max(maxString), ItemTextDocument]);
+}
+
+const CustomFieldValueInput = z.union([z.null(), z.boolean(), z.number(), z.string().max(2_000), z.array(WriteId).max(200)]);
+
+export const CreateWorkItemRequest = component(
+    'CreateWorkItemRequest',
+    z
+        .object({
+            projectId: WriteId,
+            typeId: WriteId,
+            title: z.string().trim().min(1).max(500),
+            description: itemTextInput(100_000).nullish(),
+            /** A status of the project's team; its default when absent. */
+            statusId: WriteId.optional(),
+            priority: Priority.optional(),
+            assigneeId: WriteId.nullish(),
+            /** The active member the item waits on; refused into a closed status. */
+            waitingOnId: WriteId.nullish(),
+            /** A work item of the same project, by id. */
+            parentId: WriteId.nullish(),
+            labelIds: z.array(WriteId).max(50).optional(),
+            startDate: WriteDate.nullish(),
+            dueDate: WriteDate.nullish(),
+            /** A cycle of the project's team that is not completed. */
+            cycleId: WriteId.nullish(),
+            /** A milestone of the project. */
+            milestoneId: WriteId.nullish(),
+            /** Custom-field values by field id; `null` leaves a field empty. */
+            customFields: z.record(WriteId, CustomFieldValueInput).optional(),
+        })
+        .strict(),
+);
+
+export const UpdateWorkItemRequest = component(
+    'UpdateWorkItemRequest',
+    z
+        .object({
+            title: z.string().trim().min(1).max(500).optional(),
+            description: itemTextInput(100_000).nullable().optional(),
+            priority: Priority.optional(),
+            typeId: WriteId.optional(),
+            startDate: WriteDate.nullable().optional(),
+            dueDate: WriteDate.nullable().optional(),
+            /** Another status of the item's team. Sent alone: a status change is its own write. */
+            statusId: WriteId.optional(),
+        })
+        .strict(),
+);
+
+export const SetAssigneeRequest = component('SetAssigneeRequest', z.object({ assigneeId: WriteId.nullable() }).strict());
+export const SetWaitingOnRequest = component('SetWaitingOnRequest', z.object({ waitingOnId: WriteId.nullable() }).strict());
+export const SetCycleRequest = component('SetCycleRequest', z.object({ cycleId: WriteId.nullable() }).strict());
+export const SetMilestoneRequest = component('SetMilestoneRequest', z.object({ milestoneId: WriteId.nullable() }).strict());
+/** The item's labels after the write, all of them: the set is replaced. */
+export const SetLabelsRequest = component('SetLabelsRequest', z.object({ labelIds: z.array(WriteId).max(50) }).strict());
+/** The field's value; `null` clears it. Parsed against the field's type. */
+export const SetCustomFieldValueRequest = component('SetCustomFieldValueRequest', z.object({ value: CustomFieldValueInput }).strict());
+
+export const CreateRelationRequest = component(
+    'CreateRelationRequest',
+    z
+        .object({
+            /** `BLOCKS`: this item blocks the other; `DUPLICATES`: this item duplicates the other (and is cancelled). */
+            type: z.enum(['BLOCKS', 'RELATES', 'DUPLICATES']),
+            /** The other work item, by id or key. */
+            workItemId: WriteId,
+        })
+        .strict(),
+);
+
+export const CreateLinkRequest = component(
+    'CreateLinkRequest',
+    z
+        .object({
+            type: z.enum(['URL', 'PULL_REQUEST', 'COMMIT']),
+            /** An http or https URL. */
+            location: z.string().trim().min(1).max(2_000),
+            title: z.string().max(500).nullish(),
+        })
+        .strict(),
+);
+
+export const CommentRequest = component('CommentRequest', z.object({ body: itemTextInput(20_000) }).strict());

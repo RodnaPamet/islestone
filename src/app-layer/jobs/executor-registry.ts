@@ -632,6 +632,18 @@ executorRegistry.register('api-key-expiry', async (payload) => {
     });
 });
 
+executorRegistry.register('api-idempotency-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processApiIdempotencyPurge } = await import('./api-idempotency-purge');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processApiIdempotencyPurge(forwarded);
+    return makeResult('api-idempotency-purge', startedAt, startMs, r.purged, r.purged, r.failedTenants, {
+        tenants: r.tenants,
+        purged: r.purged,
+    });
+});
+
 // ── Timesheets (sub-phase 3.4c) ─────────────────────────────────────
 
 executorRegistry.register('timesheet-reminder', async (payload) => {

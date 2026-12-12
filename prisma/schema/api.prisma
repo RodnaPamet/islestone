@@ -7,6 +7,8 @@
 //   Stored as the SHA-256 of the whole key; the plaintext is shown once.
 //   Revoked, never deleted: `app_user` holds no DELETE.
 //   `TenantApiKeyProject` — the projects a key is limited to.
+//   `ApiIdempotentRequest` (5.2b, decision 643) — a POST made with an
+//   `Idempotency-Key`, its answer kept 24 hours to be replayed.
 //
 // What Prisma cannot declare lives in migration `20270121120200_api_keys`:
 // the CHECKs (the name's length, the key's shapes, an expiry after creation
@@ -48,9 +50,10 @@ model TenantApiKey {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
-  tenant   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user     User                  @relation("TenantApiKeyPerson", fields: [userId], references: [id], onDelete: Restrict)
-  projects TenantApiKeyProject[]
+  tenant             Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user               User                   @relation("TenantApiKeyPerson", fields: [userId], references: [id], onDelete: Restrict)
+  projects           TenantApiKeyProject[]
+  idempotentRequests ApiIdempotentRequest[]
 
   @@unique([id, tenantId])
   /// A person's keys, newest first (the Settings page and the cap).
@@ -71,4 +74,32 @@ model TenantApiKeyProject {
 
   @@id([apiKeyId, projectId])
   @@index([tenantId, projectId])
+}
+
+/// One POST made with an `Idempotency-Key` (5.2b, decision 643): kept 24 hours
+/// a key, its answer replayed for the same key and body. Neither the key the
+/// caller sent nor the body is stored: their SHA-256s are.
+model ApiIdempotentRequest {
+  id                    String    @id
+  tenantId              String
+  apiKeyId              String
+  /// The hex SHA-256 of the `Idempotency-Key` header's value.
+  idempotencyKeyHash    String
+  /// The hex SHA-256 of the method, the path and the body as sent.
+  requestHash           String
+  /// The answer's status, once it has one (both with the body, or neither).
+  httpStatus            Int?
+  /// The answer's JSON, encrypted (the manifest); NULL while in flight.
+  responseBodyEncrypted String?
+  completedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  /// 24 hours after `createdAt`; the hourly purge deletes the row after it.
+  expiresAt             DateTime
+
+  tenant Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apiKey TenantApiKey @relation(fields: [apiKeyId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([tenantId, apiKeyId, idempotencyKeyHash])
+  /// The hourly purge's page.
+  @@index([tenantId, expiresAt])
 }

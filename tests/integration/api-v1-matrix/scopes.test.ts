@@ -1,6 +1,6 @@
 /**
  * The v1 scope matrix (sub-phase 5.2a; owner decisions 642, 645 and 647; the
- * map's rule 4): every `V1_ROUTES` row, through its real handler, against a
+ * map's rule 4): every `V1_ROUTES` read, through its real handler, against a
  * real Postgres:
  *
  *   - a key holding the row's scope is answered 200, with the response
@@ -10,8 +10,9 @@
  *   - the key of a person now a Viewer reads every row, as its Viewer does;
  *   - a row with a path parameter answers 404 for another workspace's id.
  *
- * The population is `V1_ROUTES` itself, so a new row is driven here without
- * an edit.
+ * The population is `V1_ROUTES`' reads (every GET row), so a new read is
+ * driven here without an edit; the writes have their own matrix beside it
+ * (`writes.test.ts`, 5.2b).
  */
 import path from 'node:path';
 
@@ -49,6 +50,8 @@ async function handlerOf(route: V1Route): Promise<Handler> {
 function paramNames(p: string): string[] {
     return [...p.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
 }
+
+const READS = V1_ROUTES.filter((r) => r.method === 'GET');
 
 describeFn('the v1 scope matrix (5.2a)', () => {
     let prisma: PrismaClient;
@@ -112,22 +115,22 @@ describeFn('the v1 scope matrix (5.2a)', () => {
     const scoped = (route: V1Route) => (route.scope === 'workspace:read' ? 'ws' : route.scope === 'work_items:read' ? 'wi' : 'both');
     const other = (route: V1Route) => (route.scope === 'workspace:read' ? 'wi' : 'ws');
 
-    it.each(V1_ROUTES.map((r) => [`${r.method} ${r.path}`, r] as const))('%s: its scope answers the documented shape', async (_n, route) => {
+    it.each(READS.map((r) => [`${r.method} ${r.path}`, r] as const))('%s: its scope answers the documented shape', async (_n, route) => {
         const res = await call(route, secrets[scoped(route)]!, ids);
         expect(res.status).toBe(200);
         const parsed = route.response.safeParse(res.body);
         expect(parsed.success ? null : parsed.error.issues.slice(0, 3)).toBeNull();
     });
 
-    it.each(V1_ROUTES.filter((r) => r.scope !== 'any').map((r) => [`${r.method} ${r.path}`, r] as const))('%s: the other scope is a 403', async (_n, route) => {
+    it.each(READS.filter((r) => r.scope !== 'any').map((r) => [`${r.method} ${r.path}`, r] as const))('%s: the other scope is a 403', async (_n, route) => {
         expect((await call(route, secrets[other(route)]!, ids)).status).toBe(403);
     });
 
-    it.each(V1_ROUTES.map((r) => [`${r.method} ${r.path}`, r] as const))('%s: a Viewer\'s key reads it', async (_n, route) => {
+    it.each(READS.map((r) => [`${r.method} ${r.path}`, r] as const))('%s: a Viewer\'s key reads it', async (_n, route) => {
         expect((await call(route, secrets.viewer!, ids)).status).toBe(200);
     });
 
-    it.each(V1_ROUTES.filter((r) => r.path.includes('{')).map((r) => [`${r.method} ${r.path}`, r] as const))('%s: another workspace\'s id is a 404', async (_n, route) => {
+    it.each(READS.filter((r) => r.path.includes('{')).map((r) => [`${r.method} ${r.path}`, r] as const))('%s: another workspace\'s id is a 404', async (_n, route) => {
         expect((await call(route, secrets.both!, idsB)).status).toBe(404);
     });
 

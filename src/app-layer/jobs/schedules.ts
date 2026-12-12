@@ -257,6 +257,12 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'api-idempotency-purge',
+        pattern: '23 * * * *',    // hourly, off the quarter hours and the upload expiry's :17
+        description: 'Delete the public API\'s idempotent requests past their 24 hours (decision 643), in bounded pages per workspace as its system user. Counts only, in the log; a run missed loses nothing (an expired row is taken over by its next use).',
+        defaultPayload: {},
+    },
+    {
         name: 'timesheet-reminder',
         pattern: '20 9 * * 1',    // Mondays 09:20 in NOTIFICATIONS_TZ
         // The start of the working week, off the hour (decision 276: a Monday reminder).

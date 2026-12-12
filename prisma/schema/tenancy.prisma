@@ -157,6 +157,7 @@ model Tenant {
   // Sub-phase 5.2a: API keys.
   apiKeys                         TenantApiKey[]
   apiKeyProjects                  TenantApiKeyProject[]
+  apiIdempotentRequests           ApiIdempotentRequest[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]
