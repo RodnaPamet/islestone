@@ -137,6 +137,11 @@ const ESM_PACKAGES = [
     'dfa',
     'brotli',
     '@noble/(?:hashes|ciphers)',
+    // The automation flow view (5.1c, src/components/automations/AutomationFlowBuilder.tsx):
+    // React Flow 13 and its core ship ESM only, and classcat's ESM entry is
+    // the one Jest's resolver takes through them.
+    '@xyflow/[^/]+',
+    'classcat',
 ];
 
 const moduleNameMapper = {

@@ -2,14 +2,15 @@
  * The first-load JavaScript check (sub-phase 4.2a; `scripts/first-load-js.mjs`;
  * `docs/canvas.md`, "The bundle"): a route whose first load grows by more than
  * 1 KB (gzip) over its record fails, as does an unrecorded route and any
- * route whose first load carries tldraw. Measured against a planted `.next`.
+ * route whose first load carries tldraw or (5.1c) React Flow. Measured against
+ * a planted `.next`.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { compare, GROWTH_ALLOWED_BYTES, measure, recordOf, TLDRAW_MARKER } from '../../scripts/first-load-js.mjs';
+import { compare, GROWTH_ALLOWED_BYTES, measure, REACT_FLOW_MARKER, recordOf, TLDRAW_MARKER } from '../../scripts/first-load-js.mjs';
 
 /** A planted `.next` with two routes sharing a root chunk. */
 function plantNext(pageBody: Record<string, string>): string {
@@ -40,25 +41,28 @@ describe('first-load JavaScript', () => {
                 bytes: 'root();'.length + 'a();'.length,
                 gzip: gzipSync('root();', { level: 9 }).length + gzipSync('a();', { level: 9 }).length,
                 tldraw: false,
+                reactFlow: false,
             });
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
 
-    it('fails on growth past the allowance, an unrecorded route and tldraw in a first load', () => {
-        const dir = plantNext({ '/a': 'a();', '/b': `x("${TLDRAW_MARKER}");`, '/c': 'c();' });
+    it('fails on growth past the allowance, an unrecorded route and tldraw or React Flow in a first load', () => {
+        const dir = plantNext({ '/a': 'a();', '/b': `x("${TLDRAW_MARKER}");`, '/c': 'c();', '/d': `y("${REACT_FLOW_MARKER}");` });
         try {
             const m = measure(dir);
             const { problems, notes } = compare(m, {
                 '/a': { gzip: m['/a']!.gzip - GROWTH_ALLOWED_BYTES - 1 },
                 '/b': { gzip: m['/b']!.gzip },
+                '/d': { gzip: m['/d']!.gzip },
                 '/gone': { gzip: 1 },
             });
             expect(problems).toEqual([
                 `/a: first load grew by ${GROWTH_ALLOWED_BYTES + 1} gzip bytes (${m['/a']!.gzip - GROWTH_ALLOWED_BYTES - 1} -> ${m['/a']!.gzip}), more than ${GROWTH_ALLOWED_BYTES}`,
                 `/b: its first load carries tldraw (${TLDRAW_MARKER}); load the editor with next/dynamic only`,
                 `/c: not in the record (${m['/c']!.gzip} gzip bytes); record it with --write`,
+                `/d: its first load carries React Flow (${REACT_FLOW_MARKER}); load the flow view with next/dynamic only`,
             ]);
             expect(notes).toEqual(['/gone: recorded but no longer built']);
         } finally {

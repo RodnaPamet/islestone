@@ -29,7 +29,11 @@
  *   - a route is built that the record does not hold (record it);
  *   - any route's first load carries tldraw: a chunk holding the class name
  *     of tldraw's licence watermark, `tl-watermark_SEE-LICENSE`, which only
- *     tldraw's editor carries.
+ *     tldraw's editor carries;
+ *   - any route's first load carries React Flow (sub-phase 5.1c): a chunk
+ *     holding the class name of its attribution, `react-flow__attribution`,
+ *     which only React Flow's own code carries. The automation flow view
+ *     loads it with `next/dynamic`.
  * A recorded route that is no longer built is reported, not failed.
  *
  * The record may carry a `$comment` (why it holds what it holds: decision 444
@@ -47,6 +51,8 @@ import { fileURLToPath } from 'node:url';
 export const GROWTH_ALLOWED_BYTES = 1024;
 /** A string only tldraw's editor carries: its watermark's class (`LicenseManager.className`). */
 export const TLDRAW_MARKER = 'tl-watermark_SEE-LICENSE';
+/** A string only React Flow carries: its attribution's class (5.1c). */
+export const REACT_FLOW_MARKER = 'react-flow__attribution';
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -90,8 +96,9 @@ function readClientManifest(file) {
 }
 
 /**
- * Every route's first load: `{ [route]: { files, bytes, gzip, tldraw } }`,
- * routes sorted. `tldraw` is true when a first-load chunk carries the marker.
+ * Every route's first load: `{ [route]: { files, bytes, gzip, tldraw, reactFlow } }`,
+ * routes sorted. `tldraw` and `reactFlow` are true when a first-load chunk
+ * carries the package's marker.
  */
 export function measure(nextDir) {
     const build = readJson(path.join(nextDir, 'build-manifest.json'));
@@ -100,7 +107,7 @@ export function measure(nextDir) {
     const sizeOf = (rel) => {
         if (!sizes.has(rel)) {
             const body = fs.readFileSync(path.join(nextDir, rel));
-            sizes.set(rel, { bytes: body.length, gzip: gzipSync(body, { level: 9 }).length, tldraw: body.includes(TLDRAW_MARKER) });
+            sizes.set(rel, { bytes: body.length, gzip: gzipSync(body, { level: 9 }).length, tldraw: body.includes(TLDRAW_MARKER), reactFlow: body.includes(REACT_FLOW_MARKER) });
         }
         return sizes.get(rel);
     };
@@ -111,13 +118,15 @@ export function measure(nextDir) {
         let bytes = 0;
         let gzip = 0;
         let tldraw = false;
+        let reactFlow = false;
         for (const f of all) {
             const s = sizeOf(f);
             bytes += s.bytes;
             gzip += s.gzip;
             tldraw ||= s.tldraw;
+            reactFlow ||= s.reactFlow;
         }
-        routes[route] = { files: all.size, bytes, gzip, tldraw };
+        routes[route] = { files: all.size, bytes, gzip, tldraw, reactFlow };
     }
     return Object.fromEntries(Object.entries(routes).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
@@ -140,6 +149,7 @@ export function compare(measured, recorded) {
     const notes = [];
     for (const [route, m] of Object.entries(measured)) {
         if (m.tldraw) problems.push(`${route}: its first load carries tldraw (${TLDRAW_MARKER}); load the editor with next/dynamic only`);
+        if (m.reactFlow) problems.push(`${route}: its first load carries React Flow (${REACT_FLOW_MARKER}); load the flow view with next/dynamic only`);
         const r = recorded[route];
         if (!r) {
             problems.push(`${route}: not in the record (${m.gzip} gzip bytes); record it with --write`);
@@ -172,7 +182,7 @@ function main(argv) {
             console.error(`First-load check FAILED:\n  ${problems.join('\n  ')}`);
             return 1;
         }
-        console.log(`First-load check passed: ${Object.keys(measured).length} routes, none grew by more than ${GROWTH_ALLOWED_BYTES} gzip bytes, none carries tldraw.`);
+        console.log(`First-load check passed: ${Object.keys(measured).length} routes, none grew by more than ${GROWTH_ALLOWED_BYTES} gzip bytes, none carries tldraw or React Flow.`);
         return 0;
     }
     for (const [route, m] of Object.entries(measured)) console.log(`${String(m.gzip).padStart(8)} gzip ${String(m.bytes).padStart(9)} raw ${String(m.files).padStart(3)} files  ${route}`);

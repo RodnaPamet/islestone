@@ -292,6 +292,7 @@ Rows for Phase 2 concepts are fixed by this ADR once signed. Rows for later phas
 | Runs as | What an execution acts as: always "Automation", the workspace's system user with its action's keys alone (decision 617). | `actorType` `AUTOMATION`; `RequestContext.automation` | Runs as Automation; "Automation: <rule name>" in the Activity | Bot user, Service account, Impersonate |
 | Timeout | How long an execution may run before the watchdog marks it Timed out. | `AutomationRule.timeoutMinutes` | Timeout | SLA, Deadline (a milestone's) |
 | Execution limit | The executions a workspace and a rule may start in an hour; past one, Skipped "Limit reached" (decision 622). | `TenantAutomationSettings`, `TenantAutomationUsage` | Execution limit; "Limit reached" | Budget (an agent's), Quota, Throttle (intake's) |
+| Flow view | The Rules tab's second view, drawing each rule as a card and its Next and Otherwise rules as arrows (decisions 612 and 670); a way of showing rules, never a name for a rule. | No model; `AutomationFlowBuilder` | "Flow" (the List / Flow toggle); "Rules as a flow" | A flow (for a rule), Canvas (a page's), Diagram |
 | Automation event | A typed event the automation bus delivers to rules. | Event contract types, no table | Not shown as a noun | Activity, Audit entry |
 | Job | One unit of background work on the queue. | BullMQ job; no Islestone model | Not shown | Task, Worker (the worker is the process) |
 
