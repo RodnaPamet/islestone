@@ -6,7 +6,9 @@
  * execution, filtered by status, trigger, action and project. A name opens
  * the rule's sheet (`?rule=<id>`, where the rule bells link); "Rule" opens
  * the builder and "Templates" the template library, both only for a viewer
- * the server says may build rules.
+ * the server says may build rules. "List / Flow" (5.1c, kept in the address
+ * as `?view=flow`) shows the same filtered rules as cards and arrows
+ * (`RuleFlowView`, loaded on demand).
  *
  * Adapted from inflect-compliance's `src/app/t/[tenantSlug]/(app)/processes/RulesTab.tsx`
  * (BUSL-1.1, PROVENANCE.md): its columns and filter set, on Islestone's
@@ -21,9 +23,13 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { Bolt, CircleDotted, Folder, Plus, Workflow } from '@inflect/ui/components/ui/icons/nucleo';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
 import { EntityListPage } from '@/components/layout/EntityListPage';
+import { ListPageShell } from '@/components/layout/ListPageShell';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { FilterToolbar } from '@/components/filters/FilterToolbar';
 import { FilterProvider, createFilterDefs, useFilters } from '@/components/ui/filter';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { createColumns } from '@/components/ui/table';
+import { ToggleGroup } from '@/components/ui/toggle-group';
 import { useWorkConfig } from '@/components/work-items/data/use-work-config';
 import { AUTOMATION_EVENT_NAMES } from '@/app-layer/automation/events';
 import { AUTOMATION_ACTION_TYPES } from '@/lib/automation/action-config';
@@ -33,6 +39,7 @@ import { useUrlFilterContext } from '@/lib/filters/use-url-filter-context';
 
 import { AutomationsTabs } from './AutomationsPage';
 import { useAutomationRules } from './data/use-automations';
+import { RuleFlowView } from './RuleFlowView';
 import { RuleSheet } from './RuleSheet';
 import { actionWords, statusKey, triggerWords } from './rule-words';
 import { useRuleNames } from './use-rule-names';
@@ -80,6 +87,10 @@ export function RulesView(props: RulesViewProps) {
     );
 }
 
+/** How the Rules tab shows its rules (5.1c): the list, or the flow view. Anything else in the address is the list. */
+export type RulesViewMode = 'list' | 'flow';
+export const rulesViewOf = (value: string | null | undefined): RulesViewMode => (value === 'flow' ? 'flow' : 'list');
+
 /** What the builder opens on: a rule to change, a template's draft, or nothing (a new rule). */
 export type BuilderTarget = { mode: 'create'; draft?: RuleDraft } | { mode: 'edit'; rule: AutomationRuleData };
 
@@ -96,16 +107,19 @@ function RulesList({ affordances, configured, filterDefs }: RulesViewProps & { f
     const [library, setLibrary] = useState(false);
 
     const openRuleId = searchParams?.get('rule') ?? null;
-    const setOpenRule = useCallback(
-        (id: string | null) => {
+    const view = rulesViewOf(searchParams?.get('view'));
+    const setParam = useCallback(
+        (key: 'rule' | 'view', value: string | null) => {
             const params = new URLSearchParams(searchParams?.toString() ?? '');
-            if (id) params.set('rule', id);
-            else params.delete('rule');
+            if (value) params.set(key, value);
+            else params.delete(key);
             const qs = params.toString();
             router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
         },
         [pathname, router, searchParams],
     );
+    const setOpenRule = useCallback((id: string | null) => setParam('rule', id), [setParam]);
+    const setView = useCallback((mode: RulesViewMode) => setParam('view', mode === 'flow' ? 'flow' : null), [setParam]);
 
     const shown = useMemo(() => {
         const q = search.trim().toLowerCase();
@@ -156,34 +170,28 @@ function RulesList({ affordances, configured, filterDefs }: RulesViewProps & { f
 
     const openRule = rules.find((r) => r.id === openRuleId) ?? null;
 
-    return (
-        <>
-            <EntityListPage<AutomationRuleData>
-                header={{
-                    title: t('title'),
-                    description: t('description'),
-                    actions:
-                        affordances.manage && configured ? (
-                            <div className="flex gap-tight">
-                                <Button variant="secondary" text={t('templatesButton')} onClick={() => setLibrary(true)} />
-                                <Button variant="primary" icon={<Plus />} text={t('newRule')} onClick={() => setBuilder({ mode: 'create' })} />
-                            </div>
-                        ) : undefined,
-                }}
-                banner={<AutomationsTabs />}
-                filters={{ defs: filterDefs, searchId: 'automation-rules-search', searchPlaceholder: t('searchPlaceholder') }}
-                table={{
-                    data: shown,
-                    columns,
-                    loading: isLoading,
-                    error: error ? t('loadFailed') : undefined,
-                    getRowId: (r) => r.id,
-                    selectionEnabled: false,
-                    emptyState: affordances.manage ? t('emptyManage') : t('empty'),
-                    resourceName: (plural: boolean) => (plural ? t('resourcePlural') : t('resource')),
-                    'data-testid': 'automation-rules-table',
-                }}
+    const actions = (
+        <div className="flex flex-wrap items-center gap-tight">
+            <ToggleGroup
+                ariaLabel={t('view.label')}
+                options={[
+                    { value: 'list', label: t('view.list') },
+                    { value: 'flow', label: t('view.flow') },
+                ]}
+                selected={view}
+                selectAction={(v) => setView(rulesViewOf(v))}
             />
+            {affordances.manage && configured && (
+                <>
+                    <Button variant="secondary" text={t('templatesButton')} onClick={() => setLibrary(true)} />
+                    <Button variant="primary" icon={<Plus />} text={t('newRule')} onClick={() => setBuilder({ mode: 'create' })} />
+                </>
+            )}
+        </div>
+    );
+
+    const overlays = (
+        <>
             <RuleSheet
                 ruleId={openRuleId}
                 fallback={openRule}
@@ -214,6 +222,66 @@ function RulesList({ affordances, configured, filterDefs }: RulesViewProps & { f
                     }}
                 />
             )}
+        </>
+    );
+
+    if (view === 'flow') {
+        return (
+            <ListPageShell>
+                <ListPageShell.Header>
+                    <PageHeader title={t('title')} description={t('description')} actions={actions} />
+                </ListPageShell.Header>
+                <ListPageShell.Filters className="space-y-section">
+                    <FilterToolbar filters={filterDefs} searchId="automation-rules-search" searchPlaceholder={t('searchPlaceholder')} />
+                    <AutomationsTabs />
+                </ListPageShell.Filters>
+                <ListPageShell.Body>
+                    {error ? (
+                        <p role="alert" className="p-4 text-sm text-content-error">
+                            {t('loadFailed')}
+                        </p>
+                    ) : isLoading ? (
+                        <p className="p-4 text-sm text-content-muted">{t('loading')}</p>
+                    ) : (
+                        <RuleFlowView
+                            shown={shown}
+                            rules={rules}
+                            manage={affordances.manage}
+                            heldKeys={affordances.heldKeys}
+                            names={names}
+                            onOpenRule={setOpenRule}
+                            onShowList={() => setView('list')}
+                        />
+                    )}
+                </ListPageShell.Body>
+                {overlays}
+            </ListPageShell>
+        );
+    }
+
+    return (
+        <>
+            <EntityListPage<AutomationRuleData>
+                header={{
+                    title: t('title'),
+                    description: t('description'),
+                    actions,
+                }}
+                banner={<AutomationsTabs />}
+                filters={{ defs: filterDefs, searchId: 'automation-rules-search', searchPlaceholder: t('searchPlaceholder') }}
+                table={{
+                    data: shown,
+                    columns,
+                    loading: isLoading,
+                    error: error ? t('loadFailed') : undefined,
+                    getRowId: (r) => r.id,
+                    selectionEnabled: false,
+                    emptyState: affordances.manage ? t('emptyManage') : t('empty'),
+                    resourceName: (plural: boolean) => (plural ? t('resourcePlural') : t('resource')),
+                    'data-testid': 'automation-rules-table',
+                }}
+            />
+            {overlays}
         </>
     );
 }

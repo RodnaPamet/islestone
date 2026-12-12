@@ -4,11 +4,13 @@
 
 export declare const GROWTH_ALLOWED_BYTES: number;
 export declare const TLDRAW_MARKER: string;
+export declare const REACT_FLOW_MARKER: string;
 export interface RouteFirstLoad {
     files: number;
     bytes: number;
     gzip: number;
     tldraw: boolean;
+    reactFlow: boolean;
 }
 export declare function measure(nextDir: string): Record<string, RouteFirstLoad>;
 /** A record: a route's figures, or a `$`-prefixed note such as `$comment`. */

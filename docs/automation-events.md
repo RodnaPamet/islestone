@@ -1,6 +1,6 @@
 # Automation events and rule dispatch
 
-The contributor guide for the backend of automation rules: "when this happens, do that" (sub-phase 5.1a; `docs/porting/maps/5.1.md`, decisions 612 to 634; ADR 0019). 5.1a ships the engine with no page: rules are created through the API. The Automations page and the builder are 5.1b's, the flow view 5.1c's, date triggers, recurring rules, the webhook action and "Add review step" 5.1d's. **Build on these primitives; never write a second bus, dispatcher or executor.**
+The contributor guide for the backend of automation rules: "when this happens, do that" (sub-phase 5.1a; `docs/porting/maps/5.1.md`, decisions 612 to 634; ADR 0019). 5.1a ships the engine with no page: rules are created through the API. The Automations page and the builder are 5.1b's, the flow view 5.1c's ("The flow view (5.1c)" below), date triggers, recurring rules, the webhook action and "Add review step" 5.1d's. **Build on these primitives; never write a second bus, dispatcher or executor.**
 
 Copied and adapted from inflect-compliance's `docs/automation-events.md` at `5528464fc54a8681956f3b9ce23ca9c075f0420e` (BUSL-1.1): its structure kept, its compliance examples replaced by Islestone's, its action list and the canvas sub-flows removed, and the loop limits, the execution limits, the actor and the reserved events added.
 
@@ -165,6 +165,15 @@ The page reads what the routes answer and nothing else. Its tabs are `/automatio
 - **Live**: every rule write records an `automationRule` change notice; an execution records none, and the log re-reads every 15 seconds while it is open.
 - **On an item**: the Activity names the rule of an automation's write ("Automation: <rule name>"), from the audit stamp, or, for a comment, its `COMMENT_ADDED` entry; linked only for a reader of rules.
 
+## The flow view (5.1c)
+
+"List / Flow" on the Rules tab (`?view=flow`, decisions 612 and 613) draws the same filtered rules as cards and arrows on React Flow 13.0.3: one card per rule (its trigger, conditions and action), a solid arrow to its Next rule and a dashed one to its Otherwise rule, laid out by dagre. It is a view over the rules, never a second model: nothing about a card's place is stored.
+
+- **The graph is pure.** `src/lib/automation/rule-graph.ts` projects rules to cards and arrows (a rule a filter left out is drawn when an arrow leads to it; an archived end is one placeholder card), lays them out (stable under the rules' order; the rules no arrow touches in rows below) and pre-checks a new arrow (`checkArrow`: the rule itself, the scope, the loop walk of the save's `chainWouldCycle`, the source action's keys). Only the flow view imports it, so dagre arrives with the flow view's chunk.
+- **One door to React Flow.** `src/components/automations/AutomationFlowBuilder.tsx` is the only importer of `@xyflow/*` and its stylesheet, loaded only through `next/dynamic` (`ssr: false`) by `RuleFlowView.tsx`, behind an error boundary that offers the list; `scripts/first-load-js.mjs` fails a route whose first load carries React Flow (`react-flow__attribution`). Its attribution stays visible: `proOptions` is never passed (`tests/guards/react-flow-single-seam.test.ts`).
+- **Setting a Next or Otherwise rule.** For a viewer the server says may build rules, dragging from a card's Next or Otherwise handle (or an arrow's head) onto another card sends the rule's versioned `PATCH` with `nextRuleId` or `elseRuleId`; the arrow waits as "Saving…" until the server answers. A refusal, the pre-check's or the server's (`RULE_WOULD_CYCLE`, `OUT_OF_SCOPE`, `ACTION_KEY_MISSING`, a version conflict), is a red arrow named "Not set" and a sentence above the canvas. Nothing is removed from the flow view: clearing a Next or Otherwise rule is the builder's.
+- **Keyboard.** Cards are not focusable as such; each card's name is a button that opens the rule's sheet, whose Edit opens the builder, where Next and Otherwise are chosen from lists. The list view is the default.
+
 ## Testing map
 
 - `tests/integration/automations.test.ts`: the event flow and the rollback, the actor and its audit stamp, the loop and the depth, the flood, the failing action and its hold, "Run again", the created item, the watchdog, the purge, the creator-left bell, two workspaces.
@@ -172,6 +181,7 @@ The page reads what the routes answer and nothing else. Its tabs are `/automatio
 - `tests/unit/automation/automation-engine-parts.test.ts`: the filter, the configurations, the keys, the person predicate, the stamp, the mark, the refusal codes, the cycle check.
 - `tests/integration/automations-page.test.ts`: Test, Run now, the analytics, the Activity's rule name, the rule notice.
 - `tests/rendered/automations.test.tsx` and `tests/unit/automation/rule-draft.test.ts`: the page, the sheets, the builder and its model.
+- `tests/unit/automation/rule-graph.test.ts`, `tests/rendered/automation-flow.test.tsx` and `tests/guards/react-flow-single-seam.test.ts`: the flow view's graph, layout and pre-check, the view, and its one door.
 - `tests/guards/automation-event-catalog-coherence.test.ts` and `tests/guards/person-only-predicate.test.ts`.
 
 ## Don'ts

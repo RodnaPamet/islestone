@@ -1,0 +1,73 @@
+/*
+ * The flow view's theme (sub-phase 5.1c): React Flow's `--xy-*` variables
+ * mapped to Islestone's tokens, so both themes (`data-theme`) follow
+ * `src/styles/tokens.css`. Written fresh for Islestone.
+ *
+ * Unlayered and scoped under `.isl-automation-flow`, as the timeline's theme
+ * is: React Flow's own stylesheet is unlayered, and an unlayered rule beats
+ * every layered one, so a layered override would lose. Every rule here
+ * reaches only the flow view's own elements.
+ *
+ * The attribution React Flow draws in its corner stays where React Flow puts
+ * it and stays visible (owner decision 613); only its colour is a token, so
+ * it reads in both themes.
+ */
+
+.isl-automation-flow {
+    --xy-background-color: var(--bg-page);
+    --xy-background-pattern-color: var(--border-subtle);
+    --xy-edge-stroke: var(--content-muted);
+    --xy-edge-stroke-selected: var(--content-emphasis);
+    --xy-edge-stroke-width: 1.5;
+    --xy-connectionline-stroke: var(--brand-default);
+    --xy-connectionline-stroke-width: 2;
+    --xy-edge-label-background-color: var(--bg-default);
+    --xy-edge-label-color: var(--content-default);
+    --xy-handle-background-color: var(--bg-default);
+    --xy-handle-border-color: var(--border-emphasis);
+    --xy-controls-button-background-color: var(--bg-default);
+    --xy-controls-button-background-color-hover: var(--bg-muted);
+    --xy-controls-button-color: var(--content-default);
+    --xy-controls-button-color-hover: var(--content-emphasis);
+    --xy-controls-button-border-color: var(--border-subtle);
+    --xy-attribution-background-color: var(--bg-default);
+    height: 100%;
+    min-height: 28rem;
+}
+
+.isl-automation-flow .react-flow__attribution a {
+    color: var(--content-muted);
+}
+
+.isl-automation-flow .react-flow__handle {
+    width: 12px;
+    height: 12px;
+    border-width: 2px;
+}
+
+.isl-automation-flow .react-flow__handle.isl-flow-handle--otherwise {
+    border-style: dashed;
+}
+
+.isl-automation-flow .react-flow__handle.connectingto.valid,
+.isl-automation-flow .react-flow__handle.connectionindicator:hover {
+    border-color: var(--brand-default);
+}
+
+.isl-automation-flow .isl-flow-edge--otherwise path.react-flow__edge-path {
+    stroke-dasharray: 6 4;
+}
+
+.isl-automation-flow .isl-flow-edge--pending path.react-flow__edge-path {
+    stroke: var(--brand-default);
+    opacity: 0.6;
+}
+
+.isl-automation-flow .isl-flow-edge--refused path.react-flow__edge-path {
+    stroke: var(--content-error);
+    stroke-dasharray: 2 4;
+}
+
+.isl-automation-flow .isl-flow-edge--refused .react-flow__edge-text {
+    fill: var(--content-error);
+}
