@@ -21,7 +21,7 @@ import fc from 'fast-check';
 import sanitizeHtml from 'sanitize-html';
 
 import { contentFromRaw, MAX_BODY, MAX_HEADER_SCAN, MAX_HTML_SCAN, MAX_TEXT_SCAN, MAX_TITLE } from '@/lib/intake/email/content';
-import { attachmentName, decodeAttachmentPart, displayHeader, headerParams, MAX_NAME_LENGTH, MAX_NAME_PARAM_SCAN, MAX_PARTS, parseEmail } from '@/lib/intake/email/mime';
+import { attachmentName, decodeAttachmentPart, displayHeader, headerParams, MAX_DEPTH, MAX_NAME_LENGTH, MAX_NAME_PARAM_SCAN, MAX_PARTS, parseEmail, splitMultipart } from '@/lib/intake/email/mime';
 import { RAW_EMAIL_MAX_BYTES } from '@/lib/intake/email/resend-download';
 import { decodeEncodedWords } from '@/lib/intake/email/rfc2047';
 import { decodeEntities, htmlToText, stripQuotedHistory } from '@/lib/intake/email/text';
@@ -315,6 +315,8 @@ describe("the inbound email parsers: an attachment's name (4.4d)", () => {
 
 /** The hostile shapes at the raw message's cap, each a header or a part made of one unit repeated to 10 MB. */
 const AT_CAP_SHAPES: Array<{ name: string; message: (fill: (unit: string) => string) => string }> = [
+    // Issue #221: each nested multipart split the whole body into lines and joined it again (2.4 s at the cap).
+    { name: 'a run of line breaks in a nested part', message: (f) => `Content-Type: multipart/mixed; boundary=o\r\n\r\n--o\r\nContent-Type: multipart/alternative; boundary=a\r\n\r\n--a${f('\n')}\r\n\r\nhi\r\n--a--\r\n--o--` },
     { name: 'unclosed blockquotes in HTML', message: (f) => `Content-Type: text/html\r\n\r\n${f('<blockquote')}` },
     { name: 'unclosed list items in HTML', message: (f) => `Content-Type: text/html\r\n\r\n${f('<li')}` },
     { name: 'unclosed paragraphs in HTML', message: (f) => `Content-Type: text/html\r\n\r\n${f('<p ')}` },
@@ -397,6 +399,228 @@ describe('the inbound email parsers: the linear HTML rewrites answer as the patt
     );
 });
 
+/**
+ * `htmlToText` before issue #194 (decision 682), whole, kept as the reference: each
+ * `<` that cannot open a tag written as `&lt;`, which the sanitiser decodes one by one.
+ */
+function entityLtHtmlToText(html: string): string {
+    const withoutQuoteBlocks = (s: string): string => {
+        const open = /<blockquote\b/gi;
+        const close = /<\/blockquote\s*>/gi;
+        let out = '';
+        let from = 0;
+        for (;;) {
+            open.lastIndex = from;
+            const o = open.exec(s);
+            if (!o) break;
+            close.lastIndex = o.index + o[0].length;
+            const c = close.exec(s);
+            if (!c) break;
+            out += `${s.slice(from, o.index)}\n`;
+            from = c.index + c[0].length;
+        }
+        return out + s.slice(from);
+    };
+    const replaceBeforeLastGt = (s: string, pattern: RegExp, replacement: string): string => {
+        const end = s.lastIndexOf('>') + 1;
+        return s.slice(0, end).replace(pattern, replacement) + s.slice(end);
+    };
+    let blocks = replaceBeforeLastGt(withoutQuoteBlocks(html), /<br\s*\/?>/gi, '\n');
+    blocks = replaceBeforeLastGt(blocks, /<li\b[^>]*>/gi, '\n- ');
+    blocks = replaceBeforeLastGt(blocks, /<\/(p|div|tr|h[1-6]|table|ul|ol|section|article|header|footer)\s*>/gi, '\n');
+    blocks = replaceBeforeLastGt(blocks, /<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, '\n').replace(/<(?![A-Za-z/!?])/g, '&lt;');
+    const stripped = sanitizeHtml(blocks, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'head', 'title', 'noscript', 'textarea', 'option'] });
+    return decodeEntities(stripped)
+        .split('\n')
+        .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+/** The C1 controls, among them every stand-in `htmlToText` may write for a `<`. */
+const C1_CONTROLS = Array.from({ length: 32 }, (_, i) => String.fromCharCode(0x80 + i)).join('');
+
+describe("the inbound email parsers: a run of '<' written as stand-ins answers as '&lt;' did (issue #194)", () => {
+    it(
+        'gives the same text as the entity escape for any short HTML, hostile entities and raw-text elements included',
+        () => {
+            const piece = fc.constantFrom(
+                // Runs of `<` that cannot open a tag, and what sits next to them.
+                '<', '<', '<>', '<<', '< ', '<=', '<3', '<-', '<.', '<;', '>', '&', ';', '#', 'x', '0', 'a', ' ', '\n', '\t', '\r',
+                // References: the escape's own, the decoder's named ones, invalid and out-of-range code points, the C1 remap.
+                '&lt;', '&lt', '&LT;', '&#60;', '&#x3c;', '&#x3C', '&amp;', '&amp', '&amp;lt;', '&gt;', '&quot;', '&nbsp;', '&not', '&notin;', '&Afr;',
+                '&#xE000;', '\uE000', '\u0000', '&#0;', '&#x0;', '&#x110000;', '&#1114112;', '&#xD800;', '&#xDFFF;', '\uD800', '\uDFFF', '&#x1D7FF;',
+                '&#128;', '&#x80;', '&#x9F;', '&#129;', '&#x8D;', '&#x85', '&#133;', '\u0080', '\u0081', '\u0082', '\u009f', C1_CONTROLS,
+                // Tags, attributes, comments, declarations.
+                '<p>', '</p>', '<p ', '<br>', '<li>', '<li', '<div>', '</div>', '<i>', '<b>', '</b>', '<a href="<">', '<a <>', 'title="', '"', "'", '=', '/>',
+                '<blockquote>', '</blockquote>', '<!--', '-->', '<!x', '<?x', '<!doctype html>', '<scr<script>ipt>', '<script<>', '<xmp<>',
+                // Elements whose text is dropped, or kept without decoding references.
+                '<script>', '</script>', '<style>', '</style>', '<title>', '</title>', '<textarea>', '</textarea>', '<option>', '<head>',
+                '<xmp>', '</xmp>', '<XMP>', '<iframe>', '</iframe>', '<noembed>', '</noembed>', '<noframes>', '<plaintext>', '<noscript>', '</noscript>',
+                '<svg>', '</svg>', '<math>', '<![CDATA[', ']]>',
+            );
+            const html = fc.oneof(
+                { weight: 4, arbitrary: fc.array(piece, { maxLength: 40 }).map((p) => p.join('')) },
+                { weight: 1, arbitrary: fc.array(fc.oneof(piece, fc.string({ unit: 'binary', maxLength: 6 })), { maxLength: 30 }).map((p) => p.join('')) },
+                { weight: 1, arbitrary: fc.string({ unit: fc.constantFrom('<', '>', '&', 'l', 't', ';', '#', 'x', '8', '0', '\u0080', 'a', ' '), maxLength: 60 }) },
+            );
+            assertFuzz(
+                fc.property(html, (h) => {
+                    expect(htmlToText(h)).toBe(entityLtHtmlToText(h));
+                }),
+            );
+        },
+        fuzzTimeout(2),
+    );
+
+    it('keeps the escape where a reference is read as text or a stand-in could be read back from the input', () => {
+        // `<xmp>`, `<noembed>`, `<noframes>` and `<plaintext>` keep `&lt;` as written; so does an iframe nested past the sanitiser's depth.
+        expect(htmlToText('<xmp>1 < 2</xmp>')).toBe('1 &lt; 2');
+        expect(htmlToText('<plaintext><<>')).toBe('&lt;&lt;>');
+        const nested = `${'<iframe>'.repeat(10)}a < b`;
+        expect(htmlToText(nested)).toBe(entityLtHtmlToText(nested));
+        expect(htmlToText(nested)).toContain('a &lt; b');
+        // The input's own C1 controls: the stand-in is another one, or the escape when all are present.
+        for (const h of ['\u0080 < \u0082 <<', `${C1_CONTROLS} < x`, '&#128; < &#x80;']) expect(htmlToText(h)).toBe(entityLtHtmlToText(h));
+        expect(htmlToText('&#128;<')).toBe('€<');
+    });
+
+    it("turns a 32 KB run of '<>' or '<' into text inside the bound (FC_SEED=771549099)", () => {
+        // The sanitiser decoded one `&lt;` per `<`: 50.24 ms on a loaded runner, against 50.
+        for (const unit of ['<>', '<']) {
+            const html = unit.repeat(MAX_HTML_SCAN / unit.length);
+            expect(bestTimeMs(() => htmlToText(html), PER_MESSAGE_MS)).toBeLessThanOrEqual(PER_MESSAGE_MS);
+            expect(htmlToText(html)).toBe(entityLtHtmlToText(html));
+        }
+    });
+});
+
+/** `splitMultipart` before issue #221 (decision 683), whole, kept as the reference: the body split into lines, each part's joined again. */
+function linesSplitMultipart(body: string, boundary: string): string[] {
+    const delimiter = `--${boundary}`;
+    const lines = body.split(/\r?\n/);
+    const parts: string[] = [];
+    let current: string[] | null = null;
+    for (const line of lines) {
+        const trimmed = line.trimEnd();
+        if (trimmed === `${delimiter}--`) {
+            if (current) parts.push(current.join('\r\n'));
+            current = null;
+            break;
+        }
+        if (trimmed === delimiter) {
+            if (current) parts.push(current.join('\r\n'));
+            current = [];
+            continue;
+        }
+        if (current) current.push(line);
+    }
+    if (current) parts.push(current.join('\r\n'));
+    return parts;
+}
+
+const LINES_CUT_AT = [/^On .{1,300}wrote:\s*$/i, /^-{2,}\s*Original Message\s*-{2,}/i, /^-{2,}\s*Forwarded message\s*-{2,}/i, /^Le .{1,300} a écrit\s*:\s*$/i, /^Am .{1,300} schrieb .{1,200}:\s*$/i, /^_{10,}\s*$/];
+
+/** `stripQuotedHistory` before issue #221 (decision 683), whole, kept as the reference: the text split into lines. */
+function linesStripQuotedHistory(text: string): string {
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const kept: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        const t = line.trim();
+        if (LINES_CUT_AT.some((re) => re.test(t))) break;
+        if (/^On .{1,200}$/i.test(t) && /wrote:\s*$/i.test((lines[i + 1] ?? '').trim()) && !/wrote:/i.test(t)) break;
+        if (/^From:\s.+/i.test(t) && lines.slice(i + 1, i + 5).some((l) => /^(Sent|Date):\s/i.test(l.trim()))) break;
+        if (line === '-- ' || t === '--') break;
+        if (t.startsWith('>')) continue;
+        kept.push(line.trimEnd());
+    }
+    return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Quoted-printable decoding before issue #221, whole, kept as the reference: a list of bytes, a pattern tested at each `=`. */
+function listDecodeQuotedPrintable(body: string): Uint8Array {
+    const soft = body.replace(/=\r?\n/g, '');
+    const bytes: number[] = [];
+    for (let i = 0; i < soft.length; i++) {
+        const c = soft[i]!;
+        if (c === '=' && /^[0-9A-Fa-f]{2}$/.test(soft.slice(i + 1, i + 3))) {
+            bytes.push(parseInt(soft.slice(i + 1, i + 3), 16));
+            i += 2;
+        } else bytes.push(c.charCodeAt(0) & 0xff);
+    }
+    return Uint8Array.from(bytes);
+}
+
+/** One piece repeated: the long runs of line breaks and delimiters a hostile message is made of. */
+const repeated = (piece: fc.Arbitrary<string>) => fc.tuple(piece, fc.integer({ min: 1, max: 3_000 })).map(([p, n]) => p.repeat(n));
+/** Pieces, some of them repeated, and a few random characters, joined. */
+const textOf = (piece: fc.Arbitrary<string>) =>
+    fc
+        .array(fc.oneof({ weight: 5, arbitrary: piece }, { weight: 1, arbitrary: repeated(piece) }, { weight: 1, arbitrary: fc.string({ unit: 'binary', maxLength: 4 }) }), { maxLength: 40 })
+        .map((p) => p.join(''));
+
+describe('the inbound email parsers: the walks over lines answer as the splits they replaced (issue #221)', () => {
+    it(
+        "splits any multipart body as the line split did, at every level down to the depth cap",
+        () => {
+            const boundaries = ['b', '=_x', '-', 'a b', 'b ', 'b\r', 'é'];
+            const body = (b: string) =>
+                textOf(
+                    fc.constantFrom(
+                        '\n', '\r\n', '\r', '\r\r\n', '\n\n', `--${b}`, `--${b}--`, `--${b} `, `--${b}\t`, `--${b}\u00a0`, `--${b}x`, `--${b}-- `, '--', `-${b}`,
+                        ' ', 'x', 'é', '😀', '\u0100', 'Content-Type: text/plain\r\n\r\n', `Content-Type: multipart/mixed; boundary="${b}"\r\n\r\n`,
+                    ),
+                );
+            /** Both splits, then each part split again as a nested multipart would be, to one level past the walk's cap. */
+            const same = (text: string, b: string, depth: number): void => {
+                const parts = linesSplitMultipart(text, b);
+                expect(splitMultipart(text, b)).toEqual(parts);
+                if (depth <= MAX_DEPTH) for (const part of parts) same(part, b, depth + 1);
+            };
+            assertFuzz(
+                fc.property(
+                    fc.constantFrom(...boundaries).chain((b) => fc.tuple(fc.constant(b), body(b))),
+                    ([b, text]) => same(text, b, 0),
+                ),
+            );
+        },
+        fuzzTimeout(5),
+    );
+
+    it(
+        'strips any text as the line split did: quotes, quote headers, signatures and runs of line breaks',
+        () => {
+            const piece = fc.constantFrom(
+                'On Mon, 2 Feb 2026 at 09:00, A <a@b.c> wrote:', 'On Mon, 2 Feb 2026 at 09:00, A <a@b.c>', 'wrote:', 'on x wrote:', 'ON x', '> ', '>', ' > q',
+                'From: x', 'from: Ada', 'From:', 'Sent: y', 'Date: z', 'sent: y', '-- ', '--', ' -- ', '-----Original Message-----', '---------- Forwarded message ----------',
+                'Le lun. 3 févr. 2026, Ada a écrit :', 'Am Mo, 3. Feb. 2026 schrieb Ada:', '__________', '_________',
+                '\n', '\r\n', '\r', '\n\n\n', ' ', '\t', '\u00a0', '\u2028', '\ufeff', 'a', 'o', 'O', 'ſ', 'K', 'x', 'L', 'A',
+            );
+            assertFuzz(
+                fc.property(textOf(piece), (text) => {
+                    expect(stripQuotedHistory(text)).toBe(linesStripQuotedHistory(text));
+                }),
+            );
+        },
+        fuzzTimeout(2),
+    );
+
+    it(
+        'decodes any quoted-printable body to the bytes the list of bytes held',
+        () => {
+            const piece = fc.constantFrom('=', '=4', '=41', '=4G', 'G4', '=ff', '=FF', '=fF', '=\r\n', '=\n', '=\r', '==41', 'a', '\n', '\r\n', 'é', '\u0100', '😀', ' ');
+            assertFuzz(
+                fc.property(textOf(piece), (body) => {
+                    expect(Buffer.from(decodeAttachmentPart({ name: null, encoding: 'quoted-printable', body })).equals(Buffer.from(listDecodeQuotedPrintable(body)))).toBe(true);
+                }),
+            );
+        },
+        fuzzTimeout(2),
+    );
+});
+
 describe('the inbound email parsers: examples the fuzzing found (H2f)', () => {
     it('turns a run of unclosed list items into text in linear time (seed 874120566)', () => {
         // `/<li\b[^>]*>/gi` scanned to the end of the text from every `<li`: 120 KB took 3.5 s.
@@ -417,6 +641,27 @@ describe('the inbound email parsers: examples the fuzzing found (H2f)', () => {
         // whole part was converted before, so `<i>` repeated to 10 MB held the worker for minutes.
         const raw = Buffer.from(`Content-Type: text/html\r\n\r\n${'<i>'.repeat(3_000_000)}`, 'latin1');
         expect(bestTimeMs(() => contentFromRaw(raw, { emailId: 'em_cap' }), AT_CAP_MS, 2)).toBeLessThanOrEqual(AT_CAP_MS);
+    });
+
+    it('reads a nested message of 240 KB of line breaks inside the bound (FC_SEED=899232855, issue #221)', () => {
+        // The shrunk case of 2026-12-16: the alternative part's first line followed by 238,915 LFs.
+        // Each nested multipart split the whole body into lines and joined it again, and the
+        // quote stripping split the text: 58 ms on the development machine, against 50.
+        const seed = latin1(corpus.find((m) => m.name === 'nested-mixed-related.eml')!.bytes);
+        const at = seed.indexOf('--alt\r\n') + '--alt'.length;
+        const raw = Buffer.from(`${seed.slice(0, at)}${'\n'.repeat(238_915)}${seed.slice(at)}`, 'latin1');
+        checkContent(raw);
+        expect(bestTimeMs(() => contentFromRaw(raw, { emailId: 'em_fuzz', authservId: 'mx.inbound.test' }), PER_MESSAGE_MS)).toBeLessThanOrEqual(PER_MESSAGE_MS);
+        expect(contentFromRaw(raw, { emailId: 'em_fuzz' }).attachmentCount).toBe(contentFromRaw(Buffer.from(seed, 'latin1'), { emailId: 'em_fuzz' }).attachmentCount);
+    });
+
+    it('strips 100,000 characters of short lines and blank lines in linear time (issue #221, found replaying FC_SEED=899232855)', () => {
+        // The first walk read the end of the text it was joining before each blank line,
+        // which flattens it every time: quadratic, 125 ms here (FC_PATH=1909:4:3:7:6:0:…).
+        for (const text of ['a\n\n'.repeat(33_000), '\n'.repeat(100_000), 'a\n'.repeat(50_000)]) {
+            expect(bestTimeMs(() => stripQuotedHistory(text), PER_MESSAGE_MS)).toBeLessThanOrEqual(PER_MESSAGE_MS);
+            expect(stripQuotedHistory(text)).toBe(linesStripQuotedHistory(text));
+        }
     });
 
     it("an attachment's name cut at its length ends on no space (4.4d)", () => {

@@ -107,17 +107,39 @@ function splitHead(raw: string): { head: string; body: string } {
     return { head: raw.slice(0, m.index), body: raw.slice(m.index + m[0].length) };
 }
 
+/** A hexadecimal digit's value, or -1. */
+function hexValue(code: number): number {
+    if (code >= 48 && code <= 57) return code - 48;
+    if (code >= 65 && code <= 70) return code - 55;
+    if (code >= 97 && code <= 102) return code - 87;
+    return -1;
+}
+
+/**
+ * Quoted-printable to bytes: soft line breaks removed, `=XX` read as a byte,
+ * any other character as its low byte. Written into one array of bytes
+ * (issue #221): the version that pushed each byte onto a list, testing a
+ * slice with a pattern at each `=`, took 9 ms for a 350 KB part; a property
+ * holds the two equal.
+ */
 function decodeQuotedPrintable(body: string): Uint8Array {
     const soft = body.replace(/=\r?\n/g, '');
-    const bytes: number[] = [];
+    const bytes = new Uint8Array(soft.length);
+    let n = 0;
     for (let i = 0; i < soft.length; i++) {
-        const c = soft[i]!;
-        if (c === '=' && /^[0-9A-Fa-f]{2}$/.test(soft.slice(i + 1, i + 3))) {
-            bytes.push(parseInt(soft.slice(i + 1, i + 3), 16));
-            i += 2;
-        } else bytes.push(c.charCodeAt(0) & 0xff);
+        const c = soft.charCodeAt(i);
+        if (c === 61 && i + 2 < soft.length) {
+            const hi = hexValue(soft.charCodeAt(i + 1));
+            const lo = hi < 0 ? -1 : hexValue(soft.charCodeAt(i + 2));
+            if (lo >= 0) {
+                bytes[n++] = hi * 16 + lo;
+                i += 2;
+                continue;
+            }
+        }
+        bytes[n++] = c & 0xff;
     }
-    return Uint8Array.from(bytes);
+    return bytes.slice(0, n);
 }
 
 function decodeTransfer(body: string, encoding: string | null): Uint8Array {
@@ -131,26 +153,86 @@ function decodeTransfer(body: string, encoding: string | null): Uint8Array {
     }
 }
 
-function splitMultipart(body: string, boundary: string): string[] {
-    const delimiter = `--${boundary}`;
-    const lines = body.split(/\r?\n/);
-    const parts: string[] = [];
-    let current: string[] | null = null;
-    for (const line of lines) {
-        const trimmed = line.trimEnd();
-        if (trimmed === `${delimiter}--`) {
-            if (current) parts.push(current.join('\r\n'));
-            current = null;
-            break;
-        }
-        if (trimmed === delimiter) {
-            if (current) parts.push(current.join('\r\n'));
-            current = [];
-            continue;
-        }
-        if (current) current.push(line);
+/** A LF with no CR before it. One character of lookbehind: nothing to backtrack over. */
+const BARE_LF = /(?<!\r)\n/;
+const BARE_LF_ALL = /(?<!\r)\n/g;
+/** A character past one byte: the text is not a message's bytes as latin1. */
+const NOT_LATIN1 = /[^\u0000-\u00ff]/;
+
+/**
+ * `text` with every line break written as CRLF, as `text.replace(/\r?\n/g,
+ * '\r\n')` makes it: a LF with no CR before it gains one. A text already in
+ * CRLF is returned as it is; a message's bytes (latin1, one character a byte)
+ * are rewritten as bytes, in one pass (issue #221).
+ */
+function withCrlf(text: string): string {
+    if (!BARE_LF.test(text)) return text;
+    if (NOT_LATIN1.test(text)) return text.replace(BARE_LF_ALL, '\r\n');
+    const bytes = Buffer.from(text, 'latin1');
+    let bare = 0;
+    for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10 && (i === 0 || bytes[i - 1] !== 13)) bare++;
+    const out = Buffer.allocUnsafe(bytes.length + bare);
+    let n = 0;
+    for (let i = 0; i < bytes.length; i++) {
+        const c = bytes[i]!;
+        if (c === 10 && (i === 0 || bytes[i - 1] !== 13)) out[n++] = 13;
+        out[n++] = c;
     }
-    if (current) parts.push(current.join('\r\n'));
+    return out.toString('latin1');
+}
+
+/**
+ * A multipart body's parts, each with its line breaks written as CRLF: the
+ * lines between one delimiter line (`--boundary`, trailing whitespace allowed)
+ * and the next, the close delimiter (`--boundary--`) ending the walk; the
+ * preamble and the epilogue are not parts. A line ends at LF or CRLF.
+ *
+ * One walk over the body, with no array of lines (issue #221, decision 683):
+ * only the lines that start with the delimiter are found (by searching for the
+ * delimiter and skipping to the next line from any match that does not start
+ * one), and a part is one slice of the body with its line breaks rewritten.
+ * The version that split the whole body into lines and joined each part's
+ * again took 47 ms for a 240 KB message of line breaks; a property holds the
+ * two equal.
+ *
+ * Exported for that property (tests/unit/intake/fuzz/email-parsers.test.ts).
+ */
+export function splitMultipart(body: string, boundary: string): string[] {
+    const delimiter = `--${boundary}`;
+    const close = `${delimiter}--`;
+    const parts: string[] = [];
+    /** Where the current part's first line starts, or -1 before the first delimiter. */
+    let partStart = -1;
+    /** The part from `partStart` up to the line break before `lineStart`. */
+    const partBefore = (lineStart: number): string => {
+        if (lineStart <= partStart) return '';
+        // The break before this line is LF, or CRLF when a CR precedes it within the part.
+        const end = lineStart - 1 > partStart && body.charCodeAt(lineStart - 2) === 13 ? lineStart - 2 : lineStart - 1;
+        return withCrlf(body.slice(partStart, end));
+    };
+    let from = 0;
+    for (;;) {
+        const at = body.indexOf(delimiter, from);
+        if (at < 0) break;
+        const lf = body.indexOf('\n', at);
+        if (at === 0 || body.charCodeAt(at - 1) === 10) {
+            // The line as split at LF or CRLF: a CR before the LF belongs to the break.
+            const contentEnd = lf < 0 ? body.length : lf > at && body.charCodeAt(lf - 1) === 13 ? lf - 1 : lf;
+            const trimmed = body.slice(at, contentEnd).trimEnd();
+            if (trimmed === close) {
+                if (partStart >= 0) parts.push(partBefore(at));
+                return parts;
+            }
+            if (trimmed === delimiter) {
+                if (partStart >= 0) parts.push(partBefore(at));
+                partStart = lf < 0 ? body.length : lf + 1;
+            }
+        }
+        // No line before the next one can start with the delimiter.
+        if (lf < 0) break;
+        from = lf + 1;
+    }
+    if (partStart >= 0) parts.push(withCrlf(body.slice(partStart)));
     return parts;
 }
 
