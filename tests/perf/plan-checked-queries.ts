@@ -472,7 +472,7 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     // project's, one checklist's) reads `ChecklistRecord`, which is not guarded (a workspace holds hundreds, and
     // the planner may read a small one whole), then its counts: one grouped read of the page's results on
     // (tenantId, recordId) and one of their versions' checks. A record's view reads its results by
-    // `recordId` and its evidence summary by `checkResultId IN` the same results. An item's section reads the
+    // `recordId` and its evidence summary by `checkResultId = ANY` an array of the same results (issue #219). An item's section reads the
     // records against it and the one result it was opened from, by `workItemId`. A result's evidence list, the
     // per-result count and the file check's follow-up read one result's or one file's attachments.
     // Measured on a fresh 10k seed (2026-12-10, after the rebase onto 4.4c, with evidence on 3 % of results):
@@ -491,7 +491,14 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         name: 'checklist record: its results and evidence (300 checks)',
         methods: ['ChecklistRecordRepository.results', 'ChecklistRecordRepository.evidenceOf'],
         indexes: ['CheckResult_tenantId_recordId_idx|CheckResult_recordId_checkId_key', 'Attachment_tenantId_checkResultId_idx'],
-        maxBuffers: 1300,
+        conditions: [{ index: 'Attachment_tenantId_checkResultId_idx', operator: '"checkResultId" = ' }],
+        // Issue #219: the evidence summary's `IN (SELECT …)` walked `Attachment_tenantId_checkResultId_idx` by its
+        // `tenantId` prefix over the workspace's evidence and merge-joined, as the PDF's read did (626 buffers on a
+        // fresh 10k seed, 2026-12-17). It takes the results' ids as an array first (`= ANY (ARRAY(…))`), so the
+        // index is probed by `checkResultId`, which the condition holds: 137 buffers on the same seed, twice
+        // (92 of them the evidence statement), the budget about twice that. The 100k budget stays until the
+        // nightly run measures the new read.
+        maxBuffers: 300,
         // Owner decision 556 (issue #166): set from its first 100k measurement, 5,298 buffers on a fresh 100k seed
         // (5,281 on its restored dump; 2026-12-10, the development machine), about twice that.
         maxBuffers100k: 10600,

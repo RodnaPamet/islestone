@@ -614,6 +614,12 @@ export class ChecklistRecordRepository {
      * Every live evidence file of a record, by result, with what the
      * file check says and (for the hashes) its SHA-256: one statement on
      * `Attachment_tenantId_checkResultId_idx` under the record's results.
+     * The results' ids are an array taken first (`= ANY (ARRAY(…))`, an
+     * init plan on `CheckResult_tenantId_recordId_idx`, bounded and ordered as
+     * `results` reads them), so the attachment index is probed by
+     * `checkResultId`: an `IN (SELECT …)` let the planner walk it by its
+     * `tenantId` prefix over the whole workspace's evidence and merge-join
+     * (issue #219, as `evidenceFilesOf`).
      */
     static async evidenceOf(db: PrismaTx, ctx: Ctx, recordId: string) {
         const rows = await db.$queryRaw<Array<{ checkResultId: string; check: FileCheck; allowedAt: Date | null; storageKey: string | null; sha256: string | null }>>`
@@ -621,7 +627,11 @@ export class ChecklistRecordRepository {
               FROM "Attachment" a
               JOIN "StoredFile" f ON f."id" = a."storedFileId" AND f."tenantId" = a."tenantId"
              WHERE a."tenantId" = ${ctx.tenantId} AND a."deletedAt" IS NULL AND a."parent" = 'CHECK_RESULT'
-               AND a."checkResultId" IN (SELECT r."id" FROM "CheckResult" r WHERE r."tenantId" = ${ctx.tenantId} AND r."recordId" = ${recordId})`;
+               AND a."checkResultId" = ANY (ARRAY(
+                   SELECT r."id" FROM "CheckResult" r
+                    WHERE r."tenantId" = ${ctx.tenantId} AND r."recordId" = ${recordId}
+                    ORDER BY r."id"
+                    LIMIT ${RECORD_RESULTS_TAKE}))`;
         const counts = new Map<string, EvidenceCounts>();
         const hashes = new Map<string, string[]>();
         for (const row of rows) {
