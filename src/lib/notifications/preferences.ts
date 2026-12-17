@@ -119,7 +119,7 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * (migration `20270123120100_webhooks`); from 5.4d an emailed reply that was
  * not posted (decision 715: never answered by email; migration
  * `20270125120300_comment_email`); from 5.5a the import's end, completed
- * or failed (decision 734; migration `20270122120200_imports`).
+ * or failed (decision 734; migration `20270126120200_imports`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',

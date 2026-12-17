@@ -375,7 +375,7 @@ CREATE POLICY superuser_bypass ON "ImportPersonMatch"
 -- Both import bells are in-app only (decision 734).
 ALTER TABLE "NotificationPreference" DROP CONSTRAINT "NotificationPreference_in_app_only_types";
 ALTER TABLE "NotificationPreference" ADD CONSTRAINT "NotificationPreference_in_app_only_types"
-    CHECK ("type" NOT IN ('CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED', 'AUTOMATION_RULE_HELD', 'AUTOMATION_LIMIT_REACHED', 'AUTOMATION_AUTHOR_LEFT', 'API_KEY_REVOKED', 'IMPORT_COMPLETED', 'IMPORT_FAILED') OR "emailDelivery" = 'OFF');
+    CHECK ("type" NOT IN ('CALENDAR_CHANGE_NOT_APPLIED', 'TIME_OFF_CHANGED_BY_OTHER', 'FILE_QUARANTINED', 'FILE_UNCHECKED', 'AUTOMATION_RULE_HELD', 'AUTOMATION_LIMIT_REACHED', 'AUTOMATION_AUTHOR_LEFT', 'API_KEY_REVOKED', 'WEBHOOK_HELD', 'EMAIL_COMMENT_NOT_POSTED', 'IMPORT_COMPLETED', 'IMPORT_FAILED') OR "emailDelivery" = 'OFF');
 
 -- An imported change is the source's history: never changed, for any writer,
 -- but the key rotations' re-wrap (one ciphertext for another in
