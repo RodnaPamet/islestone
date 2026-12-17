@@ -113,6 +113,8 @@ test.describe('attachments on pages', () => {
         await page.clock.fastForward(5_500);
         expect(await page.evaluate(() => fetch('/api/livez').then((r) => r.status))).toBe(200);
         expect(deletes).toBe(0);
+        // The undone toast leaves before the second removal raises its own, or both read "Removed …".
+        await expect(page.getByText(`Removed ${PLAN.name}`)).toHaveCount(0);
 
         // Remove again and let the window close.
         const removed = page.waitForResponse((r) => r.url().includes(`/pages/${pageId}/attachments/`) && r.request().method() === 'DELETE', { timeout: 15_000 });

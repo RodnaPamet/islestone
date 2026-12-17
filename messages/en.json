@@ -3143,7 +3143,14 @@
             "FILE_QUARANTINED": "Files quarantined",
             "FILE_UNCHECKED": "Files that could not be checked",
             "CHECKLIST_SIGN_OFF_REQUESTED": "Sign-offs asked of you",
-            "CHECKLIST_RECORD_COMPLETED": "Completed checklist records"
+            "CHECKLIST_RECORD_COMPLETED": "Completed checklist records",
+            "AUTOMATION_NOTICE": "Automation notices",
+            "AUTOMATION_RULE_HELD": "Automation rules put on hold",
+            "AUTOMATION_LIMIT_REACHED": "Automation limits reached",
+            "AUTOMATION_AUTHOR_LEFT": "Automation rules whose creator left",
+            "API_KEY_EXPIRING": "API keys about to expire",
+            "API_KEY_REVOKED": "API keys revoked",
+            "WEBHOOK_HELD": "Webhooks put on hold"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",
