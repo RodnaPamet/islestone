@@ -530,9 +530,18 @@ first.
   `NotificationPreference_in_app_only_types`): a refused reply is never
   answered by email, so an auto-responder can never loop with Islestone.
 
-The comment's text and the reply address sit in the outbox row's plaintext
-`bodyText`, `bodyHtml` and `replyTo`, as every email's body does; the
-recipient's address stays encrypted (`toEmail`).
+The comment's text sits in the outbox row's plaintext `bodyText` and
+`bodyHtml` only until the email is sent (owner decision 756):
+`processOutbox` blanks the body of these two types
+(`BODY_CLEARED_AFTER_SEND_EMAIL_TYPES`: `bodyText` emptied, `bodyHtml` NULL)
+in the same write that settles the row SENT, so a retry after a failed send
+still finds its body, and every other type keeps its body. The subject (the
+item's key and title) and the `Reply-To` are kept; a row that fails for good
+keeps its body until the outbox's own retention. The recipient's address
+stays encrypted (`toEmail`). A watcher who turns the comment bell on gets it
+in place of the watched-item bell for that comment (decision 755), and every
+refusal of the member's own reply but a throttled one rings
+`EMAIL_COMMENT_NOT_POSTED` (decision 757).
 
 ## Retention (2.7c)
 

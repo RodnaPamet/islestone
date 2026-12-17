@@ -32,6 +32,17 @@ import { logger } from '@/lib/observability/logger';
  */
 export const NO_BCC_EMAIL_TYPES: ReadonlySet<string> = new Set(['CHECKLIST_RECORD_COMPLETED']);
 
+/**
+ * The email types whose body is blanked once the email is sent (5.4d,
+ * decision 756). Since decision 714 a mention email and a "Comments on items
+ * you watch" email carry a comment's text, which would otherwise sit in the
+ * outbox row as plaintext for as long as the row is kept. The body is cleared
+ * in the same write that settles the row SENT, never before it: a retry after
+ * a failed send must still find its body. The subject, which names the item
+ * and never the text, is kept.
+ */
+export const BODY_CLEARED_AFTER_SEND_EMAIL_TYPES: ReadonlySet<string> = new Set(['WORK_ITEM_MENTIONED', 'WORK_ITEM_COMMENTED']);
+
 export interface ProcessOutboxOptions {
     /** Max emails to process in one run. Default: 50 */
     limit?: number;
@@ -234,10 +245,16 @@ export async function processOutbox(
             }
 
             // Predicated on PENDING so this cannot resurrect a row that some
-            // other actor has since moved to FAILED or SENT.
+            // other actor has since moved to FAILED or SENT. A type that
+            // carries a comment's text has its body blanked in this same
+            // write (decision 756); `bodyText` is NOT NULL, so it is emptied.
             await prisma.notificationOutbox.updateMany({
                 where: { id: row.id, status: 'PENDING' },
-                data: { status: 'SENT', sentAt: new Date() },
+                data: {
+                    status: 'SENT',
+                    sentAt: new Date(),
+                    ...(BODY_CLEARED_AFTER_SEND_EMAIL_TYPES.has(row.type) ? { bodyText: '', bodyHtml: null } : {}),
+                },
             });
 
             sent++;

@@ -13,6 +13,8 @@
  *   - a tenant-scoped drain sends only that workspace's mail, and the manual
  *     drain usecase writes a real, chained `AuditLog` row.
  *   - the recipient is ciphertext at rest and plaintext to the provider.
+ *   - a sent mention or comment email's body is blanked; another type's is
+ *     kept, and a failed send keeps it for the retry (decision 756).
  *
  * Copied from inflect-compliance `tests/integration/processOutbox-usecase.test.ts`
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e: the PII-extended test client
@@ -141,6 +143,52 @@ describeFn('processOutbox (real DB)', () => {
         const after = await prisma.notificationOutbox.findUnique({ where: { id: row.id } });
         expect(after?.status).toBe('FAILED');
         expect(after?.attempts).toBe(3);
+    });
+
+    // Decision 756 (5.4d): a mention email and a "Comments on items you
+    // watch" email carry a comment's text, so their body is blanked in the
+    // write that settles them SENT; every other type keeps its body, and a
+    // failed send keeps it for the retry.
+    it('blanks the body of a sent comment-carrying email and keeps every other type\'s (decision 756)', async () => {
+        const text = 'The comment text: ship it on Friday';
+        const mentioned = await enqueue(T_OK, { type: 'WORK_ITEM_MENTIONED', bodyText: text, bodyHtml: `<p>${text}</p>` });
+        const commented = await enqueue(T_OK, { type: 'WORK_ITEM_COMMENTED', bodyText: text, bodyHtml: `<p>${text}</p>` });
+        const assigned = await enqueue(T_OK, { bodyText: 'assigned body', bodyHtml: '<p>assigned body</p>' });
+        const res = await processOutbox({});
+        expect(res.sent).toBe(3);
+        // The provider was handed the text before it was blanked.
+        expect(provider.sent.filter((m) => m.text === text)).toHaveLength(2);
+        expect(provider.sent.filter((m) => m.html === `<p>${text}</p>`)).toHaveLength(2);
+        for (const id of [mentioned.id, commented.id]) {
+            const row = await prisma.notificationOutbox.findUniqueOrThrow({ where: { id } });
+            expect(row.status).toBe('SENT');
+            expect(row.bodyText).toBe('');
+            expect(row.bodyHtml).toBeNull();
+            expect(row.subject).toBe('Hi');
+        }
+        const other = await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: assigned.id } });
+        expect(other.status).toBe('SENT');
+        expect(other.bodyText).toBe('assigned body');
+        expect(other.bodyHtml).toBe('<p>assigned body</p>');
+    });
+
+    it('a failed send of a comment-carrying email keeps its body, and the retry sends it (decision 756)', async () => {
+        const text = 'Retry me with the text';
+        const row = await enqueue(T_OK, { type: 'WORK_ITEM_COMMENTED', bodyText: text, bodyHtml: `<p>${text}</p>` });
+        provider.shouldThrow = true;
+        await processOutbox({ maxAttempts: 3 });
+        const afterFailure = await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: row.id } });
+        expect(afterFailure.status).toBe('PENDING');
+        expect(afterFailure.bodyText).toBe(text);
+        expect(afterFailure.bodyHtml).toBe(`<p>${text}</p>`);
+        provider.shouldThrow = false;
+        const res = await processOutbox({ maxAttempts: 3 });
+        expect(res.sent).toBe(1);
+        expect(provider.sent[0]?.text).toBe(text);
+        const afterSend = await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: row.id } });
+        expect(afterSend.status).toBe('SENT');
+        expect(afterSend.bodyText).toBe('');
+        expect(afterSend.bodyHtml).toBeNull();
     });
 
     // #5110 — the claim used to leave the row PENDING with sendAfter <= now,
