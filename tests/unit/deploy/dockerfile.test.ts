@@ -164,7 +164,7 @@ describe('Dockerfile', () => {
     it('upgrades the base image\'s Alpine packages with fixed HIGH findings and refuses an older install', () => {
         const run = ops(stage('runtime'), 'RUN').join(' ');
         expect(run).toMatch(/apk upgrade --no-cache busybox busybox-binsh ssl_client libssl3 libcrypto3/);
-        for (const pair of ['busybox=1.37.0-r31', 'libssl3=3.5.10-r0', 'libcrypto3=3.5.10-r0']) expect(run).toContain(pair);
+        for (const pair of ['busybox=1.37.0-r32', 'libssl3=3.5.10-r0', 'libcrypto3=3.5.10-r0']) expect(run).toContain(pair);
         expect(run).toMatch(/apk version -t "\$installed" "\$fixed"/);
     });
 
