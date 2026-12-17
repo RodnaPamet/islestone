@@ -34,6 +34,7 @@ import {
     type CsvMapping,
     type ImportPriority,
 } from '@/lib/import/csv-mapping';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { isClosedCategory, type FieldValues } from '@/lib/work-items/field-sets';
 import { parseEstimate } from '@/lib/work-items/estimate';
 
@@ -54,6 +55,8 @@ export const CSV_ROW_REFUSALS = [
     'DUPLICATE_ROW',
     'IMPORT_CSV_ROW_TOO_WIDE',
     'IMPORT_CSV_CELL_TOO_LONG',
+    /** A Jira issue a JQL filter brought from another project (5.5b). */
+    'OUTSIDE_PROJECT',
 ] as const;
 export type CsvRowRefusal = (typeof CSV_ROW_REFUSALS)[number];
 
@@ -102,6 +105,19 @@ export interface PlannedComment {
     /** The member the author was matched to; null writes it as the workspace's system user (decision 729). */
     authorUserId: string | null;
     at: Date | null;
+    /** A Jira comment's body as item text (5.5b); a CSV comment's is `text`. */
+    doc?: ItemTextDocument | null;
+}
+
+/** One change the source recorded on an item (5.5b, decision 730), written as an imported change of a created item. */
+export interface PlannedChange {
+    at: Date;
+    who: string | null;
+    /** The member the author was matched to, when matched. */
+    whoUserId: string | null;
+    field: string;
+    from: string | null;
+    to: string | null;
 }
 
 /** A row's values, as the create takes them. */
@@ -126,6 +142,16 @@ export interface PlannedItem {
     comments: PlannedComment[];
     /** The hash an import again compares (the fields it updates, decision 732). */
     contentHash: string;
+    /** A Jira description as item text (5.5b); takes the place of `description` when set. */
+    descriptionDoc?: ItemTextDocument | null;
+    /** When the item entered Started in the source (5.5b: Jira's status category change). */
+    startedAt?: Date | null;
+    /** The source's sprint that becomes the item's cycle (5.5b). */
+    cycleRef?: string | null;
+    /** The source's version that becomes the item's milestone (5.5b). */
+    milestoneRef?: string | null;
+    /** The source's recorded changes (5.5b). */
+    changes?: PlannedChange[];
 }
 
 export type CsvRowPlan = { ok: true; item: PlannedItem } | { ok: false; code: CsvRowRefusal };

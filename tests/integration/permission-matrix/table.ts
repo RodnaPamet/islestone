@@ -220,7 +220,8 @@ export type FixtureName =
     | 'chatConnection'
     | 'ownChatIdentity'
     | 'othersChatIdentity'
-    | 'chatChannel';
+    | 'chatChannel'
+    | 'jiraSource';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations' | 'chat';
@@ -704,6 +705,16 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: 'imports/[importId]/undo/route.ts', method: 'POST', key: 'admin.manage', subject: 'a completed import, undone with its typed confirmation',
             fixture: 'completedImport', ifMatch: (s) => s.version!, body: (s) => ({ confirmation: s.confirmation! }), expect: ADMIN,
         },
+        // Sub-phase 5.5b: connected sources and a Jira import, `admin.manage` (and a person), against the fake site.
+        { route: 'import-sources/route.ts', method: 'GET', key: 'admin.manage', subject: "the workspace's connected sources", fixture: 'jiraSource', reveals: (s) => s.sourceId!, expect: ADMIN },
+        {
+            route: 'import-sources/route.ts', method: 'POST', key: 'admin.manage', subject: 'a Jira site connected, its token checked',
+            body: () => ({ kind: 'JIRA', site: 'alpine-test.atlassian.net', email: 'importer@example.test', token: 'ATATT3xFfGF0-fixture-token-1234' }), // pragma: allowlist secret
+            expect: ADMIN,
+        },
+        { route: 'import-sources/[sourceId]/route.ts', method: 'DELETE', key: 'admin.manage', subject: 'a connected source, removed', fixture: 'jiraSource', expect: ADMIN },
+        { route: 'import-sources/[sourceId]/catalogue/route.ts', method: 'GET', key: 'admin.manage', subject: "a source's projects", fixture: 'jiraSource', expect: ADMIN },
+        { route: 'imports/route.ts', method: 'POST', key: 'admin.manage', subject: 'a new Jira import of one project', fixture: 'jiraSource', body: (s) => ({ sourceId: s.sourceId!, projectKey: 'ALP' }), expect: ADMIN },
         // Sub-phase 3.2a (decision 213): goals.view for every workspace-wide role; goals.manage for Owners, Admins
         // and Members (the narrowed member keeps it: only work_items.edit is off); a Guest nothing (decision 204).
         { route: 'goals/route.ts', method: 'GET', key: 'goals.view', subject: 'the goals', reveals: (s) => s.goalId, expect: WS_READ },

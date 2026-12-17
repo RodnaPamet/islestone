@@ -46,6 +46,20 @@ Facts marked "(re-check)" were taken from search summaries, not a live page, and
 | **Removal** | As for Google. Withdrawing the consent in Settings → Calendar sync removes every Outlook connection and its events. Microsoft offers no per-grant revoke for a delegated token; tokens are destroyed locally. |
 | **Open operator steps** | Microsoft's publisher verification for the multi-tenant sign-in app; register the two redirect URIs (`docs/deployment.md`, "Calendar sync"); the app registration must accept other directories, as sign-in at `common` does. |
 
+## Atlassian (Jira Cloud, read for an import)
+
+| | |
+|---|---|
+| **What it does** | Hosts the customer's own Jira Cloud site, which Islestone reads when an Owner or Admin imports one of its projects (sub-phase 5.5b, `docs/imports.md`, "Jira Cloud (5.5b)"; ADR 0021; owner decisions 720, 722 and 742). Islestone only reads: it writes nothing to Jira and stores nothing at Atlassian. |
+| **Data** | Sent to Atlassian: the Atlassian account's email and API token the workspace gave (as HTTP Basic authentication), and the requests Islestone makes on the workspace's instruction (the project's catalogue, the issue search with its JQL filter, comments, changelogs, attachment downloads). Received: the workspace's own Jira data of that project (issues with their text, people's names and, where Jira shows them, their addresses, comments, history, links and attached files). |
+| **On whose instruction** | The workspace's: an Owner or Admin connects the site and starts each import, once the operator has opened imports (`IMPORTS`, `IMPORT_JIRA`; both closed in production by default). |
+| **Since** | Sub-phase 5.5b. Nothing flows until an operator sets `IMPORT_JIRA=1` (with `IMPORTS=1` and a file store) and an Owner or Admin connects a site. |
+| **Hosts** | The customer's `<name>.atlassian.net`, `api.atlassian.com` (a scoped token, under `/ex/jira/<cloudId>/` only) and `api.media.atlassian.com` (an attachment's download, sent no credential). No other host is reached. |
+| **Where it is stored** | In the customer's own Jira Cloud site, under the customer's agreement with Atlassian. Islestone adds nothing there. |
+| **What Islestone keeps** | The site's address and cloud id, the email and token (encrypted under the workspace's key, shown only as the token's last four characters), when the source was last used and whether Jira refused it; the import's staged copy of what it read (encrypted, purged 30 days after the import completes or is undone, at once on cancel); and what the import writes, as the workspace's own items, comments, labels, cycles, milestones, relations, attachments and imported changes. |
+| **Removal** | Removing the source, the connecting person leaving the workspace, or 30 days unused with no import in progress destroys the credential in Islestone (decision 722). Islestone never revokes the token at Atlassian: an API token is its person's to revoke in their Atlassian account, and Settings → Import says so. |
+| **Open operator step** | None for the register: the customer's own agreement with Atlassian covers the data in their site (re-check whether the customer's DPA with Islestone should name Atlassian as a source rather than a sub-processor). |
+
 ## Google Cloud (hosting, storage and backups)
 
 | | |

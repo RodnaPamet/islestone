@@ -8,6 +8,12 @@
  * UTF-16 or Windows-1251 CSV, at most the deployment's size); the import
  * opens on its own page, where it is mapped, checked and run.
  *
+ * Since 5.5b, while Jira's own switch is open, the connected Jira sites
+ * (`JiraSources`) and "Import from Jira", brought in through `React.lazy`
+ * so the page's first load does not carry them (or the combobox and dialogs
+ * they use) where Jira is closed; a placeholder while the chunk loads and,
+ * behind an error boundary, a sentence if it cannot.
+ *
  * The page's gate is Settings' own and the import's acts are `admin.manage`
  * and a person (`mayImport`), asked on the server and passed as `mayStart`;
  * nothing here asks a role or a key.
@@ -17,7 +23,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useRef, useState } from 'react';
+import { Component, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { Plus } from '@inflect/ui/components/ui/icons/nucleo';
@@ -29,6 +35,18 @@ import { useTenantHref } from '@/lib/tenant-context-provider';
 
 import { importRefusal, useCsvUpload, useImports } from './use-imports';
 
+const JiraSources = lazy(() => import('./JiraSources').then((m) => ({ default: m.JiraSources })));
+
+class JiraSourcesBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+    override state = { failed: false };
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+    override render() {
+        return this.state.failed ? this.props.fallback : this.props.children;
+    }
+}
+
 function ImportRow({ item }: { item: WorkImportListItem }) {
     const tRow = useTranslations('settings.import');
     const tenantHref = useTenantHref();
@@ -38,7 +56,7 @@ function ImportRow({ item }: { item: WorkImportListItem }) {
             <div className="flex flex-wrap items-center justify-between gap-tight">
                 <h2 id={headingId} className="text-base font-semibold text-content-emphasis">
                     <Link href={tenantHref(`/settings/import/${item.id}`)} className="hover:underline">
-                        {item.fileName ?? tRow('sourceKind', { kind: item.sourceKind })}
+                        {item.jira ? tRow('jiraTitle', { key: item.jira.projectKey, site: item.jira.site }) : (item.fileName ?? tRow('sourceKind', { kind: item.sourceKind }))}
                     </Link>
                 </h2>
                 <span className="text-sm text-content-muted">{tRow(`status.${item.status}`)}</span>
@@ -61,7 +79,7 @@ function ImportRow({ item }: { item: WorkImportListItem }) {
     );
 }
 
-export function ImportSettings({ title, mayStart }: { title: string; mayStart: boolean }) {
+export function ImportSettings({ title, mayStart, jira }: { title: string; mayStart: boolean; jira: boolean }) {
     const t = useTranslations('settings.import');
     const toast = useToast();
     const router = useRouter();
@@ -113,6 +131,13 @@ export function ImportSettings({ title, mayStart }: { title: string; mayStart: b
         >
             {!mayStart && <p className="text-sm text-content-muted">{t('readOnly')}</p>}
             <p className="text-sm text-content-muted">{t('fileHint')}</p>
+            {mayStart && jira && (
+                <JiraSourcesBoundary fallback={<p className="text-sm text-content-muted">{t('sources.chunkFailed')}</p>}>
+                    <Suspense fallback={<div aria-hidden="true" className="h-24 animate-pulse rounded-md bg-bg-muted" />}>
+                        <JiraSources />
+                    </Suspense>
+                </JiraSourcesBoundary>
+            )}
             {imports.error && <p role="alert">{importRefusal(imports.error, t('loadFailed'))}</p>}
             {imports.data && list.length === 0 && <p className="text-sm text-content-muted">{t('empty')}</p>}
             <div className="space-y-default">

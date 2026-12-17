@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { DB_AVAILABLE } from '../db-helper';
+import type * as FakeImportProvider from '../../helpers/fake-import-provider';
 
 // 5.5a: an import's CSV is staged on the upload volume; this suite's own, removed after it.
 const stagingRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-config-staging-'));
@@ -30,6 +31,20 @@ jest.mock('@/app-layer/jobs/queue', () => ({
         },
     }),
 }));
+
+// 5.5b: a Jira site's requests go to the fake site (no test reaches a real host); every other
+// `safeFetch` is the real one.
+jest.mock('@/app-layer/automation/webhook-safety', () => {
+    const actual = jest.requireActual('@/app-layer/automation/webhook-safety');
+    return {
+        ...actual,
+        safeFetch: (url: string, init?: RequestInit) => {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const fake = require('../../helpers/fake-import-provider') as typeof FakeImportProvider;
+            return fake.isAtlassianUrl(url) ? fake.sharedJiraSite().safeFetch(url, init) : actual.safeFetch(url, init);
+        },
+    };
+});
 
 import { describeMatrix } from './harness';
 

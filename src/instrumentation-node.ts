@@ -129,6 +129,19 @@ async function refuseUnsafeProductionStart(env: ServerEnv): Promise<void> {
         process.exit(1);
     }
 
+    // ── Sub-phase 5.5b: Jira imports opened need a file store ──
+    const { checkProductionImportSources } = await import('@/lib/security/startup-import-check');
+    const importSources = checkProductionImportSources({
+        NODE_ENV: env.NODE_ENV,
+        NEXT_TEST_MODE: env.NEXT_TEST_MODE,
+        IMPORT_JIRA: env.IMPORT_JIRA,
+        STORAGE_PROVIDER: env.STORAGE_PROVIDER,
+    });
+    if (!importSources.ok) {
+        console.error('[startup] FATAL: ' + importSources.reason);
+        process.exit(1);
+    }
+
     // ── Roadmap 3.3b: calendar sync opened needs a sign-in app pair ──
     const { checkProductionCalendarSync } = await import('@/lib/security/startup-calendar-sync-check');
     const calendarSync = checkProductionCalendarSync({

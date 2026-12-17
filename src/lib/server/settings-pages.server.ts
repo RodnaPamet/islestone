@@ -18,7 +18,7 @@ import {
 } from '@/app-layer/policies/electrical.policies';
 import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
 import { mayImport } from '@/app-layer/policies/import.policies';
-import { isImportOpen } from '@/lib/import/switch';
+import { isImportOpen, isJiraImportOpen } from '@/lib/import/switch';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { webhookAffordances } from '@/app-layer/policies/webhook.policies';
 import { chatAffordances } from '@/app-layer/policies/chat.policies';
@@ -63,8 +63,8 @@ export async function settingsPageAccess(
     electricalEquipment: EquipmentLibraryAffordances;
     /** Settings → Webhooks (5.2c, `integrations.manage`; every write a signed-in person's). */
     webhooks: WebhookAffordances;
-    /** Settings → Import (5.5a): whether imports are open here, and whether the caller may run one (`admin.manage`, a person). */
-    imports: { open: boolean; start: boolean };
+    /** Settings → Import (5.5a): whether imports are open here, whether the caller may run one (`admin.manage`, a person), and whether Jira's own switch opens Jira imports (5.5b). */
+    imports: { open: boolean; start: boolean; jira: boolean };
     /** Settings → Chat (5.4a, `integrations.manage`; connect and disconnect a signed-in person's). */
     chat: ChatAffordances;
 }> {
@@ -108,7 +108,7 @@ export async function settingsPageAccess(
         // Settings → Webhooks (5.2c): the usecases' own predicates.
         webhooks: webhookAffordances(ctx),
         // Settings → Import (5.5a): the operator's switch and the usecases' own predicate.
-        imports: { open: isImportOpen(), start: mayImport(ctx) },
+        imports: { open: isImportOpen(), start: mayImport(ctx), jira: isJiraImportOpen() },
         // Settings → Chat (5.4a): the usecases' own predicates.
         chat: chatAffordances(ctx),
     };

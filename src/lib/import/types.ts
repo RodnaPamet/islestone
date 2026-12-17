@@ -6,6 +6,7 @@
  */
 import type { ImportCounts } from './counts';
 import type { CsvColumnMapping, CsvMapping } from './csv-mapping';
+import type { JiraCatalogue, JiraMapping } from './jira-mapping';
 
 export const WORK_IMPORT_STATUSES = ['MAPPING', 'CHECKING', 'CHECKED', 'IMPORTING', 'STOPPED', 'FAILED', 'COMPLETED', 'UNDOING', 'UNDONE', 'CANCELLED'] as const;
 export type WorkImportStatusValue = (typeof WORK_IMPORT_STATUSES)[number];
@@ -25,6 +26,12 @@ export interface ImportDryRunSummary {
     blocking: number;
     /** Values of the file the mapping can map: status, type and priority values found. */
     values: { statuses: string[]; types: string[]; priorities: string[] };
+    /** A Jira import's recorded changes that become imported changes of created items (5.5b). */
+    changes?: number;
+    /** The bytes of the attachments the import will bring (5.5b), against the workspace's file limits. */
+    attachmentBytes?: number;
+    /** What the source holds and the import does not bring (rule 17): worklogs, votes, comments past the bound, links of ignored types. */
+    notImported?: Record<string, number>;
 }
 
 export interface ImportOutcomeSummary {
@@ -32,6 +39,35 @@ export interface ImportOutcomeSummary {
     refused: Record<string, number>;
     /** Assignees and comment authors written as nobody because the member had left (rule 12). */
     peopleGone: number;
+    /** Imported changes written (5.5b). */
+    changes?: number;
+}
+
+/** A Jira import's part of its page (5.5b): the site, the project and filter, the catalogue and the mapping. */
+export interface JiraImportView {
+    sourceId: string | null;
+    sourceRemoved: boolean;
+    site: string;
+    jql: string | null;
+    catalogue: JiraCatalogue;
+    mapping: JiraMapping | null;
+    /** While the dry run reads the source: the issues read so far. */
+    staging: { issues: number; done: boolean } | null;
+}
+
+/** A connected source on Settings → Import (5.5b): never its credential, only the last four characters. */
+export interface ImportSourceDto {
+    id: string;
+    kind: 'JIRA' | 'LINEAR' | 'CSV';
+    site: string;
+    label: string;
+    credentialHint: string | null;
+    credentialExpiresAt: string | null;
+    /** The source refused the credential: it needs a new token. */
+    refused: boolean;
+    lastUsedAt: string | null;
+    createdAt: string;
+    connectedBy: { id: string; name: string | null } | null;
 }
 
 export interface ImportPersonDto {
@@ -98,6 +134,8 @@ export interface WorkImportDto {
     /** What "Undo import" asks the person to type: the project's key prefix. */
     undoConfirmation: string | null;
     viewer: WorkImportViewer;
+    /** A Jira import's site, project, catalogue and mapping (5.5b); null for a CSV import. */
+    jira: JiraImportView | null;
 }
 
 export interface WorkImportListItem {
@@ -105,6 +143,8 @@ export interface WorkImportListItem {
     sourceKind: 'CSV' | 'JIRA' | 'LINEAR';
     status: WorkImportStatusValue;
     fileName: string | null;
+    /** A Jira import's project key and site (5.5b). */
+    jira: { site: string; projectKey: string } | null;
     createdAt: string;
     completedAt: string | null;
     startedBy: { id: string; name: string | null };

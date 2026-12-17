@@ -1111,6 +1111,15 @@ executorRegistry.register('import-watchdog', async (payload) => {
     return makeResult('import-watchdog', startedAt, startMs, r.restarted, r.restarted, 0, { ...r });
 });
 
+executorRegistry.register('import-source-expiry', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportSourceExpiry } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processImportSourceExpiry(forwarded);
+    return makeResult('import-source-expiry', startedAt, startMs, r.removed, r.removed, 0, { ...r });
+});
+
 executorRegistry.register('import-staged-purge', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

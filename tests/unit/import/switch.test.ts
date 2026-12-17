@@ -9,8 +9,8 @@ import * as path from 'node:path';
 
 import type { NextRequest } from 'next/server';
 
-import { whenImportsOpen } from '@/lib/import/http';
-import { isImportOpen } from '@/lib/import/switch';
+import { whenImportsOpen, whenImportSourcesOpen } from '@/lib/import/http';
+import { isImportOpen, isJiraImportOpen } from '@/lib/import/switch';
 
 import { gitFiles } from '../../helpers/git-files';
 
@@ -60,7 +60,41 @@ describe('the imports switch', () => {
         for (const file of routes) {
             const code = fs.readFileSync(path.join(ROOT, file), 'utf8');
             const handlers = code.match(/withApiErrorHandling\(/g)?.length ?? 0;
-            const wrapped = code.match(/withApiErrorHandling\(\s*whenImportsOpen\(\s*requirePermission/g)?.length ?? 0;
+            // A handler that reaches a Jira source (5.5b) takes Jira's stricter switch, which is closed whenever `IMPORTS` is.
+            const wrapped = code.match(/withApiErrorHandling\(\s*(?:whenImportsOpen|whenImportSourcesOpen)\(\s*requirePermission/g)?.length ?? 0;
+            expect({ file, handlers: handlers > 0, wrapped }).toEqual({ file, handlers: true, wrapped: handlers });
+        }
+    });
+});
+
+describe("Jira's switch (5.5b)", () => {
+    it('opens with 1, closes with 0, unset follows the environment, and is closed whenever imports are', () => {
+        withEnv({ IMPORTS: '1', IMPORT_JIRA: '1', NODE_ENV: 'production' }, () => expect(isJiraImportOpen()).toBe(true));
+        withEnv({ IMPORTS: '1', IMPORT_JIRA: undefined, NODE_ENV: 'production' }, () => expect(isJiraImportOpen()).toBe(false));
+        withEnv({ IMPORTS: '1', IMPORT_JIRA: '0', NODE_ENV: 'test' }, () => expect(isJiraImportOpen()).toBe(false));
+        withEnv({ IMPORTS: undefined, IMPORT_JIRA: undefined, NODE_ENV: 'test' }, () => expect(isJiraImportOpen()).toBe(true));
+        withEnv({ IMPORTS: '0', IMPORT_JIRA: '1', NODE_ENV: 'test' }, () => expect(isJiraImportOpen()).toBe(false));
+    });
+
+    it('a source route answers 404 before its handler while either switch is closed', async () => {
+        const handler = jest.fn(async () => new Response('ok'));
+        const route = whenImportSourcesOpen(handler);
+        const req = {} as NextRequest;
+        for (const vars of [{ IMPORTS: '0', IMPORT_JIRA: '1' }, { IMPORTS: '1', IMPORT_JIRA: '0' }]) {
+            await withEnv(vars, async () => expect((await route(req)).status).toBe(404));
+        }
+        expect(handler).not.toHaveBeenCalled();
+        await withEnv({ IMPORTS: '1', IMPORT_JIRA: '1' }, async () => expect((await route(req)).status).toBe(200));
+    });
+
+    it('wraps every handler of every source route in it', () => {
+        const ROOT = path.resolve(__dirname, '../../..');
+        const routes = gitFiles(ROOT).filter((f) => f.startsWith('src/app/api/t/[tenantSlug]/import-sources/') && f.endsWith('/route.ts'));
+        expect(routes.length).toBeGreaterThanOrEqual(3);
+        for (const file of routes) {
+            const code = fs.readFileSync(path.join(ROOT, file), 'utf8');
+            const handlers = code.match(/withApiErrorHandling\(/g)?.length ?? 0;
+            const wrapped = code.match(/withApiErrorHandling\(\s*whenImportSourcesOpen\(\s*requirePermission/g)?.length ?? 0;
             expect({ file, handlers: handlers > 0, wrapped }).toEqual({ file, handlers: true, wrapped: handlers });
         }
     });

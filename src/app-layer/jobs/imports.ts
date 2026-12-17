@@ -7,3 +7,4 @@
  * Written fresh for Islestone.
  */
 export { processImportDryRun, processImportStagedPurge, processImportUndo, processImportWatchdog, processImportWrite } from '../usecases/import/import-run';
+export { processImportSourceExpiry } from '../usecases/import/import-source';

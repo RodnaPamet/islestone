@@ -9,11 +9,23 @@
  */
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { isImportOpen } from './switch';
+import { isImportOpen, isJiraImportOpen } from './switch';
 
 export function whenImportsOpen<A extends unknown[]>(handler: (req: NextRequest, ...rest: A) => Promise<Response>) {
     return async (req: NextRequest, ...rest: A): Promise<Response> => {
         if (!isImportOpen()) return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, { status: 404 });
+        return handler(req, ...rest);
+    };
+}
+
+/**
+ * The connected sources' routes (5.5b): a 404 before the key while imports
+ * or Jira's own switch (`IMPORT_JIRA`) are closed. Linear's (5.5c) opens
+ * them for its own source.
+ */
+export function whenImportSourcesOpen<A extends unknown[]>(handler: (req: NextRequest, ...rest: A) => Promise<Response>) {
+    return async (req: NextRequest, ...rest: A): Promise<Response> => {
+        if (!isImportOpen() || !isJiraImportOpen()) return NextResponse.json({ error: { code: 'NOT_FOUND', message: 'Not Found' } }, { status: 404 });
         return handler(req, ...rest);
     };
 }

@@ -1666,9 +1666,27 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
     // the key) while IMPORTS is not open.
     {
         path: new RegExp(`^${T}\\/imports$`),
+        methods: ['GET', 'POST'],
+        permission: 'admin.manage',
+        note: "The workspace's imports, newest first; a new Jira import of one project of a connected source (5.5b).",
+    },
+    {
+        path: new RegExp(`^${T}\\/import-sources$`),
+        methods: ['GET', 'POST'],
+        permission: 'admin.manage',
+        note: 'The connected import sources (never a credential); connect a Jira Cloud site, its token checked first (5.5b).',
+    },
+    {
+        path: new RegExp(`^${T}\\/import-sources\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'admin.manage',
+        note: 'Remove a connected source: its credential destroyed at once (decision 722).',
+    },
+    {
+        path: new RegExp(`^${T}\\/import-sources\\/[^\\/]+\\/catalogue$`),
         methods: ['GET'],
         permission: 'admin.manage',
-        note: "The workspace's imports, newest first.",
+        note: "A connected source's projects, read through the provider (at most 500).",
     },
     {
         path: new RegExp(`^${T}\\/imports\\/csv$`),

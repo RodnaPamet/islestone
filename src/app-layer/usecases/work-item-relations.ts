@@ -133,6 +133,59 @@ export async function addWorkItemRelation(ctx: RequestContext, workItemId: strin
     return outcome.relation;
 }
 
+/**
+ * A relation an import writes from a Jira link (5.5b; decision 726), in the
+ * import's chunk transaction, which holds the graph lock already (rule 6):
+ * Blocks and Relates only, `RELATES` ordered by id, the blocks cycle refused
+ * as 2.2 refuses it, audited on both items as a person's relation is, and no
+ * automation event (D16: an import is silent). `existed` when the two items
+ * already hold the relation (it is then recorded, not written again).
+ */
+export async function addImportedRelationInTx(
+    db: Parameters<typeof loadWritableItem>[0],
+    ctx: RequestContext,
+    input: { type: 'BLOCKS' | 'RELATES'; fromId: string; toId: string },
+    importId: string,
+): Promise<{ id: string; existed: boolean }> {
+    assertCanEditWorkItems(ctx);
+    let fromId = input.fromId;
+    let toId = input.toId;
+    if (fromId === toId) throw badRequest('A work item cannot be related to itself.', { reason: 'RELATION_SELF' });
+    if (input.type === 'RELATES' && !(fromId < toId)) [fromId, toId] = [toId, fromId];
+    const found = await WorkItemRelationRepository.find(db, ctx, input.type, fromId, toId);
+    if (found) return { id: found.id, existed: true };
+    if (input.type === 'BLOCKS') {
+        const reverse = await WorkItemRelationRepository.find(db, ctx, 'BLOCKS', toId, fromId);
+        if (reverse || (await WorkItemRelationRepository.blocksPathExists(db, ctx, toId, fromId))) {
+            throw new ConflictError('That relation would create a dependency cycle.', { reason: 'RELATION_WOULD_CYCLE' });
+        }
+    }
+    const relation = await WorkItemRelationRepository.create(db, ctx, { type: input.type, fromId, toId });
+    for (const [self, other] of [
+        [fromId, toId],
+        [toId, fromId],
+    ] as const) {
+        await logEvent(db, ctx, {
+            action: 'WORK_ITEM_RELATION_ADDED',
+            entityType: 'WorkItem',
+            entityId: self,
+            details: `Related two work items (${input.type}) from an import`,
+            detailsJson: {
+                category: 'relationship',
+                operation: 'linked',
+                sourceEntity: 'WorkItem',
+                sourceId: relation.fromId,
+                targetEntity: 'WorkItem',
+                targetId: relation.toId,
+                relation: input.type,
+                via: 'import',
+            },
+            metadata: { relationId: relation.id, otherId: other, importId },
+        });
+    }
+    return { id: relation.id, existed: false };
+}
+
 /** Move a newly marked duplicate to its team's CANCELLED default, unless it is closed already. */
 async function markDuplicateCancelled(
     db: Parameters<typeof loadWritableItem>[0],

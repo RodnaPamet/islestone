@@ -89,7 +89,8 @@ export const RelationshipSchema = z.object({
     targetEntity: z.string().min(1),
     targetId: z.string().min(1),
     relation: z.string().optional(),
-    via: z.enum(['automation', 'api_key', 'email', 'slack']).optional(),
+    /** `import`: a relation an import wrote from a Jira link (5.5b), the import in the entry's metadata. */
+    via: z.enum(['automation', 'api_key', 'email', 'slack', 'import']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 

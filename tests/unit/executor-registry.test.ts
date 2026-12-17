@@ -76,6 +76,7 @@ describe('executorRegistry — default registrations', () => {
             'goal-purge',
             'health-check',
             'import-dry-run',
+            'import-source-expiry',
             'import-staged-purge',
             'import-undo',
             'import-watchdog',

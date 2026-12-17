@@ -154,6 +154,7 @@ const LIST_QUERY_INDEXES: readonly CompositeIndex[] = [
 /** Tenant models whose list queries are fully served by Layers A + B, with the reason. */
 const LIST_MODELS_TENANT_INDEX_SUFFICIENT: Record<string, string> = {
     // Sub-phase 5.5a: imports. Every read names the workspace and walks a tenant-leading index, bounded.
+    ImportSource: "A workspace's connected sources by @@index([tenantId, createdAt]), newest first, at most 50; the nightly expiry's cross-workspace sweep reads a small table (one row per connected Jira site, at most a few a workspace) in id order, bounded at 500 a page.",
     WorkImport: "The workspace's imports by @@index([tenantId, createdAt]), newest first, at most 50; the watchdog's and the staged purge's cross-workspace sweeps by @@index([status, progressedAt]), bounded at 500.",
     ImportStagedEntity: "One import's rows in write order by @@unique([tenantId, workImportId, ordinal]) from an ordinal, at most a chunk (100) or a dry-run page; by outcome by @@index([tenantId, workImportId, outcome, ordinal]), paged.",
     ImportedEntity: "A source's things by @@unique([tenantId, sourceKind, sourceWorkspaceId, entityKind, sourceEntityId]) for the ids of one page; one import's by @@index([tenantId, lastImportId, entityKind]) and @@index([tenantId, firstImportId, entityKind, id]), paged by id.",

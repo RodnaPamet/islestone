@@ -388,6 +388,13 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         description: 'Delete the staged copy of every import completed or undone more than 30 days ago, or cancelled; an import left before its start for 30 days is cancelled and its file deleted.',
         defaultPayload: {},
     },
+    {
+        name: 'import-source-expiry',
+        pattern: '40 3 * * *',    // 03:40 UTC (the map's "Jobs")
+        // Decision 722 (5.5b): a source's credential is destroyed after 30 days unused.
+        description: 'Remove every connected import source unused for 30 days whose imports are none of them checking, importing or undoing; its credential is destroyed, its row kept for the imports that name it.',
+        defaultPayload: {},
+    },
 ];
 
 /**

@@ -356,6 +356,11 @@ export interface ImportStagedPurgePayload {
     tenantId?: string;
 }
 
+/** Sub-phase 5.5b (decision 722): a connected source unused for 30 days is removed, its credential destroyed. */
+export interface ImportSourceExpiryPayload {
+    tenantId?: string;
+}
+
 export interface TimesheetReminderPayload {
     tenantId?: string;
 }
@@ -731,6 +736,7 @@ export interface JobPayloadMap {
     'chat-preview': ChatPreviewPayload;
     'chat-teardown': ChatTeardownPayload;
     'chat-channel-post': ChatChannelPostPayload;
+    'import-source-expiry': ImportSourceExpiryPayload;
 }
 
 /** Union of all valid job names */
@@ -1235,6 +1241,13 @@ export const JOB_DEFAULTS: Record<JobName, {
     },
     'import-staged-purge': {
         // Two attempts: a retry deletes only what is still due.
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'import-source-expiry': {
+        // Two attempts: a retry removes only what is still unused (each source re-read under its lock).
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,
