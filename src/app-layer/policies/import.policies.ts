@@ -17,7 +17,7 @@ export function mayImport(ctx: Viewer): boolean {
 }
 
 /** The keys an import's writes ask of the acting person, besides `admin.manage` (decision 724). */
-export function importWriteKeysHeld(ctx: Pick<RequestContext, 'appPermissions'>, opts: { createsProject: boolean }): string | null {
+export function importWriteKeysHeld(ctx: Pick<RequestContext, 'appPermissions'>, opts: { createsProject: boolean; jira?: boolean }): string | null {
     const p = ctx.appPermissions;
     if (p.admin.manage !== true) return 'admin.manage';
     if (p.work_items.create !== true) return 'work_items.create';
@@ -25,5 +25,8 @@ export function importWriteKeysHeld(ctx: Pick<RequestContext, 'appPermissions'>,
     if (p.work_items.assign !== true) return 'work_items.assign';
     if (p.work_items.comment !== true) return 'work_items.comment';
     if (opts.createsProject && p.projects.create !== true) return 'projects.create';
+    // A Jira import makes cycles of its sprints and milestones of its versions (5.5b, decision 726).
+    if (opts.jira && p.cycles.manage !== true) return 'cycles.manage';
+    if (opts.jira && p.projects.edit !== true) return 'projects.edit';
     return null;
 }

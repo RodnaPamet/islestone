@@ -8,7 +8,10 @@
  * `apiSend` with the import's version as `If-Match`; the CSV goes up as the
  * request's body to `POST /imports/csv`, streamed to the staging volume by the
  * route. Nothing here decides who may write: every button follows the
- * import's `viewer`, asked on the server.
+ * import's `viewer`, asked on the server. Since 5.5b: the connected Jira
+ * sites (`/import-sources`), a site's projects, connecting one and starting
+ * a Jira import; a source's removal goes through Settings' undo toast
+ * (`use-undo-delete.ts`).
  *
  * Written fresh for Islestone.
  */
@@ -18,7 +21,8 @@ import { useSWRConfig } from 'swr';
 import { ApiClientError, apiGetFile, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import type { CsvMapping } from '@/lib/import/csv-mapping';
-import type { ImportPersonDto, WorkImportDto, WorkImportListItem, WorkImportStatusValue } from '@/lib/import/types';
+import type { JiraMapping } from '@/lib/import/jira-mapping';
+import type { ImportPersonDto, ImportSourceDto, WorkImportDto, WorkImportListItem, WorkImportStatusValue } from '@/lib/import/types';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 
 export const IMPORTS_PATH = '/imports';
@@ -46,6 +50,41 @@ export function importRefusal(err: unknown, fallback: string): string {
 
 export type ImportAct = 'dry-run' | 'import' | 'stop' | 'resume' | 'cancel';
 
+/** The connected sources (5.5b): read only while Jira's switch opens them. */
+export const IMPORT_SOURCES_PATH = '/import-sources';
+
+export function useImportSources(enabled: boolean) {
+    return useTenantSWR<{ sources: ImportSourceDto[] }>(enabled ? IMPORT_SOURCES_PATH : null);
+}
+
+/** A source's projects (read from the site when the dialog asks). */
+export function useSourceProjects(sourceId: string | null) {
+    return useTenantSWR<{ projects: Array<{ id: string; key: string; name: string }> }>(sourceId ? `${IMPORT_SOURCES_PATH}/${encodeURIComponent(sourceId)}/catalogue` : null, { revalidateOnFocus: false });
+}
+
+/** Connect a Jira site (the token checked by the server before anything is stored), and start a Jira import. */
+export function useJiraWrites() {
+    const apiUrl = useTenantApiUrl();
+    const { mutate } = useSWRConfig();
+    const connect = useCallback(
+        async (input: { site: string; email: string; token: string; label?: string }) => {
+            const answer = await apiSend<ImportSourceDto>('POST', apiUrl(IMPORT_SOURCES_PATH), { kind: 'JIRA', ...input });
+            await mutate(apiUrl(IMPORT_SOURCES_PATH));
+            return answer;
+        },
+        [apiUrl, mutate],
+    );
+    const createImport = useCallback(
+        async (input: { sourceId: string; projectKey: string; jql?: string | null; previousImportId?: string }) => {
+            const answer = await apiSend<WorkImportDto>('POST', apiUrl(IMPORTS_PATH), input);
+            await mutate(apiUrl(IMPORTS_PATH));
+            return answer;
+        },
+        [apiUrl, mutate],
+    );
+    return { connect, createImport };
+}
+
 export function useImportWrites(id: string) {
     const apiUrl = useTenantApiUrl();
     const { mutate } = useSWRConfig();
@@ -54,15 +93,15 @@ export function useImportWrites(id: string) {
     }, [apiUrl, id, mutate]);
 
     const act = useCallback(
-        async (which: ImportAct, version: number) => {
-            const answer = await apiSend<WorkImportDto>('POST', apiUrl(`${importPath(id)}/${which}`), undefined, { ifMatch: version });
+        async (which: ImportAct, version: number, body?: { fresh: true }) => {
+            const answer = await apiSend<WorkImportDto>('POST', apiUrl(`${importPath(id)}/${which}`), body, { ifMatch: version });
             await refresh(answer);
             return answer;
         },
         [apiUrl, id, refresh],
     );
     const setMapping = useCallback(
-        async (mapping: CsvMapping, version: number) => {
+        async (mapping: CsvMapping | JiraMapping, version: number) => {
             const answer = await apiSend<WorkImportDto>('PUT', apiUrl(`${importPath(id)}/mapping`), mapping, { ifMatch: version });
             await refresh(answer);
             return answer;

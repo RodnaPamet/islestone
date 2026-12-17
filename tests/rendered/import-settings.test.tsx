@@ -8,8 +8,9 @@
  * "What the import will do" from the dry run; "Undo import" behind a typed
  * confirmation of the project's key. Queries by role and label; jest-axe.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
+import { toast as sonnerToast } from 'sonner';
 
 jest.mock('next/navigation', () => ({
     useRouter: () => ({ push: jest.fn(), replace: jest.fn(), prefetch: jest.fn(), refresh: jest.fn(), back: jest.fn() }),
@@ -72,6 +73,7 @@ function dto(over: Partial<WorkImportDto> = {}): WorkImportDto {
         project: null,
         undoConfirmation: null,
         viewer: { ...NONE, setMapping: true, dryRun: true, import: true, cancel: true },
+        jira: null,
         ...over,
     };
 }
@@ -89,6 +91,7 @@ describe('Settings → Import', () => {
         sourceKind: 'CSV',
         status: 'COMPLETED',
         fileName: 'pumps.csv',
+        jira: null,
         createdAt: '2026-12-17T09:00:00.000Z',
         completedAt: '2026-12-17T09:05:00.000Z',
         startedBy: { id: 'u-ada', name: 'Ada' },
@@ -98,7 +101,7 @@ describe('Settings → Import', () => {
 
     it('lists the imports and offers the CSV import to a caller who may start one, with no axe violations', async () => {
         installFetch({ 'GET /imports': { body: { imports: [item] } } });
-        const { container } = renderWorkspace(<ImportSettings title="Import" mayStart />);
+        const { container } = renderWorkspace(<ImportSettings title="Import" mayStart jira={false} />);
         expect(await screen.findByText('pumps.csv', { exact: false })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'CSV import' })).toBeInTheDocument();
         expect(screen.getByLabelText('Choose a CSV file to import')).toBeInTheDocument();
@@ -107,9 +110,11 @@ describe('Settings → Import', () => {
 
     it('offers no import to a caller the server says may not start one', async () => {
         installFetch({ 'GET /imports': { body: { imports: [] } } });
-        renderWorkspace(<ImportSettings title="Import" mayStart={false} />);
+        renderWorkspace(<ImportSettings title="Import" mayStart={false} jira />);
         expect(await screen.findByText('No imports yet.')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'CSV import' })).not.toBeInTheDocument();
+        // Nor the connected sites, whatever Jira's switch says.
+        expect(screen.queryByRole('region', { name: 'Connected Jira sites' })).not.toBeInTheDocument();
     });
 
     it("shows what the import will do and sends Import on the import's version", async () => {
@@ -167,6 +172,160 @@ describe('Settings → Import', () => {
         await waitFor(() => expect(calls.find((c) => c.method === 'POST')).toBeDefined());
         const post = calls.find((c) => c.method === 'POST')!;
         expect(post).toMatchObject({ path: '/imports/imp1/undo', ifMatch: '"9"', body: { confirmation: 'PMP' } });
+    });
+});
+
+describe('Settings → Import, Jira (5.5b)', () => {
+    const source = {
+        id: 'src1',
+        kind: 'JIRA' as const,
+        site: 'alpine.atlassian.net',
+        label: 'Alpine',
+        credentialHint: 'x9Z1',
+        credentialExpiresAt: null,
+        refused: false,
+        lastUsedAt: null,
+        createdAt: '2026-12-17T09:00:00.000Z',
+        connectedBy: { id: 'u-ada', name: 'Ada' },
+    };
+
+    it('lists the connected sites with the token by its last four characters, with no axe violations; connecting sends the site, email and token', async () => {
+        const { calls } = installFetch({
+            'GET /imports': { body: { imports: [] } },
+            'GET /import-sources': { body: { sources: [source] } },
+            'POST /import-sources': { body: { ...source, id: 'src2', site: 'beta.atlassian.net', label: 'beta.atlassian.net' } },
+        });
+        const { container } = renderWorkspace(<ImportSettings title="Import" mayStart jira />);
+        const region = await screen.findByRole('region', { name: 'Connected Jira sites' });
+        expect(await within(region).findByText(/token ending x9Z1/)).toBeInTheDocument();
+        expect(within(region).getByRole('button', { name: 'Import from Jira' })).toBeInTheDocument();
+        expect(await axe(container)).toHaveNoViolations();
+        fireEvent.click(within(region).getByRole('button', { name: 'Connect Jira' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText(/^Site/), { target: { value: 'beta.atlassian.net' } });
+        fireEvent.change(within(dialog).getByLabelText(/^Account email/), { target: { value: 'me@example.test' } });
+        fireEvent.change(within(dialog).getByLabelText(/^API token/), { target: { value: 'secret-token-1234' } }); // pragma: allowlist secret
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
+        await waitFor(() => expect(calls.find((c) => c.method === 'POST')).toBeDefined());
+        expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: '/import-sources', body: { kind: 'JIRA', site: 'beta.atlassian.net', email: 'me@example.test', token: 'secret-token-1234' } }); // pragma: allowlist secret
+        // The success toast is the shared toaster's: dismissed, so no later test reads it.
+        expect(await screen.findByText('Connected beta.atlassian.net.')).toBeInTheDocument();
+        act(() => {
+            sonnerToast.dismiss();
+        });
+        await waitFor(() => expect(screen.queryByText('Connected beta.atlassian.net.')).not.toBeInTheDocument());
+    });
+
+    it("a site whose token Jira refused asks to be connected again; Jira's switch closed shows no sites", async () => {
+        installFetch({ 'GET /imports': { body: { imports: [] } }, 'GET /import-sources': { body: { sources: [{ ...source, refused: true }] } } });
+        const { unmount } = renderWorkspace(<ImportSettings title="Import" mayStart jira />);
+        const region = await screen.findByRole('region', { name: 'Connected Jira sites' });
+        expect(await within(region).findByRole('alert')).toHaveTextContent(/refused/);
+        expect(within(region).getByRole('button', { name: 'Connect again' })).toBeInTheDocument();
+        expect(within(region).queryByRole('button', { name: 'Import from Jira' })).not.toBeInTheDocument();
+        unmount();
+        const { calls } = installFetch({ 'GET /imports': { body: { imports: [] } } });
+        renderWorkspace(<ImportSettings title="Import" mayStart jira={false} />);
+        expect(await screen.findByText('No imports yet.')).toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Connected Jira sites' })).not.toBeInTheDocument();
+        expect(calls.some((c) => c.path === '/import-sources')).toBe(false);
+    });
+
+    it("a Jira import maps statuses, types and links, shows what Jira holds that is not imported, and reads Jira again on its version", async () => {
+        const jiraDto = dto({
+            sourceKind: 'JIRA',
+            file: null,
+            sample: [],
+            columnValues: {},
+            suggested: [],
+            mapping: null,
+            dryRun: {
+                counts: { WORK_ITEM: { CREATED: 3 }, RELATION: { CREATED: 1, REFUSED: 1 } },
+                refused: { WOULD_CYCLE: 1 },
+                notes: {},
+                keys: { kept: 3, renumbered: 0 },
+                rows: 3,
+                blocking: 0,
+                values: { statuses: [], types: [], priorities: [] },
+                changes: 4,
+                attachmentBytes: 2048,
+                notImported: { worklogs: 2, votes: 1, comments: 0, links: 1 },
+            },
+            jira: {
+                sourceId: 'src1',
+                sourceRemoved: false,
+                site: 'alpine.atlassian.net',
+                jql: 'project = ALP',
+                staging: { issues: 3, done: true },
+                mapping: null,
+                catalogue: {
+                    project: { id: '10000', key: 'ALP', name: 'Alpine' },
+                    statuses: [{ id: '1', name: 'To Do', category: 'new' }],
+                    types: [{ id: '10001', name: 'Task', subtask: false }],
+                    priorities: ['High'],
+                    linkTypes: [{ id: '10000', name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }],
+                    versions: [],
+                    fields: { sprint: null, storyPoints: null, startDate: null },
+                },
+            },
+        });
+        const { calls } = installFetch({
+            ...CONFIG_READS,
+            'GET /imports/imp1': { body: jiraDto },
+            'POST /imports/imp1/dry-run': { body: { ...jiraDto, status: 'CHECKING', version: 5 } },
+        });
+        const { container } = renderWorkspace(<ImportView importId="imp1" />);
+        expect(await screen.findByText('alpine.atlassian.net · ALP · Alpine')).toBeInTheDocument();
+        const mapping = await screen.findByRole('region', { name: 'Mapping' });
+        expect(within(mapping).getByRole('group', { name: 'Jira statuses' })).toBeInTheDocument();
+        expect(within(mapping).getByRole('combobox', { name: 'What Blocks (blocks) becomes' })).toBeInTheDocument();
+        const check = screen.getByRole('region', { name: 'What the import will do' });
+        expect(within(check).getByText(/4 changes from the issues/)).toBeInTheDocument();
+        expect(within(check).getByText(/2 worklogs, 1 vote/)).toBeInTheDocument();
+        expect(within(check).getByText(/A blocks link that would close a loop: 1/)).toBeInTheDocument();
+        expect(await axe(container)).toHaveNoViolations();
+        fireEvent.click(within(check).getByRole('button', { name: 'Read Jira again' }));
+        await waitFor(() => expect(calls.find((c) => c.method === 'POST')).toBeDefined());
+        expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: '/imports/imp1/dry-run', ifMatch: '"4"', body: { fresh: true } });
+    });
+
+    it('imports a completed Jira import again from the same source and project, naming it, once its chunk has loaded', async () => {
+        const completed = dto({
+            sourceKind: 'JIRA',
+            status: 'COMPLETED',
+            version: 9,
+            file: null,
+            completedAt: '2026-12-17T09:05:00.000Z',
+            outcome: { counts: { WORK_ITEM: { CREATED: 2 } }, refused: {}, peopleGone: 0 },
+            viewer: { ...NONE, importAgain: true },
+            jira: {
+                sourceId: 'src1',
+                sourceRemoved: false,
+                site: 'alpine.atlassian.net',
+                jql: null,
+                staging: { issues: 2, done: true },
+                mapping: null,
+                catalogue: {
+                    project: { id: '10000', key: 'ALP', name: 'Alpine' },
+                    statuses: [],
+                    types: [],
+                    priorities: [],
+                    linkTypes: [],
+                    versions: [],
+                    fields: { sprint: null, storyPoints: null, startDate: null },
+                },
+            },
+        });
+        const { calls } = installFetch({
+            ...CONFIG_READS,
+            'GET /imports/imp1': { body: completed },
+            'POST /imports': { body: { ...completed, id: 'imp2', status: 'MAPPING', version: 1 } },
+        });
+        renderWorkspace(<ImportView importId="imp1" />);
+        const outcome = await screen.findByRole('region', { name: 'What the import did' });
+        fireEvent.click(await within(outcome).findByRole('button', { name: 'Import again' }));
+        await waitFor(() => expect(calls.find((c) => c.method === 'POST')).toBeDefined());
+        expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: '/imports', body: { sourceId: 'src1', projectKey: 'ALP', jql: null, previousImportId: 'imp1' } });
     });
 });
 

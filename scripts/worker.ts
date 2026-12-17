@@ -129,6 +129,15 @@ if (process.env.NODE_ENV === 'production') {
             process.exit(1);
         }
 
+        // ── Sub-phase 5.5b: Jira imports opened need a file store ──
+        // The worker fetches a Jira import's attachments into it.
+        const { checkProductionImportSources } = await import('../src/lib/security/startup-import-check');
+        const importSources = checkProductionImportSources(process.env);
+        if (!importSources.ok) {
+            log.fatal('[startup] FATAL: ' + importSources.reason);
+            process.exit(1);
+        }
+
         // ── Sub-phase 4.4a: the file check needs the store and the scanner ──
         // The worker checks and stores every file; the same refusals as the app.
         const { checkProductionFileStorage, checkProductionFakeScanner } = await import('../src/lib/security/startup-file-storage-check');

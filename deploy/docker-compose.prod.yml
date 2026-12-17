@@ -103,6 +103,7 @@ x-runtime-env: &runtime-env
   AUTH_PUBLIC_SIGNUP: "${AUTH_PUBLIC_SIGNUP:-}"
   INTAKE_PUBLIC_FORMS: "${INTAKE_PUBLIC_FORMS:-}"
   IMPORTS: "${IMPORTS:-}"
+  IMPORT_JIRA: "${IMPORT_JIRA:-}"
   INTAKE_EMAIL: "${INTAKE_EMAIL:-}"
   EMAIL_COMMENTS: "${EMAIL_COMMENTS:-}"
   # Slack (5.4a, ADR 0022): 1 opens it, empty keeps it closed; the deployment's

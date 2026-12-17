@@ -104,6 +104,12 @@ export class MilestoneRepository {
         return hit !== null;
     }
 
+    /** The project's milestone of exactly this name, if any (an import reuses it, 5.5b). */
+    static async idByName(db: PrismaTx, ctx: Ctx, projectId: string, name: string): Promise<string | null> {
+        const hit = await db.milestone.findFirst({ where: { tenantId: ctx.tenantId, projectId, name }, select: { id: true } });
+        return hit?.id ?? null;
+    }
+
     static async lastSortKey(db: PrismaTx, ctx: Ctx, projectId: string): Promise<string | null> {
         const last = await db.milestone.findFirst({
             where: { tenantId: ctx.tenantId, projectId },

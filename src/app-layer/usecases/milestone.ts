@@ -170,6 +170,38 @@ export async function createMilestone(ctx: RequestContext, projectId: string, in
     });
 }
 
+/**
+ * A milestone an import makes from a Jira version (5.5b; decision 726), in
+ * the import's chunk transaction, as `createMilestone` makes one: the
+ * project's row lock, the name unique in the project, audited
+ * `MILESTONE_CREATED` with `via: 'import'`. A name the project already holds
+ * returns that milestone instead (`created: false`).
+ */
+export async function createImportedMilestoneInTx(
+    db: PrismaTx,
+    ctx: RequestContext,
+    project: { id: string; keyPrefix: string },
+    input: { name: string; dueDate: string | null },
+    importId: string,
+): Promise<{ id: string; created: boolean }> {
+    assertCanManageMilestones(ctx);
+    const name = cleanName(input.name.slice(0, MILESTONE_NAME_MAX));
+    await ProjectRepository.lock(db, ctx, project.id);
+    const existing = await MilestoneRepository.idByName(db, ctx, project.id, name);
+    if (existing) return { id: existing, created: false };
+    const sortKey = keyBetween(await MilestoneRepository.lastSortKey(db, ctx, project.id), null);
+    const m = await MilestoneRepository.create(db, ctx, { projectId: project.id, name, dueDate: input.dueDate ? fromDayKey(input.dueDate) : null, sortKey });
+    await logEvent(db, ctx, {
+        action: 'MILESTONE_CREATED',
+        entityType: 'Milestone',
+        entityId: m.id,
+        details: `Created milestone ${name} in ${project.keyPrefix} from an import`,
+        detailsJson: { category: 'entity_lifecycle', entityName: 'Milestone', operation: 'created', summary: 'MILESTONE_CREATED', via: 'import' },
+        metadata: { projectId: project.id, dueDate: input.dueDate, importId },
+    });
+    return { id: m.id, created: true };
+}
+
 export interface UpdateMilestoneInput {
     name?: string;
     dueDate?: string | null;

@@ -14,6 +14,13 @@
  * "Download refused rows", "Import again" and "Undo import" (a typed
  * confirmation of the project's key prefix, decision 733).
  *
+ * A Jira import (5.5b) shows its site, project and filter in place of the
+ * file, `JiraMappingEditor` in place of the columns (brought in through
+ * `React.lazy`, so a CSV import's page does not carry it), the issues read so far
+ * while its dry run reads the site, what Jira holds that is not imported,
+ * "Read Jira again" (a new dry run that reads the site afresh), and "Import
+ * again" from the same source.
+ *
  * Every button follows the import's `viewer`, asked on the server; a write
  * names the version it read.
  *
@@ -22,7 +29,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useRef, useState } from 'react';
+import { Component, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@inflect/ui/components/ui/button';
 import { Card } from '@inflect/ui/components/ui/card';
@@ -30,14 +37,12 @@ import { Heading } from '@inflect/ui/components/ui/typography';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { TypedConfirmModal } from '@/components/settings/TypedConfirmModal';
-import { useTeam, useTeams, useProjects, useWorkItemTypes } from '@/components/settings/settings-data';
+import { useTeam, useProjects, useWorkItemTypes } from '@/components/settings/settings-data';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
 import { DatePicker } from '@/components/ui/date-picker/date-picker';
 import { parseYMD, toYMD } from '@/components/ui/date-picker/date-utils';
 import { FormField } from '@/components/ui/form-field';
 import { useToast } from '@/components/ui/hooks';
-import { Input } from '@/components/ui/input';
-import { ToggleGroup } from '@/components/ui/toggle-group';
 import { memberLabel, useMembers } from '@/components/work-items/data/use-work-config';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { IMPORT_ENTITY_KINDS, IMPORT_OUTCOMES, type ImportCounts } from '@/lib/import/counts';
@@ -54,7 +59,22 @@ import {
 import type { WorkImportDto } from '@/lib/import/types';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 
+import { TargetPicker } from './TargetPicker';
 import { importRefusal, useCsvUpload, useImportPeople, useImportWrites, useWorkImport, type ImportAct } from './use-imports';
+
+const JiraMappingEditor = lazy(() => import('./JiraMappingEditor').then((m) => ({ default: m.JiraMappingEditor })));
+const JiraDryRunExtras = lazy(() => import('./JiraMappingEditor').then((m) => ({ default: m.JiraDryRunExtras })));
+const JiraImportAgain = lazy(() => import('./JiraMappingEditor').then((m) => ({ default: m.JiraImportAgain })));
+
+class JiraMappingBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+    override state = { failed: false };
+    static getDerivedStateFromError() {
+        return { failed: true };
+    }
+    override render() {
+        return this.state.failed ? this.props.fallback : this.props.children;
+    }
+}
 
 const NONE = '__none__';
 
@@ -114,59 +134,6 @@ function CodeList({ codes, label }: { codes: Record<string, number>; label: stri
                 ))}
             </ul>
         </div>
-    );
-}
-
-function TargetPicker({ value, onChange, disabled }: { value: CsvMapping['target'] | null; onChange: (t: CsvMapping['target']) => void; disabled: boolean }) {
-    const tTarget = useTranslations('settings.import');
-    const teams = useTeams();
-    const projects = useProjects();
-    const kind = value?.kind ?? 'new';
-    const teamOptions: ComboboxOption[] = (teams.data ?? []).map((x) => ({ value: x.id, label: x.name }));
-    const projectOptions: ComboboxOption[] = (projects.data ?? []).filter((p) => !p.archivedAt).map((p) => ({ value: p.id, label: `${p.keyPrefix} · ${p.name}` }));
-    const asNew = value?.kind === 'new' ? value : { kind: 'new' as const, teamId: '', name: '', keyPrefix: '' };
-    return (
-        <fieldset className="space-y-tight" disabled={disabled}>
-            <legend className="text-sm font-medium">{tTarget('target')}</legend>
-            <ToggleGroup
-                ariaLabel={tTarget('target')}
-                options={[
-                    { value: 'new', label: tTarget('targetNew'), id: 'import-target-new' },
-                    { value: 'existing', label: tTarget('targetExisting'), id: 'import-target-existing' },
-                ]}
-                selected={kind}
-                selectAction={(v) => onChange(v === 'new' ? asNew : { kind: 'existing', projectId: projectOptions[0]?.value ?? '' })}
-            />
-            {kind === 'new' ? (
-                <div className="grid grid-cols-1 gap-default md:grid-cols-3">
-                    <FormField label={tTarget('team')} required>
-                        <Combobox
-                            id="import-target-team"
-                            selected={teamOptions.find((o) => o.value === asNew.teamId) ?? null}
-                            setSelected={(o) => o && onChange({ ...asNew, teamId: o.value })}
-                            options={teamOptions}
-                            caret
-                        />
-                    </FormField>
-                    <FormField label={tTarget('projectName')} required>
-                        <Input id="import-target-name" value={asNew.name} maxLength={100} onChange={(e) => onChange({ ...asNew, name: e.target.value })} />
-                    </FormField>
-                    <FormField label={tTarget('keyPrefix')} description={tTarget('keyPrefixHint')} required>
-                        <Input id="import-target-prefix" value={asNew.keyPrefix} maxLength={10} onChange={(e) => onChange({ ...asNew, keyPrefix: e.target.value.toUpperCase() })} />
-                    </FormField>
-                </div>
-            ) : (
-                <FormField label={tTarget('project')} description={tTarget('existingHint')} required>
-                    <Combobox
-                        id="import-target-project"
-                        selected={projectOptions.find((o) => o.value === (value?.kind === 'existing' ? value.projectId : '')) ?? null}
-                        setSelected={(o) => o && onChange({ kind: 'existing', projectId: o.value })}
-                        options={projectOptions}
-                        caret
-                    />
-                </FormField>
-            )}
-        </fieldset>
     );
 }
 
@@ -418,11 +385,11 @@ export function ImportView({ importId }: { importId: string }) {
     const imp = read.data;
     const status = imp?.status;
 
-    const run = async (which: ImportAct) => {
+    const run = async (which: ImportAct, body?: { fresh: true }) => {
         if (!imp) return;
-        setBusy(which);
+        setBusy(body ? 'fresh' : which);
         try {
-            await writes.act(which, imp.version);
+            await writes.act(which, imp.version, body);
         } catch (err) {
             toast.error(importRefusal(err, t('actFailed')));
         } finally {
@@ -444,7 +411,8 @@ export function ImportView({ importId }: { importId: string }) {
     };
 
     const progress = imp?.progress ? Math.min(100, Math.round((imp.progress.done / Math.max(1, imp.progress.total)) * 100)) : null;
-    const title = imp?.file?.fileName ?? t('title');
+    const jira = imp?.jira ?? null;
+    const title = jira ? t('jiraTitle', { key: jira.catalogue.project.key, site: jira.site }) : (imp?.file?.fileName ?? t('title'));
 
     return (
         <DashboardLayout header={{ title, description: status ? t(`status.${status}`) : undefined, back: { smart: true } }} data-testid="import-page">
@@ -461,6 +429,13 @@ export function ImportView({ importId }: { importId: string }) {
                             </p>
                         )}
                         {imp.file && !imp.file.encodingCertain && <p className="text-sm text-content-muted">{t('encodingGuessed')}</p>}
+                        {jira && (
+                            <p className="text-sm" data-testid="import-jira-line">
+                                {t('jira.projectLine', { site: jira.site, key: jira.catalogue.project.key, name: jira.catalogue.project.name })}
+                            </p>
+                        )}
+                        {jira?.jql && <p className="text-sm text-content-muted">{t('jira.jqlLine', { jql: jira.jql })}</p>}
+                        {jira?.sourceRemoved && <p className="text-sm text-content-muted">{t('jira.sourceRemoved')}</p>}
                         {imp.previousImportId && (
                             <p className="text-sm">
                                 <Link className="underline" href={tenantHref(`/settings/import/${imp.previousImportId}`)}>
@@ -476,20 +451,41 @@ export function ImportView({ importId }: { importId: string }) {
                         {imp.project && <p className="text-sm">{t('projectLine', { prefix: imp.project.keyPrefix, name: imp.project.name })}</p>}
                     </Card>
 
-                    {(imp.viewer.setMapping || imp.mapping) && <MappingEditor key={imp.version} imp={imp} onSaved={() => undefined} />}
+                    {jira ? (
+                        (imp.viewer.setMapping || jira.mapping) && (
+                            <JiraMappingBoundary fallback={<p className="text-sm text-content-muted">{t('jira.chunkFailed')}</p>}>
+                                <Suspense fallback={<div aria-hidden="true" className="h-48 animate-pulse rounded-md bg-bg-muted" />}>
+                                    <JiraMappingEditor key={imp.version} imp={imp} />
+                                </Suspense>
+                            </JiraMappingBoundary>
+                        )
+                    ) : (
+                        (imp.viewer.setMapping || imp.mapping) && <MappingEditor key={imp.version} imp={imp} onSaved={() => undefined} />
+                    )}
                     {imp.dryRun && (imp.viewer.setPeople || status !== 'MAPPING') && <PeopleEditor imp={imp} />}
 
                     <Card as="section" aria-labelledby="import-check-heading" className="space-y-default">
                         <Heading level={2} id="import-check-heading">
                             {t('checkHeading')}
                         </Heading>
-                        {status === 'CHECKING' && <p className="text-sm" role="status">{t('checking')}</p>}
+                        {status === 'CHECKING' && (
+                            <p className="text-sm" role="status">
+                                {jira?.staging && !jira.staging.done ? t('jira.staging', { count: jira.staging.issues }) : t('checking')}
+                            </p>
+                        )}
                         {imp.dryRun ? (
                             <div className="space-y-default" data-testid="import-dry-run">
                                 <p className="text-sm">{t('dryRunLine', { rows: imp.dryRun.rows, kept: imp.dryRun.keys.kept, renumbered: imp.dryRun.keys.renumbered })}</p>
                                 <CountsTable counts={imp.dryRun.counts} caption={t('willDo')} />
                                 <CodeList codes={imp.dryRun.refused} label={t('willRefuse')} />
                                 <CodeList codes={imp.dryRun.notes} label={t('notes')} />
+                                {jira && (
+                                    <JiraMappingBoundary fallback={null}>
+                                        <Suspense fallback={null}>
+                                            <JiraDryRunExtras dryRun={imp.dryRun} />
+                                        </Suspense>
+                                    </JiraMappingBoundary>
+                                )}
                                 {imp.dryRun.blocking > 0 && (
                                     <p role="alert" className="text-sm">
                                         {t('blocking', { count: imp.dryRun.blocking })}
@@ -500,7 +496,8 @@ export function ImportView({ importId }: { importId: string }) {
                             status !== 'CHECKING' && <p className="text-sm text-content-muted">{t('notChecked')}</p>
                         )}
                         <div className="flex flex-wrap gap-tight">
-                            {imp.viewer.dryRun && <Button variant={imp.dryRun ? 'secondary' : 'primary'} text={t('checkFile')} disabled={busy !== null} loading={busy === 'dry-run'} onClick={() => void run('dry-run')} />}
+                            {imp.viewer.dryRun && <Button variant={imp.dryRun ? 'secondary' : 'primary'} text={jira ? t('jira.check') : t('checkFile')} disabled={busy !== null} loading={busy === 'dry-run'} onClick={() => void run('dry-run')} />}
+                            {imp.viewer.dryRun && jira && imp.dryRun && <Button variant="secondary" text={t('jira.readAgain')} disabled={busy !== null} loading={busy === 'fresh'} onClick={() => void run('dry-run', { fresh: true })} />}
                             {imp.viewer.import && <Button variant="primary" text={t('import')} disabled={busy !== null} loading={busy === 'import'} onClick={() => void run('import')} />}
                             {imp.viewer.stop && <Button variant="secondary" text={t('stop')} disabled={busy !== null} loading={busy === 'stop'} onClick={() => void run('stop')} />}
                             {imp.viewer.resume && <Button variant="primary" text={t('resume')} disabled={busy !== null} loading={busy === 'resume'} onClick={() => void run('resume')} />}
@@ -532,7 +529,14 @@ export function ImportView({ importId }: { importId: string }) {
                                 {Object.values(imp.outcome.refused).some((n) => n > 0) && (
                                     <Button variant="secondary" text={t('downloadRefused')} onClick={() => void writes.refusedRows().catch((err: unknown) => toast.error(importRefusal(err, t('downloadFailed'))))} />
                                 )}
-                                {imp.viewer.importAgain && (
+                                {imp.viewer.importAgain && jira && jira.sourceId && !jira.sourceRemoved && (
+                                    <JiraMappingBoundary fallback={null}>
+                                        <Suspense fallback={null}>
+                                            <JiraImportAgain imp={imp} disabled={busy !== null} />
+                                        </Suspense>
+                                    </JiraMappingBoundary>
+                                )}
+                                {imp.viewer.importAgain && !jira && (
                                     <>
                                         <input
                                             ref={input}

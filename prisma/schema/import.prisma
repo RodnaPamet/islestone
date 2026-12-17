@@ -41,6 +41,8 @@ model ImportSource {
   /// An actor stamp, no FK: cleared with the credential on the person's removal.
   connectedByUserId   String?
   lastUsedAt          DateTime?
+  /// When the source refused the credential (5.5b): the source needs a new token; cleared by connecting it again.
+  refusedAt           DateTime?
   removedAt           DateTime?
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt

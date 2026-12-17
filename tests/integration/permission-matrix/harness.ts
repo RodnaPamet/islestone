@@ -45,6 +45,7 @@ import { createLabel } from '@/app-layer/usecases/label';
 import { startMfaEnrollment, verifyMfaEnrollment } from '@/app-layer/usecases/mfa-enrollment';
 import { processImportDryRun, processImportWrite } from '@/app-layer/usecases/import/import-run';
 import { createCsvImport, getWorkImport, requestDryRun, setImportMapping, startImport, stopImport } from '@/app-layer/usecases/import/work-import';
+import { connectJiraSource } from '@/app-layer/usecases/import/import-source';
 import { createMilestone } from '@/app-layer/usecases/milestone';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
 import { addPageComment } from '@/app-layer/usecases/page-comment';
@@ -85,6 +86,7 @@ import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { createDownloadToken } from '@/lib/files/download-token';
 
+import { sharedJiraSite } from '../../helpers/fake-import-provider';
 import { availableAttachment, heldAttachment, stagedUploadOf } from '../../helpers/file-fixture';
 import { prismaTestClient, resetDatabase } from '../../helpers/db';
 import { makeRequestContext } from '../../helpers/make-context';
@@ -831,6 +833,11 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             return importAt(w, prisma, 'stopped');
         case 'completedImport':
             return importAt(w, prisma, 'completed');
+        // 5.5b: a Jira site connected through the fake site (`tests/helpers/fake-import-provider.ts`).
+        case 'jiraSource': {
+            const site = sharedJiraSite().fixture;
+            return { sourceId: (await connectJiraSource(owner, { site: site.site, email: site.email, token: site.token })).id };
+        }
         case 'ownDashboard': {
             const d = await createDashboard(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, visibility: 'PERSONAL' });
             return { dashboardId: d.id, version: String(d.version) };

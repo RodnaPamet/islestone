@@ -204,6 +204,26 @@ export const env = createEnv({
          */
         IMPORTS: z.enum(['0', '1']).optional(),
         /**
+         * Jira Cloud imports (sub-phase 5.5b, docs/imports.md "Jira Cloud";
+         * the map's rule 1): "1" opens connecting Jira sites and importing
+         * from them, "0" closes it; unset, closed in production and open
+         * otherwise, and closed whenever `IMPORTS` is. Opened in production
+         * it needs a file store, since a Jira import brings its attachments
+         * (decision 736): refused here and again at startup
+         * (src/lib/security/startup-import-check.ts). Read through
+         * `isJiraImportOpen` (src/lib/import/switch.ts).
+         */
+        IMPORT_JIRA: z
+            .enum(['0', '1'])
+            .optional()
+            .superRefine((val, ctx) => {
+                if (process.env.NODE_ENV !== 'production') return;
+                if (process.env.NEXT_TEST_MODE === '1') return;
+                if (val !== '1') return;
+                if (process.env.STORAGE_PROVIDER) return;
+                ctx.addIssue({ code: 'custom', message: 'IMPORT_JIRA=1 needs STORAGE_PROVIDER: a Jira import brings its attachments into the file store.' });
+            }),
+        /**
          * Inbound email intake (sub-phase 2.6c, owner decisions 120 to 123):
          * "1" opens it, "0" closes it; unset, closed in production and open
          * otherwise (`isInboundEmailOpen`, src/lib/intake/email/switch.ts).
@@ -673,6 +693,7 @@ export const env = createEnv({
         AUTH_PUBLIC_SIGNUP: process.env.AUTH_PUBLIC_SIGNUP,
         INTAKE_PUBLIC_FORMS: process.env.INTAKE_PUBLIC_FORMS,
         IMPORTS: process.env.IMPORTS,
+        IMPORT_JIRA: process.env.IMPORT_JIRA,
         INTAKE_EMAIL: process.env.INTAKE_EMAIL,
         EMAIL_COMMENTS: process.env.EMAIL_COMMENTS,
         CHAT_SLACK: process.env.CHAT_SLACK,

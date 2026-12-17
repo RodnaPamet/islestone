@@ -273,6 +273,38 @@ export async function createCycle(ctx: RequestContext, input: CreateCycleInput):
     });
 }
 
+/** "Today" as cycles read it (`NOTIFICATIONS_TZ`): a Jira sprint becomes a cycle only when it ends today or later (5.5b). */
+export function cycleToday(): Date {
+    return today();
+}
+
+/**
+ * A cycle an import makes from a Jira sprint (5.5b; decision 726), in the
+ * import's chunk transaction: the same rules as a one-off cycle's create
+ * (ends today or later, the span bound, no overlap under the team's cycle
+ * lock), audited `CYCLE_CREATED` with `via: 'import'`. A refusal throws, and
+ * the chunk stops the import `FAILED` (decision 767): the dry run chose only
+ * sprints that passed.
+ */
+export async function createImportedCycleInTx(
+    db: PrismaTx,
+    ctx: RequestContext,
+    input: { teamId: string; name: string | null; startsOn: string; endsOn: string },
+    importId: string,
+): Promise<CycleRow> {
+    assertCanManageCycles(ctx);
+    const startsOn = fromDayKey(input.startsOn);
+    const endsOn = fromDayKey(input.endsOn);
+    assertSpan(startsOn, endsOn);
+    if (endsOn.getTime() < today().getTime()) throw badRequest('A new cycle must end today or later.', { reason: 'CYCLE_ENDED' });
+    await CycleRepository.lockTeamCycles(db, input.teamId);
+    await assertNoOverlap(db, ctx, input.teamId, startsOn, endsOn);
+    const number = await CycleRepository.nextNumber(db, ctx, input.teamId);
+    const cycle = await CycleRepository.create(db, ctx, { teamId: input.teamId, number, name: cleanName(input.name), startsOn, endsOn, fromSchedule: false });
+    await auditCycle(db, ctx, 'CYCLE_CREATED', cycle, 'created', { fromSchedule: false, via: 'import', importId });
+    return cycle;
+}
+
 export interface UpdateCycleInput {
     name?: string | null;
     startsOn?: string;

@@ -38,6 +38,7 @@ import { createImportEndedNotifications } from '../../notifications/import';
 import { importWriteKeysHeld } from '../../policies/import.policies';
 import { visibleProjects } from '../../policies/project-visibility';
 import {
+    ImportedChangeRepository,
     ImportedEntityRepository,
     ImportPersonMatchRepository,
     ImportStagedRepository,
@@ -71,33 +72,36 @@ import {
     orderCsvRows,
     parentNames,
     planCsvRow,
-    type CsvPlanContext,
     type CsvRowIdentity,
     type CsvStagedPayload,
     type PlanCustomField,
+    type PlannedComment,
     type PlannedItem,
 } from './csv-plan';
+import type { JiraPlanContext } from './jira-plan';
 import { csvFileExists, deleteCsvFile, readCsvRecords } from './csv-source';
-import { parseCursor, parseMapping, parseOutcome, parseScope, type CsvScope, type ImportCursor } from './work-import';
+import { parseAnyScope, parseCursor, parseOutcome, parseScope, parseTargetMapping, projectEntityIdOf, type CsvScope, type ImportCursor } from './work-import';
+import { jiraDryRun, jiraItemAdapter, jiraProjectExtrasInTx, jiraRelationsChunk, jiraAttachmentsChunk, jiraFailureOf } from './jira-run';
+import type { JiraMapping } from '@/lib/import/jira-mapping';
 import { runInTenantContext, type PrismaTx } from '@/lib/db-context';
 import { runWithoutRls } from '@/lib/db/rls-middleware';
 import { hasAsciiLookalike } from '@/lib/email-lookalike';
 import { addCount, countOf, IMPORT_LIMITS, mergeCounts, normaliseCounts, parseCounts, type ImportCounts } from '@/lib/import/counts';
 import { foldValue, type CsvMapping } from '@/lib/import/csv-mapping';
-import { isImportOpen } from '@/lib/import/switch';
+import { isImportOpen, isJiraImportOpen } from '@/lib/import/switch';
 import { logger } from '@/lib/observability/logger';
 import { runJob } from '@/lib/observability/job-runner';
 import { hashForLookup } from '@/lib/security/encryption';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 
 /** A chunk's transaction: up to 100 creates with their comments (decision 735). */
-const CHUNK_TX = { timeout: 120_000, maxWait: 20_000 };
+export const CHUNK_TX = { timeout: 120_000, maxWait: 20_000 };
 const STAGE_PAGE = 500;
 const PLAN_PAGE = 100;
 
 /** Codes a staged row carries that are notes, not refusals: the row is written without its parent. */
-const PARENT_DROPPED = new Set(['PARENT_NOT_FOUND', 'PARENT_TOO_DEEP', 'PARENT_CYCLE', 'PARENT_REFUSED']);
-const REFUSAL_CODES = new Set([
+export const PARENT_DROPPED = new Set(['PARENT_NOT_FOUND', 'PARENT_TOO_DEEP', 'PARENT_CYCLE', 'PARENT_REFUSED']);
+export const REFUSAL_CODES = new Set([
     'TITLE_MISSING',
     'TITLE_TOO_LONG',
     'DATE_INVALID',
@@ -108,6 +112,7 @@ const REFUSAL_CODES = new Set([
     'DUPLICATE_ROW',
     'IMPORT_CSV_ROW_TOO_WIDE',
     'IMPORT_CSV_CELL_TOO_LONG',
+    'OUTSIDE_PROJECT',
 ]);
 
 /** Imports this process is importing at once (decision 740: three in the deployment, which runs one worker). */
@@ -117,25 +122,25 @@ function sha256(text: string): string {
     return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
-function sourceOf(row: Pick<WorkImportRow, 'sourceKind' | 'sourceWorkspaceId'>): SourceIdentity {
+export function sourceOf(row: Pick<WorkImportRow, 'sourceKind' | 'sourceWorkspaceId'>): SourceIdentity {
     return { sourceKind: row.sourceKind, sourceWorkspaceId: row.sourceWorkspaceId };
 }
 
 // ─── Who acts ──────────────────────────────────────────────────────────────
 
-async function readImportAsSystem(tenantId: string, importId: string): Promise<WorkImportRow | null> {
+export async function readImportAsSystem(tenantId: string, importId: string): Promise<WorkImportRow | null> {
     const sys = await buildTenantSystemJobContext({ tenantId, job: 'import' });
     return runInTenantContext(sys, (db) => WorkImportRepository.get(db, sys, importId));
 }
 
 /** The person who last started the import, re-resolved (rule 9); null when gone or without the keys, after failing it. */
-async function actingContext(row: WorkImportRow, tenantId: string, job: string, createsProject: boolean): Promise<RequestContext | null> {
+export async function actingContext(row: WorkImportRow, tenantId: string, job: string, createsProject: boolean): Promise<RequestContext | null> {
     const ctx = await resolveMemberContext({ tenantId, userId: row.actingUserId, job, discriminator: row.id });
     if (!ctx) {
         await failImport(tenantId, row.id, 'IMPORTER_GONE');
         return null;
     }
-    const missing = importWriteKeysHeld(ctx, { createsProject });
+    const missing = importWriteKeysHeld(ctx, { createsProject, jira: row.sourceKind === 'JIRA' });
     if (missing) {
         await failImport(tenantId, row.id, 'IMPORTER_REFUSED', { missingKey: missing });
         return null;
@@ -171,7 +176,7 @@ export async function failImport(tenantId: string, importId: string, code: strin
     await createImportEndedNotifications(sys, { importId, userIds: [row.startedByUserId, row.actingUserId], outcome: { kind: 'FAILED', code } });
 }
 
-function codeOf(err: unknown): string {
+export function codeOf(err: unknown): string {
     const reason = (err as { details?: { reason?: unknown } })?.details?.reason;
     if (typeof reason === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(reason)) return reason;
     return 'WRITE_REFUSED';
@@ -179,8 +184,8 @@ function codeOf(err: unknown): string {
 
 // ─── The plan's catalogue ──────────────────────────────────────────────────
 
-interface Catalogue {
-    pctx: CsvPlanContext;
+export interface Catalogue {
+    pctx: JiraPlanContext;
     teamId: string;
     /** The project the items go into, when it exists. */
     project: { id: string; keyPrefix: string } | null;
@@ -193,7 +198,8 @@ interface Catalogue {
     headerCount: number;
 }
 
-async function loadCatalogue(db: PrismaTx, ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping, scope: CsvScope, decisions: ReadonlyMap<string, string | null>): Promise<Catalogue> {
+export async function loadCatalogue(db: PrismaTx, ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping | JiraMapping, decisions: ReadonlyMap<string, string | null>): Promise<Catalogue> {
+    const scope = parseAnyScope(row);
     let teamId: string;
     let project: Catalogue['project'] = null;
     let projectEntity: ImportedEntityRow | null = null;
@@ -207,7 +213,7 @@ async function loadCatalogue(db: PrismaTx, ctx: RequestContext, row: WorkImportR
         project = { id: p.id, keyPrefix: p.keyPrefix };
     } else {
         teamId = mapping.target.teamId;
-        [projectEntity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', ['project']);
+        [projectEntity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', [projectEntityIdOf(row)]);
         if (projectEntity) {
             const p = await ProjectRepository.getAny(db, ctx, projectEntity.islestoneId);
             if (p) {
@@ -244,6 +250,8 @@ async function loadCatalogue(db: PrismaTx, ctx: RequestContext, row: WorkImportR
             people: decisions,
             customFields,
             fieldSets,
+            cycleSprints: new Set(scope.kind === 'jira' ? (scope.planned?.cycles ?? []).map((c) => c.sprintId) : []),
+            projectKey: scope.kind === 'jira' ? scope.catalogue.project.key : null,
         },
         teamId,
         project,
@@ -251,12 +259,12 @@ async function loadCatalogue(db: PrismaTx, ctx: RequestContext, row: WorkImportR
         projectDeleted,
         keepPrefix,
         lastNumber: project ? await ProjectRepository.lastNumber(db, ctx, project.id) : 0,
-        headerCount: scope.shape.headers.length,
+        headerCount: scope.kind === 'csv' ? scope.shape.headers.length : 0,
     };
 }
 
 /** The people's current answers: a decision, else the suggestion (the plan's assignee and authors). */
-async function peopleDecisions(db: PrismaTx, ctx: RequestContext, importId: string): Promise<Map<string, string | null>> {
+export async function peopleDecisions(db: PrismaTx, ctx: RequestContext, importId: string): Promise<Map<string, string | null>> {
     const rows = await ImportPersonMatchRepository.list(db, ctx, importId, 5_000);
     return new Map(rows.map((r) => [r.sourceUserId, r.matchedUserId]));
 }
@@ -315,13 +323,13 @@ interface IndexedRow {
     ident: CsvRowIdentity;
 }
 
-async function readAllStaged<T>(ctx: RequestContext, importId: string, each: (r: { id: string; ordinal: number; payload: CsvStagedPayload; outcomeCode: string | null }) => T): Promise<T[]> {
+export async function readAllStaged<T, P = CsvStagedPayload>(ctx: RequestContext, importId: string, each: (r: { id: string; ordinal: number; entityKind: string; payload: P; outcomeCode: string | null }) => T): Promise<T[]> {
     const out: T[] = [];
     let from = 0;
     for (;;) {
         // guardrail-allow: n+1 — the staged copy's walk, 500 rows a page in their order (at most 100,000 rows).
         const page = await runInTenantContext(ctx, (db) => ImportStagedRepository.page(db, ctx, importId, from, STAGE_PAGE));
-        for (const r of page) out.push(each({ id: r.id, ordinal: r.ordinal, payload: JSON.parse(r.payloadEncrypted) as CsvStagedPayload, outcomeCode: r.outcomeCode }));
+        for (const r of page) out.push(each({ id: r.id, ordinal: r.ordinal, entityKind: r.entityKind, payload: JSON.parse(r.payloadEncrypted) as P, outcomeCode: r.outcomeCode }));
         if (page.length < STAGE_PAGE) break;
         from = page[page.length - 1]!.ordinal + 1;
     }
@@ -329,19 +337,19 @@ async function readAllStaged<T>(ctx: RequestContext, importId: string, each: (r:
 }
 
 /** The people's suggestions (decision 728, rule 11): an exact address of an ACTIVE member, never a Guest, never a look-alike. */
-async function matchPeople(db: PrismaTx, ctx: RequestContext, row: WorkImportRow, people: ReadonlyMap<string, string>): Promise<void> {
+export async function matchPeople(db: PrismaTx, ctx: RequestContext, row: WorkImportRow, people: ReadonlyMap<string, { written: string; email: string | null }>): Promise<void> {
     const existing = new Map((await ImportPersonMatchRepository.list(db, ctx, row.id, 5_000)).map((r) => [r.sourceUserId, r]));
     // An import again starts from the previous import's decisions.
     const previous = row.previousImportId ? new Map((await ImportPersonMatchRepository.list(db, ctx, row.previousImportId, 5_000)).map((r) => [r.sourceUserId, r])) : new Map();
     const hashes = new Map<string, string>();
-    for (const [id, written] of people) {
-        const address = written.trim();
+    for (const [id, person] of people) {
+        const address = (person.email ?? '').trim();
         if (!address.includes('@') || hasAsciiLookalike(address)) continue;
         hashes.set(id, hashForLookup(address));
     }
     const members = await MembershipRepository.activeByEmailHashes(db, ctx, [...hashes.values()]);
     const byHash = new Map(members.map((m) => [m.emailHash, m.userId]));
-    const rows = [...people].slice(0, 5_000).map(([sourceUserId, raw]) => {
+    const rows = [...people].slice(0, 5_000).map(([sourceUserId, { written: raw }]) => {
         // The name as the file wrote it, cleaned as every stored name is (shown as text on the import's page).
         const written = sanitizePlainText(raw).trim().slice(0, 200) || sourceUserId.slice(0, 200);
         const kept = existing.get(sourceUserId) ?? previous.get(sourceUserId);
@@ -366,7 +374,9 @@ export async function processImportDryRun(payload: { tenantId: string; importId:
         if (!isImportOpen()) return { importId: payload.importId, outcome: 'skipped', rows: 0 };
         const row = await readImportAsSystem(payload.tenantId, payload.importId);
         if (!row || row.status !== 'CHECKING') return { importId: payload.importId, outcome: 'skipped', rows: 0 };
-        const mapping = parseMapping(row);
+        // Jira's own switch (rule 1): closed, the chain waits here as it does for `IMPORTS`.
+        if (row.sourceKind === 'JIRA' && !isJiraImportOpen()) return { importId: row.id, outcome: 'skipped', rows: 0 };
+        const mapping = parseTargetMapping(row);
         if (!mapping) {
             await failImport(payload.tenantId, row.id, 'MAPPING_MISSING');
             return { importId: row.id, outcome: 'failed', rows: 0 };
@@ -374,11 +384,15 @@ export async function processImportDryRun(payload: { tenantId: string; importId:
         const ctx = await actingContext(row, payload.tenantId, 'import-dry-run', mapping.target.kind === 'new');
         if (!ctx) return { importId: row.id, outcome: 'failed', rows: 0 };
         try {
+            if ('kind' in mapping) {
+                const r = await jiraDryRun(ctx, row, mapping);
+                return { importId: row.id, outcome: r === 'waiting' ? 'waiting' : 'done', rows: r === 'waiting' ? 0 : r };
+            }
             const rows = await dryRun(ctx, row, mapping);
             return { importId: row.id, outcome: 'done', rows };
         } catch (err) {
-            logger.warn('import dry run failed', { component: 'import', importId: row.id, error: err instanceof Error ? err.message : String(err) });
-            await failImport(payload.tenantId, row.id, (err as { reason?: string }).reason ?? codeOf(err));
+            logger.warn('import dry run failed', { component: 'import', importId: row.id, code: jiraFailureOf(err) ?? 'ERROR', error: err instanceof Error ? err.name : 'unknown' });
+            await failImport(payload.tenantId, row.id, jiraFailureOf(err) ?? (err as { reason?: string }).reason ?? codeOf(err));
             return { importId: row.id, outcome: 'failed', rows: 0 };
         }
     });
@@ -398,10 +412,11 @@ async function dryRun(ctx: RequestContext, row: WorkImportRow, mapping: CsvMappi
     if (staged > IMPORT_LIMITS.maxItems) throw Object.assign(new Error('Too many rows'), { reason: 'IMPORT_SCOPE_TOO_LARGE' });
 
     // Pass A: identities, people and the values the mapping can map, in the current order.
-    const people = new Map<string, string>();
+    const people = new Map<string, { written: string; email: string | null }>();
     const found = { statuses: new Map<string, string>(), types: new Map<string, string>(), priorities: new Map<string, string>() };
     const index = await readAllStaged<IndexedRow>(ctx, row.id, (r) => {
-        for (const p of csvRowPeople(r.payload.cells, mapping)) if (!people.has(p.id)) people.set(p.id, p.written);
+        // A CSV person is named by what the file wrote; an address there is the one matched (decision 728).
+        for (const p of csvRowPeople(r.payload.cells, mapping)) if (!people.has(p.id)) people.set(p.id, { written: p.written, email: p.written.includes('@') ? p.written : null });
         const v = csvRowValues(r.payload.cells, mapping);
         if (v.status && found.statuses.size < 200 && !found.statuses.has(v.status)) found.statuses.set(v.status, v.status);
         if (v.type && found.types.size < 200 && !found.types.has(v.type)) found.types.set(v.type, v.type);
@@ -434,7 +449,7 @@ async function dryRun(ctx: RequestContext, row: WorkImportRow, mapping: CsvMappi
 
     // Pass B: each row's plan, in the write order.
     const decisions = await runInTenantContext(ctx, (db) => peopleDecisions(db, ctx, row.id));
-    const cat = await runInTenantContext(ctx, (db) => loadCatalogue(db, ctx, row, mapping, scope, decisions));
+    const cat = await runInTenantContext(ctx, (db) => loadCatalogue(db, ctx, row, mapping, decisions));
     const counts: ImportCounts = {};
     const refused: Record<string, number> = {};
     const notes: Record<string, number> = {};
@@ -550,24 +565,24 @@ async function dryRun(ctx: RequestContext, row: WorkImportRow, mapping: CsvMappi
  * when nobody changed the item since; kept when someone did; restored when
  * an undo deleted it; skipped when someone deleted it.
  */
-async function predictPage(
+export async function predictPage(
     db: PrismaTx,
     ctx: RequestContext,
     row: WorkImportRow,
     planned: ReadonlyArray<{ sourceEntityId: string; plan: PlannedItem }>,
-): Promise<{ items: ImportEntityOutcome[]; comments: Set<string> }> {
+): Promise<{ items: ImportEntityOutcome[]; comments: Set<string>; entities: Map<string, ImportedEntityRow> }> {
     const source = sourceOf(row);
     const entities = new Map((await ImportedEntityRepository.findMany(db, ctx, source, 'WORK_ITEM', planned.map((p) => p.sourceEntityId))).map((e) => [e.sourceEntityId, e]));
     const states = new Map((await WorkItemRepository.importStates(db, ctx, await visibleProjects(ctx, db), [...entities.values()].map((e) => e.islestoneId))).map((s) => [s.id, s]));
     const commentIds = planned.flatMap((p) => p.plan.comments.map((c) => c.sourceEntityId));
     const comments = new Set((await ImportedEntityRepository.findMany(db, ctx, source, 'COMMENT', commentIds)).map((c) => c.sourceEntityId));
     const items = planned.map(({ sourceEntityId, plan }) => itemOutcome(entities.get(sourceEntityId), entities.get(sourceEntityId) ? states.get(entities.get(sourceEntityId)!.islestoneId) : undefined, plan));
-    return { items, comments };
+    return { items, comments, entities };
 }
 
 type ItemState = Awaited<ReturnType<typeof WorkItemRepository.importStates>>[number];
 
-function itemOutcome(entity: ImportedEntityRow | undefined, state: ItemState | undefined, plan: PlannedItem): ImportEntityOutcome {
+export function itemOutcome(entity: ImportedEntityRow | undefined, state: ItemState | undefined, plan: PlannedItem): ImportEntityOutcome {
     if (!entity) return 'CREATED';
     if (!state) return 'SKIPPED';
     if (state.deletedAt) return entity.undoneAt && state.deletionId ? 'RESTORED' : 'SKIPPED';
@@ -600,7 +615,8 @@ export async function processImportWrite(payload: { tenantId: string; importId: 
             await enqueueImportChunk(payload.tenantId, row.id, payload.ordinal, { delay: 30_000, suffix: `w${Date.now()}` });
             return { importId: row.id, outcome: 'waiting', rows: 0 };
         }
-        const mapping = parseMapping(row);
+        if (row.sourceKind === 'JIRA' && !isJiraImportOpen()) return { importId: row.id, outcome: 'skipped', rows: 0 };
+        const mapping = parseTargetMapping(row);
         if (!mapping) {
             await failImport(payload.tenantId, row.id, 'MAPPING_MISSING');
             return { importId: row.id, outcome: 'failed', rows: 0 };
@@ -612,8 +628,8 @@ export async function processImportWrite(payload: { tenantId: string; importId: 
             const r = cursor.phase === 'project' ? await projectPhase(ctx, row, mapping) : await itemsChunk(ctx, row, mapping, cursor);
             return { importId: row.id, ...r };
         } catch (err) {
-            logger.warn('import chunk failed', { component: 'import', importId: row.id, error: err instanceof Error ? err.message : String(err) });
-            await failImport(payload.tenantId, row.id, codeOf(err));
+            logger.warn('import chunk failed', { component: 'import', importId: row.id, code: jiraFailureOf(err) ?? 'ERROR', error: err instanceof Error ? err.name : 'unknown' });
+            await failImport(payload.tenantId, row.id, jiraFailureOf(err) ?? codeOf(err));
             return { importId: row.id, outcome: 'failed', rows: 0 };
         } finally {
             running.delete(row.id);
@@ -622,7 +638,7 @@ export async function processImportWrite(payload: { tenantId: string; importId: 
 }
 
 /** Lock the import and check the chain is where this chunk thinks: else the chunk writes nothing. */
-async function lockChain(db: PrismaTx, ctx: RequestContext, importId: string, phase: ImportCursor['phase'], ordinal: number): Promise<WorkImportRow | null> {
+export async function lockChain(db: PrismaTx, ctx: RequestContext, importId: string, phase: ImportCursor['phase'], ordinal: number): Promise<WorkImportRow | null> {
     const row = await WorkImportRepository.lock(db, ctx, importId);
     const cursor = row ? parseCursor(row) : null;
     if (!row || row.status !== 'IMPORTING' || !cursor || cursor.phase !== phase || (phase === 'items' && cursor.ordinal !== ordinal)) return null;
@@ -630,7 +646,7 @@ async function lockChain(db: PrismaTx, ctx: RequestContext, importId: string, ph
 }
 
 /** The first chunk: the project (decision 725). A new one is created, or this source's earlier one found or restored. */
-async function projectPhase(ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping): Promise<Omit<ImportJobResult, 'importId'>> {
+async function projectPhase(ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping | JiraMapping): Promise<Omit<ImportJobResult, 'importId'>> {
     const outcome = await runInTenantContext(
         ctx,
         async (db) => {
@@ -642,7 +658,7 @@ async function projectPhase(ctx: RequestContext, row: WorkImportRow, mapping: Cs
             if (mapping.target.kind === 'existing') {
                 projectId = mapping.target.projectId;
             } else {
-                const [entity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', ['project']);
+                const [entity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', [projectEntityIdOf(row)]);
                 const existing = entity ? await ProjectRepository.getAny(db, ctx, entity.islestoneId) : null;
                 if (entity && existing) {
                     const restored = existing.deletedAt ? await setImportedProjectDeletedInTx(db, ctx, existing.id, false, row.id) : false;
@@ -652,11 +668,13 @@ async function projectPhase(ctx: RequestContext, row: WorkImportRow, mapping: Cs
                 } else {
                     const created = await createImportedProjectInTx(db, ctx, { teamId: mapping.target.teamId, name: mapping.target.name, keyPrefix: mapping.target.keyPrefix }, row.id);
                     if (entity) await ImportedEntityRepository.touched(db, ctx, entity.id, row.id, { islestoneId: created.id, contentHash: sha256('project') });
-                    else await ImportedEntityRepository.createMany(db, ctx, sourceOf(row), row.id, [{ entityKind: 'PROJECT', sourceEntityId: 'project', islestoneId: created.id, contentHash: sha256('project') }]);
+                    else await ImportedEntityRepository.createMany(db, ctx, sourceOf(row), row.id, [{ entityKind: 'PROJECT', sourceEntityId: projectEntityIdOf(row), islestoneId: created.id, contentHash: sha256('project') }]);
                     addCount(counts, 'PROJECT', 'CREATED');
                     projectId = created.id;
                 }
             }
+            // A Jira import's cycles (its sprints) and milestones (its versions), before any item names them.
+            if (row.sourceKind === 'JIRA') await jiraProjectExtrasInTx(db, ctx, row, projectId, counts);
             const prior = parseOutcome(locked.outcomeCountsJson) ?? { counts: {}, refused: {}, peopleGone: 0 };
             // The base every created row's sort key is planned from (rule 6 of the as-built list).
             const sortBase = await WorkItemRepository.lastSortKey(db, ctx, projectId);
@@ -674,22 +692,48 @@ async function projectPhase(ctx: RequestContext, row: WorkImportRow, mapping: Cs
     return { outcome: 'next', rows: 0 };
 }
 
-interface ChunkRow {
+export interface ChunkRow {
     ordinal: number;
     code: string | null;
-    payload: CsvStagedPayload;
+    payload: unknown;
     sourceEntityId: string;
 }
 
+/**
+ * What the item chunk asks of a source (5.5b): a staged row's identity and
+ * its plan. A CSV row's is the file's columns (`csv-plan.ts`), a Jira
+ * issue's its fields (`jira-plan.ts`); the chunk is the same for both.
+ */
+export interface ItemAdapter {
+    /** The source's name in an imported comment's marker ("Imported from CSV", decision 774). */
+    label: string;
+    identity(payload: unknown): CsvRowIdentity;
+    plan(payload: unknown, rowId: string): ReturnType<typeof planCsvRow>;
+}
+
+function csvItemAdapter(mapping: CsvMapping, cat: Catalogue): ItemAdapter {
+    return {
+        label: 'CSV',
+        identity: (payload) => csvRowIdentity((payload as CsvStagedPayload).cells, mapping),
+        plan: (payload, rowId) => planCsvRow((payload as CsvStagedPayload).cells, cat.headerCount, mapping, cat.pctx, rowId),
+    };
+}
+
 /** One chunk of items (decision 735): at most 100 or 30 seconds, one transaction, in the project's queue. */
-async function itemsChunk(ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping, cursor: ImportCursor): Promise<Omit<ImportJobResult, 'importId'>> {
+async function itemsChunk(ctx: RequestContext, row: WorkImportRow, mapping: CsvMapping | JiraMapping, cursor: ImportCursor): Promise<Omit<ImportJobResult, 'importId'>> {
     const projectId = cursor.projectId!;
     const page = await runInTenantContext(ctx, (db) => ImportStagedRepository.page(db, ctx, row.id, cursor.ordinal, IMPORT_LIMITS.chunkItems));
     if (page.length === 0) return completeImport(ctx, row);
-    const rows: ChunkRow[] = page.map((r) => ({ ordinal: r.ordinal, code: r.outcomeCode, payload: JSON.parse(r.payloadEncrypted) as CsvStagedPayload, sourceEntityId: r.sourceEntityId }));
-    const scope = parseScope(row);
+    // A chunk is one kind (5.5b): a Jira import's items, then its relations, then its attachments.
+    const kind = page[0]!.entityKind;
+    const end = page.findIndex((r) => r.entityKind !== kind);
+    const run = end < 0 ? page : page.slice(0, end);
+    const rows: ChunkRow[] = run.map((r) => ({ ordinal: r.ordinal, code: r.outcomeCode, payload: JSON.parse(r.payloadEncrypted) as unknown, sourceEntityId: r.sourceEntityId }));
+    if (kind === 'RELATION') return jiraRelationsChunk(ctx, row, cursor, rows);
+    if (kind === 'ATTACHMENT') return jiraAttachmentsChunk(ctx, row, cursor, rows);
     const decisions = await runInTenantContext(ctx, (db) => peopleDecisions(db, ctx, row.id));
-    const cat = await runInTenantContext(ctx, (db) => loadCatalogue(db, ctx, row, mapping, scope, decisions));
+    const cat = await runInTenantContext(ctx, (db) => loadCatalogue(db, ctx, row, mapping, decisions));
+    const adapter = 'kind' in mapping ? jiraItemAdapter(mapping, cat) : csvItemAdapter(mapping, cat);
     const project = await runInTenantContext(ctx, (db) => ProjectRepository.getAny(db, ctx, projectId));
     if (!project) throw Object.assign(new Error('Project not found'), { details: { reason: 'PROJECT_NOT_FOUND' } });
     const systemUserId = await ensureTenantSystemUser(ctx.tenantId);
@@ -705,14 +749,19 @@ async function itemsChunk(ctx: RequestContext, row: WorkImportRow, mapping: CsvM
                 if (rows.some((r) => !r.code || !REFUSAL_CODES.has(r.code))) await lockWorkItemGraph(db, ctx.tenantId);
                 await markTransactionImport(db, row.id);
                 const placement = cursor.sortBase === undefined ? null : { base: cursor.sortBase, count: Math.max(row.stagedCount, rows[rows.length - 1]!.ordinal + 1) };
-                const out = await writeRows(db, ctx, row, mapping, cat, { id: project.id, keyPrefix: project.keyPrefix }, rows, systemUserId, started, placement);
+                const out = await writeRows(db, ctx, row, mapping, adapter, cat, { id: project.id, keyPrefix: project.keyPrefix }, rows, systemUserId, started, placement);
                 const prior = parseOutcome(locked.outcomeCountsJson) ?? { counts: {}, refused: {}, peopleGone: 0 };
                 const refused = { ...prior.refused };
                 for (const [code, n] of Object.entries(out.refused)) refused[code] = (refused[code] ?? 0) + n;
                 const next = out.lastOrdinal + 1;
                 await WorkImportRepository.claim(db, ctx, row.id, ['IMPORTING'], {
                     cursorJson: { phase: 'items', ordinal: next, projectId, sortBase: cursor.sortBase } satisfies ImportCursor as object,
-                    outcomeCountsJson: { counts: normaliseCounts(mergeCounts(parseCounts(prior.counts), out.counts)), refused, peopleGone: prior.peopleGone + out.peopleGone },
+                    outcomeCountsJson: {
+                        counts: normaliseCounts(mergeCounts(parseCounts(prior.counts), out.counts)),
+                        refused,
+                        peopleGone: prior.peopleGone + out.peopleGone,
+                        ...(row.sourceKind === 'JIRA' ? { changes: (prior.changes ?? 0) + out.changes } : {}),
+                    },
                     progressedAt: new Date(),
                 });
                 return { next, written: out.written };
@@ -773,29 +822,45 @@ async function labelIdsFor(
     return out;
 }
 
-/** The comment a row's cell becomes (decision 729): "Imported from CSV", the source's author and time, then the text. */
-function importedCommentText(c: { text: string; authorName: string | null; at: Date | null }): string {
-    const head = ['Imported from CSV', c.authorName ? sanitizePlainText(c.authorName).slice(0, 200) : null, c.at ? c.at.toISOString().slice(0, 10) : null].filter(Boolean).join(' · ');
-    return `${head}\n${cutImportedText(c.text)}`;
+/** An imported comment's marker (decisions 729 and 774): "Imported from CSV · <author as written> · <date>". */
+function importedCommentHead(label: string, c: { authorName: string | null; at: Date | null }): string {
+    return [`Imported from ${label}`, c.authorName ? sanitizePlainText(c.authorName).slice(0, 200) : null, c.at ? c.at.toISOString().slice(0, 10) : null].filter(Boolean).join(' · ');
+}
+
+/** The comment a row's cell becomes (decision 729): the marker, then the text. */
+function importedCommentText(label: string, c: { text: string; authorName: string | null; at: Date | null }): string {
+    return `${importedCommentHead(label, c)}\n${cutImportedText(c.text)}`;
+}
+
+/** A comment's item text: a source document after its marker as a paragraph (5.5b), else the marker and the text. */
+function importedCommentItemText(label: string, c: PlannedComment): ReturnType<typeof itemTextFromInput> {
+    if (c.doc) {
+        const head = { type: 'paragraph', content: [{ type: 'text', text: importedCommentHead(label, c), marks: [{ type: 'italic' }] }] };
+        return itemTextFromInput({ type: 'doc', content: [head, ...c.doc.content] }, { field: 'comment', mentions: NO_MENTIONS });
+    }
+    return itemTextFromInput(importedCommentText(label, c), { field: 'comment', mentions: NO_MENTIONS });
 }
 
 async function writeRows(
     db: PrismaTx,
     ctx: RequestContext,
     row: WorkImportRow,
-    mapping: CsvMapping,
+    mapping: CsvMapping | JiraMapping,
+    adapter: ItemAdapter,
     cat: Catalogue,
     project: { id: string; keyPrefix: string },
     rows: readonly ChunkRow[],
     systemUserId: string,
     started: number,
     placement: { base: string | null; count: number } | null,
-): Promise<{ counts: ImportCounts; refused: Record<string, number>; peopleGone: number; lastOrdinal: number; written: number }> {
+): Promise<{ counts: ImportCounts; refused: Record<string, number>; peopleGone: number; lastOrdinal: number; written: number; changes: number }> {
     const source = sourceOf(row);
     const counts: ImportCounts = {};
     const refused: Record<string, number> = {};
     let peopleGone = 0;
     let written = 0;
+    let changes = 0;
+    const changeRows: Array<{ workItemId: string; workImportId: string; occurredAt: Date; ordinal: number; changeEncrypted: string }> = [];
     let lastOrdinal = rows[0]!.ordinal - 1;
 
     const v = await visibleProjects(ctx, db);
@@ -810,7 +875,7 @@ async function writeRows(
     // Parents named in this chunk and the ones this import wrote before it.
     const inChunk = new Map<string, string>();
     const parentLookups = rows.flatMap((r) => {
-        const ref = csvRowIdentity(r.payload.cells, mapping).parentRef;
+        const ref = adapter.identity(r.payload).parentRef;
         return ref ? parentNames(ref) : [];
     });
     const earlier = await ImportedEntityRepository.itemsOfImportByName(db, ctx, source, row.id, {
@@ -830,11 +895,19 @@ async function writeRows(
     const allComments: string[] = [];
     const plans = rows.map((r) => {
         if (r.code && REFUSAL_CODES.has(r.code)) return null;
-        const plan = planCsvRow(r.payload.cells, cat.headerCount, mapping, cat.pctx, r.sourceEntityId);
+        const plan = adapter.plan(r.payload, r.sourceEntityId);
         if (plan.ok) for (const c of plan.item.comments) allComments.push(c.sourceEntityId);
         return plan;
     });
     for (const e of await ImportedEntityRepository.findMany(db, ctx, source, 'COMMENT', allComments)) commentEntities.set(e.sourceEntityId, e);
+    // The cycles and milestones a Jira import's project phase made (by their source ids).
+    const refsOf = (kind: 'CYCLE' | 'MILESTONE', prefix: string, refs: Array<string | null | undefined>) => {
+        const ids = [...new Set(refs.filter((x): x is string => !!x).map((x) => `${prefix}${x}`))];
+        return ImportedEntityRepository.findMany(db, ctx, source, kind, ids);
+    };
+    const okPlans = plans.flatMap((p) => (p && p.ok ? [p.item] : []));
+    const cycleIds = new Map((await refsOf('CYCLE', 'sprint:', okPlans.map((p) => p.cycleRef))).map((e) => [e.sourceEntityId.slice('sprint:'.length), e.islestoneId]));
+    const milestoneIds = new Map((await refsOf('MILESTONE', 'version:', okPlans.map((p) => p.milestoneRef))).map((e) => [e.sourceEntityId.slice('version:'.length), e.islestoneId]));
 
     for (let i = 0; i < rows.length; i++) {
         const r = rows[i]!;
@@ -849,7 +922,8 @@ async function writeRows(
             continue;
         }
         const item = plan.item;
-        const ident = csvRowIdentity(r.payload.cells, mapping);
+        const ident = adapter.identity(r.payload);
+        const descriptionInput = item.descriptionDoc ?? (item.description === null ? null : cutImportedText(item.description));
         const entity = entities.get(r.sourceEntityId);
         const state = entity ? states.get(entity.islestoneId) : undefined;
         const outcome = itemOutcome(entity, state, item);
@@ -875,7 +949,7 @@ async function writeRows(
                     db,
                     ctx,
                     itemId,
-                    { title: item.title, description: item.description === null ? null : cutImportedText(item.description), priority: item.priority, startDate: item.startDate, dueDate: item.dueDate },
+                    { title: item.title, description: descriptionInput, priority: item.priority, startDate: item.startDate, dueDate: item.dueDate },
                     state!.version,
                     { via: 'import', importId: row.id },
                 );
@@ -924,7 +998,7 @@ async function writeRows(
                         projectId: project.id,
                         typeId: item.typeId,
                         title: item.title,
-                        description: item.description === null ? null : cutImportedText(item.description),
+                        description: descriptionInput,
                         stateId: item.stateId,
                         priority: item.priority,
                         assigneeId,
@@ -934,6 +1008,8 @@ async function writeRows(
                         dueDate: item.dueDate,
                         ...(item.estimate !== null ? (cat.pctx.estimateUnit === 'POINTS' ? { estimatePoints: item.estimate } : { estimateMinutes: item.estimate }) : {}),
                         ...(Object.keys(item.customFields).length > 0 ? { customFields: item.customFields } : {}),
+                        ...(item.cycleRef ? { cycleId: required(cycleIds.get(item.cycleRef), 'CYCLE_MISSING') } : {}),
+                        ...(item.milestoneRef ? { milestoneId: required(milestoneIds.get(item.milestoneRef), 'MILESTONE_MISSING') } : {}),
                     },
                     {
                         projected: 'all',
@@ -942,7 +1018,7 @@ async function writeRows(
                             ...(placement ? { sortKey: keyAt(placement.base, null, placement.count, r.ordinal) } : {}),
                             ...(keep ? { keptNumber: ident.keyNumber! } : {}),
                             ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-                            ...(item.completedAt ? { completedAt: item.completedAt, startedAt: item.createdAt ?? item.completedAt } : {}),
+                            ...(item.completedAt ? { completedAt: item.completedAt, startedAt: item.startedAt ?? item.createdAt ?? item.completedAt } : item.startedAt ? { startedAt: item.startedAt } : {}),
                         },
                     },
                 );
@@ -950,6 +1026,17 @@ async function writeRows(
                 number = created.number;
                 newEntities.push({ entityKind: 'WORK_ITEM', sourceEntityId: r.sourceEntityId, sourceKey: ident.sourceKey, islestoneId: created.id, importedVersion: created.version, contentHash: item.contentHash });
                 written++;
+                // The source's recorded changes, kept as data on the item (decision 730), never as transitions.
+                (item.changes ?? []).forEach((c, ordinal) => {
+                    changeRows.push({
+                        workItemId: created.id,
+                        workImportId: row.id,
+                        occurredAt: c.at,
+                        ordinal,
+                        changeEncrypted: JSON.stringify({ who: c.who ? sanitizePlainText(c.who).slice(0, 200) : null, whoUserId: c.whoUserId, field: sanitizePlainText(c.field).slice(0, 200), from: c.from === null ? null : sanitizePlainText(c.from).slice(0, 1_000), to: c.to === null ? null : sanitizePlainText(c.to).slice(0, 1_000) }),
+                    });
+                });
+                changes += item.changes?.length ?? 0;
                 break;
             }
             default:
@@ -968,7 +1055,7 @@ async function writeRows(
                 await ImportedEntityRepository.touched(db, ctx, kept.id, row.id, {});
                 continue;
             }
-            const text = itemTextFromInput(importedCommentText(c), { field: 'comment', mentions: NO_MENTIONS })!;
+            const text = importedCommentItemText(adapter.label, c)!;
             const author = c.authorUserId && activePeople.has(c.authorUserId) ? c.authorUserId : systemUserId;
             if (c.authorUserId && author === systemUserId) peopleGone++;
             // guardrail-allow: n+1 — one comment per source comment through the comment path's core (decision 735).
@@ -983,8 +1070,15 @@ async function writeRows(
     }
     // Every record in this transaction (rule 5): the unique key refuses a second.
     await ImportedEntityRepository.createMany(db, ctx, source, row.id, newEntities);
+    await ImportedChangeRepository.createMany(db, ctx, changeRows);
     await ImportStagedRepository.setOutcomes(db, ctx, row.id, outcomes);
-    return { counts, refused, peopleGone, lastOrdinal, written };
+    return { counts, refused, peopleGone, lastOrdinal, written, changes };
+}
+
+/** A row the dry run planned that the write cannot find (a cycle or milestone gone since): the import stops (decision 767). */
+function required(id: string | undefined, reason: string): string {
+    if (!id) throw Object.assign(new Error(reason), { details: { reason } });
+    return id;
 }
 
 /** The last chunk found nothing left: COMPLETED, audited, and the bells after the commit (decision 734). */
@@ -1125,7 +1219,7 @@ async function undo(ctx: RequestContext, row: WorkImportRow): Promise<number> {
         if (!locked || locked.status !== 'UNDOING') return deleted;
         // The project this import created, when nothing of it is left live.
         let projectDeleted = false;
-        const [projectEntity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', ['project']);
+        const [projectEntity] = await ImportedEntityRepository.findMany(db, ctx, sourceOf(row), 'PROJECT', [projectEntityIdOf(row)]);
         if (projectEntity && projectEntity.firstImportId === row.id && kept === 0) {
             const anyLive = await WorkItemRepository.countLiveInProject(db, ctx, projectEntity.islestoneId);
             if (anyLive === 0) {

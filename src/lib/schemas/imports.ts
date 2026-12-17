@@ -34,3 +34,27 @@ export const ImportEntitiesQuerySchema = z
     .strict();
 
 export const ImportedChangesQuerySchema = z.object({ after: z.string().max(200).optional() }).strict();
+
+/** Connect a Jira Cloud site (5.5b, decision 720): the site's address, an Atlassian account's email and an API token. */
+export const ConnectJiraSourceSchema = z
+    .object({
+        kind: z.literal('JIRA'),
+        site: z.string().trim().min(1).max(300),
+        email: z.string().trim().min(3).max(320).email(),
+        token: z.string().trim().min(8).max(2_000),
+        label: z.string().trim().max(100).nullable().optional(),
+    })
+    .strict();
+
+/** A new Jira import (5.5b): a connected source, one of its projects and a JQL filter. */
+export const CreateJiraImportSchema = z
+    .object({
+        sourceId: id,
+        projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
+        jql: z.string().max(2_000).nullable().optional(),
+        previousImportId: id.nullable().optional(),
+    })
+    .strict();
+
+/** "Start a dry run", or "Start a new dry run" (`fresh`: a Jira import reads its source again). */
+export const ImportDryRunSchema = z.object({ fresh: z.boolean().optional() }).strict();

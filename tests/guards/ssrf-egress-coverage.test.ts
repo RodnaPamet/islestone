@@ -100,6 +100,10 @@ const SINKS: { file: string; reason: string }[] = [
         reason: "Microsoft Graph's @odata.nextLink (3.3c's calendar read-back): a provider's value, pinned to https://graph.microsoft.com and then fetched through safeFetch.",
     },
     {
+        file: 'src/app-layer/integrations/providers/import/provider-http.ts',
+        reason: "An import's source (5.5b): a Jira Cloud site a workspace manager names, checked against `<name>.atlassian.net` first, Atlassian's gateway, and the one media hop an attachment redirects to; every request through safeFetch.",
+    },
+    {
         file: 'src/app-layer/events/webhook-send.ts',
         reason: "A webhook's URL (5.2c): typed by a workspace manager, so every delivery attempt goes through safeFetch (resolved at use, no redirect, a timeout, a capped read).",
     },
