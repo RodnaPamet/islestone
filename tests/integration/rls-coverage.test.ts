@@ -60,6 +60,10 @@ const NO_DELETE_TABLES: readonly string[] = [
     // only with a cascade.
     'TenantApiKey',
     'TenantApiKeyProject',
+    // Sub-phase 5.2c: a webhook is deleted softly (its log kept to the purge);
+    // a delivery's attempts go only with their delivery, by the cascade.
+    'Webhook',
+    'WebhookDeliveryAttempt',
     'NotificationOutbox',
     'TenantNotificationSettings',
     // Sub-phases 2.1–2.2: key bookkeeping is never pruned (prefixes and
@@ -407,6 +411,9 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'Timesheet',
             'UserMfaEnrollment',
             'UserSession',
+            'Webhook',
+            'WebhookDelivery',
+            'WebhookDeliveryAttempt',
             'WorkItem',
             'WorkItemKeyAlias',
             'WorkItemLabel',

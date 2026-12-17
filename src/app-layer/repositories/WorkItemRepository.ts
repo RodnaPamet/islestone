@@ -1904,6 +1904,23 @@ export class WorkItemRepository {
         return rows.map((r) => ({ ...r, number: Number(r.number) }));
     }
 
+    /**
+     * A webhook delivery's names for one item (sub-phase 5.2c, decision 654):
+     * its key, version, title, its state's name and its project's key prefix,
+     * read by id as the workspace's system user when the delivery is built.
+     * Deleted items included (a `work_item.deleted` delivery carries the
+     * title); a purged item answers nothing. No visibility is asked: the
+     * webhook's own scope (its project) is the permission, and a project's
+     * webhook only ever hears its project's events. One statement, by the
+     * primary key.
+     */
+    static async namesForDeliveryIncludingDeleted(db: PrismaTx, ctx: RequestContext, id: string) {
+        return db.workItem.findFirst({
+            where: { id, tenantId: ctx.tenantId },
+            select: { id: true, number: true, title: true, version: true, state: { select: { name: true } }, project: { select: { keyPrefix: true } } },
+        });
+    }
+
     // ── Cycles (sub-phase 2.5a) ──────────────────────────────────────
 
     /**

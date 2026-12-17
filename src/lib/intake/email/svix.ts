@@ -13,9 +13,11 @@
  * Refused outside five minutes either side of now (a replayed delivery), and
  * compared in constant time. Over the raw bytes exactly as received: the body
  * is never parsed before it is verified. Server-only; written fresh for
- * Islestone (no Svix library).
+ * Islestone (no Svix library). The construction and the text comparison live
+ * in `src/lib/webhooks/standard-signature.ts` since 5.2c, which signs
+ * Islestone's own outbound deliveries with them (decision 655).
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { headerCarriesSignature, standardSignature } from '@/lib/webhooks/standard-signature';
 
 export const SVIX_TOLERANCE_SECONDS = 5 * 60;
 
@@ -23,8 +25,7 @@ export type SvixRefusal = 'MISSING_HEADERS' | 'BAD_SECRET' | 'STALE_TIMESTAMP' |
 export type SvixCheck = { ok: true } | { ok: false; reason: SvixRefusal };
 
 export function svixSignature(secret: string, id: string, timestamp: string, rawBody: string): string {
-    const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
-    return createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest('base64');
+    return standardSignature(secret, id, timestamp, rawBody);
 }
 
 export function verifySvixSignature(input: {
@@ -45,12 +46,6 @@ export function verifySvixSignature(input: {
     // base64 decoder skips characters outside the alphabet, so a decoded
     // comparison accepted a signature with a character inserted (found by
     // Hardening H2f's fuzzing). Svix's own libraries compare the text too.
-    const expected = Buffer.from(svixSignature(secret, id, timestamp, rawBody), 'utf8');
-    for (const entry of signature.split(' ')) {
-        const [version, value] = entry.split(',', 2);
-        if (version !== 'v1' || !value) continue;
-        const given = Buffer.from(value, 'utf8');
-        if (given.length === expected.length && timingSafeEqual(given, expected)) return { ok: true };
-    }
+    if (headerCarriesSignature(signature, svixSignature(secret, id, timestamp, rawBody))) return { ok: true };
     return { ok: false, reason: 'BAD_SIGNATURE' };
 }

@@ -49,6 +49,7 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/recipient-lists/use-recipient-lists.ts': 'removing a person from a recipient list (Settings → Recipient lists and a project\'s lists, 2.7e)',
     'src/components/work-items/data/use-review.ts': 'removing a reviewer and removing a review step not yet opened (the detail\'s review section, 2.8b)',
     'src/components/settings/api-keys/data/use-api-keys.ts': 'revoking an API key, one\'s own or (api_keys.manage) another person\'s (Settings → API keys, 5.2a)',
+    'src/components/webhooks/data/use-webhooks.ts': 'deleting a webhook, which cancels its waiting deliveries (Settings → Webhooks, 5.2c)',
     'src/components/settings/use-type-review-steps.ts': 'removing a default review step of a type (Settings → a type → Review steps, 2.8c)',
     'src/components/analytics/data/use-dashboards.ts': "a dashboard's delete and a widget's removal (the Analytics page's dashboards, 3.6d)",
     'src/components/pages/use-pages.ts': 'page delete with the pages below it (a tree\'s rows, a page\'s own header, 4.1a)',
@@ -72,7 +73,7 @@ const UNDO_CALLEES = new Set(['triggerUndo', 'removeWithUndo']);
 /** A DELETE through `apiSend`, or through the Settings pages' `send` wrapper, or a bulk delete. */
 const DESTRUCTIVE = /(?:apiSend|(?<![\w.$])send)\s*(?:<[^>]*>)?\s*\(\s*'DELETE'|\/bulk\/delete|\/time-off\/days\/remove/g;
 /** The folders whose deletes must leave through the undo toast. */
-const UNDO_ROOTS = ['src/components/work-items/', 'src/components/settings/', 'src/components/cycles/', 'src/components/milestones/', 'src/components/recipient-lists/', 'src/components/goals/', 'src/components/calendar-sync/', 'src/components/time/', 'src/components/workload/', 'src/components/analytics/', 'src/components/checklists/', 'src/components/automations/'];
+const UNDO_ROOTS = ['src/components/work-items/', 'src/components/settings/', 'src/components/cycles/', 'src/components/milestones/', 'src/components/recipient-lists/', 'src/components/goals/', 'src/components/calendar-sync/', 'src/components/time/', 'src/components/workload/', 'src/components/analytics/', 'src/components/checklists/', 'src/components/automations/', 'src/components/webhooks/'];
 
 function ownSources(root: string): Array<{ rel: string; code: string }> {
     const mirrorFile = path.join(root, 'ui-mirror.json');

@@ -292,6 +292,10 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'TimeOff.type',
             // Sub-phase 3.4c: why a week was returned (the freeze trigger watches TimeEntry, not this row).
             'Timesheet.returnExplanation',
+            'Webhook.previousSigningSecretEncrypted',
+            'Webhook.signingSecretEncrypted',
+            'Webhook.urlEncrypted',
+            'WebhookDelivery.payloadJson',
             'WorkItem.description',
             // Sub-phase 4.1g: a description's item-text document (decision 369).
             'WorkItem.descriptionJson',

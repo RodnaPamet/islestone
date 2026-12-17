@@ -70,6 +70,9 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     // Sub-phase 2.7e. A project's lists fall back to the project.
     '/settings/recipient-lists': { href: '/settings', label: 'Settings' },
     '/settings/api-keys': { href: '/settings', label: 'Settings' },
+    // Sub-phase 5.2c: a webhook's delivery log falls back to the webhooks.
+    '/settings/webhooks': { href: '/settings', label: 'Settings' },
+    '/settings/webhooks/[webhookId]': { href: '/settings/webhooks', label: 'Webhooks' },
     '/projects/[projectKey]/recipient-lists': { href: '/projects/[projectKey]', label: 'Project' },
     // Sub-phase 3.2b: a goal's page falls back to Goals, an initiative's to Initiatives.
     '/roadmap/goals/[goalId]': { href: '/roadmap/goals', label: 'Goals' },

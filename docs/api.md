@@ -1,6 +1,6 @@
 # The public API
 
-Islestone's public API, version 1, for programs: a sync job, a report, an integration of your own. It is reached only with an API key, at `/api/v1/`, and its contract is the OpenAPI document at [`/api/v1/openapi.json`](../public/api/v1/openapi.json) (OpenAPI 3.1). Sub-phase 5.2a built the keys and the reads, 5.2b the writes and idempotent requests; webhooks come with 5.2c. The decisions are ADR 0020 (owner decisions 641 to 660) and the porting map `docs/porting/maps/5.2.md`.
+Islestone's public API, version 1, for programs: a sync job, a report, an integration of your own. It is reached only with an API key, at `/api/v1/`, and its contract is the OpenAPI document at [`/api/v1/openapi.json`](../public/api/v1/openapi.json) (OpenAPI 3.1). Sub-phase 5.2a built the keys and the reads, 5.2b the writes and idempotent requests, 5.2c webhooks (see "Webhooks" below and [`docs/webhooks.md`](webhooks.md)). The decisions are ADR 0020 (owner decisions 641 to 660) and the porting map `docs/porting/maps/5.2.md`.
 
 The internal API under `/api/t/<workspace>/…` is the app's own: it changes whenever the app does, and it answers 401 to a request carrying an API key.
 
@@ -138,6 +138,10 @@ Every response carries `X-API-Version`, the date of the error contract.
 | One key, reads | 120 a minute |
 | One key, writes | 60 a minute |
 | One workspace, every key together | 1,200 a minute |
+
+## Webhooks
+
+The other direction: a webhook sends a signed `POST` to a URL a workspace admin chose each time one of the chosen events happens (5.2c; ADR 0020 §13). Webhooks are set up in Settings → Webhooks by a holder of `integrations.manage`, never through v1 or with a key. A delivery's body is `{ type, id, occurredAt, workspace, actor, data }` through the same serializer as v1 (so `statusId`, never `stateId`), with `data.workItem` naming an item's key, title, status and project key; its headers are Standard Webhooks' (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,…`). The events, the payload, how to verify a signature in three languages, the retries and holds and the delivery log are [`docs/webhooks.md`](webhooks.md).
 
 ## Versioning
 

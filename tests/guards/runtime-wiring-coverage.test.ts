@@ -75,6 +75,9 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
         'One automation event matched against the workspace\'s rules (sub-phase 5.1a): dispatched by the bus\'s ' +
         "BullMQ dispatcher (bullmqAutomationDispatcher) after the commit that recorded the event, and by a person's " +
         '"Run again" of one execution (retriggerAutomationExecution).',
+    'webhook-delivery':
+        "One attempt of one webhook delivery (sub-phase 5.2c, decision 656): dispatched by enqueueDeliveryAttempts after the commit " +
+        'that queued the delivery (an event, "Send test", "Send again"), after a settle that plans the next attempt, and by the sweep.',
     'automation-rule-chain-dispatch':
         "A rule's Next rule or Otherwise rule (sub-phase 5.1a, decision 612): dispatched by the automation engine " +
         '(enqueueChainedRule) after an execution settles, with the rule\'s delay.',

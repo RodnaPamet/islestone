@@ -940,6 +940,36 @@ executorRegistry.register('electrical-pack-pdf', async (payload) => {
     return makeResult('electrical-pack-pdf', startedAt, startMs, 1, outcome === 'FILED' ? 1 : 0, 0, { outcome });
 });
 
+// ── Webhooks (sub-phase 5.2c) ─────────────────────────────────────
+
+executorRegistry.register('webhook-delivery', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processWebhookDelivery } = await import('./webhooks');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, deliveryId: payload.deliveryId };
+    const r = await processWebhookDelivery(forwarded);
+    const settled = r.kind === 'settled' ? 1 : 0;
+    return makeResult('webhook-delivery', startedAt, startMs, 1, settled, 0, { outcome: r.kind === 'settled' ? r.status : r.kind });
+});
+
+executorRegistry.register('webhook-delivery-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processWebhookDeliverySweep } = await import('./webhooks');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processWebhookDeliverySweep(forwarded);
+    return makeResult('webhook-delivery-sweep', startedAt, startMs, r.requeued + r.leasesTakenBack + r.held, r.requeued + r.leasesTakenBack + r.held, 0, { ...r });
+});
+
+executorRegistry.register('webhook-delivery-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processWebhookDeliveryPurge } = await import('./webhooks');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processWebhookDeliveryPurge(forwarded);
+    return makeResult('webhook-delivery-purge', startedAt, startMs, r.deliveries, r.deliveries, 0, { ...r });
+});
+
 // ── Automations (sub-phase 5.1a) ───────────────────────────────────
 
 executorRegistry.register('automation-event-dispatch', async (payload) => {

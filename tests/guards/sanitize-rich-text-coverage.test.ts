@@ -139,6 +139,10 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
     ApiIdempotentRequest:
         "responseBodyEncrypted is a v1 POST's own JSON answer (5.2b, decision 643), kept to be replayed byte for byte to the key that sent the request: built by the serializer from rows each usecase already sanitised, never rendered.",
+    Webhook:
+        "urlEncrypted is the receiver's URL (through sanitizeUrlText, then checked by checkWebhookUrl: an https URL with no userinfo, refused otherwise), shown only as text in the one webhook's edit form and masked everywhere else; signingSecretEncrypted and previousSigningSecretEncrypted are the Standard Webhooks signing secrets the server generates (5.2c), never rendered but the once in a code element. The name is plaintext, sanitised by sanitizePlainText.",
+    WebhookDelivery:
+        "payloadJson is the delivery's JSON body (5.2c), built by serializeWebhookPayload from ids, enums and an item's key, title and status name, each already sanitised by the usecase that stored it; shown to a manager only as text in a pre element, never markup.",
 };
 
 /**
@@ -240,7 +244,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // 4.6b, an equipment entry's remark, decision 567); another
         // encrypted free-text model must be classified before it lands.
         expect(coverageEntries.map(([model]) => model).sort()).toEqual(['AutomationRule', 'CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'ElectricalEquipment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
-        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff', 'ApiIdempotentRequest']);
+        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff', 'ApiIdempotentRequest', 'Webhook', 'WebhookDelivery']);
     });
 
     it.each(coverageEntries.length > 0 ? coverageEntries : [['(none)', '(none)', 'sanitizePlainText'] as const])(

@@ -99,6 +99,10 @@ const SINKS: { file: string; reason: string }[] = [
         file: 'src/app-layer/integrations/providers/calendar/provider-next-link.ts',
         reason: "Microsoft Graph's @odata.nextLink (3.3c's calendar read-back): a provider's value, pinned to https://graph.microsoft.com and then fetched through safeFetch.",
     },
+    {
+        file: 'src/app-layer/events/webhook-send.ts',
+        reason: "A webhook's URL (5.2c): typed by a workspace manager, so every delivery attempt goes through safeFetch (resolved at use, no redirect, a timeout, a capped read).",
+    },
 ];
 
 /**

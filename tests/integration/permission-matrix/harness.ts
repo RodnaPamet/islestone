@@ -54,6 +54,7 @@ import { setWorkItemRecurrence } from '@/app-layer/usecases/recurrence';
 import { getWorkItemReview, sendWorkItemReview, setWorkItemReviewSteps } from '@/app-layer/usecases/review';
 import { createDashboard } from '@/app-layer/usecases/dashboard';
 import { createAutomationRule } from '@/app-layer/usecases/automation-rule';
+import { createWebhook, sendWebhookTest } from '@/app-layer/usecases/webhook';
 import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
 import { runInTenantContext } from '@/lib/db-context';
 import { createEquipment } from '@/app-layer/usecases/electrical-equipment';
@@ -701,6 +702,19 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         case 'ownView': {
             const v = await createSavedView(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, visibility: 'PERSONAL', layout: 'LIST', config: { filters: {}, sort: 'manual', laneBy: 'none' } });
             return { viewId: v.id };
+        }
+        case 'freshWebhook':
+        case 'failedDelivery': {
+            // At most 25 live webhooks a workspace: the earlier cells' are deleted first.
+            await prisma.webhook.updateMany({ where: { tenantId: w.tenantId, deletedAt: null }, data: { deletedAt: new Date(), status: 'DISABLED' } });
+            const made = await createWebhook(owner, { name: `Matrix webhook ${nextSeq()}`, url: 'https://hooks.example.com/islestone', eventNames: ['WORK_ITEM_CREATED'], projectId: null });
+            if (name === 'freshWebhook') return { webhookId: made.webhook.id, version: String(made.webhook.version) };
+            const d = await sendWebhookTest(owner, made.webhook.id);
+            await prisma.webhookDelivery.update({
+                where: { id: d.id },
+                data: { status: 'FAILED', failureCode: 'HTTP_STATUS', httpStatus: 500, attemptCount: 1, nextAttemptAt: null, finishedAt: new Date() },
+            });
+            return { webhookId: made.webhook.id, deliveryId: d.id };
         }
         case 'ownApiKey': {
             const k = await createApiKey(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, scopes: ['workspace:read'] });

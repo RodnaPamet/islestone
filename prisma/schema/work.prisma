@@ -139,6 +139,7 @@ model Project {
   billableRates        BillableRate[]
   // Sub-phase 5.2a: the API keys limited to this project (decision 648).
   apiKeyProjects       TenantApiKeyProject[]
+  webhooks             Webhook[]
   /// The project's page tree (4.1a, decision 341); cascades with the purge.
   pages                Page[]
   /// The project's checklists (4.5a); cascade with the purge.

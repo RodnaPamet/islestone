@@ -279,3 +279,85 @@ export function toUpdateInput(r: UpdateRequest): { fields: Omit<UpdateRequest, '
     const { statusId, ...fields } = r;
     return { fields, stateId: statusId };
 }
+
+// ─── Webhook payloads (sub-phase 5.2c; decision 654; the map's rule 5) ───
+
+/**
+ * An event's own data in public names: a workflow state is a status, a
+ * person's `…UserId` is the public `…Id` (a person waited on is `waitingOn`),
+ * and the automation engine's cascade mark is never sent. Ids, enums, field
+ * names and counts only (5.1a's payloads hold nothing else).
+ */
+const EVENT_DATA_NAMES: Readonly<Record<string, string>> = {
+    stateId: 'statusId',
+    fromStateId: 'fromStatusId',
+    toStateId: 'toStatusId',
+    stateCategory: 'statusCategory',
+    fromCategory: 'fromStatusCategory',
+    toCategory: 'toStatusCategory',
+    fromUserId: 'fromWaitingOnId',
+    toUserId: 'toWaitingOnId',
+    authorUserId: 'authorId',
+    editorUserId: 'editorId',
+    signerUserId: 'signerId',
+};
+
+export function serializeEventData(data: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data)) {
+        if (key === '__automationChain' || key === 'tenantId') continue;
+        out[EVENT_DATA_NAMES[key] ?? key] = value;
+    }
+    return out;
+}
+
+/** Who caused the event, in public words: a member (by a key or the app), an automation, or the system. */
+export type WebhookActor = { kind: 'member'; memberId: string } | { kind: 'api_key'; memberId: string } | { kind: 'automation' } | { kind: 'system' };
+
+export function webhookActorOf(actorType: string | null, actorUserId: string | null, isSystemUser: (id: string) => boolean): WebhookActor {
+    if (actorType === 'AUTOMATION') return { kind: 'automation' };
+    if (!actorUserId || isSystemUser(actorUserId) || actorType === 'SYSTEM' || actorType === 'JOB') return { kind: 'system' };
+    if (actorType === 'API_KEY') return { kind: 'api_key', memberId: actorUserId };
+    return { kind: 'member', memberId: actorUserId };
+}
+
+/**
+ * A work item's names in a delivery (decision 654): read when the delivery is
+ * built, under the webhook's scope; all `null` for an item no longer there (a
+ * purged one).
+ */
+export interface WebhookWorkItemNames {
+    id: string;
+    key: string | null;
+    version: number | null;
+    title: string | null;
+    statusName: string | null;
+    projectKey: string | null;
+}
+
+/**
+ * One delivery's body: `{ type, id, occurredAt, workspace, actor, data }`,
+ * with `data.workItem` for an event about a work item or one of its comments.
+ * `id` is the `webhook-id` header, the same on every attempt and "Send again".
+ */
+export function serializeWebhookPayload(input: {
+    deliveryKey: string;
+    type: string;
+    occurredAt: Date | string;
+    workspaceSlug: string | null;
+    actor: WebhookActor;
+    data: Readonly<Record<string, unknown>>;
+    workItem?: WebhookWorkItemNames | null;
+}): Record<string, unknown> {
+    return {
+        type: input.type,
+        id: input.deliveryKey,
+        occurredAt: requiredTime(input.occurredAt),
+        workspace: { slug: input.workspaceSlug },
+        actor: input.actor,
+        data: {
+            ...serializeEventData(input.data),
+            ...(input.workItem !== undefined ? { workItem: input.workItem } : {}),
+        },
+    };
+}

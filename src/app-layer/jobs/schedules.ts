@@ -321,6 +321,20 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'webhook-delivery-sweep',
+        pattern: '1-56/5 * * * *',   // every 5 minutes, off the automation watchdog's and the drain's minutes
+        // docs/porting/maps/5.2.md, "Jobs" (decision 656).
+        description: 'Webhook deliveries: an attempt whose lease lapsed is recorded TIMED_OUT and tried again (or failed after the eighth); a due delivery whose job is missing is queued again; a webhook only failing for 3 days with at least 20 deliveries is put on hold with its bell.',
+        defaultPayload: {},
+    },
+    {
+        name: 'webhook-delivery-purge',
+        pattern: '45 3 * * *',    // 03:45 UTC
+        // Decision 657: the delivery log is kept 30 days.
+        description: 'Delete webhook deliveries (and their attempts) older than 30 days, in bounded pages per workspace as its system user. Counts-only audit entry per workspace.',
+        defaultPayload: {},
+    },
+    {
         name: 'automation-execution-purge',
         pattern: '35 3 * * *',    // 03:35 UTC
         // Decision 628: the execution log is kept 90 days.
