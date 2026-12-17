@@ -137,7 +137,7 @@ await emitAutomationEvent(ctx, { event: 'CYCLE_COMPLETED', entityType: 'Cycle', 
 - **Execution limits** (decision 622): 5,000 executions an hour a workspace and 500 a rule, lowerable by an Admin (`PUT /automation-settings`); past one, Skipped `LIMIT_REACHED`, and one `AUTOMATION_LIMIT_REACHED` bell a scope and hour to the ACTIVE holders of `automations.manage`.
 - **Failures** (decision 623): an action's refusal is a Failed execution with its code (the usecase's own reason, else one by status) and never retried; ten in a row, a setting the rule names that is gone, or its project archived put it on hold (`AUTOMATION_RULE_HELD`, audited). Turning it On clears the hold. "Run again" (`POST /automation-rules/:id/re-trigger`) replays one execution's event for that rule.
 - **The watchdog** (`automation-watchdog`, every five minutes): Running past the rule's timeout (15 minutes when unset) is Timed out; Pending for 30 minutes is Failed `NEVER_STARTED`.
-- **The log** (decision 628): `automation-execution-purge` (03:35 UTC) drops executions after 90 days with one counts-only audit entry.
+- **The log** (decision 628): `automation-execution-purge` (03:35 UTC) drops executions after 90 days with one counts-only audit entry. The log is its own record: the audit extension skips `AutomationExecution` (decision 778), so an execution's record, claim and settle write no `entity_lifecycle` row; what its action changes is audited by the usecase the action runs, and a person's cancel and "Run again" by their own entries.
 
 ---
 

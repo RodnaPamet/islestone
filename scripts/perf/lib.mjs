@@ -107,6 +107,55 @@ export function automationSampleDone(rows, { itemId, ruleIds, seen }) {
     return { done: byRule.size === rules.size ? [...byRule.values()] : null, finished: byRule.size };
 }
 
+/** The worker's queue (`QUEUE_NAME` in `src/app-layer/jobs/types.ts`, held equal by the harness's tests). */
+export const JOB_QUEUE_NAME = 'islestone-jobs';
+/** The automation jobs the harness drops when it releases the queue (decision 780). */
+export const AUTOMATION_JOB_NAMES = ['automation-event-dispatch', 'automation-rule-chain-dispatch'];
+
+/**
+ * Pause the worker's queue once `automation-dispatch` has measured (owner
+ * decision 780): every later write runs the seed's ~90 workspace rules in the
+ * worker, and its p95 would measure that work beside the write. A paused
+ * queue still takes jobs; the worker starts none. The jobs already running
+ * are waited for (at most `waitMs`), so none overlaps the next scenario.
+ * `queue` is BullMQ's `Queue` (pause, getActiveCount); `sleep` and `now` are
+ * passed in so this half stays clockless.
+ */
+export async function pauseJobQueue(queue, { sleep, now, waitMs = 30_000 }) {
+    await queue.pause();
+    const until = now() + waitMs;
+    for (;;) {
+        const active = await queue.getActiveCount();
+        if (active === 0) return { settled: true, active: 0 };
+        if (now() > until) return { settled: false, active };
+        await sleep(50);
+    }
+}
+
+/**
+ * Release the queue when the writes end (decision 780): the automation jobs
+ * the paused writes queued are removed, so the next run's `automation-dispatch`
+ * never waits behind them, and the queue is resumed for every other job. Also
+ * called before the writes, so a run that died paused leaves no paused queue
+ * behind it. Returns how many jobs were removed.
+ */
+export async function releaseJobQueue(queue, { pageSize = 1000 } = {}) {
+    const names = new Set(AUTOMATION_JOB_NAMES);
+    const doomed = [];
+    for (let start = 0; ; start += pageSize) {
+        const page = await queue.getJobs(['wait', 'paused', 'prioritized'], start, start + pageSize - 1, true);
+        for (const job of page) if (job && names.has(job.name)) doomed.push(job);
+        if (page.length < pageSize) break;
+    }
+    let removed = 0;
+    for (const job of doomed) {
+        // A job the worker took meanwhile cannot be removed; it is left to finish.
+        if (await job.remove().then(() => true, () => false)) removed++;
+    }
+    await queue.resume();
+    return { removed };
+}
+
 /**
  * Check `budgets.json` before anything runs: every scenario names a label and
  * a budget for both shapes, each budget a positive p95 (and a p50 when given,

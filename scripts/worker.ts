@@ -354,11 +354,13 @@ async function bootstrap(): Promise<void> {
         },
         {
             connection,
+            // No queue-wide limiter (owner decision 779, 2026-12-17): the 50
+            // jobs a minute inherited from 1.6 capped the whole product at
+            // 3,000 jobs an hour, below one workspace's 5,000 automation
+            // executions (decision 622), and a burst of item writes held every
+            // job behind it. Concurrency bounds the database work; floods are
+            // bounded by each feature's own limits.
             concurrency: 5,
-            limiter: {
-                max: 50,
-                duration: 60000,
-            },
         },
     );
 

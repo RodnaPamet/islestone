@@ -11,11 +11,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { automationSampleDone, budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, takeSamples, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import { AUTOMATION_JOB_NAMES, automationSampleDone, budgetProblems, JOB_QUEUE_NAME, pauseJobQueue, releaseJobQueue, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, takeSamples, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
 import type { TimelineData } from '@/lib/work-items/timeline';
 import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '@/lib/work-items/timeline-wire';
 import { functionBodyOf } from '../../helpers/source-blocks';
 import { TIME_TOTALS_LIMITS } from '@/lib/time/totals';
+import { QUEUE_NAME, type JobName } from '@/app-layer/jobs/types';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const budgets = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/perf/budgets.json'), 'utf8')) as Budgets;
@@ -77,9 +78,12 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
     // its first measurement and reported, not enforced, until the owner settles question 511.
     'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
-    // Decision 752 (5.1d; docs/porting/maps/5.1.md, "Decided by the owner (5.1d)"): ten rules' executions after one
-    // update, reported and not enforced until the nightly 100k run has measured it.
-    'automation-dispatch': { '10k': { p50: 400, p95: 800 }, '100k': { p50: 400, p95: 800 } },
+    // Decision 777 (5.1d; docs/porting/maps/5.1.md, "Decided by the owner (5.1d)"), replacing decision 752's p50 400 /
+    // p95 800, which was set on a figure that counted the seed's rules' executions too: the ten rules' executions after
+    // one update with the seed's workspace rules running as well (about 16 an update), from the measurement after
+    // decisions 778 and 779 (p50 622, p95 818 ms) rounded up. Raised for this scenario alone; reported, not enforced,
+    // until the nightly 100k run has measured it.
+    'automation-dispatch': { '10k': { p50: 700, p95: 900 }, '100k': { p50: 700, p95: 900 } },
     // 4.4b's (docs/porting/maps/4.4.md, "Performance (H2's rules)"), in decision 167's terms: an item's attachments
     // at the detail's budget, the palette's file-name search at the search's.
     'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },
@@ -337,6 +341,67 @@ describe("automation-dispatch's sample counts only its own rules' executions (5.
     });
 });
 
+describe('the worker paused after automation-dispatch (decision 780)', () => {
+    /** BullMQ's queue as the harness uses it, in memory: a paused flag, the running jobs, the waiting ones. */
+    function fakeQueue(waiting: string[], active: number[] = []) {
+        const jobs = waiting.map((name, i) => ({ id: String(i), name, removed: false }));
+        const state = { paused: false, active: [...active], resumed: 0 };
+        return {
+            state,
+            jobs,
+            queue: {
+                pause: async () => void (state.paused = true),
+                resume: async () => void ((state.paused = false), state.resumed++),
+                // Each read finds one fewer job running, as the worker finishes them.
+                getActiveCount: async () => state.active.shift() ?? 0,
+                getJobs: async (_types: string[], start: number, end: number) =>
+                    jobs.filter((j) => !j.removed).slice(start, end + 1).map((j) => ({ name: j.name, remove: async () => void (j.removed = true) })),
+            },
+        };
+    }
+
+    it('names the worker\'s queue and its automation jobs', () => {
+        expect(JOB_QUEUE_NAME).toBe(QUEUE_NAME);
+        const known: JobName[] = ['automation-event-dispatch', 'automation-rule-chain-dispatch'];
+        expect([...AUTOMATION_JOB_NAMES]).toEqual(known);
+    });
+
+    it('pauses the queue and waits for the jobs already running, so none overlaps the next write', async () => {
+        const f = fakeQueue([], [3, 2, 1]);
+        let clock = 0;
+        const r = await pauseJobQueue(f.queue, { sleep: async (ms) => void (clock += ms), now: () => clock });
+        expect(f.state.paused).toBe(true);
+        expect(r).toEqual({ settled: true, active: 0 });
+        expect(clock).toBe(150);
+    });
+
+    it('stops waiting after its bound and says how many still run', async () => {
+        const f = fakeQueue([], Array.from({ length: 1000 }, () => 1));
+        let clock = 0;
+        const r = await pauseJobQueue(f.queue, { sleep: async (ms) => void (clock += ms), now: () => clock, waitMs: 200 });
+        expect(r).toEqual({ settled: false, active: 1 });
+        expect(f.state.paused).toBe(true);
+    });
+
+    it('releases the queue: the automation jobs the paused writes queued are removed, every other job stays, and it resumes', async () => {
+        const names = [...Array.from({ length: 2500 }, (_, i) => (i % 5 === 0 ? 'notification-outbox-flush' : 'automation-event-dispatch')), 'automation-rule-chain-dispatch', 'file-check'];
+        const f = fakeQueue(names);
+        f.state.paused = true;
+        const { removed } = await releaseJobQueue(f.queue, { pageSize: 300 });
+        expect(removed).toBe(2001);
+        expect(f.jobs.filter((j) => !j.removed).map((j) => j.name).sort()).toEqual([...Array.from({ length: 500 }, () => 'notification-outbox-flush'), 'file-check'].sort());
+        expect(f.state).toMatchObject({ paused: false, resumed: 1 });
+    });
+
+    it('pauses only after automation-dispatch, and releases before and after the writes', () => {
+        const body = functionBodyOf(runSource, 'runScenarios');
+        expect(body).toContain("if (id === 'automation-dispatch' && jobs) await jobs.pause();");
+        const api = functionBodyOf(runSource, 'runApi');
+        expect(api.indexOf('await jobs.release()')).toBeLessThan(api.indexOf('runScenarios('));
+        expect(api.lastIndexOf('await jobs.release()')).toBeGreaterThan(api.indexOf('runScenarios('));
+    });
+});
+
 describe('budgets with the tolerance and one re-run', () => {
     const s = scenario({ p50: 40, p95: 100 });
 
@@ -388,7 +453,7 @@ describe('an answer size budget (decision 420)', () => {
     });
 
     it('refuses the timeline run that measured no size, and gzips an answer the server sent uncompressed', () => {
-        const body = functionBodyOf(runSource, 'runApi');
+        const body = functionBodyOf(runSource, 'runScenarios');
         expect(body).toMatch(/if \(scenario\.answerKB && !size\) m\.problems = /);
         expect(body).toMatch(/judge\(m\.summary, scenario, shape, budgets\.tolerance, size\)/);
         expect(runSource).toMatch(/gzipBytes: r\.gzipped \? r\.raw\.length : gzipSync\(plain\)\.length/);

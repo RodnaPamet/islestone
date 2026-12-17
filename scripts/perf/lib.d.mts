@@ -130,6 +130,16 @@ export interface ExecutionRow {
     failureReason?: string | null;
 }
 export declare function automationSampleDone(rows: ExecutionRow[], scope: { itemId: string; ruleIds: string[]; seen: Set<string> }): { done: ExecutionRow[] | null; finished: number };
+export declare const JOB_QUEUE_NAME: string;
+export declare const AUTOMATION_JOB_NAMES: readonly string[];
+export interface JobQueueLike {
+    pause(): Promise<void>;
+    resume(): Promise<void>;
+    getActiveCount(): Promise<number>;
+    getJobs(types: string[], start: number, end: number, asc: boolean): Promise<Array<{ name: string; remove(): Promise<void> } | undefined>>;
+}
+export declare function pauseJobQueue(queue: JobQueueLike, options: { sleep: (ms: number) => Promise<void>; now: () => number; waitMs?: number }): Promise<{ settled: boolean; active: number }>;
+export declare function releaseJobQueue(queue: JobQueueLike, options?: { pageSize?: number }): Promise<{ removed: number }>;
 export declare function takeSamples(
     runner: (run: number) => Promise<Sample>,
     counts: { samples: number; warmup: number },

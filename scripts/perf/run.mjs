@@ -41,11 +41,13 @@ import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { Queue } from 'bullmq';
+import IORedis from 'ioredis';
 import { Agent, request } from 'undici';
 import WS from 'ws';
 import * as Y from 'yjs';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, automationSampleDone, summarise, takeSamples, timelineAnswerCounts, verdictOf } from './lib.mjs';
+import { automationSampleDone, budgetProblems, JOB_QUEUE_NAME, judge, judgeRatios, knownFindingAt, pauseJobQueue, releaseJobQueue, renderMarkdown, summarise, takeSamples, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
  * The seed's password for every account it makes (the owner and each
@@ -998,9 +1000,54 @@ async function measure(id, runner, scenario) {
     return { ...taken, summary: summarise(times) };
 }
 
+/**
+ * The worker's queue, for the writes' pass when `automation-dispatch` runs (owner decision 780): released before the
+ * writes (a run that died paused leaves no paused queue), paused once the scenario has measured, so the later writes
+ * measure the write alone and not the seed's rules running beside it, and released when the writes end.
+ */
+function jobQueueControl() {
+    if (!process.env.REDIS_URL) usage('automation-dispatch needs REDIS_URL, the worker\'s Redis (the harness pauses its queue after the scenario, decision 780)');
+    const connection = new IORedis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+    const queue = new Queue(JOB_QUEUE_NAME, { connection });
+    return {
+        pause: async () => {
+            const r = await pauseJobQueue(queue, { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: () => Date.now() });
+            process.stderr.write(`perf: the worker's queue paused for the later writes${r.settled ? '' : ` (${r.active} jobs still running after 30 s)`}\n`);
+        },
+        release: async () => {
+            const { removed } = await releaseJobQueue(queue);
+            if (removed > 0) process.stderr.write(`perf: the worker's queue resumed; ${removed} automation jobs the paused writes queued were removed\n`);
+        },
+        close: async () => {
+            await queue.close();
+            connection.disconnect();
+        },
+    };
+}
+
 async function runApi(world, writes) {
     const runners = scenarioRunners(world);
     const out = {};
+    const jobs = writes && world.automations ? jobQueueControl() : null;
+    if (jobs) await jobs.release();
+    try {
+        await runScenarios(runners, writes, out, jobs);
+    } finally {
+        if (jobs) {
+            await jobs.release();
+            await jobs.close();
+        }
+    }
+    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
+    await runners._closeStreams();
+    // The canvas scenario's items (4.2c) go with the pass that made them.
+    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
+    // The automation scenario's rules and item (5.1d) go with it too.
+    if (writes && world.automations) await world.automations.remove();
+    return out;
+}
+
+async function runScenarios(runners, writes, out, jobs) {
     for (const [id, scenario] of Object.entries(budgets.scenarios)) {
         if (only && !only.has(id)) continue;
         if (Boolean(scenario.write) !== writes) continue;
@@ -1036,14 +1083,9 @@ async function runApi(world, writes) {
             if (!(args.enforce && verdict?.missed && verdict.blocking)) break;
         }
         out[id] = { label: scenario.label, reportedBecause: scenario.reportedBecause, knownFinding: knownFindingAt(scenario, shape) ?? undefined, attempts };
+        // Decision 780: the writes after it measure the write alone.
+        if (id === 'automation-dispatch' && jobs) await jobs.pause();
     }
-    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
-    await runners._closeStreams();
-    // The canvas scenario's items (4.2c) go with the pass that made them.
-    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
-    // The automation scenario's rules and item (5.1d) go with it too.
-    if (writes && world.automations) await world.automations.remove();
-    return out;
 }
 
 /** Ten clients at once over the read scenarios: throughput, reported, never budgeted (map part 1.4). */

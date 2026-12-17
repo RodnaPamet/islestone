@@ -38,7 +38,8 @@
 # ${PERF_WORKER_LOG:-perf-report/worker.log}. The worker registers the
 # repeatable jobs when it boots, as it does in production, and runs what the
 # app enqueues: every harness write's events against the seed's rules too,
-# which is why `automation-dispatch` is the first write (budgets.json's order).
+# which is why `automation-dispatch` is the first write (budgets.json's order)
+# and the harness pauses the worker's queue once it has measured (decision 780).
 set -euo pipefail
 
 port="${PERF_PORT:-3100}"

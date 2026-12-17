@@ -40,8 +40,16 @@ Never write to either table directly; the guards below refuse it.
 
 Separately, the Prisma audit extension in `src/lib/prisma.ts` records an
 `entity_lifecycle` entry with a field-level `diffJson` for every write to a
-model other than `AuditLog` itself, so a write a usecase forgot to narrate
-still leaves a row.
+model other than those in `EXCLUDED_MODELS`, so a write a usecase forgot to
+narrate still leaves a row. The excluded models are `AuditLog` itself, and
+machine bookkeeping whose writes would fill the trail with traffic while the
+acts behind them are audited by their own usecases: `CalendarSyncedEvent`
+(decision 251), `ApiIdempotentRequest` (decision 681), `WebhookDelivery` and
+`WebhookDeliveryAttempt` (5.2c), and `AutomationExecution` (decision 778:
+each execution's record, claim and settle wrote about four rows; the
+execution log is itself the record, and what an action changes is audited by
+the usecase it runs). `tests/guards/audit-excluded-models.test.ts` holds the
+set.
 
 ## Schema
 
