@@ -10,6 +10,7 @@ import { PrismaClient } from '@prisma/client';
 import { seedAttachments } from './attachments';
 import { seedAutomations } from './automations';
 import { seedChecklists } from './checklists';
+import { seedCommentEmail } from './comment-email';
 import { BATCH_SIZE, seedProjectBulk } from './bulk';
 import { planProject } from './plan';
 import { stream } from './random';
@@ -114,6 +115,8 @@ export async function seedScale(opts: {
             await seedChecklists(env, bulk, ws, ws.projects.reduce((n, p) => n + p.size, 0));
             // Sub-phase 5.1d: automation rules and their execution log.
             await seedAutomations(env, bulk, ws, ws.projects.reduce((n, p) => n + p.size, 0));
+            // Sub-phase 5.4d (decision 758): comment addresses and received replies, at the map's volume.
+            await seedCommentEmail(env, bulk, ws);
             // Sub-phase 3.6a: the record's back-dated year, ending on every item's current picture.
             await seedHistory(env, bulk, ws.tenantId, slug);
             seededSlugs.push(slug);

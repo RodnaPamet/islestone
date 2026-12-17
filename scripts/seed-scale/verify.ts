@@ -28,10 +28,12 @@ import { resolveMemberContext } from '../../src/app-layer/context-system';
 import { verifyAuditChain } from '../../src/lib/audit';
 import { runInTenantContext } from '../../src/lib/db-context';
 import { CANVAS_SCHEMA_REVISION } from '../../src/lib/canvas/schema';
+import { commentTokenFor, commentTokenHash } from '../../src/lib/comment-email/token';
 
 import { seedAutomationCounts } from './automations';
 import { prisma } from '../../src/lib/prisma';
 
+import { COMMENT_EMAIL_SEED, SEED_REPLIES_LAST_DAY } from './comment-email';
 import { PAGE_RATIOS } from './pages';
 import { canvasCount, REFERENCE_RATIOS } from './references';
 import { shapeItemCount, type Shape } from './shapes';
@@ -75,6 +77,9 @@ export interface WorkspaceReport {
     /** Sub-phase 5.1d: automation rules and executions. */
     automationRules: number;
     automationExecutions: number;
+    /** Sub-phase 5.4d (decision 758): comment addresses and received replies. */
+    commentAddresses: number;
+    commentReplies: number;
 }
 
 export interface SeedReport {
@@ -237,6 +242,26 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
           WHERE c."tenantId" = $1 AND (p."projectId" IS DISTINCT FROM c."projectId" OR (c."deletedAt" IS NULL AND p."deletedAt" IS NOT NULL))`,
     );
 
+    // Sub-phase 5.4d (decision 758): ten addresses on each addressed item, each a member who may comment, three
+    // replies an item, the last day below the workspace's throttle, and the stored hashes the app's own tokens'.
+    const commentAddresses = await q(`SELECT count(*) AS n FROM "EmailCommentAddress" WHERE "tenantId" = $1`);
+    const addressedItems = await q(`SELECT count(DISTINCT "workItemId") AS n FROM "EmailCommentAddress" WHERE "tenantId" = $1`);
+    const addressesPerItem = await q(`SELECT coalesce(max(n), 0) - coalesce(min(n), 0) AS n FROM (SELECT count(*) AS n FROM "EmailCommentAddress" WHERE "tenantId" = $1 GROUP BY "workItemId") x`);
+    const addressNonWriters = await q(
+        `SELECT count(*) AS n FROM "EmailCommentAddress" a JOIN "TenantMembership" m ON m."tenantId" = a."tenantId" AND m."userId" = a."userId"
+          WHERE a."tenantId" = $1 AND m."role" NOT IN ('OWNER', 'ADMIN', 'MEMBER')`,
+    );
+    const expiredAddresses = await q(`SELECT count(*) AS n FROM "EmailCommentAddress" WHERE "tenantId" = $1 AND "expiresAt" <= now()`);
+    const commentReplies = await q(`SELECT count(*) AS n FROM "InboundCommentEmail" WHERE "tenantId" = $1`);
+    const repliesLastDay = await q(`SELECT count(*) AS n FROM "InboundCommentEmail" WHERE "tenantId" = $1 AND "receivedAt" >= now() - interval '1 day'`);
+    const purgeableReplies = await q(`SELECT count(*) AS n FROM "InboundCommentEmail" WHERE "tenantId" = $1 AND "status" <> 'PENDING' AND "receivedAt" < now() - interval '30 days'`);
+    const pendingReplies = await q(`SELECT count(*) AS n FROM "InboundCommentEmail" WHERE "tenantId" = $1 AND "status" = 'PENDING'`);
+    const sampledAddresses = await bulk.$queryRawUnsafe<Array<{ id: string; tokenHash: string }>>(
+        `SELECT "id", "tokenHash" FROM "EmailCommentAddress" WHERE "tenantId" = $1 ORDER BY md5("id") LIMIT 100`,
+        tenantId,
+    );
+    const wrongTokens = sampledAddresses.filter((a) => commentTokenHash(commentTokenFor(a.id)) !== a.tokenHash).length;
+
     check(items === shapeItemCount(shape), `${slug} holds ${items} items, the shape ${shapeItemCount(shape)}`);
     check(liveItems > items * 0.95 && liveItems < items, `${slug}: ${liveItems} of ${items} items live (about 1 % are deleted)`);
     check(comments > items * 2 && comments < items * 4, `${slug}: ${comments} comments for ${items} items (about three each)`);
@@ -282,6 +307,17 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         `${slug}: ${automationRules} automation rules and ${automationExecutions} executions (${automationExpected.rules} and ${automationExpected.executions} expected)`,
     );
     check(recurringOn > 0 && recurringOn <= 50, `${slug}: ${recurringOn} recurring rules on (some, and at most 50)`);
+    check(
+        addressedItems > liveItems * 0.95 && addressedItems <= items && addressesPerItem === 0 && commentAddresses >= addressedItems * Math.min(COMMENT_EMAIL_SEED.addressesPerItem, 5),
+        `${slug}: ${commentAddresses} comment addresses on ${addressedItems} items of ${liveItems} live (an equal number on each, the spread ${addressesPerItem})`,
+    );
+    check(addressNonWriters === 0 && expiredAddresses > 0 && expiredAddresses < commentAddresses, `${slug}: ${addressNonWriters} addresses for members who may not comment, ${expiredAddresses} of ${commentAddresses} expired`);
+    check(wrongTokens === 0 && sampledAddresses.length === Math.min(100, commentAddresses), `${slug}: ${wrongTokens} of ${sampledAddresses.length} sampled addresses do not hash their own token (the seed's key is not this run's)`);
+    check(
+        commentReplies > addressedItems * COMMENT_EMAIL_SEED.repliesPerItem * 0.9 && commentReplies < addressedItems * COMMENT_EMAIL_SEED.repliesPerItem * 1.1,
+        `${slug}: ${commentReplies} received replies for ${addressedItems} addressed items (about ${COMMENT_EMAIL_SEED.repliesPerItem} each)`,
+    );
+    check(repliesLastDay <= SEED_REPLIES_LAST_DAY && purgeableReplies > 0 && pendingReplies > 0, `${slug}: ${repliesLastDay} replies in the last day (at most ${SEED_REPLIES_LAST_DAY}), ${purgeableReplies} past the purge, ${pendingReplies} pending`);
     check(timeOffShapes === 1 && timeOffPlain === 0, `${slug}: time off's types are not one padded ciphertext length (${timeOffShapes} lengths, ${timeOffPlain} not in the envelope)`);
 
     const chain = await verifyAuditChain(tenantId);
@@ -341,6 +377,8 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         busyPageComments,
         automationRules,
         automationExecutions,
+        commentAddresses,
+        commentReplies,
     };
 }
 

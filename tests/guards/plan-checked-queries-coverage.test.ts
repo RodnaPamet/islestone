@@ -8,9 +8,10 @@
  * `src/app-layer/repositories/` that READS `WorkItem`, `Comment`,
  * `SearchVector`, (3.4b) `TimeEntry`, (3.6a) `WorkItemTransition`, (4.1a,
  * once the seed held pages) `Page`, (4.1f) `PageSearchVector` or (issue #137,
- * once the seed held page references) `PageItemMention` (a Prisma read on
+ * once the seed held page references) `PageItemMention` or (5.4d, decision 758)
+ * `InboundCommentEmail` (a Prisma read on
  * `workItem`, `comment`, `searchVector`, `timeEntry`, `workItemTransition`,
- * `page`, `pageSearchVector` or `pageItemMention`,
+ * `page`, `pageSearchVector`, `pageItemMention` or `inboundCommentEmail`,
  * raw SQL naming one of the three tables, or a call of a search function
  * that reads one) is named by a query's `methods`
  * or carries a reason in PLAN_CHECK_EXEMPT, and neither list names a method
@@ -31,9 +32,9 @@ import { PLAN_CHECK_EXEMPT, PLAN_CHECKED_QUERIES } from '../perf/plan-checked-qu
 import { gitEnvFor, gitFiles, REPO_ROOT } from '../helpers/git-files';
 import { SEARCH_DEFINER_FUNCTIONS } from '../helpers/search-definer';
 
-const PRISMA_READ = /\.(workItem|comment|searchVector|timeEntry|workItemTransition|page|pageSearchVector|pageItemMention|attachmentSearchVector|attachment|checkResult)\s*\.\s*(findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy)\s*\(/;
+const PRISMA_READ = /\.(workItem|comment|searchVector|timeEntry|workItemTransition|page|pageSearchVector|pageItemMention|attachmentSearchVector|attachment|checkResult|inboundCommentEmail)\s*\.\s*(findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy)\s*\(/;
 const RAW_READ = /\$queryRaw/;
-const GUARDED_TABLE = /"(WorkItem|Comment|SearchVector|TimeEntry|WorkItemTransition|Page|PageSearchVector|PageItemMention|AttachmentSearchVector|Attachment|CheckResult)"/;
+const GUARDED_TABLE = /"(WorkItem|Comment|SearchVector|TimeEntry|WorkItemTransition|Page|PageSearchVector|PageItemMention|AttachmentSearchVector|Attachment|CheckResult|InboundCommentEmail)"/;
 /**
  * A search function that reads a guarded table (owner decision 245): a call
  * names no table, but the function's body reads them

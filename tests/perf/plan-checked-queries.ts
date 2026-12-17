@@ -658,6 +658,55 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 450,
     },
     // ── end of the issue #137 block ──
+    // ── 5.4d comment by email (decision 758; docs/porting/maps/5.4.md, "Performance") ──
+    // `InboundCommentEmail` joins the guarded tables: the seed holds three received replies per live item over 31
+    // days (30,000 per 10k workspace) and ten comment addresses per live item (100,000; `EmailCommentAddress` is
+    // a small, keyed table outside the guarded set, so its two reads name no method here and their runners call
+    // them). The webhook resolves an address by its token's hash before it knows the workspace (one probe of the
+    // global unique); the throttles count a reply's address's last hour and the workspace's last day; the sweep
+    // reads the pending replies older than fifteen minutes on the partial `InboundCommentEmail_pending`; the purge
+    // reads a page of settled replies older than 30 days and a page of expired addresses. Budgets: about twice
+    // what a fresh 10k seed measured (docs/performance.md, "Comment by email (5.4d)"); the 100k budgets are
+    // estimates (a reply's or an address's rows grow tenfold, the probes do not) until the nightly run measures
+    // them, then about twice that, and only go down.
+    {
+        name: 'email comments: an address by token hash',
+        // `CommentEmailRepository.addressByTokenHash` reads no guarded table, so the coverage guard does not list it here; its runner calls it.
+        methods: [],
+        indexes: ['EmailCommentAddress_tokenHash_key'],
+        maxBuffers: 15,
+        maxBuffers100k: 20,
+    },
+    {
+        name: "email comments: the throttles' counts",
+        methods: ['CommentEmailRepository.countInboundSince'],
+        indexes: ['InboundCommentEmail_tenantId_addressId_receivedAt_idx', 'InboundCommentEmail_tenantId_receivedAt_idx'],
+        maxBuffers: 20,
+        maxBuffers100k: 100,
+    },
+    {
+        name: 'email comments: due and stale replies',
+        methods: ['CommentEmailRepository.stalePending'],
+        indexes: ['InboundCommentEmail_pending'],
+        maxBuffers: 400,
+        maxBuffers100k: 500,
+    },
+    {
+        name: 'email comments: the purge page',
+        methods: ['CommentEmailRepository.purgeableInboundPage'],
+        indexes: ['InboundCommentEmail_tenantId_receivedAt_idx'],
+        maxBuffers: 2100,
+        maxBuffers100k: 2500,
+    },
+    {
+        name: 'email comments: expired addresses',
+        // `CommentEmailRepository.expiredAddressPage` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: ['EmailCommentAddress_tenantId_expiresAt_idx'],
+        maxBuffers: 2100,
+        maxBuffers100k: 2500,
+    },
+    // ── end of the 5.4d block ──
 ];
 
 /**
@@ -666,6 +715,9 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
  * "too hard to set up".
  */
 export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
+    'CommentEmailRepository.findInbound': 'one received reply by its unique svix-id or email id (the webhook\'s repeat check, 5.4d)',
+    'CommentEmailRepository.getInbound': 'one received reply by primary key (the fetch job, 5.4d)',
+    'CommentEmailRepository.processedByDedupeHash': "one received reply by the unique (tenantId, sourceDedupeHash), the message's hash (the job's one message, one comment, 5.4d)",
     'ChecklistRecordRepository.resultOf': 'one result by its unique key (a record and a check; the result write, 4.5b)',
     'ChecklistRecordRepository.resultById': 'one result by primary key (the evidence routes, 4.5b)',
     'ChecklistRecordRepository.evidenceProjectOf': 'one result by primary key, joined to its record and project (the evidence gate, 4.5b)',
