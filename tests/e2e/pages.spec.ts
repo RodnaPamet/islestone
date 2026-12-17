@@ -2,16 +2,19 @@
  * Pages end to end (sub-phase 4.1a), each case on an isolated workspace.
  *
  *   1. From a project's page open its Pages, create a page and land on it,
- *      add a subpage from its header, rename it, see the breadcrumb lead back
- *      through the tree, expand the parent in the tree and move the subpage
- *      to the workspace's tree.
- *   2. Delete a page with a subpage through the undo toast and restore it
+ *      and add a subpage from its header.
+ *   2. Rename a subpage, see the breadcrumb lead back through the tree,
+ *      expand the parent in the tree and move the subpage to the workspace's
+ *      tree.
+ *   3. Delete a page with a subpage through the undo toast and restore it
  *      from the Deleted list.
  *
- * Two cases, not one (issue #170): as one test it was some 45 actions over
- * six page loads plus the undo toast's five seconds, 15 s alone and past the
- * 30 s budget when four workers share the server. The second case makes its
- * pages through the API, so neither depends on the other.
+ * Three cases, not one (issue #170, then issue #220 and decision 695): as one
+ * test it was some 45 actions over six page loads plus the undo toast's five
+ * seconds, 15 s alone and past the 30 s budget when four workers share the
+ * server, and its first half alone still ran near 25 s in the nightly. The
+ * later cases make their pages through the API, so none depends on another,
+ * and the browser's clock runs the undo window out.
  */
 import type { Page } from '@playwright/test';
 
@@ -29,7 +32,7 @@ async function seedHandbook(page: Page, slug: string): Promise<string> {
 }
 
 test.describe('pages', () => {
-    test("create, nest, rename and move pages in a project's tree", async ({ authedPage: page, isolatedTenant }) => {
+    test("create a page from a project's Pages and a subpage from its header", async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         await seedHandbook(page, slug);
 
@@ -59,6 +62,19 @@ test.describe('pages', () => {
         const child = (await (await subCreated).json()) as { id: string };
         await expect(sub).toBeHidden();
         await expect(page.getByRole('main').getByRole('link', { name: 'First week', exact: true })).toBeVisible();
+        expect(child.id).toBeTruthy();
+    });
+
+    test("rename a subpage, follow its breadcrumb through the tree, and move it to the workspace's tree", async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const projectId = await seedHandbook(page, slug);
+        const parent = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId, title: 'Onboarding' } });
+        expect(parent.status()).toBe(201);
+        const parentId = ((await parent.json()) as { id: string }).id;
+        const made = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId, parentId, title: 'First week' } });
+        expect(made.status()).toBe(201);
+        const child = (await made.json()) as { id: string };
+
         await page.goto(`/t/${slug}/pages/${child.id}`);
         await page.getByRole('button', { name: 'Rename', exact: true }).click();
         const rename = page.getByRole('dialog', { name: 'Rename page', exact: true });
@@ -98,10 +114,13 @@ test.describe('pages', () => {
         expect((await page.request.post(`/api/t/${slug}/pages`, { data: { projectId, parentId, title: 'First week' } })).status()).toBe(201);
 
         // The delete is sent when the toast's five seconds pass without an Undo.
+        // The browser's clock runs the window out at once rather than waiting it.
         await page.goto(`/t/${slug}/projects/HBK/pages`);
+        await page.clock.install();
         const deleted = page.waitForResponse((r) => /\/pages\/[^/]+$/.test(r.url()) && r.request().method() === 'DELETE', { timeout: 15_000 });
         await page.getByRole('button', { name: 'Delete Onboarding', exact: true }).click();
         await expect(page.getByText('Deleted Onboarding and the pages below it')).toBeVisible();
+        await page.clock.fastForward(5_500);
         expect((await deleted).status()).toBe(200);
         await expect(page.getByRole('main').getByText('No pages yet. Create the first one.')).toBeVisible();
         await page.getByRole('button', { name: 'Show deleted pages', exact: true }).click();

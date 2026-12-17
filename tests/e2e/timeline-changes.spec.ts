@@ -108,6 +108,8 @@ test.describe('changing dates from the timeline', () => {
         page.on('request', (req) => {
             if (req.method() !== 'GET' && req.url().includes('/work-items')) writes.push(`${req.method()} ${new URL(req.url()).pathname}`);
         });
+        // The page's clock runs the undo window out at once (issue #220).
+        await page.clock.install();
 
         await dragAndConfirm(page, chart, seeded);
         // The successor moves on the chart at once (two working days later: Wed to Fri of the next week).
@@ -116,8 +118,10 @@ test.describe('changing dates from the timeline', () => {
 
         await page.getByRole('button', { name: 'Undo' }).click();
         await expect.poll(() => leftOf(barOf(chart, 'Lay the deck'))).toBe(deckBefore);
-        // Nothing was sent, and the server still has the old dates.
-        await page.waitForTimeout(5_500);
+        // Past the window nothing was sent: a change still pending would leave now, and
+        // the page's own request after it is seen only once every earlier one is.
+        await page.clock.fastForward(5_500);
+        expect(await page.evaluate(() => fetch('/api/livez').then((r) => r.status))).toBe(200);
         expect(writes).toEqual([]);
         expect(await datesOf(page.request, slug, seeded.piers.id)).toEqual({ startDate: day(2), dueDate: day(4) });
         expect(await datesOf(page.request, slug, seeded.deck.id)).toEqual({ startDate: day(7), dueDate: day(9) });
@@ -128,7 +132,11 @@ test.describe('changing dates from the timeline', () => {
         const seeded = await seed(page.request, slug);
         const chart = await openTimeline(page, slug);
         const sent = page.waitForResponse((r) => r.url().endsWith('/work-items/bulk/dates') && r.request().method() === 'POST', { timeout: 15_000 });
+        // The page's clock runs the undo window out rather than waiting it (decision 695).
+        await page.clock.install();
         await dragAndConfirm(page, chart, seeded);
+        await expect(page.getByText(`Moving ${seeded.survey.key} and 2 items.`)).toBeVisible();
+        await page.clock.fastForward(5_500);
         expect((await sent).status()).toBe(200);
         // Survey Wed–Thu; the piers move to Fri–Tue (three working days); the deck to Wed–Fri.
         expect(await datesOf(page.request, slug, seeded.survey.id)).toEqual({ startDate: day(2), dueDate: day(3) });

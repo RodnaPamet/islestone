@@ -6,23 +6,34 @@
  * the comment as the answer, and see the item Done with the answer pinned.
  *
  * Written fresh for Islestone. The team and project are made through the
- * API; everything else through the UI.
+ * API; everything else through the UI. Three tests since issue #220: the
+ * type and template, asking, and answering, each making what it needs before
+ * its part through the API.
  */
 import type { APIRequestContext } from '@playwright/test';
 
+import { e2eDay } from './e2e-utils';
 import { expect, test } from './fixtures';
 
-async function seed(api: APIRequestContext, slug: string) {
+async function seed(api: APIRequestContext, slug: string): Promise<{ projectId: string }> {
     const base = `/api/t/${slug}`;
     const team = await api.post(`${base}/teams`, { data: { name: 'Support team' } });
     expect(team.status()).toBe(201);
     const teamId = ((await team.json()) as { id: string }).id;
     const project = await api.post(`${base}/projects`, { data: { teamId, name: 'Help desk', keyPrefix: 'QST' } });
     expect(project.status()).toBe(201);
+    return { projectId: ((await project.json()) as { id: string }).id };
+}
+
+/** The Question type, added through the preset's route. */
+async function addQuestionType(api: APIRequestContext, slug: string): Promise<string> {
+    const added = await api.post(`/api/t/${slug}/work-item-types/question-preset`, { data: {} });
+    expect(added.status()).toBe(201);
+    return ((await added.json()) as { id: string }).id;
 }
 
 test.describe('questions', () => {
-    test('add the Question type, a Question template, ask, comment, mark the answer and see it Done', async ({ authedPage: page, isolatedTenant }) => {
+    test('add the Question type in Settings and a Question template on a project', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         await seed(page.request, slug);
         const main = page.getByRole('main');
@@ -48,6 +59,15 @@ test.describe('questions', () => {
         expect((await createdTemplate).status()).toBe(201);
         await manager.getByRole('button', { name: 'Done' }).click();
         await expect(manager).toBeHidden();
+    });
+
+    test('ask a question from the Question template: it gives the type and the due date, and waiting on is required', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const { projectId } = await seed(page.request, slug);
+        const typeId = await addQuestionType(page.request, slug);
+        const template = await page.request.post(`/api/t/${slug}/projects/${projectId}/work-item-templates`, { data: { name: 'Question', title: 'Question', typeId, dueInDays: 5 } });
+        expect(template.status()).toBe(201);
+        await page.goto(`/t/${slug}/projects/QST`);
 
         // Ask: the template gives the type and the due date; waiting on is required.
         await page.getByRole('button', { name: 'Work item', exact: true }).click();
@@ -64,6 +84,18 @@ test.describe('questions', () => {
         const item = (await itemResponse.json()) as { key: string; dueDate: string | null; waitingOnUserId: string | null };
         expect(item.dueDate).not.toBeNull();
         expect(item.waitingOnUserId).not.toBeNull();
+    });
+
+    test('comment on a question, mark the comment as the answer and see it Done with the answer pinned', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const { projectId } = await seed(page.request, slug);
+        const typeId = await addQuestionType(page.request, slug);
+        const madeItem = await page.request.post(`/api/t/${slug}/work-items`, {
+            data: { projectId, typeId, title: 'When does the launch start?', dueDate: e2eDay(5), waitingOnUserId: isolatedTenant.ownerUserId },
+        });
+        expect(madeItem.status()).toBe(201);
+        const item = (await madeItem.json()) as { key: string };
+        const main = page.getByRole('main');
 
         // Comment, then mark it as the answer: the item moves to Done.
         await page.goto(`/t/${slug}/work-items/${item.key}`);

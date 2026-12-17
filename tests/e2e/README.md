@@ -66,7 +66,8 @@ Four things stop it:
      refuses `E2E_TODAY` as it refuses `AUTH_TEST_MODE`: in `src/env.ts` and at
      startup (`src/lib/security/startup-test-clock-check.ts`). Only "today"
      moves: stored times (`createdAt`, a transition's time) stay real, and the
-     browser's own clock is not changed (no spec reads it). With
+     browser's own clock is not changed for "today" (the one spec that installs
+     `page.clock` runs an undo window out with it, below). With
      `reuseExistingServer` (local runs only) a server started on another day
      keeps that day's `E2E_TODAY`: stop it first.
 
@@ -93,6 +94,21 @@ own closes it without a `finally` that can throw over the body's error
 (`inOwnContext` in `app-shell.spec.ts`). A test with dozens of actions and the
 undo toast's five seconds is two tests, each making what it needs
 (`pages.spec.ts`).
+
+**The default 30 s under four workers** (issue #220). The nightly run takes a
+test about twice as long as the test takes alone, so a test on the default
+timeout that takes more than about 12 s alone runs out of it on a slow night,
+wherever it happens to be: at an assertion, a click or an API call that is
+not slow itself. Split such a test where its flow allows, and set up what the
+later part needs through the API (`checklists.spec.ts`, `work-items.spec.ts`).
+To show an undo toast's window passed without its delete, install the page's
+clock before the delete and run the window out with `page.clock.fastForward`,
+then watch the requests the page made (`work-items.spec.ts`): a fixed sleep
+spends a fifth of the budget. Decision 695 makes this the rule for every test:
+one that runs over about 20 s in the nightly is split this way, and the 30 s
+default stays. A wait the page's clock cannot shorten stays real: the public
+intake form's token is refused by the server under three seconds old
+(`intake.spec.ts`), and a server's clock is not the browser's.
 
 ## Why not a sibling `playwright.real-auth.config.ts`?
 

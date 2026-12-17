@@ -8,6 +8,9 @@
  *   - the team switches to hours: the item's points are kept on the server
  *     but its Estimate is empty under hours; "1h 30m" is saved as 90 minutes;
  *   - the cycle's burn-up offers Items / Hours and says "1h 30m in scope".
+ *
+ * Two tests since issue #220: the second sets the unit, the points and the
+ * cycle through the API, then switches to hours.
  */
 import type { APIRequestContext, Page } from '@playwright/test';
 
@@ -46,7 +49,7 @@ async function setUnit(page: Page, slug: string, unit: 'Points' | 'Hours') {
 }
 
 test.describe('estimates', () => {
-    test("a team's unit, an item's estimate in it, a switch that keeps it, and the burn-up in hours", async ({ authedPage: page, isolatedTenant }) => {
+    test("a team's unit in points, an item's estimate in it, and the board's card", async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         const { item, cycleId } = await seed(page.request, slug);
 
@@ -69,6 +72,21 @@ test.describe('estimates', () => {
         // The board's card shows it.
         await page.goto(`/t/${slug}/projects/SIZ?layout=board`);
         await expect(page.getByRole('main').getByText('5 pts')).toBeVisible();
+    });
+
+    test("a switch to hours keeps an item's points, saves a duration as minutes, and the burn-up reads hours", async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const { teamId, item, cycleId } = await seed(page.request, slug);
+        // The team in points, the item at 5 points and in the cycle, through the API.
+        const points = await page.request.patch(`${base}/teams/${teamId}`, { data: { estimateUnit: 'POINTS' } });
+        expect(points.status()).toBe(200);
+        const sized = await page.request.put(`${base}/work-items/${item.id}/estimate`, { data: { value: 5, unit: 'POINTS' } });
+        expect(sized.status()).toBe(200);
+        const v = (await itemOf(page.request, slug, item.id)).version;
+        const inCycle = await page.request.put(`${base}/work-items/${item.id}/cycle`, { data: { cycleId }, headers: { 'If-Match': `"${v}"` } });
+        expect(inCycle.status()).toBe(200);
+        const estimate = page.getByRole('textbox', { name: 'Estimate' });
 
         // Hours: the points stay on the server, the field is empty, and a duration is saved as minutes.
         await setUnit(page, slug, 'Hours');

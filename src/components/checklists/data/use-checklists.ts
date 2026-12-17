@@ -86,10 +86,17 @@ export function useChecklistWrites() {
     const setArchived = useCallback(
         async (checklist: Pick<ChecklistSummary, 'id' | 'projectId'>, archived: boolean): Promise<ChecklistSummary> => {
             const result = await apiSend<ChecklistSummary>('POST', apiUrl(`${checklistWritePath(checklist)}/${archived ? 'archive' : 'restore'}`));
+            // The answer is the checklist as it now stands: the editor shows it
+            // archived (or restored) from it, not from the re-read that follows.
+            await mutate(
+                apiUrl(checklistReadPath(checklist.id)),
+                (current: ChecklistData | undefined) => (current ? { ...current, ...result } : current),
+                { revalidate: false },
+            );
             await revalidate();
             return result;
         },
-        [apiUrl, revalidate],
+        [apiUrl, mutate, revalidate],
     );
 
     return { create, save, setArchived };

@@ -1,9 +1,10 @@
 /**
  * The work-item views end to end (sub-phase 2.3), on isolated workspaces:
  * create in the dialog, see the item in the list, move it on the board by
- * pointer and by keyboard (the move persists across a reload), open the
- * sheet and the full page, comment, delete with the undo toast and undo.
- * A second test drives the board with the keyboard only.
+ * pointer and by keyboard (the move persists across a reload); open the
+ * sheet and the full page, comment, delete with the undo toast and undo
+ * (a test of its own since issue #220, on an item made through the API).
+ * Another test drives the board with the keyboard only.
  *
  * Copied in intent from inflect-compliance `tests/e2e/issues.spec.ts` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e (create and see the detail,
@@ -46,7 +47,7 @@ async function showBoard(page: Page) {
 }
 
 test.describe('work-item views', () => {
-    test('create, list, board (pointer and keyboard), detail, comment, delete and undo', async ({ authedPage: page, isolatedTenant }) => {
+    test('create, list, and the board by pointer and keyboard', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         await seedProject(page.request, slug, 'WIE');
 
@@ -92,8 +93,16 @@ test.describe('work-item views', () => {
         await page.keyboard.press('Space');
         await expect(column(page, 'In review').getByRole('button', { name: 'WIE-1: Write the board' })).toBeVisible();
         await expect(page.getByRole('status', { name: 'Board announcements' }).filter({ hasText: 'Dropped WIE-1 in In review' })).toBeAttached();
+    });
 
-        // The sheet, then the full page.
+    test('the sheet and the full page, a comment, and delete with the undo toast undone', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const { projectId, typeId } = await seedProject(page.request, slug, 'WIE');
+        await seedItem(page.request, slug, { projectId, typeId, title: 'Write the board' });
+
+        // The sheet from the board's card, then the full page.
+        await page.goto(`/t/${slug}/projects/WIE`);
+        await showBoard(page);
         await card(page, 'WIE-1', 'Write the board').click();
         const sheet = page.getByTestId('work-item-sheet-body');
         await expect(sheet.getByRole('heading', { name: 'Write the board' })).toBeVisible();
@@ -112,11 +121,24 @@ test.describe('work-item views', () => {
         await page.getByRole('button', { name: 'Comment', exact: true }).click();
         await expect(page.getByRole('list', { name: 'Comments' }).getByText('Looks right to me.')).toBeVisible();
 
-        // Delete with the undo toast, and undo.
+        // Delete with the undo toast, and undo. The page's clock runs the toast's
+        // window out at once instead of the test waiting it out in real time
+        // (issue #220: a 6 s sleep spent a fifth of the budget under load).
+        await page.clock.install();
+        const deletes: string[] = [];
+        page.on('request', (r) => {
+            if (r.method() === 'DELETE' && r.url().includes('/work-items/')) deletes.push(r.url());
+        });
         await page.getByRole('button', { name: 'Delete work item' }).click();
         await expect(page).toHaveURL(new RegExp(`/t/${slug}/projects/WIE$`));
         await page.getByRole('button', { name: 'Undo' }).click();
-        await page.waitForTimeout(6_000);
+        // Undo puts the item back in the project's view.
+        await expect(page.getByRole('main').getByText('Write the board', { exact: true })).toBeVisible();
+        // Past the window: a delete still pending would be sent now. The page's own
+        // request after it is seen only once every earlier request of the page is.
+        await page.clock.fastForward(6_000);
+        expect(await page.evaluate(() => fetch('/api/livez').then((r) => r.status))).toBe(200);
+        expect(deletes).toEqual([]);
         const after = await page.request.get(`/api/t/${slug}/work-items/by-key/WIE-1`);
         expect(after.status()).toBe(200);
     });

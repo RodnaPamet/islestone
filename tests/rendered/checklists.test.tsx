@@ -24,7 +24,7 @@ import { ChecklistEditor } from '@/components/checklists/ChecklistEditor';
 import { ChecklistsView } from '@/components/checklists/ChecklistsView';
 import type { ChecklistData, ChecklistSummary } from '@/lib/checklists/types';
 
-import { installFetch, MEMBERS, renderWorkspace } from '../helpers/work-items-harness';
+import { deferred, installFetch, MEMBERS, renderWorkspace } from '../helpers/work-items-harness';
 
 const SUMMARY: ChecklistSummary = {
     id: 'cl-1',
@@ -130,6 +130,27 @@ describe('the checklist editor', () => {
         expect(body.sections[1]!.sectionKey).toBeUndefined();
         expect(body.sections[1]!.checks[0]!.checkKey).toBeUndefined();
         expect(await screen.findByText('Nothing in the checklist changed: version 3 stays current.')).toBeInTheDocument();
+    });
+
+    it("shows the checklist archived from the archive's answer, before the re-read comes back (issue #220)", async () => {
+        // The first read answers at once; every later read of the checklist is held,
+        // so only the archive's own answer can show it archived.
+        let reads = 0;
+        const held = deferred<{ body: ChecklistData }>();
+        const { calls } = installFetch({
+            ...routes(),
+            'GET /checklists/cl-1': () => (++reads === 1 ? { body: CHECKLIST } : held.promise),
+            'POST /checklists/cl-1/archive': { body: { ...SUMMARY, archived: true } },
+        });
+        renderWorkspace(<ChecklistEditor initial={CHECKLIST} project={null} canManage types={[]} />);
+        await screen.findByRole('textbox', { name: 'Check 1' });
+        await waitFor(() => expect(reads).toBe(1));
+        fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Archive checklist' }));
+        expect(await screen.findByText('This checklist is archived: restore it to change it.')).toBeInTheDocument();
+        expect(calls.filter((c) => c.method === 'POST' && c.path === '/checklists/cl-1/archive')).toHaveLength(1);
+        expect(reads).toBeGreaterThan(1);
+        held.resolve({ body: { ...CHECKLIST, archived: true } });
     });
 
     it('is read-only for a viewer the server does not let change it', async () => {

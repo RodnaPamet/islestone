@@ -7,8 +7,10 @@
  * refuse changes. A third creates a project from the Projects page, outside
  * Settings (decision 57), and sees the page's server list carry it.
  *
- * Written fresh for Islestone. Nothing is seeded through the API: the path
- * under test is the one a person without the API takes.
+ * Written fresh for Islestone. Each step of the path is taken as a person
+ * without the API takes it; since issue #220 the path is three tests (the
+ * team, the project, the work item), and a later one makes the earlier steps'
+ * team and project through the API.
  */
 import type { Page } from '@playwright/test';
 
@@ -34,7 +36,7 @@ async function createProject(page: Page, name: string, keyPrefix: string) {
 }
 
 test.describe('Settings', () => {
-    test('a new workspace gets its first project and work item without the API', async ({ authedPage: page, isolatedTenant }) => {
+    test('a new workspace opens Settings from the sidebar and makes its first team, with its workflow, from the steps', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
 
         // Settings, from the sidebar's gear.
@@ -57,6 +59,13 @@ test.describe('Settings', () => {
             // Row 0 is the header; the first cell is the state's name.
             await expect(states.getByRole('row').nth(i + 1).getByRole('cell').first()).toHaveText(new RegExp(`^${name}`));
         }
+    });
+
+    test('with a team, the first-project steps make the project and are then done', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const team = await page.request.post(`/api/t/${slug}/teams`, { data: { name: 'Core' } });
+        expect(team.status()).toBe(201);
+        const steps = page.getByRole('region', { name: 'Your first project' });
 
         // Then a project, from the steps (the team step is now done).
         await page.goto(`/t/${slug}/settings`);
@@ -70,6 +79,15 @@ test.describe('Settings', () => {
         await page.goto(`/t/${slug}/settings`);
         await expect(page.getByTestId('settings-count-projects')).toHaveText('1 in this workspace');
         await expect(steps).toHaveCount(0);
+    });
+
+    test('with a team and a project, a work item is created from the Work items page', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const team = await page.request.post(`/api/t/${slug}/teams`, { data: { name: 'Core' } });
+        expect(team.status()).toBe(201);
+        const project = await page.request.post(`/api/t/${slug}/projects`, { data: { teamId: ((await team.json()) as { id: string }).id, name: 'First steps', keyPrefix: 'FST' } });
+        expect(project.status()).toBe(201);
+        await page.goto(`/t/${slug}/settings`);
 
         // A work item from the Work items page.
         await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Work items', exact: true }).click();

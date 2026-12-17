@@ -6,7 +6,9 @@
  *   - a page's Attachments section: a chosen file goes up through tus on the
  *     page's own route, is listed as "Checking for malware…" and held by the
  *     server as the page's listed attachment; its removal goes through the
- *     undo toast;
+ *     undo toast (a case of its own, the file attached through the API, so
+ *     each fits the default budget under four workers: issue #220, decision
+ *     695);
  *   - an image chosen with the toolbar's "Insert image": uploaded as an
  *     embedded attachment, its node placed in the page by the attachment's id
  *     and shown as "Checking this image for malware…", kept across a reload,
@@ -37,6 +39,25 @@ async function filesOf(api: APIRequestContext, slug: string, pageId: string) {
     return (await res.json()) as Listed;
 }
 
+/**
+ * A file attached to a page's Attachments section through the page's tus
+ * route, as the section's upload sends it: the creation, then the bytes.
+ */
+async function attachListed(api: APIRequestContext, slug: string, pageId: string, file: { name: string; buffer: Buffer }) {
+    const meta = (pairs: Record<string, string>) => Object.entries(pairs).map(([k, v]) => `${k} ${Buffer.from(v, 'utf8').toString('base64')}`).join(',');
+    const created = await api.post(`/api/t/${slug}/pages/${pageId}/uploads`, {
+        headers: { 'tus-resumable': '1.0.0', 'upload-length': String(file.buffer.length), 'upload-metadata': meta({ filename: file.name, target: 'LISTED' }) },
+    });
+    expect(created.status()).toBe(201);
+    const location = created.headers()['location'];
+    expect(location).toBeTruthy();
+    const sent = await api.patch(location, {
+        headers: { 'tus-resumable': '1.0.0', 'upload-offset': '0', 'content-type': 'application/offset+octet-stream' },
+        data: file.buffer,
+    });
+    expect(sent.status()).toBe(204);
+}
+
 const PLAN = { name: 'site-plan.txt', mimeType: 'text/plain', buffer: Buffer.from('The site plan, revision three.\n') };
 // A one-pixel PNG.
 const PIXEL = {
@@ -46,7 +67,7 @@ const PIXEL = {
 };
 
 test.describe('attachments on pages', () => {
-    test("a file attached to a page, listed as checking, removed through the undo toast", async ({ authedPage: page, isolatedTenant }) => {
+    test("a file attached to a page goes up through tus and is listed as checking", async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         const pageId = await newPage(page.request, slug, 'Site visit');
         await page.goto(`/t/${slug}/pages/${pageId}`);
@@ -66,6 +87,18 @@ test.describe('attachments on pages', () => {
         const stored = await filesOf(page.request, slug, pageId);
         expect(stored.attachments).toEqual([expect.objectContaining({ fileName: PLAN.name, state: 'checking' })]);
         expect(stored.embedded).toEqual([]);
+    });
+
+    test("a page's file removed through the undo toast: Undo sends nothing, and the closed window sends the delete", async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const pageId = await newPage(page.request, slug, 'Site visit');
+        await attachListed(page.request, slug, pageId, PLAN);
+        await page.goto(`/t/${slug}/pages/${pageId}`);
+        const section = page.getByRole('main').getByTestId('page-attachments');
+        const list = section.getByRole('list', { name: 'Attachments' });
+        await expect(list.getByText(PLAN.name)).toBeVisible({ timeout: 30_000 });
+        // The browser's clock runs the undo window out rather than waiting it.
+        await page.clock.install();
 
         // Remove, then Undo: nothing is sent.
         let deletes = 0;
@@ -76,11 +109,16 @@ test.describe('attachments on pages', () => {
         await expect(page.getByText(`Removed ${PLAN.name}`)).toBeVisible();
         await page.getByRole('button', { name: 'Undo' }).click();
         await expect(section.getByRole('list', { name: 'Attachments' }).getByText(PLAN.name)).toBeVisible();
+        // Past the window's end, then a request of our own: every request the page sent before it has been seen.
+        await page.clock.fastForward(5_500);
+        expect(await page.evaluate(() => fetch('/api/livez').then((r) => r.status))).toBe(200);
         expect(deletes).toBe(0);
 
         // Remove again and let the window close.
         const removed = page.waitForResponse((r) => r.url().includes(`/pages/${pageId}/attachments/`) && r.request().method() === 'DELETE', { timeout: 15_000 });
         await section.getByRole('list', { name: 'Attachments' }).getByRole('button', { name: `Remove ${PLAN.name}` }).click();
+        await expect(page.getByText(`Removed ${PLAN.name}`)).toBeVisible();
+        await page.clock.fastForward(5_500);
         expect((await removed).status()).toBe(200);
         await expect.poll(async () => (await filesOf(page.request, slug, pageId)).attachments.length).toBe(0);
     });
