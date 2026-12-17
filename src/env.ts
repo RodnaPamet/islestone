@@ -196,6 +196,14 @@ export const env = createEnv({
          */
         INTAKE_PUBLIC_FORMS: z.enum(['0', '1']).optional(),
         /**
+         * Imports (sub-phase 5.5a, docs/imports.md; the map's rule 1): "1"
+         * opens Settings → Import and its routes and jobs, "0" closes them.
+         * Unset, closed in production and open otherwise. Closed, every import
+         * route answers one 404 and no import job writes. Read through
+         * `isImportOpen` (src/lib/import/switch.ts).
+         */
+        IMPORTS: z.enum(['0', '1']).optional(),
+        /**
          * Inbound email intake (sub-phase 2.6c, owner decisions 120 to 123):
          * "1" opens it, "0" closes it; unset, closed in production and open
          * otherwise (`isInboundEmailOpen`, src/lib/intake/email/switch.ts).
@@ -625,6 +633,7 @@ export const env = createEnv({
         AUTH_CREDENTIALS_UI_HIDDEN: process.env.AUTH_CREDENTIALS_UI_HIDDEN,
         AUTH_PUBLIC_SIGNUP: process.env.AUTH_PUBLIC_SIGNUP,
         INTAKE_PUBLIC_FORMS: process.env.INTAKE_PUBLIC_FORMS,
+        IMPORTS: process.env.IMPORTS,
         INTAKE_EMAIL: process.env.INTAKE_EMAIL,
         EMAIL_COMMENTS: process.env.EMAIL_COMMENTS,
         STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,

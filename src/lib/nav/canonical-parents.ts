@@ -94,6 +94,9 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     '/settings/electrical-design': { href: '/settings', label: 'Settings' },
     // Sub-phase 4.6b: the workspace's equipment library.
     '/settings/electrical-equipment': { href: '/settings', label: 'Settings' },
+    // Sub-phase 5.5a: imports, and one import falling back to them.
+    '/settings/import': { href: '/settings', label: 'Settings' },
+    '/settings/import/[importId]': { href: '/settings/import', label: 'Import' },
     '/settings/working-calendars/[teamId]': { href: '/settings/working-calendars', label: 'Working calendars' },
     // Sub-phase 3.6d: a dashboard falls back to the Analytics page.
     '/analytics/dashboards/[dashboardId]': { href: '/analytics', label: 'Analytics' },

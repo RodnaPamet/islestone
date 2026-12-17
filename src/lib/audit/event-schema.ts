@@ -52,9 +52,10 @@ export const EntityLifecycleSchema = z.object({
      * day moved in a member's calendar and applied as their edit (roadmap
      * 3.3c, owner decision 225), with the calendar's provider; `automation`, an
      * automation rule's execution (5.1a, decision 617), with the rule and the
-     * execution.
+     * execution; `import`, an import's create, comment or update (5.5a,
+     * decision 735), with the import in the entry's metadata.
      */
-    via: z.enum(['calendar', 'automation', 'api_key', 'email']).optional(),
+    via: z.enum(['calendar', 'automation', 'api_key', 'email', 'import']).optional(),
     provider: z.enum(['GOOGLE', 'MICROSOFT']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();

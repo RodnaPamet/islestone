@@ -68,6 +68,8 @@ describe('review rounds end on every close', () => {
             'src/app-layer/usecases/work-item-relations.ts#markDuplicateCancelled',
             'src/app-layer/usecases/work-item.ts#bulkSetWorkItemState',
             'src/app-layer/usecases/work-item.ts#setWorkItemState',
+            // 5.5a: "Undo import" deletes the import's unchanged items (decision 733).
+            'src/app-layer/usecases/work-item.ts#softDeleteImportedItemsInTx',
             'src/app-layer/usecases/work-item.ts#softDeleteSubtrees',
             'src/app-layer/usecases/workflow-state.ts#moveItemsBetweenStates',
         ]);

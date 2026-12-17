@@ -17,6 +17,9 @@
  * - `EmailCommentAddress` and `InboundCommentEmail`: comment by email's
  *   addresses and received replies (5.4d; the decided map's "Privacy, audit
  *   and encryption", decisions 714 to 718).
+ * - `ImportStagedEntity`, `ImportedEntity`: an import's bookkeeping, its
+ *   staged copy and its record of what it wrote (5.5a, owner decision 742);
+ *   every other write and act of an import is still audited.
  *
  * The guard holds the set to exactly these, so a new exclusion fails here
  * until it is decided and listed.
@@ -36,6 +39,8 @@ const DECIDED = [
     'AutomationExecution',
     'EmailCommentAddress',
     'InboundCommentEmail',
+    'ImportStagedEntity',
+    'ImportedEntity',
 ];
 
 /** The string entries of the `EXCLUDED_MODELS` set literal, or null when there is no such literal. */

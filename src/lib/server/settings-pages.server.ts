@@ -17,6 +17,8 @@ import {
     type EquipmentLibraryAffordances,
 } from '@/app-layer/policies/electrical.policies';
 import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
+import { mayImport } from '@/app-layer/policies/import.policies';
+import { isImportOpen } from '@/lib/import/switch';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { webhookAffordances } from '@/app-layer/policies/webhook.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
@@ -59,6 +61,8 @@ export async function settingsPageAccess(
     electricalEquipment: EquipmentLibraryAffordances;
     /** Settings → Webhooks (5.2c, `integrations.manage`; every write a signed-in person's). */
     webhooks: WebhookAffordances;
+    /** Settings → Import (5.5a): whether imports are open here, and whether the caller may run one (`admin.manage`, a person). */
+    imports: { open: boolean; start: boolean };
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -99,5 +103,7 @@ export async function settingsPageAccess(
         electricalEquipment: equipmentLibraryAffordances(ctx),
         // Settings → Webhooks (5.2c): the usecases' own predicates.
         webhooks: webhookAffordances(ctx),
+        // Settings → Import (5.5a): the operator's switch and the usecases' own predicate.
+        imports: { open: isImportOpen(), start: mayImport(ctx) },
     };
 }

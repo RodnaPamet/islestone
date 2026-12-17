@@ -57,6 +57,7 @@ import { clearPersonValuesInTx } from './custom-field';
 import { GoalRepository } from '../repositories/GoalRepository';
 import { InitiativeRepository } from '../repositories/InitiativeRepository';
 import { deletePersonalDashboardsOfRemovedMember } from './dashboard';
+import { ImportSourceRepository } from '../repositories/ImportRepository';
 import { revokeApiKeysOfRemovedMember } from './api-keys';
 import { stopTimerOfRemovedMemberInTx } from './time-entry';
 import { WorkItemTemplateRepository } from '../repositories/TemplateRepository';
@@ -766,6 +767,12 @@ export async function removeTenantMember(
         // entries stay, kept for the workspace's life (decision 277), audited in time-entry.ts.
         // After the membership's lock, so a timer started between the passes is stopped too.
         await stopTimerOfRemovedMemberInTx(db, ctx, membership.userId);
+
+        // Sub-phase 5.5a (rule 10, decision 722): the credentials of the import
+        // sources they connected are destroyed and the sources removed; their
+        // imports keep naming them. An import of theirs in progress stops at its
+        // next chunk, IMPORTER_GONE (the chain re-resolves its person).
+        await ImportSourceRepository.removeConnectedBy(db, ctx, membership.userId, new Date());
 
         await db.tenantMembership.delete({
             where: { id: input.membershipId },

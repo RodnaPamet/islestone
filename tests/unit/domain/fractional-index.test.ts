@@ -16,6 +16,7 @@ import {
     SORT_KEY_REBALANCE_LENGTH,
     isValidSortKey,
     keyBetween,
+    keyAt,
     keysBetween,
     needsRebalance,
 } from '@/app-layer/domain/fractional-index';
@@ -77,9 +78,33 @@ describe('fractional index — properties', () => {
             { numRuns: 500 },
         );
     });
+
+    it('keyAt is the ith of keysBetween, for every i', () => {
+        fc.assert(
+            fc.property(fc.option(validKey, { nil: null }), fc.integer({ min: 1, max: 200 }), (a, n) => {
+                const keys = keysBetween(a, null, n);
+                return keys.every((k, i) => keyAt(a, null, n, i) === k);
+            }),
+            { numRuns: 300 },
+        );
+    });
 });
 
 describe('fractional index — the edges', () => {
+    it('keyAt places 100,000 rows after a key in short, increasing keys, and refuses an index outside', () => {
+        let prev = 'V';
+        let longest = 0;
+        for (let i = 0; i < 100_000; i += 1) {
+            const k = keyAt('V', null, 100_000, i);
+            expect(prev < k).toBe(true);
+            prev = k;
+            longest = Math.max(longest, k.length);
+        }
+        expect(longest).toBeLessThanOrEqual(5);
+        expect(() => keyAt(null, null, 3, 3)).toThrow(InvalidSortKeyError);
+        expect(() => keyAt(null, null, 0, 0)).toThrow(InvalidSortKeyError);
+    });
+
     it('a first key is one digit, and 10,000 evenly spaced keys stay short', () => {
         expect(keyBetween(null, null)).toHaveLength(1);
         const keys = keysBetween(null, null, 10_000);

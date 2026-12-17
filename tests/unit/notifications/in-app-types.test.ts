@@ -44,6 +44,7 @@ import {
     COMMENT_NOT_POSTED_NOTIFICATION_TITLE,
     COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
 } from '@/app-layer/notifications/comment-email';
+import { IMPORT_NOTIFICATION_COPY } from '@/app-layer/notifications/import';
 import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
@@ -99,6 +100,8 @@ describe('the in-app type catalogue', () => {
             // Sub-phase 5.4d: a comment on a watched item (opt-in) and an emailed reply not posted.
             { type: COMMENTED_NOTIFICATION_TYPE, title: COMMENTED_NOTIFICATION_TITLE },
             { type: COMMENT_NOT_POSTED_NOTIFICATION_TYPE, title: COMMENT_NOT_POSTED_NOTIFICATION_TITLE },
+            // Sub-phase 5.5a: an import ended, completed or failed (decision 734).
+            ...Object.entries(IMPORT_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
         ]);
     });
 
@@ -126,6 +129,7 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/checklist.ts',
             'src/app-layer/notifications/automation.ts',
             'src/app-layer/notifications/api-key.ts',
+            'src/app-layer/notifications/import.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

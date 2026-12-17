@@ -12,7 +12,7 @@ import { settingsPageAccess } from '@/lib/server/settings-pages.server';
  */
 export default async function SettingsPage({ params }: { params: Promise<{ tenantSlug: string }> }) {
     const { tenantSlug } = await params;
-    const { affordances } = await settingsPageAccess(tenantSlug);
+    const { affordances, imports } = await settingsPageAccess(tenantSlug);
     const tNav = await getTranslations('nav');
-    return <SettingsOverview title={tNav('settings')} affordances={affordances} />;
+    return <SettingsOverview title={tNav('settings')} affordances={affordances} importsOpen={imports.open} />;
 }

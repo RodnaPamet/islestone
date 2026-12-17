@@ -135,6 +135,17 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
         'state is the encoded Yjs state (base64) and contentJson and plainText its projections, built by the collaboration server\'s store path through the shared page schema, which drops what it does not know (4.1b, decision 345); HTML is rendered at use through sanitizeRichTextHtml (ADR 0015 §2); src/lib/pages/projection.ts drops every link outside the sanitiser\'s schemes.',
     PageVersion:
         'contentJson is a copy of PageContent.contentJson taken by the collaboration server\'s store path (4.1e, decision 348): the shared page schema\'s projection, never a person\'s markup; it is rendered only through the export\'s Markdown escaping or sanitizeRichTextHtml (src/lib/pages/page-html.ts). A canvas version (4.2d, decision 395) holds the canvas schema\'s projection of its records in contentJson and the encoded Yjs state (base64) in state, both built by the store path through the canvas schema, which refuses what it does not know; the records are drawn by tldraw, never set as markup.',
+    // Sub-phase 5.5a: imports (docs/imports.md).
+    ImportSource:
+        'credentialEncrypted is a source\'s API token (5.5b, decision 722): a secret, never rendered, never markup.',
+    WorkImport:
+        'scopeEncrypted and mappingEncrypted are JSON the server builds: the file\'s shape and sample (read as text, shown only as React text) and a mapping validated by CsvMappingSchema; never markup. What an import writes into items goes through createWorkItemInTx and the item-text door, which sanitise it.',
+    ImportStagedEntity:
+        'payloadEncrypted is the source row as read (decision 731, the staged copy): planned from, never rendered as markup; its cells reach items only through createWorkItemInTx and the item-text door, which sanitise them, and the refused rows\' download neutralises every cell (neutraliseText).',
+    ImportedChange:
+        'changeEncrypted is a source change kept on an item (decision 730): JSON of the field, the values and who, shown only as React text in the Activity. A CSV keeps no history, so 5.5a writes none; the Jira and Linear importers (5.5b, 5.5c) cut each value and pass it through sanitizePlainText before it is stored.',
+    ImportPersonMatch:
+        'displayNameEncrypted is the name or address the file gave a person, passed through sanitizePlainText before it is stored and shown only as React text on the import\'s page.',
     TimeOff:
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
     ApiIdempotentRequest:
@@ -244,7 +255,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // 4.6b, an equipment entry's remark, decision 567); another
         // encrypted free-text model must be classified before it lands.
         expect(coverageEntries.map(([model]) => model).sort()).toEqual(['AutomationRule', 'CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'ElectricalEquipment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
-        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff', 'ApiIdempotentRequest', 'Webhook', 'WebhookDelivery']);
+        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'ImportSource', 'WorkImport', 'ImportStagedEntity', 'ImportedChange', 'ImportPersonMatch', 'TimeOff', 'ApiIdempotentRequest', 'Webhook', 'WebhookDelivery']);
     });
 
     it.each(coverageEntries.length > 0 ? coverageEntries : [['(none)', '(none)', 'sanitizePlainText'] as const])(

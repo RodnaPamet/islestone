@@ -327,6 +327,35 @@ export interface WebhookDeliveryPurgePayload {
     tenantId?: string;
 }
 
+// ─── Imports (sub-phase 5.5a) ───
+
+/** An import's dry run (5.5a, decision 731): the import to plan. */
+export interface ImportDryRunPayload {
+    tenantId: string;
+    importId: string;
+}
+
+/** One chunk of an import (5.5a, decision 735): the cursor's ordinal it expects (-1 the project's step). */
+export interface ImportWritePayload {
+    tenantId: string;
+    importId: string;
+    ordinal: number;
+}
+
+/** An import's undo (5.5a, decision 733). */
+export interface ImportUndoPayload {
+    tenantId: string;
+    importId: string;
+}
+
+export interface ImportWatchdogPayload {
+    tenantId?: string;
+}
+
+export interface ImportStagedPurgePayload {
+    tenantId?: string;
+}
+
 export interface TimesheetReminderPayload {
     tenantId?: string;
 }
@@ -631,6 +660,11 @@ export interface JobPayloadMap {
     'comment-email-fetch': CommentEmailFetchPayload;
     'comment-email-sweep': CommentEmailSweepPayload;
     'comment-email-purge': CommentEmailPurgePayload;
+    'import-dry-run': ImportDryRunPayload;
+    'import-write': ImportWritePayload;
+    'import-undo': ImportUndoPayload;
+    'import-watchdog': ImportWatchdogPayload;
+    'import-staged-purge': ImportStagedPurgePayload;
 }
 
 /** Union of all valid job names */
@@ -1047,6 +1081,36 @@ export const JOB_DEFAULTS: Record<JobName, {
         removeOnComplete: 50,
         removeOnFail: 100,
     },
+    'import-dry-run': {
+        // One attempt: the chain's own restart is the retry (the watchdog, a
+        // new dry run); a failure stops the import FAILED with its code.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        // Removed when it ends, so the watchdog may enqueue the same id again.
+        removeOnComplete: true,
+        removeOnFail: true,
+    },
+    'import-write': {
+        // One attempt per chunk (decision 735): an interrupted chunk left
+        // nothing, and the watchdog or a resume runs it again.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: true,
+        removeOnFail: true,
+    },
+    'import-undo': {
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: true,
+        removeOnFail: true,
+    },
+    'import-watchdog': {
+        // The next sweep a quarter of an hour later is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 50,
+        removeOnFail: 100,
+    },
     'comment-email-fetch': {
         // As `intake-email-fetch`: five attempts backing off from 30 seconds;
         // each attempt claims the reply under a lease, and the last one
@@ -1067,6 +1131,13 @@ export const JOB_DEFAULTS: Record<JobName, {
         // The next daily run is the retry; every page it removed is committed.
         attempts: 1,
         backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'import-staged-purge': {
+        // Two attempts: a retry deletes only what is still due.
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,
         removeOnFail: 100,
     },

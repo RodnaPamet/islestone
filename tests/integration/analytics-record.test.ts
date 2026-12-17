@@ -98,10 +98,10 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
         expect(fn!.src).toContain('"stateCategory", "fromStateCategory", "cycleId"');
         const [ix] = await prisma.$queryRaw<Array<{ def: string }>>`SELECT indexdef::text AS def FROM pg_indexes WHERE indexname = 'WorkItemTransition_completions'`;
         expect(ix!.def).toBe(
-            'CREATE INDEX "WorkItemTransition_completions" ON public."WorkItemTransition" USING btree ("tenantId", "projectId", at) WHERE (("stateCategory" = \'DONE\'::"WorkflowStateCategory") AND ("fromStateCategory" IS DISTINCT FROM \'DONE\'::"WorkflowStateCategory"))',
+            'CREATE INDEX "WorkItemTransition_completions" ON public."WorkItemTransition" USING btree ("tenantId", "projectId", at) WHERE (("stateCategory" = \'DONE\'::"WorkflowStateCategory") AND ("fromStateCategory" IS DISTINCT FROM \'DONE\'::"WorkflowStateCategory") AND ("importId" IS NULL))',
         );
         const [created] = await prisma.$queryRaw<Array<{ def: string }>>`SELECT indexdef::text AS def FROM pg_indexes WHERE indexname = 'WorkItemTransition_creations'`;
-        expect(created!.def).toBe('CREATE INDEX "WorkItemTransition_creations" ON public."WorkItemTransition" USING btree ("tenantId", "projectId", at) WHERE ("fromStateCategory" IS NULL)');
+        expect(created!.def).toBe('CREATE INDEX "WorkItemTransition_creations" ON public."WorkItemTransition" USING btree ("tenantId", "projectId", at) WHERE (("fromStateCategory" IS NULL) AND ("importId" IS NULL))');
     });
 
     it('writes NULL on the insert row and the old category on each change, also as app_user', async () => {
@@ -151,6 +151,8 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
             milestone: fc.constantFrom<string | null>('m1', null),
             deleted: fc.integer({ min: 0, max: 6 }).map((n) => n === 0),
             points: fc.option(fc.integer({ min: 0, max: 8 }), { nil: null }),
+            // 5.5a (decision 730): an import's row, the item's arrival.
+            arrival: fc.integer({ min: 0, max: 5 }).map((n) => n === 0),
         });
 
         let round = 0;
@@ -175,6 +177,7 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
                     milestoneId: r.milestone,
                     deleted: r.deleted,
                     estimatePoints: r.points,
+                    importId: r.arrival ? `${TAG}-import` : null,
                     at: new Date(BASE + r.hour * 3_600_000 + r.ms * 1_800_000),
                 })),
             });
@@ -192,6 +195,7 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
                 seq: Number(r.id),
                 estimatePoints: r.estimatePoints,
                 estimateMinutes: r.estimateMinutes,
+                ...(r.importId !== null ? { arrival: true } : {}),
             }));
             return { facts, prefix };
         }
@@ -239,7 +243,7 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
 
                             // Throughput per day.
                             const expectedPerDay = new Map<number, number>();
-                            const expectedDurations: Array<{ workItemId: string; startedAt: number | null; createdAt: number; completedAt: number }> = [];
+                            const expectedDurations: Array<{ workItemId: string; startedAt: number | null; createdAt: number | null; completedAt: number }> = [];
                             let expectedCreated = 0;
                             for (const rows of items.values()) {
                                 const c = completionAsOf(rows, R);
@@ -247,11 +251,11 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
                                     const day = epochDayOf(c.row.at, tz);
                                     expectedPerDay.set(day, (expectedPerDay.get(day) ?? 0) + 1);
                                     const inst = completionInstantsAsOf(rows, R)!;
-                                    expectedDurations.push({ workItemId: inst.workItemId, startedAt: inst.startedAt?.getTime() ?? null, createdAt: inst.createdAt.getTime(), completedAt: inst.completedAt.getTime() });
+                                    expectedDurations.push({ workItemId: inst.workItemId, startedAt: inst.startedAt?.getTime() ?? null, createdAt: inst.createdAt?.getTime() ?? null, completedAt: inst.completedAt.getTime() });
                                 }
                                 const first = rows[0]!;
                                 const pic = pictureAt(rows, R);
-                                if (first.at >= start && first.at < end && first.at.getTime() <= R && inScope(first) && pic && !pic.deleted) expectedCreated += 1;
+                                if (!first.arrival && first.at >= start && first.at < end && first.at.getTime() <= R && inScope(first) && pic && !pic.deleted) expectedCreated += 1;
                             }
                             const got = await runInTenantContext(ctx, async (db) => ({
                                 perDay: await WorkItemTransitionRepository.completionsPerDay(db, ctx, scope, { from: start, to: end, asOf, tz }),
@@ -261,7 +265,7 @@ describeFn('the transition record and the analytics reads (3.6a)', () => {
                             }));
                             const label = `${sc.name} in ${tz}`;
                             expect({ label, perDay: new Map(got.perDay.map((r) => [r.day, r.count])) }).toEqual({ label, perDay: expectedPerDay });
-                            expect({ label, durations: got.durations.map((d) => ({ workItemId: d.workItemId, startedAt: d.startedAt?.getTime() ?? null, createdAt: d.createdAt.getTime(), completedAt: d.completedAt.getTime() })).sort((a, b) => a.workItemId.localeCompare(b.workItemId)) }).toEqual({
+                            expect({ label, durations: got.durations.map((d) => ({ workItemId: d.workItemId, startedAt: d.startedAt?.getTime() ?? null, createdAt: d.createdAt?.getTime() ?? null, completedAt: d.completedAt.getTime() })).sort((a, b) => a.workItemId.localeCompare(b.workItemId)) }).toEqual({
                                 label,
                                 durations: expectedDurations.sort((a, b) => a.workItemId.localeCompare(b.workItemId)),
                             });

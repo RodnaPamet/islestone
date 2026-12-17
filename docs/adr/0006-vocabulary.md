@@ -346,6 +346,20 @@ Rows for Phase 2 concepts are fixed by this ADR once signed. Rows for later phas
 | Title block | The project, site, designer, revision and date block that exports carry (decision 408). | Designed by 4.6d | Title block | Stamp, Header (alone) |
 | Documentation pack | The IEC 62446-1 hand-over set assembled from a design (decision 408). | Designed by 4.6g | Documentation pack | Report (a view's ban), Dossier |
 
+**Imports** (decided 2026-12-17, decision 741; roadmap 5.5, `docs/porting/maps/5.5.md`; ADR 0021). An importer reads a source's things in its adapter and writes work items; the source's words ("Issue", "Sprint", "Epic", "Story points", "Changelog"; Linear's "Cycle", "Project", "Team") stay inside the adapter (rule 5), and the mapping screen shows "Jira issue → Work item" once.
+
+| Term | Meaning | Model name | UI label | Words NOT to use |
+|---|---|---|---|---|
+| Import | One import of one source's chosen scope into the workspace: its mapping, its dry run, and the writing of it. | `WorkImport`; enum `WorkImportStatus`: `MAPPING`, `CHECKING`, `CHECKED`, `IMPORTING`, `STOPPED`, `FAILED`, `COMPLETED`, `UNDOING`, `UNDONE`, `CANCELLED` | Import; "CSV import"; Settings → Import | Run (an agent run's), Job (the queue's), Execution (automation's), Migration (the database's), Sync (calendar sync's), Batch |
+| Import source | A connected Jira Cloud site or Linear workspace, with its credential (5.5b, 5.5c). | `ImportSource`; enum `ImportSourceKind`: `JIRA`, `LINEAR`, `CSV` | "Connected sources" | Integration (as a model), Connection (calendar's and chat's), Account (sign-in's), Site, Instance |
+| Dry run | Reading the whole scope and counting what the import would create, update and leave, writing nothing of the workspace. | `WorkImport.dryRunCountsJson`; status `CHECKING`, `CHECKED` | "Check the file"; "What the import will do" | Report (a view's ban), Preview (a file's), Simulation, Plan (the roadmap's), Test run |
+| Staged copy | The source's data as the dry run read it, encrypted, from which the import writes. | `ImportStagedEntity` | Not shown as a noun | Snapshot (a canvas version's), Cache, Backup (for a staged copy), Mirror |
+| Imported entity | Islestone's record of one source thing it wrote and what it became: the idempotency key of every re-run. | `ImportedEntity`; enum `ImportEntityKind` | "From Jira: ABC-12" | Mapping (a field mapping's), Link (an item link's), Alias (a key alias's), Origin (as a model) |
+| Mapping | The person's choices: which column, status, type, field and person becomes which of Islestone's. | `WorkImport.mappingEncrypted`; `ImportPersonMatch`, enum `ImportPersonMatchBasis`: `EMAIL`, `CHOSEN`, `NOBODY` | Mapping; "Suggested by address", "Nobody" | Translation |
+| Imported change | One change the source recorded on an item before it was imported, kept as data. | `ImportedChange` | "In Jira: Ana changed Status from To Do to In Progress" in the Activity | History (Activity's and the audit log's), Transition (the record's), Changelog (Jira's word, inside the adapter) |
+| Undo import | Removing what an import created while nobody has changed it. | `WorkImport.undoneAt`; status `UNDOING`, `UNDONE` | "Undo import" | Rollback, Revert |
+| Arrival | An imported item's insert row in the transition record: neither a creation nor a completion (decision 730). | `WorkItemTransition.importId` | Not shown as a noun | Creation (for an arrival), Completion (for an arrival) |
+
 ### Where code and UI differ
 
 This list is closed. Each translation has one named home:
@@ -515,6 +529,10 @@ One word is now used twice, and is recorded here rather than changed. **"Approve
 ### Comment by email words of sub-phase 5.4 — decided
 
 **Decided. Owner decision 717, 2026-12-17 (relayed; `docs/porting/maps/5.4.md`, question C20).** The words of 5.4 are Chat connection, Linked chat account, Chat channel, Item preview and Comment by email. Sub-phase 5.4d adds the Comment by email row to the "Views, intake and inbox" table; the chat rows and the Team row's qualification join with 5.4a, which builds them. "Reply" stays banned as a model name, and "Message" and "Thread" in identifiers: a reply by email is an `InboundCommentEmail`, the address an `EmailCommentAddress`.
+
+### Import words of sub-phase 5.5 — decided
+
+**Decided. Owner decision 741, 2026-12-17 (relayed; `docs/porting/maps/5.5.md`, question D23; ADR 0021).** The words are Import, Import source, Dry run, Staged copy, Imported entity, Mapping, Imported change, Undo import and "Import again", and the analytics' Arrival (decision 730); never Run, Job, Migration, Sync, Batch, Report, Preview, Snapshot, Rollback or Revert for these. "Run" stays an agent run's, so the page says "Import again", never "Re-run". The sources' own words stay inside their adapters (rule 5): no identifier says Issue, Sprint, Epic, Object, Site, Instance or Origin. The dry run's button is "Check the file" in 5.5a, whose one source is a file.
 
 ### How Islestone avoids inflect-compliance's two-vocabulary state
 

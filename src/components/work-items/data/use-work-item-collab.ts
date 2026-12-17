@@ -18,6 +18,7 @@ import { useMemo } from 'react';
 
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
 import { ApiClientError, apiSend } from '@/lib/data/api-client';
+import type { ImportedChangeDto } from '@/lib/import/types';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
 import type { WorkItemAncestry } from '@/lib/goals/types';
@@ -48,6 +49,7 @@ export const itemPaths = (id: string) => {
         links: `${base}/links`,
         activity: `${base}/activity`,
         ancestry: `${base}/ancestry`,
+        importedChanges: `${base}/imported-changes`,
     };
 };
 
@@ -56,6 +58,15 @@ export function useWorkItem(id: string | null) {
     // Live (4.3b): a newer version, or a part of it, is read again.
     useLiveWorkItems(id !== null);
     return useTenantSWR<WorkItemDetailData>(id ? itemPaths(id).item : null);
+}
+
+/**
+ * The source's changes an import kept on the item (5.5a, decision 730), one
+ * page from `after` (null: the first), and the source it came from.
+ */
+export function useImportedChanges(id: string, after: string | null) {
+    const path = after ? `${itemPaths(id).importedChanges}?after=${encodeURIComponent(after)}` : itemPaths(id).importedChanges;
+    return useTenantSWR<{ changes: ImportedChangeDto[]; next: string | null; source: { sourceKind: string; sourceKey: string | null } | null }>(path);
 }
 
 /** The item's ancestry (3.2a, decision 220): the breadcrumb's one read. */

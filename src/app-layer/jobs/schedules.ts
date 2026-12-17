@@ -374,6 +374,20 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         description: 'Delete automation executions older than 90 days and the execution limits\' hourly counts older than two days. Counts-only audit entry per workspace.',
         defaultPayload: {},
     },
+    {
+        name: 'import-watchdog',
+        pattern: '9,24,39,54 * * * *',  // every 15 minutes, off the file sweep's and the drain's minutes
+        // docs/porting/maps/5.5.md, "Jobs".
+        description: 'An import checking, importing or undoing whose cursor has not moved for 30 minutes gets its next step enqueued again under the job id its chain uses (never a second chain: each chunk checks the cursor under the import\'s lock).',
+        defaultPayload: {},
+    },
+    {
+        name: 'import-staged-purge',
+        pattern: '37 3 * * *',    // 03:37 UTC, beside the 03:35 automation purge (the map's "daily 03:35")
+        // Decision 731: the staged copy is kept 30 days after an import ends.
+        description: 'Delete the staged copy of every import completed or undone more than 30 days ago, or cancelled; an import left before its start for 30 days is cancelled and its file deleted.',
+        defaultPayload: {},
+    },
 ];
 
 /**

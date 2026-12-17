@@ -580,6 +580,10 @@ Google's revoke endpoint: tokens are destroyed locally.
 `login.microsoftonline.com`. No CSP change. No deployment egress allowlist
 exists today; if one is added, these hosts join it.
 
+## Imports
+
+Sub-phase 5.5a (ADR 0021; [`docs/imports.md`](imports.md)). **The switch.** `IMPORTS=1` in `.env.prod` opens imports (the app and the worker both read it through the compose file); `0` or empty keeps them closed in production, and every import route then answers 404 and no import job writes. Open it only once this release runs on both the app and the worker. A CSV file is streamed to the `islestone-uploads` staging volume (`FILE_UPLOAD_STAGING_PATH`, shared by the app and the worker), read once by the dry run and deleted; it is never written to the file store. Nothing leaves the deployment: CSV imports make no outbound request. Jira and Linear (5.5b, 5.5c) add `IMPORT_JIRA`, `IMPORT_LINEAR` and their hosts.
+
 ## Files
 
 Sub-phase 4.4a ([`docs/files.md`](files.md); owner decisions 449, 450 and

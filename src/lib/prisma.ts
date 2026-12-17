@@ -73,6 +73,12 @@ const EXCLUDED_MODELS = new Set([
     // COMMENT_EMAIL_POSTED, EMAIL_COMMENTS_PURGED) say more.
     'EmailCommentAddress',
     'InboundCommentEmail',
+    // An import's bookkeeping (5.5a, owner decision 742): the staged copy and
+    // the record of what each source thing became, written per row of a
+    // 50,000-item import, would double its audit trail. Every Islestone row
+    // the import creates and every import act stay audited.
+    'ImportStagedEntity',
+    'ImportedEntity',
 ]);
 
 /**

@@ -209,7 +209,13 @@ export type FixtureName =
     | 'ownApiKey'
     | 'othersApiKey'
     | 'freshWebhook'
-    | 'failedDelivery';
+    | 'failedDelivery'
+    | 'freshImport'
+    | 'mappedImport'
+    | 'checkedImport'
+    | 'importingImport'
+    | 'stoppedImport'
+    | 'completedImport';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations';
@@ -566,6 +572,8 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         // Sub-phase 3.4a (decision 257): an item's estimate is a work-item field, in its team's unit (the matrix team estimates in points).
         { route: `${W}/estimate/route.ts`, method: 'PUT', key: 'work_items.edit', subject: 'a fresh item of a team that estimates', fixture: 'item', body: () => ({ value: 3, unit: 'POINTS' }), expect: ITEM_EDIT },
         { route: `${W}/ancestry/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's ancestry", expect: READ },
+        // 5.5a: the source's changes an import kept on the item (decision 730); none on the shared item.
+        { route: `${W}/imported-changes/route.ts`, method: 'GET', key: 'work_items.view', subject: "an item's imported changes", expect: READ },
         // 4.1c (decision 353): the pages that name an item, filtered by page visibility (none without pages.view).
         { route: `${W}/pages/route.ts`, method: 'GET', key: 'work_items.view', subject: '"Mentioned in pages" of an item', expect: READ },
     ],
@@ -665,6 +673,32 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
     ],
 
     configuration: [
+        // Sub-phase 5.5a: imports, every route `admin.manage` (and a person): OWNER and ADMIN. Each act runs on an import of its own.
+        { route: 'imports/route.ts', method: 'GET', key: 'admin.manage', subject: "the workspace's imports", fixture: 'freshImport', reveals: (s) => s.importId!, expect: ADMIN },
+        {
+            route: 'imports/csv/route.ts', method: 'POST', key: 'admin.manage', subject: 'a new CSV import, its file the body',
+            headers: () => ({ 'content-type': 'text/csv' }), query: () => ({ name: 'matrix.csv' }), body: () => 'Title\nOne row\n', expect: ADMIN,
+        },
+        { route: 'imports/[importId]/route.ts', method: 'GET', key: 'admin.manage', subject: 'one import', fixture: 'freshImport', expect: ADMIN },
+        {
+            route: 'imports/[importId]/mapping/route.ts', method: 'PUT', key: 'admin.manage', subject: "an import's mapping, on its version",
+            fixture: 'freshImport', ifMatch: (s) => s.version!,
+            body: (s) => ({ version: 1, target: { kind: 'existing', projectId: s.projectId! }, columns: [{ target: 'title' }, { target: 'ignore' }], defaultTypeId: s.typeId! }),
+            expect: ADMIN,
+        },
+        { route: 'imports/[importId]/people/route.ts', method: 'GET', key: 'admin.manage', subject: "an import's people", fixture: 'checkedImport', expect: ADMIN },
+        { route: 'imports/[importId]/people/route.ts', method: 'PUT', key: 'admin.manage', subject: "an import's people, decided", fixture: 'checkedImport', ifMatch: (s) => s.version!, body: () => ({ people: [] }), expect: ADMIN },
+        { route: 'imports/[importId]/entities/route.ts', method: 'GET', key: 'admin.manage', subject: "an import's planned rows", fixture: 'checkedImport', query: () => ({ outcome: 'PLANNED_REFUSED' }), expect: ADMIN },
+        { route: 'imports/[importId]/refused.csv/route.ts', method: 'GET', key: 'admin.manage', subject: "an import's refused rows as a CSV", fixture: 'checkedImport', expect: ADMIN },
+        { route: 'imports/[importId]/dry-run/route.ts', method: 'POST', key: 'admin.manage', subject: "an import's dry run, requested", fixture: 'mappedImport', ifMatch: (s) => s.version!, expect: ADMIN },
+        { route: 'imports/[importId]/import/route.ts', method: 'POST', key: 'admin.manage', subject: 'a checked import, started', fixture: 'checkedImport', ifMatch: (s) => s.version!, expect: ADMIN },
+        { route: 'imports/[importId]/stop/route.ts', method: 'POST', key: 'admin.manage', subject: 'a running import, stopped', fixture: 'importingImport', ifMatch: (s) => s.version!, expect: ADMIN },
+        { route: 'imports/[importId]/resume/route.ts', method: 'POST', key: 'admin.manage', subject: 'a stopped import, resumed', fixture: 'stoppedImport', ifMatch: (s) => s.version!, expect: ADMIN },
+        { route: 'imports/[importId]/cancel/route.ts', method: 'POST', key: 'admin.manage', subject: 'an import not started, cancelled', fixture: 'freshImport', ifMatch: (s) => s.version!, expect: ADMIN },
+        {
+            route: 'imports/[importId]/undo/route.ts', method: 'POST', key: 'admin.manage', subject: 'a completed import, undone with its typed confirmation',
+            fixture: 'completedImport', ifMatch: (s) => s.version!, body: (s) => ({ confirmation: s.confirmation! }), expect: ADMIN,
+        },
         // Sub-phase 3.2a (decision 213): goals.view for every workspace-wide role; goals.manage for Owners, Admins
         // and Members (the narrowed member keeps it: only work_items.edit is off); a Guest nothing (decision 204).
         { route: 'goals/route.ts', method: 'GET', key: 'goals.view', subject: 'the goals', reveals: (s) => s.goalId, expect: WS_READ },

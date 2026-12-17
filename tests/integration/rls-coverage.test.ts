@@ -41,8 +41,12 @@ import { DB_AVAILABLE } from './db-helper';
 
 const describeFn = DB_AVAILABLE ? describe : describe.skip;
 
-/** Tenant tables app_user may only read and append to (sub-phase 1.5). */
-const APPEND_ONLY_TABLES: readonly string[] = ['AuditLog'];
+/**
+ * Tenant tables app_user may only read and append to (sub-phase 1.5; and
+ * since 5.5a an imported change, the source's history written once by an
+ * import, decision 730).
+ */
+const APPEND_ONLY_TABLES: readonly string[] = ['AuditLog', 'ImportedChange'];
 
 /**
  * Tenant tables app_user may only read and insert into, with no trail of their
@@ -64,6 +68,12 @@ const READ_ONLY_TABLES: readonly string[] = ['WorkItemTransition'];
  * row; a workspace purge cascades as the table owner.
  */
 const NO_DELETE_TABLES: readonly string[] = [
+    // Sub-phase 5.5a: a source is removed (its credential destroyed), an import
+    // ends in a status, and an imported entity is the record of what an import
+    // wrote; none is deleted by app_user (decisions 722 and 732).
+    'ImportSource',
+    'WorkImport',
+    'ImportedEntity',
     // Sub-phase 5.2a: an API key is revoked, never deleted; its projects go
     // only with a cascade.
     'TenantApiKey',
@@ -369,6 +379,11 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'EmailCommentAddress',
             'FileUpload',
             'Goal',
+            'ImportPersonMatch',
+            'ImportSource',
+            'ImportStagedEntity',
+            'ImportedChange',
+            'ImportedEntity',
             'InboundCommentEmail',
             'Initiative',
             'IntakeBlockedSender',
@@ -425,6 +440,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'Webhook',
             'WebhookDelivery',
             'WebhookDeliveryAttempt',
+            'WorkImport',
             'WorkItem',
             'WorkItemKeyAlias',
             'WorkItemLabel',
@@ -555,7 +571,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             }
         }
         expect(held.sort()).toEqual(
-            ['INSERT ON "AuditLog"', 'INSERT ON "OrgAuditLog"', 'SELECT ON "AuditLog"', 'SELECT ON "OrgAuditLog"'],
+            ['INSERT ON "AuditLog"', 'INSERT ON "ImportedChange"', 'INSERT ON "OrgAuditLog"', 'SELECT ON "AuditLog"', 'SELECT ON "ImportedChange"', 'SELECT ON "OrgAuditLog"'],
         );
     });
 

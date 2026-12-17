@@ -1,0 +1,216 @@
+// Sub-phase 5.5a: the importer framework (docs/porting/maps/5.5.md, "The
+// model"; docs/imports.md; ADR 0021; owner decisions 719 to 743).
+//
+//   `ImportSource` — a connected Jira Cloud site or Linear workspace with its
+//   credential (5.5b and 5.5c write it; a CSV file is its own source and has
+//   no row).
+//   `WorkImport` — one import of one source's chosen scope: its mapping, its
+//   dry run and the writing of it.
+//   `ImportStagedEntity` — the staged copy: each source thing as the dry run
+//   read it, encrypted, from which the import writes (decision 731).
+//   `ImportedEntity` — Islestone's record of one source thing it wrote and
+//   what it became; unique by source, so a source thing is written once.
+//   `ImportedChange` — one change the source recorded on an item before it
+//   was imported, kept as data (decision 730).
+//   `ImportPersonMatch` — a source person and the member, or Nobody, they map
+//   to (decision 728).
+//
+// What Prisma cannot declare lives in migration `20270122120300_imports`: the
+// CHECKs, the partial unique index allowing one import in progress per
+// workspace, the trigger's arrival row, the analytics' partial indexes, the
+// grants (no DELETE on `ImportSource`, `WorkImport` or `ImportedEntity`).
+
+/// A connected source (decision 720 and 721). Its credential is destroyed when
+/// the source is removed, when its connecting person leaves, or after 30 days
+/// unused (decision 722); the row stays for the imports that name it.
+model ImportSource {
+  id                  String           @id @default(cuid())
+  tenantId            String
+  kind                ImportSourceKind
+  /// The Jira site's host (`<name>.atlassian.net`), or `api.linear.app`.
+  sourceHost          String
+  /// Jira's cloud id, Linear's organisation id.
+  sourceWorkspaceId   String
+  /// Sanitised plaintext, 1 to 100 characters (CHECK).
+  label               String
+  /// ENCRYPTED (manifest): the credential. Present while not removed, NULL once removed (CHECK).
+  credentialEncrypted String?
+  /// The credential's last four characters, for the Settings list.
+  credentialHint      String?
+  credentialExpiresAt DateTime?
+  /// An actor stamp, no FK: cleared with the credential on the person's removal.
+  connectedByUserId   String?
+  lastUsedAt          DateTime?
+  removedAt           DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  tenant  Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  imports WorkImport[]
+
+  @@unique([id, tenantId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, connectedByUserId])
+}
+
+/// One import (decision 741: "Import"; never Run, Job, Execution, Migration or Sync).
+model WorkImport {
+  id                String           @id @default(cuid())
+  tenantId          String
+  /// NULL for a CSV file, which is its own source.
+  importSourceId    String?
+  sourceKind        ImportSourceKind
+  status            WorkImportStatus @default(MAPPING)
+  /// The source's identity for `ImportedEntity`: the CSV file's SHA-256, a Jira cloud id, a Linear organisation id.
+  sourceWorkspaceId String
+  /// ENCRYPTED (manifest): the scope (a CSV file's name, encoding, delimiter and header; Jira's projects and JQL; Linear's teams).
+  scopeEncrypted    String
+  /// ENCRYPTED (manifest): the person's mapping, versioned with the import.
+  mappingEncrypted  String?
+  /// The CSV file's id on the staging volume until the dry run has read it.
+  csvFileId         String?
+  /// The dry run's counts by kind and outcome (numbers only; CHECKed an object).
+  dryRunCountsJson  Json?
+  /// The import's outcome counts by kind and outcome (numbers only; CHECKed an object).
+  outcomeCountsJson Json?
+  /// The next staged ordinal and the phase (numbers and a phase name only).
+  cursorJson        Json?
+  /// The number of staged rows the dry run wrote.
+  stagedCount       Int              @default(0)
+  failureCode       String?
+  startedByUserId   String
+  /// Who acts for the import's writes: the person who started it or last resumed it (ADR 0003).
+  actingUserId      String
+  stoppedByUserId   String?
+  checkedAt         DateTime?
+  importStartedAt   DateTime?
+  /// When the chain last moved its cursor; the watchdog reads it.
+  progressedAt      DateTime?
+  completedAt       DateTime?
+  undoneAt          DateTime?
+  undoneByUserId    String?
+  /// The undo's group: the `deletionId` of the items it soft-deleted.
+  deletionId        String?
+  stagedPurgedAt    DateTime?
+  /// The import this one imports again (decision 732), no FK.
+  previousImportId  String?
+  version           Int              @default(1)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  tenant Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  source ImportSource?        @relation(fields: [importSourceId, tenantId], references: [id, tenantId], onDelete: Restrict)
+  staged ImportStagedEntity[]
+  people ImportPersonMatch[]
+
+  @@unique([id, tenantId])
+  /// The workspace's imports, newest first.
+  @@index([tenantId, createdAt])
+  @@index([tenantId, importSourceId])
+  /// The watchdog's and the purge's sweeps.
+  @@index([status, progressedAt])
+}
+
+/// One source thing as the dry run read it (decision 731; "Staged copy", never shown as a noun).
+model ImportStagedEntity {
+  id               String               @id @default(cuid())
+  tenantId         String
+  workImportId     String
+  /// The write order: the import writes ordinal 0, 1, 2 …
+  ordinal          Int
+  entityKind       ImportEntityKind
+  sourceEntityId   String
+  /// ENCRYPTED (manifest): the source thing as read, its own JSON.
+  payloadEncrypted String
+  /// The hex SHA-256 of the canonical payload.
+  contentHash      String
+  /// NULL until the import reaches it.
+  outcome          ImportEntityOutcome?
+  outcomeCode      String?
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  import WorkImport @relation(fields: [workImportId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([tenantId, workImportId, ordinal])
+  @@unique([tenantId, workImportId, entityKind, sourceEntityId])
+  /// The rows by outcome (the import's page and the refused rows' download).
+  @@index([tenantId, workImportId, outcome, ordinal])
+}
+
+/// Islestone's record of one source thing it wrote (decision 741: "Imported entity").
+model ImportedEntity {
+  id                String           @id @default(cuid())
+  tenantId          String
+  sourceKind        ImportSourceKind
+  /// A CSV file's SHA-256, a Jira cloud id, a Linear organisation id.
+  sourceWorkspaceId String
+  entityKind        ImportEntityKind
+  sourceEntityId    String
+  /// An item's key in the source (`ABC-12`), shown as "From CSV: ABC-12".
+  sourceKey         String?
+  /// The row it became, of the kind's table; no FK: kept after an undo and a purge.
+  islestoneId       String
+  firstImportId     String
+  lastImportId      String
+  /// The item's or comment's version the import last wrote (decision 732's "unchanged since").
+  importedVersion   Int?
+  /// The source payload last written.
+  contentHash       String
+  /// Set while the row it became is removed by an undo; a later import restores it.
+  undoneAt          DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, sourceKind, sourceWorkspaceId, entityKind, sourceEntityId])
+  /// What one import wrote (the undo's walk and the counts).
+  @@index([tenantId, lastImportId, entityKind])
+  /// What one import created (the undo's walk, by id).
+  @@index([tenantId, firstImportId, entityKind, id])
+  /// The row an Islestone id became from (an item's "From CSV: ABC-12").
+  @@index([tenantId, islestoneId])
+}
+
+/// One change the source recorded on an item before it was imported (decision 730).
+model ImportedChange {
+  id              String   @id @default(cuid())
+  tenantId        String
+  workItemId      String
+  /// The import that brought it; no FK.
+  workImportId    String
+  occurredAt      DateTime
+  ordinal         Int
+  /// ENCRYPTED (manifest): who, which field, from and to, as names.
+  changeEncrypted String
+  createdAt       DateTime @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workItem WorkItem @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@index([tenantId, workItemId, occurredAt])
+  @@index([tenantId, workImportId])
+}
+
+/// A source person and who they map to (decision 728).
+model ImportPersonMatch {
+  id                   String                 @id @default(cuid())
+  tenantId             String
+  workImportId         String
+  sourceUserId         String
+  /// ENCRYPTED (manifest): the source's display name.
+  displayNameEncrypted String
+  /// `hashForLookup` of the source's address; NULL when it gave none or it holds a look-alike.
+  sourceEmailHash      String?
+  basis                ImportPersonMatchBasis
+  /// The member chosen; no FK, read FOR KEY SHARE when used.
+  matchedUserId        String?
+  decidedByUserId      String?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  tenant Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  import WorkImport @relation(fields: [workImportId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([tenantId, workImportId, sourceUserId])
+}

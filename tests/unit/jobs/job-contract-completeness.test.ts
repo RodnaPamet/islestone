@@ -40,6 +40,8 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'file-upload-expiry',
     'goal-purge',
     'health-check',
+    'import-staged-purge',
+    'import-watchdog',
     'intake-purge',
     'intake-snooze-wake',
     'notification-digest',
