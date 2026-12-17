@@ -419,6 +419,25 @@ export class ImportedEntityRepository {
         await db.importedEntity.updateMany({ where: { tenantId: ctx.tenantId, id: { in: [...ids] } }, data: { undoneAt: at } });
     }
 
+    /**
+     * The work item a source key names, for the palette's exact key lookup
+     * (decision 840): `ABC-12` pasted from Jira finds the item it became. The
+     * key as typed or in upper case; never an undone record; the most recently
+     * imported when several sources hold the key. Read on
+     * `ImportedEntity_tenantId_sourceKey_idx` (text columns only, as decision
+     * 803's indexes), the kind and the undo a filter on the rows it finds;
+     * visibility and deletion are the title read's.
+     */
+    static async itemIdBySourceKey(db: PrismaTx, ctx: Ctx, key: string): Promise<string | null> {
+        const keys = [...new Set([key, key.toUpperCase()])];
+        const row = await db.importedEntity.findFirst({
+            where: { tenantId: ctx.tenantId, sourceKey: { in: keys }, entityKind: 'WORK_ITEM', undoneAt: null },
+            orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+            select: { islestoneId: true },
+        });
+        return row?.islestoneId ?? null;
+    }
+
     /** The source key an item came with ("From CSV: ABC-12"), if any. */
     static async sourceOfItem(db: PrismaTx, ctx: Ctx, workItemId: string) {
         return db.importedEntity.findFirst({

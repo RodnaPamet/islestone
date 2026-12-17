@@ -172,6 +172,8 @@ model ImportedEntity {
   @@index([tenantId, firstImportId, entityKind, id])
   /// The row an Islestone id became from (an item's "From CSV: ABC-12").
   @@index([tenantId, islestoneId])
+  /// The palette's lookup by a source key (decision 840), on text columns only.
+  @@index([tenantId, sourceKey])
   /// A chunk's and the dry run's records by source id, on text columns only: an enum's `=` is not LEAKPROOF, so
   /// under row-level security the unique key is searched on `tenantId` alone (finding F4, decision 803).
   @@index([tenantId, sourceWorkspaceId, sourceEntityId])

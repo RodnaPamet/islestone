@@ -780,6 +780,17 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 25,
     },
     {
+        name: "imports: the palette's lookup by a source key",
+        // `ImportedEntityRepository.itemIdBySourceKey` reads no guarded table; its runner calls it (decision 840).
+        // On the text-only index of decision 803's kind, the kind and the undo filters on the rows it finds. Budgets
+        // estimated (a key names a row or two at any size) until CI measures them, then they only go down.
+        methods: [],
+        indexes: ['ImportedEntity_tenantId_sourceKey_idx'],
+        conditions: [{ index: 'ImportedEntity_tenantId_sourceKey_idx', operator: '"sourceKey"' }],
+        maxBuffers: 20,
+        maxBuffers100k: 20,
+    },
+    {
         name: "imports: the undo's walk",
         // `ImportedEntityRepository.firstWrittenBy` reads no guarded table; the items' states and their live children do.
         // The newest completed import's first page, the one an undo most often walks. Finding F4, fixed by decision

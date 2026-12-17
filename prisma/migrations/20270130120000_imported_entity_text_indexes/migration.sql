@@ -16,3 +16,10 @@ CREATE INDEX "ImportedEntity_tenantId_sourceWorkspaceId_sourceEntityId_idx" ON "
 
 -- CreateIndex
 CREATE INDEX "ImportedEntity_tenantId_firstImportId_id_idx" ON "ImportedEntity"("tenantId", "firstImportId", "id");
+
+-- The palette's exact key lookup by a source's key (owner decision 840): `ABC-12`
+-- pasted from Jira finds the item it became. Text columns only, for the same
+-- reason; the kind and the undo are filters on the rows it finds.
+
+-- CreateIndex
+CREATE INDEX "ImportedEntity_tenantId_sourceKey_idx" ON "ImportedEntity"("tenantId", "sourceKey");

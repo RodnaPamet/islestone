@@ -488,6 +488,7 @@ const RUNNERS: Record<string, Runner> = {
         await ImportedChangeRepository.forItem(db, ctx, w.importedChangeItemId, null, 101);
         return ImportedEntityRepository.sourceOfItem(db, ctx, w.importedChangeItemId);
     },
+    "imports: the palette's lookup by a source key": (w, db, ctx) => ImportedEntityRepository.itemIdBySourceKey(db, ctx, w.importItemSourceKeys[0]!),
     // The undo's page: what the import first wrote, those items' states, and the live children of the page.
     "imports: the undo's walk": async (w, db, ctx, v) => {
         const entities = await ImportedEntityRepository.firstWrittenBy(db, ctx, w.recentImportId, 'WORK_ITEM', null, 100);
