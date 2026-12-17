@@ -677,6 +677,7 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'CalendarSyncRepository.connectedOfAssignees': 'the named items by primary key (at most 500, after a change to them), joined to their assignees\' calendar connections (3.3b)',
     'WorkItemRepository.findVisible': 'one item by primary key (the write gate)',
     'WorkItemRepository.findDeletedForRestore': 'one item by primary key',
+    'WorkItemRepository.automationSnapshot': "one item by primary key with its project's key prefix and its state's name (the automation engine's snapshot, read once a rule, 5.1d)",
     'WorkItemRepository.namesForDeliveryIncludingDeleted': "one item by primary key, deleted or not, with its state's name and project's key prefix (a webhook delivery's names, read once per event, 5.2c)",
     'WorkItemRepository.lockForWrite': 'the given ids by primary key, locked in id order (decision 173)',
     'WorkItemRepository.lockParentForKeyShare': 'one row by primary key, read FOR KEY SHARE before a create names a person (issue #113)',

@@ -263,6 +263,15 @@
       "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
       "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } }
     },
+    "automation-dispatch": {
+      "write": true,
+      "label": "Automations: an item's update with ten matching rules, until the last of its ten executions has finished in the worker (PATCH /work-items/:id, then the execution log)",
+      "budgets": { "10k": { "p50": 400, "p95": 800 }, "100k": { "p50": 400, "p95": 800 } },
+      "samples": 50,
+      "warmup": 5,
+      "enforced": false,
+      "reportedBecause": "decision 752 (docs/porting/maps/5.1.md, 'Decided by the owner (5.1d)'): reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
+    },
     "create": {
       "write": true,
       "label": "Write: create with a description",
@@ -361,15 +370,6 @@
       "write": true,
       "label": "Write: an upload started, the tus creation with its reservation and its row (POST /uploads; cancelled after each sample; 4.4c; decision 531)",
       "budgets": { "10k": { "p95": 400 }, "100k": { "p95": 400 } }
-    },
-    "automation-dispatch": {
-      "write": true,
-      "label": "Automations: an item's update with ten matching rules, until the last of its ten executions has finished in the worker (PATCH /work-items/:id, then the execution log)",
-      "budgets": { "10k": { "p50": 400, "p95": 800 }, "100k": { "p50": 400, "p95": 800 } },
-      "samples": 50,
-      "warmup": 5,
-      "enforced": false,
-      "reportedBecause": "decision 752 (docs/porting/maps/5.1.md, 'Decided by the owner (5.1d)'): reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
     },
     "canvas-create-items-10": {
       "write": true,

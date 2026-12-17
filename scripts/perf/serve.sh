@@ -35,8 +35,10 @@
 # Since 5.1d it also starts the BullMQ worker (`automation-dispatch` waits for
 # ten rules' executions, which the worker runs): scripts/worker.ts from source
 # through tsx, against the same database, Redis and key, its log
-# ${PERF_WORKER_LOG:-perf-report/worker.log}. Nothing registers the repeatable
-# jobs (the scheduler is not started), so it runs only what the app enqueues.
+# ${PERF_WORKER_LOG:-perf-report/worker.log}. The worker registers the
+# repeatable jobs when it boots, as it does in production, and runs what the
+# app enqueues: every harness write's events against the seed's rules too,
+# which is why `automation-dispatch` is the first write (budgets.json's order).
 set -euo pipefail
 
 port="${PERF_PORT:-3100}"

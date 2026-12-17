@@ -60,7 +60,6 @@ import { dayKeyInTz } from '../notifications/work-item-due';
 import { visibleProjects } from '../policies/project-visibility';
 import { AutomationCreatedWorkItemRepository, AutomationReviewStepAdditionRepository } from '../repositories/AutomationExecutionRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
-import { TeamRepository } from '../repositories/TeamRepository';
 import { WorkItemRepository, WorkItemWatcherRepository } from '../repositories/WorkItemRepository';
 import {
     NOTICE_WORDS_MAX,
@@ -165,9 +164,9 @@ function isVersionConflict(err: unknown): boolean {
 export async function readItemSnapshot(ctx: RequestContext, itemId: string): Promise<ItemSnapshot | null> {
     return runInTenantContext(ctx, async (db) => {
         const v = await visibleProjects(ctx, db);
-        const row = await WorkItemRepository.getById(db, ctx, v, itemId);
+        const row = await WorkItemRepository.automationSnapshot(db, ctx, v, itemId);
         if (!row) return null;
-        const [state, watchers] = await Promise.all([TeamRepository.getState(db, ctx, row.stateId), WorkItemWatcherRepository.list(db, ctx, row.id)]);
+        const watchers = await WorkItemWatcherRepository.list(db, ctx, row.id);
         return {
             id: row.id,
             key: `${row.project.keyPrefix}-${row.number}`,
@@ -176,7 +175,7 @@ export async function readItemSnapshot(ctx: RequestContext, itemId: string): Pro
             projectId: row.projectId,
             teamId: row.teamId,
             stateId: row.stateId,
-            stateName: state?.name ?? '',
+            stateName: row.state?.name ?? '',
             assigneeId: row.assigneeId,
             waitingOnUserId: row.waitingOnUserId,
             createdByUserId: row.createdByUserId,

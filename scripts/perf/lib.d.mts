@@ -114,6 +114,26 @@ export interface RunVerdict {
 
 export declare const SHAPES: readonly string[];
 export declare function summarise(samples: number[]): Summary;
+export interface Sample {
+    ok: boolean;
+    status: number | string;
+    ms: number;
+    problem: string | null;
+    /** End the scenario here: a cause every later sample would wait on too. */
+    stop?: boolean;
+}
+export interface ExecutionRow {
+    id: string;
+    ruleId: string;
+    entityId: string;
+    status: string;
+    failureReason?: string | null;
+}
+export declare function automationSampleDone(rows: ExecutionRow[], scope: { itemId: string; ruleIds: string[]; seen: Set<string> }): { done: ExecutionRow[] | null; finished: number };
+export declare function takeSamples(
+    runner: (run: number) => Promise<Sample>,
+    counts: { samples: number; warmup: number },
+): Promise<{ samples: number; warmup: number; ok: number; statuses: Record<string, number>; problems: string[]; times: number[]; stopped: boolean }>;
 export declare function budgetProblems(budgets: unknown): string[];
 export declare function refusalsOf(result: Pick<Attempt, 'ok' | 'samples' | 'statuses' | 'summary' | 'problems'>): string[];
 export declare function knownFindingAt(scenario: ScenarioBudget, shape: string): KnownFinding | null;

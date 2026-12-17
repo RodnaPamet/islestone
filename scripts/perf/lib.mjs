@@ -38,6 +38,76 @@ export function summarise(samples) {
 }
 
 /**
+ * Warm a scenario, then take its samples one after another (`run.mjs`'s
+ * `measure`). A sample is `{ ok, status, ms, problem, stop? }`; a runner that
+ * throws is a failed sample with its message. A sample that says `stop` ends
+ * the scenario there, warm-up included: it found a cause every later sample
+ * would wait on too (5.1d's `automation-dispatch`: ten executions not finished
+ * in 30 s, which no later sample can beat while the worker is as it is), so the
+ * scenario ends with fewer samples than asked, which `refusalsOf` refuses,
+ * instead of spending its cap on every one of them.
+ */
+export async function takeSamples(runner, { samples, warmup }) {
+    let run = 0;
+    const times = [];
+    const statuses = {};
+    const problemSet = new Set();
+    let ok = 0;
+    const sample = async () => {
+        try {
+            return await runner(run++);
+        } catch (err) {
+            return { ok: false, status: 'error', ms: NaN, problem: String(err?.message ?? err).slice(0, 200) };
+        }
+    };
+    for (let i = 0; i < warmup; i++) {
+        const s = await sample();
+        if (s?.stop) {
+            if (s.problem) problemSet.add(s.problem);
+            problemSet.add(`stopped in the warm-up, at run ${i + 1} of ${warmup}`);
+            return { samples, warmup, ok, statuses, problems: [...problemSet], times, stopped: true };
+        }
+    }
+    for (let i = 0; i < samples; i++) {
+        const s = await sample();
+        statuses[s.status] = (statuses[s.status] ?? 0) + 1;
+        if (s.problem) problemSet.add(s.problem);
+        if (s.ok) {
+            ok++;
+            times.push(s.ms);
+        }
+        if (s.stop) {
+            problemSet.add(`stopped after ${i + 1} of ${samples} samples`);
+            return { samples, warmup, ok, statuses, problems: [...problemSet], times, stopped: true };
+        }
+    }
+    return { samples, warmup, ok, statuses, problems: [...problemSet], times, stopped: false };
+}
+
+/** An execution's statuses that end it (`AutomationExecutionStatus`). */
+const EXECUTION_FINISHED = new Set(['SUCCEEDED', 'FAILED', 'SKIPPED', 'CANCELLED', 'TIMED_OUT']);
+
+/**
+ * Has one `automation-dispatch` sample's update finished (5.1d)? `rows` is a
+ * page of the execution log, newest first. A sample's own executions are the
+ * scenario's rules' (`ruleIds`) on its item that no earlier sample counted
+ * (`seen`): the update also runs the seed's workspace rules on the same item,
+ * and a count of any ten executions there finished before the scenario's own
+ * and let a later sample count what an earlier one left. The sample is done
+ * when every one of its rules has one finished execution: `done` is then those
+ * executions, one a rule, else `null`; `finished` counts the rules with one.
+ */
+export function automationSampleDone(rows, { itemId, ruleIds, seen }) {
+    const rules = new Set(ruleIds);
+    const byRule = new Map();
+    for (const e of rows) {
+        if (e.entityId !== itemId || !rules.has(e.ruleId) || seen.has(e.id) || !EXECUTION_FINISHED.has(e.status)) continue;
+        if (!byRule.has(e.ruleId)) byRule.set(e.ruleId, e);
+    }
+    return { done: byRule.size === rules.size ? [...byRule.values()] : null, finished: byRule.size };
+}
+
+/**
  * Check `budgets.json` before anything runs: every scenario names a label and
  * a budget for both shapes, each budget a positive p95 (and a p50 when given,
  * never above its p95); the tolerance is a fraction; the ratio rules name a

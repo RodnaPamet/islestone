@@ -45,7 +45,7 @@ import { Agent, request } from 'undici';
 import WS from 'ws';
 import * as Y from 'yjs';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
+import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, automationSampleDone, summarise, takeSamples, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
  * The seed's password for every account it makes (the owner and each
@@ -331,6 +331,8 @@ async function harnessAutomations(teamId, typeId) {
     return {
         cookie: owner.cookie,
         item: { id: bodyOf(made).id, version: bodyOf(made).version },
+        /** The scenario's own rules: a sample waits for one finished execution of each (`automationSampleDone`). */
+        ruleIds: rules.map((r) => r.id),
         /** Executions already counted, so a sample counts only its own. */
         seen: new Set(),
         remove: async () => {
@@ -850,12 +852,15 @@ function scenarioRunners(w) {
             return { ok: r.status === 201 && !problem, status: r.status, ms: r.ms, problem };
         },
         // Automations (5.1d; the map's "an item update with ten matching rules, to the last execution's end"): the
-        // item's title changed as the owner, then the execution log read until the update's ten executions have
-        // finished. The dispatch and the executions run in the worker, after the write's commit.
+        // item's title changed as the owner, then the execution log read until each of the scenario's ten rules
+        // has finished its execution for the update (the seed's workspace rules run on it too, and are not
+        // counted). The dispatch and the executions run in the worker, after the write's commit. It is the first
+        // write: the writes after it emit thousands of events into a workspace with the seed's rules, which the
+        // worker is still running long after (and which spend the workspace's hourly execution limit, decision
+        // 622), so a sample taken behind them measures that queue, not the dispatch.
         'automation-dispatch': async (run) => {
             const a = w.automations;
             if (!a) return { ok: false, status: 'error', ms: NaN, problem: 'the harness made no automation rules' };
-            const FINISHED = new Set(['SUCCEEDED', 'FAILED', 'SKIPPED', 'CANCELLED', 'TIMED_OUT']);
             const started = performance.now();
             const r = await call('PATCH', api(`/work-items/${a.item.id}`), { body: { title: `Perf harness automation item ${run}` }, headers: { cookie: a.cookie, 'if-match': `"${a.item.version}"` } });
             if (!isOk(r.status)) return { ok: false, status: r.status, ms: NaN, problem: null };
@@ -864,15 +869,16 @@ function scenarioRunners(w) {
             for (;;) {
                 const log = await call('GET', api('/automation-executions?limit=50'), { headers: { cookie: a.cookie } });
                 if (!isOk(log.status)) return { ok: false, status: log.status, ms: NaN, problem: 'the execution log did not answer' };
-                const mine = (bodyOf(log).items ?? []).filter((e) => e.entityId === a.item.id && !a.seen.has(e.id));
-                const done = mine.filter((e) => FINISHED.has(e.status));
-                if (done.length >= AUTOMATION_RULES) {
+                const { done, finished } = automationSampleDone(bodyOf(log).items ?? [], { itemId: a.item.id, ruleIds: a.ruleIds, seen: a.seen });
+                if (done) {
                     const ms = performance.now() - started;
                     for (const e of done) a.seen.add(e.id);
                     const failed = done.find((e) => e.status !== 'SUCCEEDED');
                     return { ok: !failed, status: 200, ms, problem: failed ? `an execution ended ${failed.status} (${failed.failureReason ?? 'no reason'})` : null };
                 }
-                if (Date.now() > until) return { ok: false, status: 'error', ms: NaN, problem: `${done.length} of ${AUTOMATION_RULES} executions finished in 30 s (is the worker running?)` };
+                // Not finished in 30 s: every later sample would wait on the same worker, so the
+                // scenario stops here (`takeSamples`) and the run fails for the samples it did not take.
+                if (Date.now() > until) return { ok: false, status: 'error', ms: NaN, problem: `${finished} of ${AUTOMATION_RULES} rules' executions finished in 30 s (is the worker running, or its queue behind?)`, stop: true };
                 await new Promise((resolve) => setTimeout(resolve, 10));
             }
         },
@@ -983,31 +989,13 @@ function scenarioRunners(w) {
     };
 }
 
-/** Warm a scenario, then take its samples one after another. */
+/** Warm a scenario, then take its samples one after another (`takeSamples`: a sample that says `stop` ends it). */
 async function measure(id, runner, scenario) {
     const samples = samplesOverride ?? scenario.samples ?? budgets.samples;
     const warmup = warmupOverride ?? scenario.warmup ?? budgets.warmup;
-    let run = 0;
-    for (let i = 0; i < warmup; i++) await runner(run++);
-    const times = [];
-    const statuses = {};
-    const problemSet = new Set();
-    let ok = 0;
-    for (let i = 0; i < samples; i++) {
-        let s;
-        try {
-            s = await runner(run++);
-        } catch (err) {
-            s = { ok: false, status: 'error', ms: NaN, problem: String(err?.message ?? err).slice(0, 200) };
-        }
-        statuses[s.status] = (statuses[s.status] ?? 0) + 1;
-        if (s.problem) problemSet.add(s.problem);
-        if (s.ok) {
-            ok++;
-            times.push(s.ms);
-        }
-    }
-    return { samples, warmup, ok, statuses, problems: [...problemSet], summary: summarise(times) };
+    const { times, stopped, ...taken } = await takeSamples(runner, { samples, warmup });
+    if (stopped) process.stderr.write(`perf: ${id} stopped: ${taken.problems.join('; ')}\n`);
+    return { ...taken, summary: summarise(times) };
 }
 
 async function runApi(world, writes) {
