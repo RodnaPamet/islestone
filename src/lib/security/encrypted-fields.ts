@@ -213,6 +213,13 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     ImportStagedEntity: ['payloadEncrypted'],
     ImportedChange: ['changeEncrypted'],
     ImportPersonMatch: ['displayNameEncrypted'],
+    // Chat connections (sub-phase 5.4a; docs/porting/maps/5.4.md, "Privacy,
+    // audit and encryption"; owner decisions 700 and 701): the Slack bot token,
+    // a long-lived secret never rendered, logged or audited, NULL once Slack
+    // says the app was removed; and the Slack workspace's name as Slack gave it
+    // at install, shown in Settings → Chat. Both CHECKed to a ciphertext shape
+    // (migration 20270127120100_chat), both re-wrapped by the key rotations.
+    ChatConnection: ['nameEncrypted', 'tokenEncrypted'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

@@ -45,6 +45,7 @@ import {
     COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
 } from '@/app-layer/notifications/comment-email';
 import { IMPORT_NOTIFICATION_COPY } from '@/app-layer/notifications/import';
+import { CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE, CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE } from '@/app-layer/notifications/chat';
 import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
@@ -102,6 +103,8 @@ describe('the in-app type catalogue', () => {
             { type: COMMENT_NOT_POSTED_NOTIFICATION_TYPE, title: COMMENT_NOT_POSTED_NOTIFICATION_TITLE },
             // Sub-phase 5.5a: an import ended, completed or failed (decision 734).
             ...Object.entries(IMPORT_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
+            // Sub-phase 5.4a: a Slack connection stopped at Slack's side.
+            { type: CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE, title: CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE },
         ]);
     });
 
@@ -130,6 +133,7 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/automation.ts',
             'src/app-layer/notifications/api-key.ts',
             'src/app-layer/notifications/import.ts',
+            'src/app-layer/notifications/chat.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
         }

@@ -1,0 +1,70 @@
+// ─────────────────────────────────────────────────────────────────
+//  Slack (sub-phase 5.4a; docs/porting/maps/5.4.md, "Connecting", "Linking a
+//  chat account" and "The model"; ADR 0022; owner decisions 698 to 709).
+//  Written fresh for Islestone. Microsoft Teams is not modelled here
+//  (decision 702, issue #223); chat channels are 5.4b's.
+// ─────────────────────────────────────────────────────────────────
+
+/// One workspace's link to one Slack workspace (ADR 0006 "Chat connection"),
+/// made by an Owner or Admin through Slack's install flow (decisions 700,
+/// 701 and 703). The bot token is a long-lived token from a workspace-level
+/// install, encrypted under the workspace's key (manifest), present while
+/// CONNECTED, gone once Slack stopped it, kept while DISCONNECTING only until
+/// the teardown has used it (CHECK). One Slack team belongs to one workspace: the
+/// unique index on `provider` and `providerWorkspaceId` spans workspaces
+/// (the precedent of `IntakeInboundEmail`'s global `svixId`).
+model ChatConnection {
+  id                  String                    @id @default(cuid())
+  tenantId            String
+  provider            ChatProvider
+  /// Slack's team id (`T…`), a plaintext identifier (CHECKed shape).
+  providerWorkspaceId String
+  /// ENCRYPTED (manifest): the Slack workspace's name, shown in Settings → Chat.
+  nameEncrypted       String
+  /// ENCRYPTED (manifest): the bot token (`xoxb-…`); NULL once stopped or disconnecting.
+  tokenEncrypted      String?
+  /// What Slack granted, which may be narrower than asked.
+  grantedScopes       String[]
+  state               ChatConnectionState       @default(CONNECTED)
+  stopReason          ChatConnectionStopReason?
+  /// Actor stamp, no FK.
+  connectedByUserId   String
+  /// The last verified request from the provider for this connection.
+  lastReceivedAt      DateTime?
+  version             Int                       @default(1)
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  identities ChatIdentity[]
+
+  @@unique([provider, providerWorkspaceId])
+  @@unique([id, tenantId])
+  @@index([tenantId, state])
+}
+
+/// A member's own Slack user, linked by the member signing in with Slack
+/// (ADR 0006 "Linked chat account"; decisions 704 and 705). Every act from
+/// Slack runs as this member, re-read on the act. Only the provider's user id
+/// is kept: no token, address, name or profile. One link per member and
+/// connection, and one member per Slack user of a connection. It goes with
+/// the connection and with the membership (both cascade).
+model ChatIdentity {
+  id             String    @id @default(cuid())
+  tenantId       String
+  connectionId   String
+  userId         String
+  /// Slack's user id (`U…` or `W…`), a plaintext identifier (CHECKed shape).
+  providerUserId String
+  linkedAt       DateTime  @default(now())
+  lastActedAt    DateTime?
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection ChatConnection   @relation(fields: [connectionId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  membership TenantMembership @relation("ChatIdentityMember", fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@unique([connectionId, providerUserId])
+  @@unique([connectionId, userId])
+  @@index([tenantId, userId])
+  @@index([tenantId, connectionId, linkedAt])
+}

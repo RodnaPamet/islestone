@@ -89,6 +89,16 @@ export interface RequestContext {
      * the address itself. Absent for every other context.
      */
     emailReply?: { addressId: string; inboundId: string };
+
+    /**
+     * Set only on the linked member's context a Slack act runs under
+     * (sub-phase 5.4a; decisions 704 and 707): the chat connection and the
+     * member's linked account. Every audit entry the act writes carries
+     * `via: 'slack'` and the two ids (`withChatActStamp`); never a Slack
+     * user's, channel's or message's id or text. Absent for every other
+     * context.
+     */
+    chatAct?: { provider: 'slack'; connectionId: string; identityId: string };
 }
 
 /** What an automation execution's context carries (decisions 617 and 621). */

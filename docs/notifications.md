@@ -543,6 +543,29 @@ in place of the watched-item bell for that comment (decision 755), and every
 refusal of the member's own reply but a throttled one rings
 `EMAIL_COMMENT_NOT_POSTED` (decision 757).
 
+## Slack (5.4a)
+
+Owner decision 703 ([docs/chat.md](chat.md); ADR 0022). One bell type,
+`CHAT_CONNECTION_STOPPED`, added in its own migration
+(`20270127120000_notification_type_chat_connection_stopped`); its writer is
+`createChatConnectionStoppedNotifications`
+(`src/app-layer/notifications/chat.ts`), which asks `isInAppTypeEnabled`
+first.
+
+- **`CHAT_CONNECTION_STOPPED`**, "Slack disconnected": Slack stopped a
+  connection (the app uninstalled, its token revoked, or a call refused for
+  its credential), to the ACTIVE holders of `integrations.manage` (at most
+  50), rung after the commit that moves the connection to Stopped in Slack;
+  one row a connection, stop and person. It says why, links to Settings →
+  Chat, and names no Slack workspace, person or channel. **In-app only**:
+  `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types`
+  (re-created in `20270127120100_chat`). A person's own Disconnect rings
+  nobody.
+
+No act from Slack writes a bell of its own: a work item created from Slack
+rings what any create rings (`emitCreatedItemBells`), as the member who made
+it.
+
 ## Retention (2.7c)
 
 Owner decision 135. The nightly `notification-purge` (03:10 UTC) deletes, per

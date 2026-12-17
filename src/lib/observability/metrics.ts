@@ -1284,3 +1284,30 @@ export function recordApiKeyRefusal(reason: string): void {
     }
     _apiKeyRefusals.add(1, { reason });
 }
+
+// ─── Slack (sub-phase 5.4a; docs/chat.md) ─────────────────────────────
+
+let _chatReceived: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _chatActs: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+
+/** A verified request from Slack, by kind and what became of it (never a workspace or a person). */
+export function recordChatReceived(attrs: {
+    kind: 'event' | 'interaction' | 'command' | 'options';
+    outcome: 'accepted' | 'duplicate' | 'ignored' | 'unknown_workspace' | 'not_connected' | 'refused';
+}): void {
+    if (!_chatReceived) {
+        _chatReceived = getMeter().createCounter('chat.received', { description: 'Verified requests from Slack, by kind and outcome', unit: '1' });
+    }
+    _chatReceived.add(1, { provider: 'slack', ...attrs });
+}
+
+/** A person's act from Slack, by act and outcome. */
+export function recordChatAct(attrs: {
+    act: 'open_create' | 'create' | 'preview' | 'link_prompt' | 'help';
+    outcome: 'done' | 'not_linked' | 'refused' | 'busy' | 'failed' | 'skipped';
+}): void {
+    if (!_chatActs) {
+        _chatActs = getMeter().createCounter('chat.acts', { description: 'Acts from Slack, by act and outcome', unit: '1' });
+    }
+    _chatActs.add(1, { provider: 'slack', ...attrs });
+}

@@ -113,6 +113,22 @@ async function refuseUnsafeProductionStart(env: ServerEnv): Promise<void> {
         process.exit(1);
     }
 
+    // ── Sub-phase 5.4a: Slack opened needs the deployment's Slack app ──
+    const { checkProductionSlack } = await import('@/lib/security/startup-chat-check');
+    const slack = checkProductionSlack({
+        NODE_ENV: env.NODE_ENV,
+        NEXT_TEST_MODE: env.NEXT_TEST_MODE,
+        CHAT_SLACK: env.CHAT_SLACK,
+        SLACK_APP_ID: env.SLACK_APP_ID,
+        SLACK_CLIENT_ID: env.SLACK_CLIENT_ID,
+        SLACK_CLIENT_SECRET: env.SLACK_CLIENT_SECRET,
+        SLACK_SIGNING_SECRET: env.SLACK_SIGNING_SECRET,
+    });
+    if (!slack.ok) {
+        console.error('[startup] FATAL: ' + slack.reason);
+        process.exit(1);
+    }
+
     // ── Roadmap 3.3b: calendar sync opened needs a sign-in app pair ──
     const { checkProductionCalendarSync } = await import('@/lib/security/startup-calendar-sync-check');
     const calendarSync = checkProductionCalendarSync({

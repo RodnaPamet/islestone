@@ -215,10 +215,14 @@ export type FixtureName =
     | 'checkedImport'
     | 'importingImport'
     | 'stoppedImport'
-    | 'completedImport';
+    | 'completedImport'
+    | 'slackOn'
+    | 'chatConnection'
+    | 'ownChatIdentity'
+    | 'othersChatIdentity';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
-export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations';
+export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations' | 'chat';
 
 export interface MatrixRow {
     /** Relative to `src/app/api/t/[tenantSlug]/`. */
@@ -1413,6 +1417,29 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         },
         { route: 'webhook-deliveries/[deliveryId]/route.ts', method: 'GET', key: 'integrations.manage', subject: 'a delivery', fixture: 'failedDelivery', expect: ADMIN },
         { route: 'webhook-deliveries/[deliveryId]/send-again/route.ts', method: 'POST', key: 'integrations.manage', subject: 'a delivery sent again', fixture: 'failedDelivery', body: () => ({}), expect: ADMIN },
+    ],
+    // Sub-phase 5.4a (ADR 0022; owner decisions 703 to 705): Settings → Chat under integrations.manage
+    // (Owners and Admins); a member's own linked accounts under work_items.view (Viewers too, a guest nothing);
+    // another member's link removed only under integrations.manage, asked in the usecase and audited.
+    chat: [
+        { route: 'chat/connections/route.ts', method: 'GET', key: 'integrations.manage', subject: "the workspace's chat connections", fixture: 'chatConnection', reveals: (s) => s.connectionId!, expect: ADMIN },
+        { route: 'chat/connections/slack/route.ts', method: 'POST', key: 'integrations.manage', subject: '"Connect Slack" started', fixture: 'slackOn', expect: ADMIN },
+        { route: 'chat/connections/[connectionId]/route.ts', method: 'GET', key: 'integrations.manage', subject: 'a chat connection', fixture: 'chatConnection', expect: ADMIN },
+        { route: 'chat/connections/[connectionId]/route.ts', method: 'DELETE', key: 'integrations.manage', subject: 'a chat connection disconnected', fixture: 'chatConnection', expect: ADMIN },
+        {
+            route: 'chat/connections/[connectionId]/identities/route.ts', method: 'GET', key: 'integrations.manage', subject: "a chat connection's linked accounts",
+            fixture: 'othersChatIdentity', reveals: (s) => s.identityId!, expect: ADMIN,
+        },
+        { route: 'chat/identities/route.ts', method: 'GET', key: 'work_items.view', subject: "the caller's linked chat accounts", fixture: 'chatConnection', reveals: (s) => s.connectionId!, expect: READ },
+        {
+            route: 'chat/identities/link/route.ts', method: 'POST', key: 'work_items.view', subject: '"Link" started for a connected Slack workspace', fixture: 'chatConnection',
+            body: (s) => ({ connectionId: s.connectionId }), expect: READ,
+        },
+        { route: 'chat/identities/[identityId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "the caller's own linked chat account", fixture: 'ownChatIdentity', expect: READ },
+        {
+            route: 'chat/identities/[identityId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "another member's linked chat account", fixture: 'othersChatIdentity',
+            expect: c('ok', 'ok', 'refused', 'refused', g('denied'), 'refused', 'refused'),
+        },
     ],
 };
 

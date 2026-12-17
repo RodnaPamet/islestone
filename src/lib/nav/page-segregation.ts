@@ -126,6 +126,9 @@ export const SUBPAGES: readonly string[] = [
     // Sub-phase 5.2c: the workspace's webhooks, and a webhook's delivery log.
     '/settings/webhooks',
     '/settings/webhooks/[webhookId]',
+    // Sub-phase 5.4a: Settings → Chat, and a member's own linked chat accounts.
+    '/settings/chat',
+    '/account/chat',
     '/projects/[projectKey]/recipient-lists',
     // Sub-phase 3.2b (decision 221): a goal's page, and an initiative's page.
     '/roadmap/goals/[goalId]',

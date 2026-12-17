@@ -21,8 +21,10 @@ import { mayImport } from '@/app-layer/policies/import.policies';
 import { isImportOpen } from '@/lib/import/switch';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
 import { webhookAffordances } from '@/app-layer/policies/webhook.policies';
+import { chatAffordances } from '@/app-layer/policies/chat.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
 import type { WebhookAffordances } from '@/lib/webhooks/types';
+import type { ChatAffordances } from '@/lib/chat/types';
 import type { WorkloadAffordances } from '@/lib/workload/types';
 import type { GoalAffordances } from '@/lib/goals/types';
 import { notFound } from 'next/navigation';
@@ -63,6 +65,8 @@ export async function settingsPageAccess(
     webhooks: WebhookAffordances;
     /** Settings → Import (5.5a): whether imports are open here, and whether the caller may run one (`admin.manage`, a person). */
     imports: { open: boolean; start: boolean };
+    /** Settings → Chat (5.4a, `integrations.manage`; connect and disconnect a signed-in person's). */
+    chat: ChatAffordances;
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -105,5 +109,7 @@ export async function settingsPageAccess(
         webhooks: webhookAffordances(ctx),
         // Settings → Import (5.5a): the operator's switch and the usecases' own predicate.
         imports: { open: isImportOpen(), start: mayImport(ctx) },
+        // Settings → Chat (5.4a): the usecases' own predicates.
+        chat: chatAffordances(ctx),
     };
 }

@@ -13,7 +13,7 @@
 import messages from '../../../messages/en.json';
 import type { ElectricalTranslator } from '@/components/canvas/electrical/table-words';
 
-import { catalogueTranslator } from './catalogue-format';
+import { catalogueTranslator } from '@/lib/i18n/catalogue-format';
 
 /** The document's language: the catalogue's. */
 export const PACK_PDF_LANG = 'en';

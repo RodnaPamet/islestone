@@ -1,7 +1,7 @@
 /**
  * The documentation pack and its PDF (sub-phase 4.6g; owner decisions 408 and
  * 417; `src/lib/electrical/pack.ts`, `src/lib/pdf/electrical-pack-document.ts`,
- * `src/lib/pdf/electrical-drawing.ts`, `src/lib/pdf/catalogue-format.ts`).
+ * `src/lib/pdf/electrical-drawing.ts`, `src/lib/i18n/catalogue-format.ts`).
  *
  *   - the pack reads the drawing's records alone: the system data as sums of
  *     the values typed (partial when a symbol lacks one), each section's
@@ -39,7 +39,7 @@ import {
     planPackUnderlays,
     type PackUnderlayFile,
 } from '@/lib/electrical/pack';
-import { catalogueTranslator, formatMessage } from '@/lib/pdf/catalogue-format';
+import { catalogueTranslator, formatMessage } from '@/lib/i18n/catalogue-format';
 import { drawElectricalDrawing, drawingBounds, placeDrawingShapes, underlayPixelSizes } from '@/lib/pdf/electrical-drawing';
 import { drawElectricalPackPdf, drawingWords, type ElectricalPackPdfModel } from '@/lib/pdf/electrical-pack-document';
 import { electricalPackTranslator } from '@/lib/pdf/electrical-pack-labels';

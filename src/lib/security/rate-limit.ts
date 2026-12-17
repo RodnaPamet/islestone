@@ -394,6 +394,17 @@ export const INTAKE_EMAIL_WEBHOOK_LIMIT: RateLimitConfig = {
 };
 
 /**
+ * Slack's receivers (sub-phase 5.4a): 1,200 per minute per IP, a containment
+ * bound in front of the signature check (`acceptSlackRequest`). Slack sends
+ * every workspace's events, interactions and commands from shared
+ * addresses, so the bound is wide; it only stops a flood of unsigned bodies.
+ */
+export const CHAT_SLACK_RECEIVER_LIMIT: RateLimitConfig = {
+    maxAttempts: 1200,
+    windowMs: 60 * 1000,
+};
+
+/**
  * A requester confirming their address (sub-phase 2.6b): 10 per minute per
  * IP. The token is 256 bits, so guessing is not the threat; the limit keeps
  * each attempt from being free.

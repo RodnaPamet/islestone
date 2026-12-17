@@ -1706,6 +1706,53 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'work_items.view',
         note: "An item's imported changes (its Activity's history from the source) and its source key, with the item's visibility.",
     },
+    // ── Slack (sub-phase 5.4a; ADR 0022; owner decisions 703 to 705) ──
+    // Settings → Chat: integrations.manage; connect and disconnect are a
+    // person's acts (the usecase refuses an API key, an agent and a job).
+    // A member's own links: work_items.view; another's link removed only
+    // under integrations.manage, asked in the usecase.
+    {
+        path: new RegExp(`^${T}\\/chat\\/connections$`),
+        methods: ['GET'],
+        permission: 'integrations.manage',
+        note: "The workspace's chat connections with their linked-account counts.",
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/connections\\/slack$`),
+        methods: ['POST'],
+        permission: 'integrations.manage',
+        note: '"Connect Slack": Slack\'s install URL and the sealed state (a person; decision 703).',
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/connections\\/[^\\/]+$`),
+        methods: ['GET', 'DELETE'],
+        permission: 'integrations.manage',
+        note: 'One chat connection, and "Disconnect" (the teardown: apps.uninstall, then the token and rows).',
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/connections\\/[^\\/]+\\/identities$`),
+        methods: ['GET'],
+        permission: 'integrations.manage',
+        note: "A connection's linked accounts, named by the member's name in Islestone.",
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/identities$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "The caller's own linked chat accounts (decision 704).",
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/identities\\/link$`),
+        methods: ['POST'],
+        permission: 'work_items.view',
+        note: '"Link": Sign in with Slack\'s URL and the sealed state (a person; decision 704).',
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/identities\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'work_items.view',
+        note: '"Unlink": one\'s own; another member\'s under integrations.manage, asked in the usecase (decision 705).',
+    },
     // ── Dashboards (sub-phase 3.6d; owner decisions 326 to 329) ──────
     // analytics.view on every route; the usecase asks analytics.share for a shared
     // dashboard and admits only its creator to change one (audited when refused).

@@ -105,6 +105,13 @@ x-runtime-env: &runtime-env
   IMPORTS: "${IMPORTS:-}"
   INTAKE_EMAIL: "${INTAKE_EMAIL:-}"
   EMAIL_COMMENTS: "${EMAIL_COMMENTS:-}"
+  # Slack (5.4a, ADR 0022): 1 opens it, empty keeps it closed; the deployment's
+  # Slack app (deploy/slack/app-manifest.yml). The worker calls Slack too.
+  CHAT_SLACK: "${CHAT_SLACK:-}"
+  SLACK_APP_ID: "${SLACK_APP_ID:-}"
+  SLACK_CLIENT_ID: "${SLACK_CLIENT_ID:-}"
+  SLACK_CLIENT_SECRET: "${SLACK_CLIENT_SECRET:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)
+  SLACK_SIGNING_SECRET: "${SLACK_SIGNING_SECRET:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)
   INTAKE_EMAIL_DOMAIN: "${INTAKE_EMAIL_DOMAIN:-}"
   RESEND_API_KEY: "${RESEND_API_KEY:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)
   RESEND_WEBHOOK_SECRET: "${RESEND_WEBHOOK_SECRET:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)

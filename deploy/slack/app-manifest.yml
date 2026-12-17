@@ -1,0 +1,53 @@
+# Islestone's Slack app (sub-phase 5.4a; ADR 0022; owner decision 700):
+# one app per deployment, receiving over HTTP, publicly distributed and not
+# listed in the Marketplace. Create it from this manifest (Slack's "Create an
+# app" → "From an app manifest"), replacing islestone.cloud with the
+# deployment's host where it differs, then copy its app id, client id, client
+# secret and signing secret into .env.prod (docs/deployment.md, "Chat").
+display_information:
+  name: Islestone
+  description: Create work items from messages and preview links to work items.
+features:
+  bot_user:
+    display_name: Islestone
+    always_online: false
+  shortcuts:
+    - name: Create work item
+      type: message
+      callback_id: create_work_item
+      description: Create an Islestone work item from this message
+  slash_commands:
+    - command: /islestone
+      url: https://islestone.cloud/api/chat/slack/commands
+      description: Create a work item, or link your Islestone account
+      usage_hint: new <title> | link | help
+      should_escape: false
+  unfurl_domains:
+    - islestone.cloud
+oauth_config:
+  redirect_urls:
+    - https://islestone.cloud/api/integrations/chat/slack/callback
+    - https://islestone.cloud/api/integrations/chat/slack/identity-callback
+  scopes:
+    bot:
+      - commands
+      - chat:write
+      - links:read
+      - links:write
+      - users:read
+      - channels:read
+      - groups:read
+settings:
+  event_subscriptions:
+    request_url: https://islestone.cloud/api/chat/slack/events
+    bot_events:
+      - link_shared
+      - app_uninstalled
+      - tokens_revoked
+  interactivity:
+    is_enabled: true
+    request_url: https://islestone.cloud/api/chat/slack/interactions
+    message_menu_options_url: https://islestone.cloud/api/chat/slack/options
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

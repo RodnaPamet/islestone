@@ -249,6 +249,45 @@ export const env = createEnv({
                     message: `EMAIL_COMMENTS=1 needs ${missing.join(' and ')}: without them a reply can neither be verified nor fetched.`,
                 });
             }),
+        // ─── Slack (sub-phase 5.4a; ADR 0022; docs/chat.md) ───────────
+        /**
+         * Slack's deployment switch (sub-phase 5.4a; the map's "The switches
+         * and the gate"): `1` opens, `0` closes, unset is closed in production
+         * and open elsewhere (`isSlackOpen`, src/lib/chat/switch.ts), as
+         * `CALENDAR_SYNC` and `INTAKE_EMAIL` are. Closed, every Slack route,
+         * receiver and callback answers 404 before anything is read, and its
+         * jobs do nothing. Opened in production, the Slack app's four values
+         * below are required: refused here and again at startup
+         * (src/lib/security/startup-chat-check.ts).
+         */
+        CHAT_SLACK: z
+            .enum(['0', '1'])
+            .optional()
+            .superRefine((val, ctx) => {
+                if (process.env.NODE_ENV !== 'production') return;
+                if (process.env.NEXT_TEST_MODE === '1') return;
+                if (val !== '1') return;
+                const missing = ['SLACK_APP_ID', 'SLACK_CLIENT_ID', 'SLACK_CLIENT_SECRET', 'SLACK_SIGNING_SECRET'].filter((key) => !process.env[key]);
+                if (missing.length === 0) return;
+                ctx.addIssue({
+                    code: 'custom',
+                    message: `CHAT_SLACK=1 needs ${missing.join(', ')}: the deployment's Slack app (deploy/slack/app-manifest.yml).`,
+                });
+            }),
+        /** The deployment's Slack app's id (`A…`, 5.4a): checked against an install's `app_id`. */
+        SLACK_APP_ID: z
+            .string()
+            .regex(/^A[A-Z0-9]{2,30}$/)
+            .optional(),
+        /** The Slack app's OAuth client id (5.4a): the install and Sign in with Slack. */
+        SLACK_CLIENT_ID: z
+            .string()
+            .regex(/^[0-9]+\.[0-9]+$/)
+            .optional(),
+        /** The Slack app's OAuth client secret (5.4a). */
+        SLACK_CLIENT_SECRET: z.string().min(16).optional(),
+        /** The Slack app's signing secret (5.4a): verifies every request Slack sends (`X-Slack-Signature`). */
+        SLACK_SIGNING_SECRET: z.string().min(16).optional(),
         // ─── Files (sub-phase 4.4a; ADR 0017; docs/files.md) ─────────
         /**
          * Where stored files live (owner decision 449): `s3` (an S3-compatible
@@ -636,6 +675,11 @@ export const env = createEnv({
         IMPORTS: process.env.IMPORTS,
         INTAKE_EMAIL: process.env.INTAKE_EMAIL,
         EMAIL_COMMENTS: process.env.EMAIL_COMMENTS,
+        CHAT_SLACK: process.env.CHAT_SLACK,
+        SLACK_APP_ID: process.env.SLACK_APP_ID,
+        SLACK_CLIENT_ID: process.env.SLACK_CLIENT_ID,
+        SLACK_CLIENT_SECRET: process.env.SLACK_CLIENT_SECRET,
+        SLACK_SIGNING_SECRET: process.env.SLACK_SIGNING_SECRET,
         STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
         FILE_STORAGE_PATH: process.env.FILE_STORAGE_PATH,
         FILE_STORAGE_LOCAL_IN_PRODUCTION: process.env.FILE_STORAGE_LOCAL_IN_PRODUCTION,

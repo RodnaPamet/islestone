@@ -35,6 +35,13 @@ const AUTOMATION_STAMP = {
      */
     emailCommentAddressId: z.string().min(1).optional(),
     inboundCommentEmailId: z.string().min(1).optional(),
+    /**
+     * The chat act stamp (sub-phase 5.4a, decisions 704 and 707): a Slack act
+     * run as its linked member carries `via: 'slack'`, the chat connection's
+     * id and the linked account's id, never a Slack id or text.
+     */
+    chatConnectionId: z.string().min(1).optional(),
+    chatIdentityId: z.string().min(1).optional(),
 };
 
 // ─── Entity Lifecycle ───────────────────────────────────────────────
@@ -55,7 +62,7 @@ export const EntityLifecycleSchema = z.object({
      * execution; `import`, an import's create, comment or update (5.5a,
      * decision 735), with the import in the entry's metadata.
      */
-    via: z.enum(['calendar', 'automation', 'api_key', 'email', 'import']).optional(),
+    via: z.enum(['calendar', 'automation', 'api_key', 'email', 'import', 'slack']).optional(),
     provider: z.enum(['GOOGLE', 'MICROSOFT']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
@@ -68,7 +75,7 @@ export const StatusChangeSchema = z.object({
     fromStatus: z.string().nullable(),
     toStatus: z.string().min(1),
     reason: z.string().optional(),
-    via: z.enum(['automation', 'api_key', 'email']).optional(),
+    via: z.enum(['automation', 'api_key', 'email', 'slack']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -82,7 +89,7 @@ export const RelationshipSchema = z.object({
     targetEntity: z.string().min(1),
     targetId: z.string().min(1),
     relation: z.string().optional(),
-    via: z.enum(['automation', 'api_key', 'email']).optional(),
+    via: z.enum(['automation', 'api_key', 'email', 'slack']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -94,7 +101,7 @@ export const AccessSchema = z.object({
     targetUserId: z.string().optional(),
     ipAddress: z.string().optional(),
     detail: z.string().optional(),
-    via: z.enum(['automation', 'api_key', 'email']).optional(),
+    via: z.enum(['automation', 'api_key', 'email', 'slack']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -107,7 +114,7 @@ export const DataLifecycleSchema = z.object({
     model: z.string().optional(),
     reason: z.string().optional(),
     graceDays: z.number().int().positive().optional(),
-    via: z.enum(['automation', 'api_key', 'email']).optional(),
+    via: z.enum(['automation', 'api_key', 'email', 'slack']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
