@@ -1,7 +1,9 @@
 /**
  * A canvas end to end (sub-phases 4.2a and 4.2b; `docs/canvas.md`), on an
- * isolated workspace: create a canvas from the workspace's tree, land on it,
- * see the editor load on demand and draw on it; then two people on one
+ * isolated workspace: create a canvas from the workspace's tree and land on
+ * it; on a canvas made through the API (a case of its own, so each fits the
+ * default budget under four workers: issue #220, decision 695), see the
+ * editor load on demand and draw on it; then two people on one
  * canvas see each other's shapes and each other in "Here now", and what they
  * drew is there after a reload; a shape takes a list three deep and keeps it.
  *
@@ -54,9 +56,8 @@ async function invitedMember(browser: Browser, owner: Page, slug: string, reques
 }
 
 test.describe('canvas', () => {
-    test('a canvas opens and takes a shape, and its page asks only the app for anything', async ({ authedPage: page, isolatedTenant, baseURL }) => {
+    test("a canvas is created from the workspace's tree and opens", async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
-        const appOrigin = new URL(baseURL ?? 'http://127.0.0.1:3100').origin;
 
         await page.goto(`/t/${slug}/pages`);
         const main = page.getByRole('main');
@@ -70,8 +71,18 @@ test.describe('canvas', () => {
         const canvas = (await createdResponse.json()) as { id: string; kind: string };
         expect(canvas.kind).toBe('CANVAS');
         await expect(page).toHaveURL(new RegExp(`/t/${slug}/pages/${canvas.id}$`));
+        await expect(page.getByRole('heading', { level: 1, name: 'Planning board' })).toBeVisible();
+    });
 
-        // From here on, record every request the canvas page makes.
+    test('a canvas takes a shape, and its page asks only the app for anything', async ({ authedPage: page, isolatedTenant, baseURL }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const appOrigin = new URL(baseURL ?? 'http://127.0.0.1:3100').origin;
+        const made = await page.request.post(`/api/t/${slug}/pages`, { data: { projectId: null, title: 'Planning board', kind: 'CANVAS' } });
+        expect(made.status()).toBe(201);
+        const canvas = (await made.json()) as { id: string; kind: string };
+        expect(canvas.kind).toBe('CANVAS');
+
+        // Record every request the canvas page makes, from its first load.
         const outside: string[] = [];
         const scripts: string[] = [];
         // Requests still open for the editor's assets: scripts, styles, fonts,
@@ -116,7 +127,7 @@ test.describe('canvas', () => {
         });
         page.on('requestfinished', settle);
         page.on('requestfailed', settle);
-        await page.reload();
+        await page.goto(`/t/${slug}/pages/${canvas.id}`);
         await expect(page.getByRole('heading', { level: 1, name: 'Planning board' })).toBeVisible();
 
         // The editor, loaded on demand once the document synced, empty and editable.

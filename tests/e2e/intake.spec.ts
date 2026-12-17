@@ -1,8 +1,10 @@
 /**
  * Intake end to end (sub-phase 2.6a), on an isolated workspace: turn intake
- * on for a project and build a form in Settings → Intake, send a request
- * through it from the Forms page, find it on the Intake page and accept it,
- * and see the item it became in the project's list with its key. Sub-phase
+ * on for a project and build a form in Settings → Intake; then, with that form
+ * made through the API (issue #220, decision 695: each test fits the default
+ * budget under four workers), send a request through it from the Forms page,
+ * find it on the Intake page and accept it, and see the item it became in the
+ * project's list with its key. Sub-phase
  * 2.6b: someone with no session sends a request through a public form (the
  * page's signed token and its proof-of-work, solved in the real browser under
  * the real Content-Security-Policy), and the owner accepts it. Hardening
@@ -24,7 +26,7 @@ async function seed(api: APIRequestContext, slug: string) {
 }
 
 test.describe('intake', () => {
-    test('build a form, send a request through it, and accept it into the backlog', async ({ authedPage: page, isolatedTenant }) => {
+    test('turn intake on for a project and build a form with one choice in Settings → Intake', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         await seed(page.request, slug);
 
@@ -46,6 +48,18 @@ test.describe('intake', () => {
         expect((await created).status()).toBe(201);
         await expect(builder).toBeHidden();
         await expect(card.getByRole('link', { name: 'Report a problem' })).toBeVisible();
+    });
+
+    test('send a request through a form from the Forms page, and accept it into the backlog', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const { projectId } = await seed(page.request, slug);
+        const base = `/api/t/${slug}`;
+        // The form the Settings test builds, made through the API.
+        expect((await page.request.put(`${base}/projects/${projectId}/intake`, { data: { enabled: true } })).status()).toBe(200);
+        const form = await page.request.post(`${base}/intake/forms`, {
+            data: { projectId, name: 'Report a problem', definition: { fields: [{ id: 'f1', kind: 'SELECT', label: 'Area', required: false, options: ['Billing', 'Search'] }] } },
+        });
+        expect(form.status()).toBe(201);
 
         // Forms: send a request through it.
         await page.goto(`/t/${slug}/forms`);

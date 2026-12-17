@@ -4,6 +4,8 @@
  * item at it from the item's page, finish the item, and see the milestone
  * count it (1 of 1 done) on the milestones page and on its own page, where
  * the item is listed. Then filter the project's list by the milestone.
+ * Two tests since issue #220: the second makes the milestone and aims the
+ * item through the API.
  */
 import type { APIRequestContext } from '@playwright/test';
 
@@ -32,9 +34,9 @@ async function seed(api: APIRequestContext, slug: string) {
 }
 
 test.describe('milestones', () => {
-    test('create a milestone, aim an item at it, finish the item, and read the progress', async ({ authedPage: page, isolatedTenant }) => {
+    test('create a milestone from the project and aim an item at it from its page', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
-        const { doneStateId, item } = await seed(page.request, slug);
+        const { item } = await seed(page.request, slug);
 
         // From the project's page to its milestones, and a new one.
         await page.goto(`/t/${slug}/projects/SUM`);
@@ -59,10 +61,24 @@ test.describe('milestones', () => {
         await page.getByRole('option', { name: 'Base camp' }).click();
         expect((await saved).status()).toBe(200);
         await expect(page.getByRole('combobox', { name: 'Base camp' })).toBeVisible();
+        const aimed = (await (await page.request.get(`/api/t/${slug}/work-items/${item.id}`)).json()) as { milestoneId: string };
+        expect(aimed.milestoneId).toBeTruthy();
+    });
+
+    test('a finished item counts on its milestone, whose page lists it, and the list filters by it', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const { projectId, doneStateId, item } = await seed(page.request, slug);
+        // The milestone and the item aimed at it, through the API.
+        const milestone = await page.request.post(`${base}/projects/${projectId}/milestones`, { data: { name: 'Base camp' } });
+        expect(milestone.status()).toBe(201);
+        const milestoneId = ((await milestone.json()) as { id: string }).id;
+        const aimed = await page.request.put(`${base}/work-items/${item.id}/milestone`, { data: { milestoneId } });
+        expect(aimed.status()).toBe(200);
 
         // Done, through the API (the state picker is 2.3's, tested there).
         const fresh = (await (await page.request.get(`/api/t/${slug}/work-items/${item.id}`)).json()) as { version: number; milestoneId: string };
-        expect(fresh.milestoneId).toBeTruthy();
+        expect(fresh.milestoneId).toBe(milestoneId);
         const done = await page.request.post(`/api/t/${slug}/work-items/${item.id}/state`, {
             data: { stateId: doneStateId },
             headers: { 'If-Match': `"${fresh.version}"` },

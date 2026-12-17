@@ -4,6 +4,8 @@
  * dialog (its sub-items come too), save the project as a template from
  * Settings → Projects, see it in Settings → Project templates, and make a new
  * project from it, which starts with the item template and the starter items.
+ * Two tests since issue #220; the second makes the item template and its item
+ * through the API.
  */
 import type { APIRequestContext } from '@playwright/test';
 
@@ -20,9 +22,9 @@ async function seed(api: APIRequestContext, slug: string) {
 }
 
 test.describe('templates', () => {
-    test('an item template, a work item from it, a project template, and a project from that', async ({ authedPage: page, isolatedTenant }) => {
+    test('an item template on a project, and a work item from it with its sub-items', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
-        const { projectId } = await seed(page.request, slug);
+        await seed(page.request, slug);
         const main = page.getByRole('main');
 
         // The project's item templates.
@@ -52,6 +54,23 @@ test.describe('templates', () => {
         const item = (await itemResponse.json()) as { id: string };
         const subs = (await (await page.request.get(`/api/t/${slug}/work-items/${item.id}/sub-items`)).json()) as { items: Array<{ title: string }> };
         expect(subs.items.map((s) => s.title)).toEqual(['Book a room', 'Send the agenda']);
+    });
+
+    test('a project saved as a template, and a new project made from it with its item template and starter items', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const base = `/api/t/${slug}`;
+        const { projectId } = await seed(page.request, slug);
+        const main = page.getByRole('main');
+        // The Kick-off item template and an item made from it, through the API.
+        const template = await page.request.post(`${base}/projects/${projectId}/work-item-templates`, {
+            data: { name: 'Kick-off', title: 'Kick-off meeting', subItems: [{ title: 'Book a room' }, { title: 'Send the agenda' }] },
+        });
+        expect(template.status()).toBe(201);
+        const templateId = ((await template.json()) as { id: string }).id;
+        // The create dialog sends the first type with the template: so does this.
+        const types = (await (await page.request.get(`${base}/work-item-types`)).json()) as Array<{ id: string }>;
+        const fromTemplate = await page.request.post(`${base}/work-items`, { data: { projectId, templateId, typeId: types[0].id } });
+        expect(fromTemplate.status(), await fromTemplate.text()).toBe(201);
 
         // Save the project as a template, with its open items.
         await page.goto(`/t/${slug}/settings/projects`);

@@ -3,7 +3,9 @@
  * open it from the sidebar, start a rule from a template, create it in the
  * builder, find it in the Rules tab and open its sheet, test it (a dry run
  * that writes nothing), and find the Execution log and Analytics tabs.
- * Archiving goes through the undo toast. The flow view (5.1c): two rules as
+ * Archiving goes through the undo toast, in a case of its own on a rule made
+ * through the API (issue #220, decision 695: each case fits the default
+ * budget under four workers). The flow view (5.1c): two rules as
  * cards with React Flow's attribution, a Next rule set by dragging an arrow,
  * and a loop refused on the arrow without a write.
  *
@@ -38,6 +40,16 @@ test.describe('automations', () => {
         await expect(sheet.getByText('Nothing was written.')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(main.getByTestId('automation-rules-table').getByRole('button', { name: 'Tell the assignee about new comments' })).toBeVisible();
+    });
+
+    test('the Execution log and Analytics tabs, and a rule archived through the undo toast', async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        const made = await page.request.post(`/api/t/${slug}/automation-rules`, {
+            data: { name: 'Tell the assignee about new comments', triggerEvent: 'COMMENT_ADDED', actionType: 'NOTIFY', actionConfig: { words: 'A comment', roles: ['ASSIGNEE'] } },
+        });
+        expect(made.status()).toBe(201);
+        await page.goto(`/t/${slug}/automations`);
+        const main = page.getByRole('main');
 
         // The other two tabs.
         await main.getByRole('link', { name: 'Execution log' }).click();
@@ -50,7 +62,11 @@ test.describe('automations', () => {
         await page.goto(`/t/${slug}/automations`);
         await page.getByRole('main').getByTestId('automation-rules-table').getByRole('button', { name: 'Tell the assignee about new comments' }).click();
         const archived = page.waitForResponse((r) => /\/automation-rules\/[^/]+$/.test(r.url()) && r.request().method() === 'DELETE', { timeout: 15_000 });
+        // The browser's clock runs the toast's time out rather than waiting it.
+        await page.clock.install();
         await page.getByTestId('automation-rule-sheet').getByRole('button', { name: 'Archive' }).click();
+        await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
+        await page.clock.fastForward(5_500);
         expect((await archived).status()).toBe(200);
     });
 

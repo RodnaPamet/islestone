@@ -7,12 +7,13 @@
  * and opens the workspace's notification settings from Settings.
  *
  * The item is made over HTTP (the Inbox is under test, not the create path).
+ * Two tests since issue #220: the Inbox, then preferences and settings.
  * Written fresh for Islestone.
  */
 import { expect, test } from './fixtures';
 
 test.describe('Inbox', () => {
-    test('an assignment reaches the Inbox, is marked Done, and preferences and settings hold', async ({ authedPage: page, isolatedTenant }) => {
+    test('an assignment reaches the Inbox and is marked Done when the undo window closes', async ({ authedPage: page, isolatedTenant }) => {
         const slug = isolatedTenant.tenantSlug;
         const api = page.request;
         const base = `/api/t/${slug}`;
@@ -30,13 +31,22 @@ test.describe('Inbox', () => {
         await expect(main.getByRole('button', { name: 'Unread (1)' })).toHaveAttribute('aria-pressed', 'true');
         await expect(main.getByText('INB-1 "Read the inbox" is now yours.')).toBeVisible();
 
+        // The page's clock runs the undo window out at once (issue #220).
+        await page.clock.install();
         await main.getByRole('button', { name: 'Mark as done: You were assigned a work item' }).click();
         await expect(main.getByText('Nothing unread. You are all caught up.')).toBeVisible();
         // The write leaves when the undo window closes; the Done tab then holds the row.
-        await page.waitForTimeout(5_500);
+        const marked = page.waitForResponse((r) => /\/notifications\/[^/]+$/.test(new URL(r.url()).pathname) && r.request().method() === 'PATCH');
+        await page.clock.fastForward(5_500);
+        expect((await marked).status()).toBe(200);
         await main.getByRole('button', { name: 'Done', exact: true }).click();
         await expect(main.getByText('INB-1 "Read the inbox" is now yours.')).toBeVisible();
+    });
 
+    test("a kind's bell turned off holds after a reload, and Settings opens the workspace's notification settings", async ({ authedPage: page, isolatedTenant }) => {
+        const slug = isolatedTenant.tenantSlug;
+        await page.goto(`/t/${slug}/inbox`);
+        const main = page.getByRole('main');
         await main.getByRole('link', { name: 'Notification preferences' }).click();
         await page.waitForURL(`**/t/${slug}/inbox/preferences`);
         await expect(main.getByRole('heading', { level: 1, name: 'Notification preferences' })).toBeVisible();

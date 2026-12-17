@@ -104,7 +104,11 @@ later part needs through the API (`checklists.spec.ts`, `work-items.spec.ts`).
 To show an undo toast's window passed without its delete, install the page's
 clock before the delete and run the window out with `page.clock.fastForward`,
 then watch the requests the page made (`work-items.spec.ts`): a fixed sleep
-spends a fifth of the budget.
+spends a fifth of the budget. Decision 695 makes this the rule for every test:
+one that runs over about 20 s in the nightly is split this way, and the 30 s
+default stays. A wait the page's clock cannot shorten stays real: the public
+intake form's token is refused by the server under three seconds old
+(`intake.spec.ts`), and a server's clock is not the browser's.
 
 ## Why not a sibling `playwright.real-auth.config.ts`?
 
