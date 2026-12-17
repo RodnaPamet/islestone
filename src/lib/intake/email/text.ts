@@ -149,24 +149,75 @@ const CUT_AT = [
     /^_{10,}\s*$/,
 ];
 
-/** The text without quoted history and signature. */
-export function stripQuotedHistory(text: string): string {
-    const lines = text.replace(/\r\n?/g, '\n').split('\n');
-    const kept: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]!;
-        const t = line.trim();
-        if (CUT_AT.some((re) => re.test(t))) break;
-        // "On Mon, 3 Feb 2026 at 10:00, Ada Lovelace <ada@example.com>" wrapped onto two lines.
-        if (/^On .{1,200}$/i.test(t) && /wrote:\s*$/i.test((lines[i + 1] ?? '').trim()) && !/wrote:/i.test(t)) break;
-        // An Outlook header block: From: … then Sent:/Date: … within a few lines.
-        if (/^From:\s.+/i.test(t) && lines.slice(i + 1, i + 5).some((l) => /^(Sent|Date):\s/i.test(l.trim()))) break;
-        // The signature delimiter (RFC 3676): "-- " alone.
-        if (line === '-- ' || t === '--') break;
-        if (t.startsWith('>')) continue;
-        kept.push(line.trimEnd());
+/**
+ * What every line a cut, a signature delimiter or a quote starts with: each
+ * pattern above and below begins with one of these, compared in the same
+ * case folding as their `i` flag (ASCII only, no `u` flag). A line starting
+ * with anything else is kept as it is without testing them. Fixed words after
+ * `^`: nothing to backtrack over.
+ */
+const MAY_CUT_OR_QUOTE = /^(?:on |le |am |from:|_{10}|--|>)/i;
+
+/** The `count` lines after the line that ends at `end` (`text[end]` is its LF, or `end` is the text's length). */
+function linesAfter(text: string, end: number, count: number): string[] {
+    const out: string[] = [];
+    let at = end;
+    while (out.length < count && at < text.length) {
+        const lf = text.indexOf('\n', at + 1);
+        out.push(text.slice(at + 1, lf < 0 ? text.length : lf));
+        at = lf < 0 ? text.length : lf;
     }
-    return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    return out;
+}
+
+/**
+ * The text without quoted history and signature. One walk over the lines,
+ * with no array of them (issue #221, decision 683): a line is tested against
+ * the cut patterns only when it can start one, and kept lines are joined as
+ * they are read, a run of blank lines no longer than the last step keeps it.
+ * The version that split the text into lines took 12 ms on 100,000
+ * characters of line breaks; a property holds the two equal.
+ */
+export function stripQuotedHistory(text: string): string {
+    const s = text.replace(/\r\n?/g, '\n');
+    let kept = '';
+    /** How many line breaks `kept` ends with. */
+    let trailingBreaks = 0;
+    let first = true;
+    let start = 0;
+    for (;;) {
+        const lf = s.indexOf('\n', start);
+        const end = lf < 0 ? s.length : lf;
+        const line = s.slice(start, end);
+        const t = line.trim();
+        let quoted = false;
+        if (MAY_CUT_OR_QUOTE.test(t)) {
+            if (CUT_AT.some((re) => re.test(t))) break;
+            // "On Mon, 3 Feb 2026 at 10:00, Ada Lovelace <ada@example.com>" wrapped onto two lines.
+            if (/^On .{1,200}$/i.test(t) && /wrote:\s*$/i.test((linesAfter(s, end, 1)[0] ?? '').trim()) && !/wrote:/i.test(t)) break;
+            // An Outlook header block: From: … then Sent:/Date: … within a few lines.
+            if (/^From:\s.+/i.test(t) && linesAfter(s, end, 4).some((l) => /^(Sent|Date):\s/i.test(l.trim()))) break;
+            // The signature delimiter (RFC 3676): "-- " alone.
+            if (line === '-- ' || t === '--') break;
+            quoted = t.startsWith('>');
+        }
+        if (!quoted) {
+            const value = line.trimEnd();
+            // A blank line after two line breaks only lengthens a run the last step
+            // shortens to two anyway: it is not joined, so a text of line breaks
+            // stays short. The breaks are counted rather than read: reading the end
+            // of a string being joined flattens it, once a line (FC_SEED=899232855).
+            if (first) kept = value;
+            else if (value !== '' || trailingBreaks < 2) {
+                kept = `${kept}\n${value}`;
+                trailingBreaks = value === '' ? trailingBreaks + 1 : 0;
+            }
+            first = false;
+        }
+        if (lf < 0) break;
+        start = lf + 1;
+    }
+    return kept.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export interface AutoReplyHeaders {
