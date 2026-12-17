@@ -48,8 +48,10 @@ acts behind them are audited by their own usecases: `CalendarSyncedEvent`
 `WebhookDeliveryAttempt` (5.2c), and `AutomationExecution` (decision 778:
 each execution's record, claim and settle wrote about four rows; the
 execution log is itself the record, and what an action changes is audited by
-the usecase it runs). `tests/guards/audit-excluded-models.test.ts` holds the
-set.
+the usecase it runs), and comment by email's `EmailCommentAddress` and
+`InboundCommentEmail` (5.4d: an address per member and item, written with
+every comment email, and a row per received reply; the explicit entries say
+more). `tests/guards/audit-excluded-models.test.ts` holds the set.
 
 ## Schema
 

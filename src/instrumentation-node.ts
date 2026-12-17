@@ -99,6 +99,20 @@ async function refuseUnsafeProductionStart(env: ServerEnv): Promise<void> {
         process.exit(1);
     }
 
+    // ── Sub-phase 5.4d: comment by email opened needs the same secrets ──
+    const { checkProductionEmailComments } = await import('@/lib/security/startup-intake-email-check');
+    const emailComments = checkProductionEmailComments({
+        NODE_ENV: env.NODE_ENV,
+        NEXT_TEST_MODE: env.NEXT_TEST_MODE,
+        EMAIL_COMMENTS: env.EMAIL_COMMENTS,
+        RESEND_API_KEY: env.RESEND_API_KEY,
+        RESEND_WEBHOOK_SECRET: env.RESEND_WEBHOOK_SECRET,
+    });
+    if (!emailComments.ok) {
+        console.error('[startup] FATAL: ' + emailComments.reason);
+        process.exit(1);
+    }
+
     // ── Roadmap 3.3b: calendar sync opened needs a sign-in app pair ──
     const { checkProductionCalendarSync } = await import('@/lib/security/startup-calendar-sync-check');
     const calendarSync = checkProductionCalendarSync({

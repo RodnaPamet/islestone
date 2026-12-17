@@ -39,6 +39,12 @@ import { API_KEY_NOTIFICATION_COPY } from '@/app-layer/notifications/api-key';
 import { AUTOMATION_NOTIFICATION_COPY } from '@/app-layer/notifications/automation';
 import { WEBHOOK_HELD_NOTIFICATION_TITLE, WEBHOOK_HELD_NOTIFICATION_TYPE } from '@/app-layer/notifications/webhook';
 import {
+    COMMENTED_NOTIFICATION_TITLE,
+    COMMENTED_NOTIFICATION_TYPE,
+    COMMENT_NOT_POSTED_NOTIFICATION_TITLE,
+    COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
+} from '@/app-layer/notifications/comment-email';
+import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
     CHECKLIST_SIGN_OFF_NOTIFICATION_TITLE,
@@ -90,6 +96,9 @@ describe('the in-app type catalogue', () => {
             // Sub-phase 5.2a: an API key expiring, and one revoked by an admin.
             ...Object.entries(API_KEY_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
             { type: WEBHOOK_HELD_NOTIFICATION_TYPE, title: WEBHOOK_HELD_NOTIFICATION_TITLE },
+            // Sub-phase 5.4d: a comment on a watched item (opt-in) and an emailed reply not posted.
+            { type: COMMENTED_NOTIFICATION_TYPE, title: COMMENTED_NOTIFICATION_TITLE },
+            { type: COMMENT_NOT_POSTED_NOTIFICATION_TYPE, title: COMMENT_NOT_POSTED_NOTIFICATION_TITLE },
         ]);
     });
 
@@ -119,6 +128,11 @@ describe('the in-app type catalogue', () => {
             'src/app-layer/notifications/api-key.ts',
         ]) {
             expect({ file, mutesFirst: checksMuteBeforeWrite(read(file)) }).toEqual({ file, mutesFirst: true });
+        }
+        // comment-email.ts holds two emitters (5.4d): each is held on its own.
+        const commentEmail = fs.readFileSync(path.join(ROOT, 'src/app-layer/notifications/comment-email.ts'), 'utf8');
+        for (const fn of ['createCommentedNotifications', 'createCommentNotPostedNotification']) {
+            expect({ fn, mutesFirst: checksMuteBeforeWrite(codeOf(functionBodyOf(commentEmail, fn))) }).toEqual({ fn, mutesFirst: true });
         }
         // checklist.ts holds two emitters (4.5b, 4.5c): each is held on its own.
         const checklist = fs.readFileSync(path.join(ROOT, 'src/app-layer/notifications/checklist.ts'), 'utf8');

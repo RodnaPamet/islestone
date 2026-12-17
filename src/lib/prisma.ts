@@ -66,6 +66,13 @@ const EXCLUDED_MODELS = new Set([
     // runs, and a person's cancel, "Run again" and the purge by their own
     // `logEvent` entries.
     'AutomationExecution',
+    // Comment by email's rows (5.4d, decided with the map's "Privacy, audit
+    // and encryption", decision 251's precedent): an address per member and
+    // item, written with every comment email, and a row per received reply.
+    // Their explicit entries (the comment's COMMENT_ADDED stamped via email,
+    // COMMENT_EMAIL_POSTED, EMAIL_COMMENTS_PURGED) say more.
+    'EmailCommentAddress',
+    'InboundCommentEmail',
 ]);
 
 /**

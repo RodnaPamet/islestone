@@ -171,6 +171,15 @@ enum NotificationType {
   /// for 3 days with at least 20 deliveries; or its URL refused, or its
   /// project archived): bell only, to the holders of `integrations.manage`.
   WEBHOOK_HELD
+  /// Sub-phase 5.4d (owner decision 714): someone else commented on an item
+  /// you watch. Opt-in: off by default, the bell and the email by
+  /// preference. The bell names who and which item, never the text (decision
+  /// 130); the email carries the comment's text and its Reply-To.
+  WORK_ITEM_COMMENTED
+  /// Sub-phase 5.4d (owner decision 715): your emailed reply to an item was
+  /// not posted. Bell only, never an email (so no loop with an
+  /// auto-responder); never the reply's text.
+  EMAIL_COMMENT_NOT_POSTED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -227,6 +236,11 @@ enum EmailNotificationType {
   /// Sub-phase 5.1a: an automation rule's Notify action mailed at once or in
   /// the digest (decision 624); the rule's name and a link, never item text.
   AUTOMATION_NOTICE
+  /// Sub-phase 5.4d (owner decision 714): someone else commented on an item
+  /// you watch, mailed at once when your preference says so (off by
+  /// default), carrying the comment's text and your comment address as
+  /// Reply-To.
+  WORK_ITEM_COMMENTED
 }
 
 /// A review round's state (sub-phase 2.8a, ADR 0009). PLANNED: steps editable,
@@ -425,6 +439,16 @@ enum IntakeSenderCheck {
 
 /// One inbound email delivery's state (sub-phase 2.6c).
 enum IntakeInboundStatus {
+  PENDING
+  PROCESSED
+  DROPPED
+  FAILED
+}
+
+/// The state of a received reply to a comment address (sub-phase 5.4d):
+/// PENDING until `comment-email-fetch` reads it; PROCESSED when it became a
+/// comment; DROPPED with its code; FAILED when it could not be read.
+enum InboundCommentEmailStatus {
   PENDING
   PROCESSED
   DROPPED

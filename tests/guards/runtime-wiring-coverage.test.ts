@@ -47,6 +47,9 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'intake-email-fetch':
         'One per inbound email delivery: dispatched by receiveInboundEmailEvent behind ' +
         'POST /api/intake/email/resend (sub-phase 2.6c).',
+    'comment-email-fetch':
+        'One per emailed reply to a comment address and attempt: dispatched by receiveCommentEmailEvent behind ' +
+        'POST /api/intake/email/resend and by the 15-minute comment-email-sweep (sub-phase 5.4d).',
     'calendar-sync-connection':
         "One connection's calendar push: dispatched by enqueueConnectionSync from the 15-minute " +
         'calendar-sync-dispatch, the connect callback and enqueueCalendarSync after a change (roadmap 3.3b, decision 233).',

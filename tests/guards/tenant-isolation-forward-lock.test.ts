@@ -154,6 +154,9 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     IntakeFollowUp: 'tests/integration/intake-tables-isolation.test.ts',
     IntakeBlockedSender: 'tests/integration/intake-tables-isolation.test.ts',
     IntakeInboundEmail: 'tests/integration/intake-tables-isolation.test.ts',
+    // Sub-phase 5.4d.
+    EmailCommentAddress: 'tests/integration/comment-email-isolation.test.ts',
+    InboundCommentEmail: 'tests/integration/comment-email-isolation.test.ts',
 };
 
 /** Models proven only structurally, pending a two-tenant test. Empty, and should stay so. */

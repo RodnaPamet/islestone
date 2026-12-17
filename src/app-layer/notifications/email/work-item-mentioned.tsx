@@ -4,12 +4,17 @@
  * a description, when their preference for mentions is IMMEDIATE (owner
  * decisions 128, 130 and 132; the default). It names who mentioned them and
  * the item, and links to it; it never carries the comment's or the
- * description's text (decision 130).
+ * description's text (decision 130). From 5.4d (owner decision 714, which
+ * amends decision 130 for this email) a mention in a COMMENT carries the
+ * comment's text while comment by email is open, with a Reply-To of the
+ * recipient's comment address; a mention in a description still does not.
  *
  * Written fresh for Islestone with react-email.
  */
 import { Button, Section, Text } from '@react-email/components';
 
+import type { SanitizedHtml } from '@/lib/security/sanitized-html';
+import { CommentQuote } from './comment-quote';
 import { EmailLayout, button, paragraph } from './layout';
 import { workItemLabel } from './work-item-assigned';
 
@@ -21,6 +26,10 @@ export interface WorkItemMentionedEmailProps {
     where: 'comment' | 'description';
     workItemTitle: string;
     workItemKey?: string | null;
+    /** A comment mention's sanitised HTML (5.4d); absent for a description, or while comment by email is closed. */
+    commentHtml?: SanitizedHtml;
+    /** Whether the email carries a Reply-To that becomes a comment (5.4d). */
+    replyable?: boolean;
     /** Absolute link to the item (built with `appLink`). */
     link: string;
 }
@@ -47,6 +56,7 @@ export function WorkItemMentionedEmail(props: WorkItemMentionedEmailProps) {
             <Section style={callout}>
                 <Text style={{ ...paragraph, margin: 0, fontWeight: 600 }}>{label}</Text>
             </Section>
+            {props.commentHtml ? <CommentQuote commentHtml={props.commentHtml} replyable={props.replyable === true} /> : null}
             <Button href={props.link} style={button}>
                 Open the work item
             </Button>

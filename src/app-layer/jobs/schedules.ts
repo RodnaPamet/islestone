@@ -16,6 +16,8 @@
  *   - calendar-sync-dispatch:    every 15 min (calendar sync runs and teardowns; 3.3b)
  *   - automation-schedule-sweep: 00:20 in NOTIFICATIONS_TZ (date triggers; 5.1d)
  *   - automation-recurring-sweep: every 15 min, just after each quarter hour (recurring rules; 5.1d)
+ *   - comment-email-sweep:       every 15 min (lost reply fetches queued again; 5.4d)
+ *   - comment-email-purge:       04:25 UTC (replies after 30 days, expired comment addresses; 5.4d)
  *
  * The two key rotations (`key-rotation`, `tenant-dek-rotation`) are started by
  * an operator through their admin routes and have no schedule.
@@ -288,6 +290,18 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         name: 'file-removal',
         pattern: '11,26,41,56 * * * *', // every 15 minutes, after the sweep
         description: 'Delete from the store every object a deleted stored file left in StoredFileRemoval, in pages of 200, per live workspace and then for workspaces that are gone (sub-phase 4.4a). A missing object counts as removed.',
+        defaultPayload: {},
+    },
+    {
+        name: 'comment-email-sweep',
+        pattern: '9,24,39,54 * * * *',  // every 15 minutes, off the other quarter-hour jobs' minutes
+        description: 'Queue again every pending emailed reply to a comment address whose fetch was lost: received more than 15 minutes ago with no live lease (sub-phase 5.4d). Idempotent: one job id per reply and attempt.',
+        defaultPayload: {},
+    },
+    {
+        name: 'comment-email-purge',
+        pattern: '25 4 * * *',    // 04:25 UTC, after the 03:xx purges
+        description: 'Delete emailed replies to comment addresses received more than 30 days ago (settled ones) and expired comment addresses (sub-phase 5.4d). Counts-only EMAIL_COMMENTS_PURGED per workspace.',
         defaultPayload: {},
     },
     {

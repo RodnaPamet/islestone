@@ -299,8 +299,10 @@ describe('the schema speaks ADR 0006', () => {
             'Dashboard',
             'DashboardWidget',
             'ElectricalEquipment',
+            'EmailCommentAddress',
             'FileUpload',
             'Goal',
+            'InboundCommentEmail',
             'Initiative',
             'IntakeBlockedSender',
             'IntakeFollowUp',
@@ -386,7 +388,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(65);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(66);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

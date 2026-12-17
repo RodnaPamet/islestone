@@ -23,6 +23,7 @@ import {
     buildWorkItemAssignedEmail,
     buildWorkItemWaitingOnEmail,
     buildWorkItemMentionedEmail,
+    buildWorkItemCommentedEmail,
     buildChecklistSignOffRequestedEmail,
     buildChecklistRecordCompletedEmail,
     buildAutomationNoticeEmail,
@@ -37,6 +38,7 @@ import {
     type WorkItemAssignedPayload,
     type WorkItemWaitingOnPayload,
     type WorkItemMentionedPayload,
+    type WorkItemCommentedPayload,
     type ChecklistSignOffRequestedPayload,
     type ChecklistRecordCompletedPayload,
     type AutomationNoticePayload,
@@ -86,6 +88,8 @@ export interface EmailPayloadByType {
     CHECKLIST_RECORD_COMPLETED: ChecklistRecordCompletedPayload;
     /** Sub-phase 5.1a (decision 624): an automation rule's notice, when your preference is IMMEDIATE. */
     AUTOMATION_NOTICE: AutomationNoticePayload;
+    /** Sub-phase 5.4d (decision 714): a comment on an item you watch, when your preference is IMMEDIATE (off by default); its text and Reply-To while comment by email is open. */
+    WORK_ITEM_COMMENTED: WorkItemCommentedPayload;
 }
 
 type EmailPayloadMap = { [K in EmailNotificationType]: EmailPayloadByType[K] };
@@ -99,7 +103,10 @@ export type EnqueueEmailInput = {
         payload: EmailPayloadMap[K];
         sendAfter?: Date;
         requestId?: string;
-        /** A Reply-To (2.6c: an emailed request's reply address). Not personal data. */
+        /**
+         * A Reply-To (2.6c: an emailed request's reply address; 5.4d: the
+         * recipient's comment address for the item). Not personal data.
+         */
         replyTo?: string;
         /**
          * Sub-phase 4.5c (decision 475): the checklist record's PDF this email
@@ -238,6 +245,8 @@ async function buildEmailContent(input: EnqueueEmailInput): Promise<EmailTemplat
             return buildNotificationDigestEmail(input.payload);
         case 'WORK_ITEM_MENTIONED':
             return buildWorkItemMentionedEmail(input.payload);
+        case 'WORK_ITEM_COMMENTED':
+            return buildWorkItemCommentedEmail(input.payload);
         case 'WORK_ITEM_REVIEW_REQUESTED':
             return buildWorkItemReviewEmail('REQUESTED', input.payload);
         case 'WORK_ITEM_REVIEW_RETURNED':

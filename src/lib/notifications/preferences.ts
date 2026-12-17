@@ -64,6 +64,8 @@ export const PREFERENCE_TYPES = [
     'API_KEY_EXPIRING',
     'API_KEY_REVOKED',
     'WEBHOOK_HELD',
+    'WORK_ITEM_COMMENTED',
+    'EMAIL_COMMENT_NOT_POSTED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -78,9 +80,10 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * 2.8a, decision 161; a returned timesheet since 3.4c, decision 276; a page
  * mention since 4.1c, decision 364; a sign-off asked of you since 4.5b; a
  * completed checklist record, its PDF attached, since 4.5c, decision 475; an
- * automation rule's notice since 5.1a, decision 624). The CHECK
+ * automation rule's notice since 5.1a, decision 624; a comment on an item
+ * you watch since 5.4d, decision 714). The CHECK
  * `NotificationPreference_immediate_types` (migration
- * `20270120120500_automations`) holds the same list.
+ * `20270125120300_comment_email`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -93,6 +96,7 @@ export const IMMEDIATE_EMAIL_TYPES = [
     'CHECKLIST_SIGN_OFF_REQUESTED',
     'CHECKLIST_RECORD_COMPLETED',
     'AUTOMATION_NOTICE',
+    'WORK_ITEM_COMMENTED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersImmediateEmail(type: NotificationType): boolean {
@@ -110,7 +114,9 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * themselves (decisions 622, 623 and 631; migration
  * `20270120120500_automations`); from 5.2a a key someone else revoked
  * (migration `20270121120200_api_keys`); from 5.2c a webhook on hold
- * (migration `20270123120100_webhooks`).
+ * (migration `20270123120100_webhooks`); from 5.4d an emailed reply that was
+ * not posted (decision 715: never answered by email; migration
+ * `20270125120300_comment_email`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',
@@ -122,6 +128,7 @@ export const IN_APP_ONLY_TYPES = [
     'AUTOMATION_AUTHOR_LEFT',
     'API_KEY_REVOKED',
     'WEBHOOK_HELD',
+    'EMAIL_COMMENT_NOT_POSTED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
@@ -220,6 +227,13 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     API_KEY_REVOKED: { inApp: true, email: 'OFF' },
     // 5.2c (decision 656): a webhook put on hold, to holders of `integrations.manage`, in the bell only.
     WEBHOOK_HELD: { inApp: true, email: 'OFF' },
+    // 5.4d (decision 714): opt-in, so nothing changes for anyone who does not
+    // choose it: the bell off and the email off. A member who turns its bell on
+    // is rung by it in place of the "watched work item updated" bell for that
+    // comment (`emitCommentedNotices`); its email is at once or in the digest.
+    WORK_ITEM_COMMENTED: { inApp: false, email: 'OFF' },
+    // 5.4d (decision 715): your emailed reply was not posted, in the bell only.
+    EMAIL_COMMENT_NOT_POSTED: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

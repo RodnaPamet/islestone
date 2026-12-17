@@ -10,11 +10,24 @@
  *     letter or of the domain (a character that lower-cases to ASCII);
  *   - an address found in a header list with any surrounding text (display
  *     names, quotes, comments, other addresses) parses as the same address;
- *   - reading a header list or a mailbox takes time linear in its length.
+ *   - reading a header list or a mailbox takes time linear in its length;
+ *   - a comment address (5.4d), `c.<token>@<domain>`, parses as exactly its
+ *     reference grammar, never as an intake address, and no string is both.
  */
 import fc from 'fast-check';
 
-import { ADDRESS_TOKEN_LENGTH, addressesIn, hasAsciiLookalike, mailboxOf, parseIntakeAddress, REPLY_TOKEN_LENGTH, TOKEN_ALPHABET } from '@/lib/intake/email/address';
+import {
+    ADDRESS_TOKEN_LENGTH,
+    addressesIn,
+    COMMENT_TOKEN_LENGTH,
+    hasAsciiLookalike,
+    mailboxOf,
+    parseCommentAddress,
+    parseInboundAddress,
+    parseIntakeAddress,
+    REPLY_TOKEN_LENGTH,
+    TOKEN_ALPHABET,
+} from '@/lib/intake/email/address';
 
 import { assertFuzz, bestTimeMs, fuzzTimeout } from '../../../helpers/fuzz';
 
@@ -204,4 +217,68 @@ describe('intake addresses: look-alikes of ASCII (H2f)', () => {
         expect(hasAsciiLookalike('kate@example.com')).toBe(false);
         expect(hasAsciiLookalike('jörg@münchen.example')).toBe(false);
     });
+});
+
+/** The comment address's reference grammar (5.4d): ASCII only, compared after ASCII lower-casing. */
+function referenceComment(address: string, domain: string): string | null {
+    const t = address.trim();
+    if (!/^[\x21-\x7e]+$/.test(t)) return null;
+    const lower = t.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const m = new RegExp(`^c\\.([${TOKEN_ALPHABET}]{${COMMENT_TOKEN_LENGTH}})@(.+)$`).exec(lower);
+    return m && m[2] === domain ? m[1]! : null;
+}
+
+const commentTokenArb = fc.string({ unit: letter, minLength: COMMENT_TOKEN_LENGTH, maxLength: COMMENT_TOKEN_LENGTH });
+
+describe('comment addresses (5.4d, fuzzed)', () => {
+    it(
+        'parses a comment address in any case and with surrounding whitespace, and never as an intake address',
+        () => {
+            assertFuzz(
+                fc.property(commentTokenArb, flipsArb, spaceArb, spaceArb, (token, flips, before, after) => {
+                    const address = before + randomCase(`c.${token}@${DOMAIN}`, flips) + after;
+                    expect(parseCommentAddress(address, DOMAIN)).toBe(token);
+                    expect(parseIntakeAddress(address, DOMAIN)).toBeNull();
+                }),
+            );
+        },
+        fuzzTimeout(1),
+    );
+
+    it(
+        'accepts exactly what the reference grammars accept, and no string is both kinds',
+        () => {
+            const near = fc
+                .tuple(commentTokenArb, fc.string({ maxLength: 6 }), fc.nat(), fc.constantFrom(DOMAIN, `x${DOMAIN}`, `${DOMAIN}.evil.example`, DOMAIN.toUpperCase()), fc.constantFrom('c.', 'C.', 'c', 'c..', ''))
+                .map(([token, noise, at, domain, prefix]) => {
+                    const s = `${prefix}${token}@${domain}`;
+                    const i = at % (s.length + 1);
+                    return s.slice(0, i) + noise + s.slice(i);
+                });
+            assertFuzz(
+                fc.property(fc.oneof(fc.string({ maxLength: 60 }), near), (s) => {
+                    const parsed = parseInboundAddress(s, DOMAIN);
+                    expect(parseCommentAddress(s, DOMAIN)).toBe(referenceComment(s, DOMAIN));
+                    expect(parseIntakeAddress(s, DOMAIN)).toEqual(referenceParse(s, DOMAIN));
+                    expect(referenceComment(s, DOMAIN) !== null && referenceParse(s, DOMAIN) !== null).toBe(false);
+                    if (parsed?.kind === 'comment') expect(parsed.token).toBe(referenceComment(s, DOMAIN));
+                }),
+            );
+        },
+        fuzzTimeout(1),
+    );
+
+    it(
+        'never matches when a token letter is a Unicode homoglyph',
+        () => {
+            assertFuzz(
+                fc.property(commentTokenArb, fc.nat(), fc.constantFrom(...homoglyphs), (token, at, glyph) => {
+                    const i = at % token.length;
+                    const forged = `c.${token.slice(0, i)}${glyph}${token.slice(i + 1)}@${DOMAIN}`;
+                    expect(parseCommentAddress(forged, DOMAIN)).toBeNull();
+                }),
+            );
+        },
+        fuzzTimeout(1),
+    );
 });
