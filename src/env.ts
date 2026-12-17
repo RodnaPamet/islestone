@@ -218,6 +218,29 @@ export const env = createEnv({
                     message: `INTAKE_EMAIL=1 needs ${missing.join(' and ')}: without them inbound email can neither be verified nor fetched.`,
                 });
             }),
+        /**
+         * Comment by email (sub-phase 5.4d; docs/porting/maps/5.4.md, "The
+         * switches and the gate"): "1" opens it, "0" closes it; unset, closed
+         * in production and open otherwise (`isEmailCommentsOpen`,
+         * src/lib/comment-email/switch.ts). Independent of `INTAKE_EMAIL`: it
+         * opens replies to comment emails whether or not intake email is open.
+         * Opened in production, both Resend values below are required: refused
+         * here and again at startup (src/lib/security/startup-intake-email-check.ts).
+         */
+        EMAIL_COMMENTS: z
+            .enum(['0', '1'])
+            .optional()
+            .superRefine((val, ctx) => {
+                if (process.env.NODE_ENV !== 'production') return;
+                if (process.env.NEXT_TEST_MODE === '1') return;
+                if (val !== '1') return;
+                const missing = ['RESEND_API_KEY', 'RESEND_WEBHOOK_SECRET'].filter((key) => !process.env[key]);
+                if (missing.length === 0) return;
+                ctx.addIssue({
+                    code: 'custom',
+                    message: `EMAIL_COMMENTS=1 needs ${missing.join(' and ')}: without them a reply can neither be verified nor fetched.`,
+                });
+            }),
         // ─── Files (sub-phase 4.4a; ADR 0017; docs/files.md) ─────────
         /**
          * Where stored files live (owner decision 449): `s3` (an S3-compatible
@@ -603,6 +626,7 @@ export const env = createEnv({
         AUTH_PUBLIC_SIGNUP: process.env.AUTH_PUBLIC_SIGNUP,
         INTAKE_PUBLIC_FORMS: process.env.INTAKE_PUBLIC_FORMS,
         INTAKE_EMAIL: process.env.INTAKE_EMAIL,
+        EMAIL_COMMENTS: process.env.EMAIL_COMMENTS,
         STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
         FILE_STORAGE_PATH: process.env.FILE_STORAGE_PATH,
         FILE_STORAGE_LOCAL_IN_PRODUCTION: process.env.FILE_STORAGE_LOCAL_IN_PRODUCTION,

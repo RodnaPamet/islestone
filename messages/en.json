@@ -3150,7 +3150,9 @@
             "AUTOMATION_AUTHOR_LEFT": "Automation rules whose creator left",
             "API_KEY_EXPIRING": "API keys about to expire",
             "API_KEY_REVOKED": "API keys revoked",
-            "WEBHOOK_HELD": "Webhooks put on hold"
+            "WEBHOOK_HELD": "Webhooks put on hold",
+            "WORK_ITEM_COMMENTED": "Comments on items you watch",
+            "EMAIL_COMMENT_NOT_POSTED": "Email replies not posted"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",

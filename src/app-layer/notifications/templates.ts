@@ -48,6 +48,9 @@ import {
 } from './email/checklist-record-completed';
 import { TimesheetReturnedEmail, timesheetReturnedHeading, timesheetReturnedLede } from './email/timesheet-returned';
 import { WorkItemMentionedEmail, mentionedLede } from './email/work-item-mentioned';
+import { WorkItemCommentedEmail, commentedLede } from './email/work-item-commented';
+import { REPLY_TO_COMMENT_LINE } from './email/comment-quote';
+import type { CommentEmailText } from '@/lib/comment-email/comment-text';
 import { PageMentionedEmail, pageMentionedLede } from './email/page-mentioned';
 import { AutomationNoticeEmail, automationNoticeLede } from './email/automation-notice';
 import { REVIEW_EMAIL_HEADING, WorkItemReviewEmail, reviewEmailLede, type WorkItemReviewEmailKind } from './email/work-item-review';
@@ -184,12 +187,31 @@ export interface WorkItemMentionedPayload {
     workItemKey?: string | null;
     /** The item's path in the app (`/t/<slug>/…`, `tenantWorkItemPath`). */
     linkPath: string;
+    /**
+     * A comment mention's text (5.4d, owner decision 714): set only for a
+     * comment, and only while comment by email is open.
+     */
+    comment?: CommentEmailText;
+    /** Whether the outbox row carries the recipient's comment address as Reply-To (5.4d). */
+    replyable?: boolean;
 }
 
-/** Who mentioned them, on which item, and a link; never the text (decision 130). */
+/** The comment's text in an email's text part, and the reply line when it has a Reply-To (5.4d). */
+function commentTextLines(comment: CommentEmailText | undefined, replyable: boolean | undefined): string[] {
+    if (!comment) return [];
+    const quoted = comment.text.split('\n').map((line) => (line.length > 0 ? `  ${line}` : ''));
+    return ['', ...quoted, '', ...(replyable ? [REPLY_TO_COMMENT_LINE] : [])];
+}
+
+/**
+ * Who mentioned them, on which item, and a link; a description's text never
+ * (decision 130); a comment's text while comment by email is open (5.4d,
+ * decision 714).
+ */
 export async function buildWorkItemMentionedEmail(payload: WorkItemMentionedPayload): Promise<EmailTemplateResult> {
     const link = appLink(payload.linkPath);
     const label = workItemLabel(payload);
+    const { comment, replyable, ...rest } = payload;
     return {
         subject: `Mentioned on ${label}`,
         bodyText: [
@@ -198,12 +220,51 @@ export async function buildWorkItemMentionedEmail(payload: WorkItemMentionedPayl
             mentionedLede(payload.mentionedByName, payload.where),
             '',
             `  ${label}`,
+            ...commentTextLines(comment, replyable),
             '',
             `Open the work item: ${link}`,
             '',
             `— ${PRODUCT_NAME}`,
         ].join('\n'),
-        bodyHtml: await render(createElement(WorkItemMentionedEmail, { ...payload, link })),
+        bodyHtml: await render(createElement(WorkItemMentionedEmail, { ...rest, ...(comment ? { commentHtml: comment.html } : {}), replyable: replyable === true, link })),
+    };
+}
+
+// ─── Comments on items you watch (5.4d) ───
+
+export interface WorkItemCommentedPayload {
+    recipientName: string;
+    commentedByName?: string;
+    workItemTitle: string;
+    workItemKey?: string | null;
+    /** The item's path in the app (`/t/<slug>/…`, `tenantWorkItemPath`). */
+    linkPath: string;
+    /** The comment's text (decision 714), while comment by email is open. */
+    comment?: CommentEmailText;
+    /** Whether the outbox row carries the recipient's comment address as Reply-To. */
+    replyable?: boolean;
+}
+
+/** Who commented on which item you watch, the comment's text and the reply line (decision 714). */
+export async function buildWorkItemCommentedEmail(payload: WorkItemCommentedPayload): Promise<EmailTemplateResult> {
+    const link = appLink(payload.linkPath);
+    const label = workItemLabel(payload);
+    const { comment, replyable, ...rest } = payload;
+    return {
+        subject: `New comment on ${label}`,
+        bodyText: [
+            `Hi ${payload.recipientName},`,
+            '',
+            commentedLede(payload.commentedByName),
+            '',
+            `  ${label}`,
+            ...commentTextLines(comment, replyable),
+            '',
+            `Open the work item: ${link}`,
+            '',
+            `— ${PRODUCT_NAME}`,
+        ].join('\n'),
+        bodyHtml: await render(createElement(WorkItemCommentedEmail, { ...rest, ...(comment ? { commentHtml: comment.html } : {}), replyable: replyable === true, link })),
     };
 }
 

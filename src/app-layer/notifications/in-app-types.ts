@@ -3,7 +3,7 @@
  * notification-settings API.
  *
  * A type is listed ONLY when its emitter asks `isInAppTypeEnabled` before it
- * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`, `checklist.ts`, `automation.ts`, `api-key.ts`, `webhook.ts`), so the API never offers a mute that
+ * writes (`assignment.ts`, `watcher.ts`, `work-item-due.ts`, `intake.ts`, `mention.ts`, `review.ts`, `calendar-change.ts`, `timesheet.ts`, `time-off.ts`, `checklist.ts`, `automation.ts`, `api-key.ts`, `webhook.ts`, `comment-email.ts`), so the API never offers a mute that
  * changes nothing. A new in-app emitter must do both — check the mute list and
  * add its type here — or its type is not listed;
  * `tests/unit/notifications/in-app-types.test.ts` holds the two together.
@@ -42,6 +42,12 @@ import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './fi
 import { AUTOMATION_NOTIFICATION_COPY, type AutomationNotificationType } from './automation';
 import { API_KEY_NOTIFICATION_COPY, type ApiKeyNotificationType } from './api-key';
 import { WEBHOOK_HELD_NOTIFICATION_TITLE, WEBHOOK_HELD_NOTIFICATION_TYPE } from './webhook';
+import {
+    COMMENTED_NOTIFICATION_TITLE,
+    COMMENTED_NOTIFICATION_TYPE,
+    COMMENT_NOT_POSTED_NOTIFICATION_TITLE,
+    COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
+} from './comment-email';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -89,5 +95,7 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
             title: API_KEY_NOTIFICATION_COPY[type].title,
         })),
         { type: WEBHOOK_HELD_NOTIFICATION_TYPE, title: WEBHOOK_HELD_NOTIFICATION_TITLE },
+        { type: COMMENTED_NOTIFICATION_TYPE, title: COMMENTED_NOTIFICATION_TITLE },
+        { type: COMMENT_NOT_POSTED_NOTIFICATION_TYPE, title: COMMENT_NOT_POSTED_NOTIFICATION_TITLE },
     ];
 }

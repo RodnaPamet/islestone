@@ -79,6 +79,8 @@ export const NOT_ITEM_ACTIVITY: ReadonlySet<string> = new Set([
     'WORK_ITEM_ONLY_ON_FAIL',
     'WORK_ITEM_NOT_USABLE',
     'WORK_ITEM_NOT_IN_PROJECT',
+    // Comment by email (5.4d): a notification type; the comment itself audits COMMENT_ADDED.
+    'WORK_ITEM_COMMENTED',
 ]);
 
 export function activityPhraseKey(action: string | undefined): string {

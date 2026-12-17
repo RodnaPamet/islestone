@@ -80,6 +80,15 @@ export interface RequestContext {
      * context no rule started.
      */
     automation?: AutomationContextMark;
+
+    /**
+     * Set only on the member's context a reply by email is posted under
+     * (sub-phase 5.4d, owner decision 715): the comment address it came
+     * through and the received reply. Every audit entry the post writes
+     * carries `via: 'email'` and the two ids (`withEmailReplyStamp`); never
+     * the address itself. Absent for every other context.
+     */
+    emailReply?: { addressId: string; inboundId: string };
 }
 
 /** What an automation execution's context carries (decisions 617 and 621). */

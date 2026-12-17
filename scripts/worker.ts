@@ -111,6 +111,15 @@ if (process.env.NODE_ENV === 'production') {
             process.exit(1);
         }
 
+        // ── Sub-phase 5.4d: comment by email opened needs Resend's values ──
+        // The worker fetches each reply and posts it.
+        const { checkProductionEmailComments } = await import('../src/lib/security/startup-intake-email-check');
+        const emailComments = checkProductionEmailComments(process.env);
+        if (!emailComments.ok) {
+            log.fatal('[startup] FATAL: ' + emailComments.reason);
+            process.exit(1);
+        }
+
         // ── Sub-phase 4.4a: the file check needs the store and the scanner ──
         // The worker checks and stores every file; the same refusals as the app.
         const { checkProductionFileStorage, checkProductionFakeScanner } = await import('../src/lib/security/startup-file-storage-check');

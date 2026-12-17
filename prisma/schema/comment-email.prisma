@@ -1,0 +1,91 @@
+// ─────────────────────────────────────────────────────────────────
+//  Comment by email (sub-phase 5.4d; docs/porting/maps/5.4.md, "Comment by
+//  email"; owner decisions 714 to 717). Written fresh for Islestone.
+//
+//  A comment email (`WORK_ITEM_COMMENTED`, and the mention email of a
+//  comment) carries the comment's text and a Reply-To of the recipient's
+//  comment address for the item, `c.<token>@<INTAKE_EMAIL_DOMAIN>`. A reply
+//  to it reaches 2.6c's Resend webhook, which records an
+//  `InboundCommentEmail` and queues `comment-email-fetch`; the job posts the
+//  text above the quoted history as the member's comment, only from the
+//  member's own verified address (decision 715).
+// ─────────────────────────────────────────────────────────────────
+
+/// One member's reply address for one work item (5.4d, rule 33): one row per
+/// member and item, made when the first comment email to them about the item
+/// is queued and reused by later ones. The address's token is derived from
+/// the row's id under a deployment key (`src/lib/comment-email/token.ts`) and
+/// stored only as its SHA-256 hash. It expires 90 days after the last email
+/// that carried it, and goes with the membership or the item.
+model EmailCommentAddress {
+  id         String    @id
+  tenantId   String
+  userId     String
+  workItemId String
+  /// SHA-256 of the address's token, hex: unique across workspaces (the webhook resolves it before any workspace is known).
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  /// 90 days after the last email that carried the address.
+  expiresAt  DateTime
+  /// When a reply through it last became a comment.
+  lastUsedAt DateTime?
+
+  tenant     Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  membership TenantMembership      @relation("EmailCommentAddressMember", fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+  workItem   WorkItem              @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  replies    InboundCommentEmail[]
+
+  @@unique([id, tenantId])
+  @@unique([tenantId, userId, workItemId])
+  @@index([tenantId, workItemId])
+  /// The purge of expired addresses.
+  @@index([tenantId, expiresAt])
+}
+
+/// One received email to a comment address (5.4d): written by the webhook
+/// when the address resolves, then claimed by `comment-email-fetch`, which
+/// posts the comment or settles the row DROPPED with its code. Holds no
+/// address, subject or text. Purged 30 days after it was received.
+model InboundCommentEmail {
+  id                 String                    @id @default(cuid())
+  tenantId           String
+  /// The address it came through; NULL once the address is purged.
+  addressId          String?
+  /// The member and item the address named, copied at receipt. The member
+  /// is a plain id (the job resolves the membership again); the item cascades.
+  userId             String
+  workItemId         String
+  /// The webhook delivery's id (`svix-id`): global, a repeat is a no-op.
+  svixId             String                    @unique
+  /// The received email's id at the provider (`email_id`): global.
+  emailId            String                    @unique
+  status             InboundCommentEmailStatus @default(PENDING)
+  /// Why a DROPPED or FAILED row stopped, a code from a closed list (CHECK).
+  outcomeCode        String?
+  /// The sender check read from `Authentication-Results`, once the message was read.
+  senderCheck        IntakeSenderCheck?
+  /// The comment it became (a plain pointer: the row outlives nothing it names).
+  commentId          String?
+  /// sha256 of the Message-ID, set when it became a comment: one message, one comment.
+  sourceDedupeHash   String?
+  attachmentsDropped Int                       @default(0)
+  attempts           Int                       @default(0)
+  /// While an attempt holds it.
+  leaseUntil         DateTime?
+  receivedAt         DateTime                  @default(now())
+  settledAt          DateTime?
+
+  tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  address  EmailCommentAddress? @relation(fields: [addressId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  workItem WorkItem             @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([id, tenantId])
+  /// One message, one comment.
+  @@unique([tenantId, sourceDedupeHash])
+  /// The per-address throttle.
+  @@index([tenantId, addressId, receivedAt])
+  /// The per-workspace throttle and the purge.
+  @@index([tenantId, receivedAt])
+  @@index([tenantId, userId])
+  @@index([tenantId, workItemId])
+}

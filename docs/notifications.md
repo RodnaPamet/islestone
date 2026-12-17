@@ -354,8 +354,11 @@ rings them, never the author, in one short transaction:
   per address, source and day by `enqueueEmail`; with `DAILY` the bell row is
   listed in the digest instead.
 
-Neither carries the comment's or the description's text (decision 130):
-both are encrypted, and the bell's `body` and the outbox are plaintext. The
+Neither carried the comment's or the description's text (decision 130):
+both are encrypted, and the bell's `body` and the outbox are plaintext. From
+5.4d (decision 714) the mention email **of a comment** carries the comment's
+text and a reply address while comment by email is open ("Comment by email
+(5.4d)" below); the bell and the description's mention email still do not. The
 comment's watcher fan-out skips the people it just mentioned, who were added
 as watchers in the same write (decision 128), so they get one notification,
 not two. Machine-made text (intake accept, templates, repeat copies) records
@@ -485,6 +488,51 @@ Owner decisions 645, 646 and 649 ([docs/api.md](api.md); ADR 0020). Two bell typ
 Owner decisions 653 and 656 ([docs/webhooks.md](webhooks.md); ADR 0020 §13). One bell type, added in its own migration (`20270123120000_notification_type_webhook_held`); its writer is `src/app-layer/notifications/webhook.ts` and asks `isInAppTypeEnabled` first.
 
 - **`WEBHOOK_HELD`**: a webhook was put on hold (repeated failures for three days, a refused URL, or its project archived), to the ACTIVE holders of `integrations.manage` (at most 50), since no person owns a webhook. Rung after the commit that holds it, by the delivery, the sweep or the queueing; one row a webhook, hold and person. It names the webhook, its host and why, links to its page in Settings → Webhooks, and never carries the URL's path or query or a payload. **In-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270123120100_webhooks`).
+
+## Comment by email (5.4d)
+
+Owner decisions 714 and 715 ([docs/intake.md](intake.md), "Comment by email
+(5.4d)"; `docs/porting/maps/5.4.md`). Two bell types and one email type, each
+added in its own migration (`20270122120000_notification_type_work_item_commented`,
+`…120100_notification_type_email_comment_not_posted`,
+`…120200_email_type_work_item_commented`); the writers are
+`src/app-layer/notifications/comment-email.ts` and ask `isInAppTypeEnabled`
+first.
+
+- **`WORK_ITEM_COMMENTED`**, "Comments on items you watch": after a comment's
+  commit, `emitCommentNotices` (`usecases/comment-email.ts`) tells the item's
+  ACTIVE watchers who may read it, never the author and never the people the
+  same comment mentioned (they hear the mention). **Off by default, bell and
+  email** (`PREFERENCE_DEFAULTS`): the existing bells are unchanged, so a
+  watcher who chose nothing still gets the watched-item bell. A watcher whose
+  bell for it is on gets it in place of the watched-item bell for that
+  comment ("Ada commented on ISL-12 "Title".", never the text); its email is
+  `IMMEDIATE` or `DAILY` by preference (`IMMEDIATE_EMAIL_TYPES` and the
+  preference CHECK, re-created in `20270122120300_comment_email`); `DAILY`
+  needs the bell, which the digest lists.
+- The email (`email/work-item-commented.tsx`) and the **mention email of a
+  comment** (`email/work-item-mentioned.tsx`) carry the comment's text,
+  rendered from its item-text document through 4.1e's static renderer and
+  `sanitizeRichTextHtml` (`src/lib/comment-email/comment-text.ts`; a person
+  mention as their name, anyone not a member "someone"; at most 10,000
+  characters), and, for a recipient who holds `work_items.comment`, a
+  `Reply-To` of their comment address for the item, under "Reply to this
+  email to comment". This amends decision 130 for these two emails alone;
+  every bell, the description's mention email and the digest still carry no
+  text, and the digest no reply address. While `EMAIL_COMMENTS` is closed
+  neither email carries the text or a `Reply-To`, and no address is made.
+- **`EMAIL_COMMENT_NOT_POSTED`**: one per received reply that was the member's
+  own (its `From` matched their sign-in address) but could not be posted: not
+  verified, no longer allowed to comment, the item deleted or its project
+  archived, or no text above the quoted email. It names the item (a work item
+  no longer live as "a work item") and the reason, never the reply's text.
+  **In-app only** (`IN_APP_ONLY_TYPES` and the CHECK
+  `NotificationPreference_in_app_only_types`): a refused reply is never
+  answered by email, so an auto-responder can never loop with Islestone.
+
+The comment's text and the reply address sit in the outbox row's plaintext
+`bodyText`, `bodyHtml` and `replyTo`, as every email's body does; the
+recipient's address stays encrypted (`toEmail`).
 
 ## Retention (2.7c)
 

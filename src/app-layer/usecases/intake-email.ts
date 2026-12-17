@@ -54,20 +54,29 @@ import { IntakeEmailRepository, type InboundRow } from '../repositories/IntakeEm
 import { IntakeRepository } from '../repositories/IntakeRepository';
 import { enqueueEmail } from '../notifications/enqueue';
 import type { RequestContext } from '../types';
+import { receiveCommentEmailEvent } from './comment-email';
 import { attachEmailFilesInTx, discardEmailFiles, finishEmailFiles, stageEmailAttachments, type KeptEmailFile } from './intake-attachments';
 import { cleanText, cleanTitle, notifyIntakeReceived } from './intake-request';
 import { inIntakeWriteQueue } from './intake-write-queue';
-import { env } from '@/env';
 import { runInTenantContext } from '@/lib/db-context';
 import { runWithoutRls } from '@/lib/db/rls-middleware';
-import { addressesIn, mailboxOf, mintReplyToken, parseIntakeAddress, replyAddress, type IntakeAddress } from '@/lib/intake/email/address';
-import { contentFromFields, contentFromRaw, type InboundContent } from '@/lib/intake/email/content';
-import { retrieveReceivedEmail, ResendTerminalError } from '@/lib/intake/email/resend-api';
-import { downloadRawEmail } from '@/lib/intake/email/resend-download';
+import {
+    addressesIn,
+    mailboxOf,
+    mintReplyToken,
+    parseCommentAddress,
+    parseInboundAddress,
+    replyAddress,
+    type InboundAddress,
+    type IntakeAddress,
+} from '@/lib/intake/email/address';
+import { isEmailCommentsOpen } from '@/lib/comment-email/switch';
+import type { InboundContent } from '@/lib/intake/email/content';
+import { readInboundContent } from '@/lib/intake/email/read-content';
+import { ResendTerminalError } from '@/lib/intake/email/resend-api';
 import { intakeEmailDomain, isInboundEmailOpen } from '@/lib/intake/email/switch';
 import { cleanRequesterName } from '@/lib/intake/requester-name';
 import { intakeReference } from '@/lib/intake/reference';
-import { logger } from '@/lib/observability/logger';
 import { hashForLookup } from '@/lib/security/encryption';
 
 /** Per address: emails an hour and a day; per sender on an address: an hour (docs/porting/maps/2.6.md). */
@@ -100,7 +109,17 @@ const EventSchema = z
     })
     .passthrough();
 
-export type InboundOutcome = 'IGNORED' | 'CLOSED' | 'UNKNOWN_ADDRESS' | 'DUPLICATE' | 'REQUEUED' | 'THROTTLED' | 'THROTTLED_SENDER' | 'BLOCKED' | 'QUEUED';
+export type InboundOutcome =
+    | 'IGNORED'
+    | 'CLOSED'
+    | 'UNKNOWN_ADDRESS'
+    | 'DUPLICATE'
+    | 'REQUEUED'
+    | 'THROTTLED'
+    | 'THROTTLED_SENDER'
+    | 'THROTTLED_WORKSPACE'
+    | 'BLOCKED'
+    | 'QUEUED';
 
 interface ResolvedAddress extends IntakeAddress {
     tenantId: string;
@@ -117,7 +136,11 @@ function recipientsOf(data: { to?: string[] | string | null; cc?: string[] | str
 /** The first recipient that is an open intake address, or null (one indexed read per candidate, at most a few). */
 async function resolveAddress(recipients: readonly string[]): Promise<ResolvedAddress | null> {
     const domain = intakeEmailDomain();
-    const candidates = recipients.map((r) => parseIntakeAddress(r, domain)).filter((a): a is IntakeAddress => a !== null).slice(0, 5);
+    const candidates = recipients
+        .map((r) => parseInboundAddress(r, domain))
+        .filter((a): a is Extract<InboundAddress, { kind: 'intake' }> => a?.kind === 'intake')
+        .map((a): IntakeAddress => ({ token: a.token, replyToken: a.replyToken }))
+        .slice(0, 5);
     if (candidates.length === 0) return null;
     const rows = await runWithoutRls({ reason: 'webhook-ingest' }, (db) =>
         db.projectIntake.findMany({
@@ -155,11 +178,20 @@ function jobIdFor(inboundId: string): string {
  * 200 whatever the outcome; the outcome is for logs and tests.
  */
 export async function receiveInboundEmailEvent(input: { svixId: string; payload: unknown }): Promise<InboundOutcome> {
-    if (!isInboundEmailOpen()) return 'CLOSED';
+    const intakeOpen = isInboundEmailOpen();
+    const commentsOpen = isEmailCommentsOpen();
+    if (!intakeOpen && !commentsOpen) return 'CLOSED';
     const parsed = EventSchema.safeParse(input.payload);
     if (!parsed.success || parsed.data.type !== 'email.received') return 'IGNORED';
     const data = parsed.data.data;
-    const address = await resolveAddress(recipientsOf(data));
+    const recipients = recipientsOf(data);
+    // A reply to a comment email (5.4d), before intake resolution: its own
+    // switch, its own rows. A comment address never parses as an intake one.
+    const domain = intakeEmailDomain();
+    const commentToken = recipients.map((r) => parseCommentAddress(r, domain)).find((t): t is string => t !== null);
+    if (commentToken) return commentsOpen ? receiveCommentEmailEvent({ svixId: input.svixId, emailId: data.email_id, token: commentToken }) : 'CLOSED';
+    if (!intakeOpen) return 'CLOSED';
+    const address = await resolveAddress(recipients);
     if (!address) return 'UNKNOWN_ADDRESS';
 
     const sender = mailboxOf(data.from ?? '').address;
@@ -233,27 +265,8 @@ async function settle(ctx: RequestContext, row: InboundRow, status: 'DROPPED' | 
 }
 
 /** The message's content: the raw `.eml` when it can be read, else the API's parsed fields, unauthenticated. */
-async function contentOf(row: InboundRow): Promise<InboundContent | null> {
-    const received = await retrieveReceivedEmail(row.emailId);
-    const fallback = () =>
-        received.text || received.html || received.subject
-            ? contentFromFields({
-                  emailId: row.emailId,
-                  subject: received.subject,
-                  from: received.from,
-                  text: received.text,
-                  html: received.html,
-                  messageId: received.messageId,
-                  attachments: received.attachments,
-              })
-            : null;
-    if (!received.downloadUrl) return fallback();
-    const raw = await downloadRawEmail(received.downloadUrl);
-    if (!raw.ok) {
-        logger.warn('intake email: raw message not read, using the parsed fields', { component: 'intake-email', inboundId: row.id, reason: raw.reason });
-        return fallback();
-    }
-    return contentFromRaw(raw.bytes, { emailId: row.emailId, authservId: env.INTAKE_EMAIL_AUTHSERV_ID });
+function contentOf(row: InboundRow): Promise<InboundContent | null> {
+    return readInboundContent(row.emailId, { component: 'intake-email', inboundId: row.id });
 }
 
 /** The `intake-email-fetch` job: fetch one delivery's email and make its request or follow-up. */

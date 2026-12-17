@@ -49,8 +49,15 @@ describe('Audit Event Schema', () => {
             const base = { category: 'entity_lifecycle' as const, entityName: 'WorkItem', operation: 'updated' as const, changedFields: ['dueDate'] };
             expect(EntityLifecycleSchema.safeParse({ ...base, via: 'calendar', provider: 'GOOGLE' }).success).toBe(true);
             expect(EntityLifecycleSchema.safeParse({ ...base, via: 'calendar', provider: 'MICROSOFT' }).success).toBe(true);
-            expect(EntityLifecycleSchema.safeParse({ ...base, via: 'email' }).success).toBe(false);
+            expect(EntityLifecycleSchema.safeParse({ ...base, via: 'sms' }).success).toBe(false);
             expect(EntityLifecycleSchema.safeParse({ ...base, via: 'calendar', provider: 'YAHOO' }).success).toBe(false);
+        });
+
+        test("accepts a reply by email's stamp (5.4d, decision 715): ids only, and no address in their place", () => {
+            const base = { category: 'entity_lifecycle' as const, entityName: 'Comment', operation: 'created' as const };
+            expect(EntityLifecycleSchema.safeParse({ ...base, via: 'email', emailCommentAddressId: 'a1', inboundCommentEmailId: 'r1' }).success).toBe(true);
+            expect(EntityLifecycleSchema.safeParse({ ...base, via: 'email', emailCommentAddress: 'c.x@in.example' }).success).toBe(false);
+            expect(EntityLifecycleSchema.safeParse({ ...base, via: 'email', emailCommentAddressId: '' }).success).toBe(false);
         });
 
         test('rejects payload with missing entityName', () => {

@@ -5,7 +5,8 @@
  * (`tests/guards/machine-caller-paths-self-authenticate.test.ts` holds the
  * route's POST to it):
  *
- * 1. inbound email closed on the deployment: 200 and nothing read;
+ * 1. inbound email and comment replies (5.4d) both closed on the deployment:
+ *    200 and nothing read;
  * 2. a per-IP abuse bound;
  * 3. the body read through a capped stream (`WEBHOOK_MAX_BYTES`, 413 past it),
  *    never parsed before it is verified;
@@ -22,6 +23,7 @@ import { receiveInboundEmailEvent } from '@/app-layer/usecases/intake-email';
 import { env } from '@/env';
 import { jsonResponse } from '@/lib/api-response';
 import { AppError, badRequest } from '@/lib/errors/types';
+import { isEmailCommentsOpen } from '@/lib/comment-email/switch';
 import { isInboundEmailOpen } from '@/lib/intake/email/switch';
 import { verifySvixSignature } from '@/lib/intake/email/svix';
 import { readCappedBody } from '@/lib/intake/public/capped-body';
@@ -35,7 +37,8 @@ export const WEBHOOK_MAX_BYTES = 256 * 1024;
 const RECEIVED = { received: true } as const;
 
 export async function acceptResendWebhook(req: NextRequest): Promise<Response> {
-    if (!isInboundEmailOpen()) return jsonResponse(RECEIVED);
+    // Closed only when both inbound email and comment replies (5.4d) are.
+    if (!isInboundEmailOpen() && !isEmailCommentsOpen()) return jsonResponse(RECEIVED);
     if (!isRateLimitBypassed()) {
         const blocked = enforceRateLimit(req, { scope: 'intake-email-webhook', config: INTAKE_EMAIL_WEBHOOK_LIMIT }).response;
         if (blocked) return blocked;

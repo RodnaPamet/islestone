@@ -198,6 +198,8 @@ model Tenant {
   intakeFollowUps        IntakeFollowUp[]
   intakeBlockedSenders   IntakeBlockedSender[]
   intakeInboundEmails    IntakeInboundEmail[]
+  emailCommentAddresses  EmailCommentAddress[]
+  inboundCommentEmails   InboundCommentEmail[]
 
   @@index([organizationId])
 }
@@ -230,24 +232,26 @@ model TenantMembership {
   customRole       TenantCustomRole? @relation(fields: [customRoleId], references: [id])
 
   /// Work items this member is the assignee of (ADR 0003, RESTRICT).
-  assignedWorkItems WorkItem[]                       @relation("WorkItemAssignee")
-  waitedOnWorkItems WorkItem[]                       @relation("WorkItemWaitingOn")
-  watching          WorkItemWatcher[]                @relation("WorkItemWatcherMember")
-  personFieldValues CustomFieldValue[]               @relation("CustomFieldValuePerson")
-  intakeNotify      IntakeNotifyMember[]             @relation("IntakeNotifyMembership")
-  notificationPrefs NotificationPreference[]
-  mentions          Mention[]                        @relation("MentionMember")
-  recipientLists    RecipientListMember[]            @relation("RecipientListMembership")
+  assignedWorkItems     WorkItem[]                       @relation("WorkItemAssignee")
+  waitedOnWorkItems     WorkItem[]                       @relation("WorkItemWaitingOn")
+  watching              WorkItemWatcher[]                @relation("WorkItemWatcherMember")
+  personFieldValues     CustomFieldValue[]               @relation("CustomFieldValuePerson")
+  intakeNotify          IntakeNotifyMember[]             @relation("IntakeNotifyMembership")
+  notificationPrefs     NotificationPreference[]
+  mentions              Mention[]                        @relation("MentionMember")
+  recipientLists        RecipientListMember[]            @relation("RecipientListMembership")
   /// The default review steps of types that name this member (2.8c, decision 159).
-  typeReviewSteps   WorkItemTypeReviewStepReviewer[] @relation("TypeReviewStepMember")
+  typeReviewSteps       WorkItemTypeReviewStepReviewer[] @relation("TypeReviewStepMember")
   /// Goals and initiatives this member leads (3.2, decision 209; RESTRICT).
-  ledGoals          Goal[]                           @relation("GoalLead")
-  ledInitiatives    Initiative[]                     @relation("InitiativeLead")
+  ledGoals              Goal[]                           @relation("GoalLead")
+  ledInitiatives        Initiative[]                     @relation("InitiativeLead")
   /// Capacity and time off (3.5a); both cascade with the membership.
-  capacities        MemberCapacity[]                 @relation("MemberCapacityMembership")
-  timeOff           TimeOff[]                        @relation("TimeOffMembership")
+  capacities            MemberCapacity[]                 @relation("MemberCapacityMembership")
+  timeOff               TimeOff[]                        @relation("TimeOffMembership")
   /// Pages this member watches (4.1c, decision 364); cascade with the membership.
-  watchingPages     PageWatcher[]                    @relation("PageWatcherMember")
+  watchingPages         PageWatcher[]                    @relation("PageWatcherMember")
+  /// Comment addresses (5.4d); they cascade with the membership.
+  emailCommentAddresses EmailCommentAddress[]            @relation("EmailCommentAddressMember")
 
   @@unique([tenantId, userId])
   /// The composite an FK from a tenant-scoped child references. `id` alone is

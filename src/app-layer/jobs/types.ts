@@ -539,6 +539,25 @@ export interface AutomationRecurringSweepPayload {
 }
 
 /**
+ * One emailed reply to a comment address to read and post (sub-phase 5.4d,
+ * decision 715): enqueued by the webhook, one per delivery and attempt.
+ */
+export interface CommentEmailFetchPayload {
+    tenantId: string;
+    inboundId: string;
+}
+
+/** Every 15 minutes (5.4d): pending replies whose job was lost are queued again. */
+export interface CommentEmailSweepPayload {
+    tenantId?: string;
+}
+
+/** 04:25 UTC (5.4d): received replies after 30 days and expired comment addresses. */
+export interface CommentEmailPurgePayload {
+    tenantId?: string;
+}
+
+/**
  * Every key of `T` required to be PRESENT, keeping each key's own value type.
  *
  * The executor registrations name payload fields one by one rather than
@@ -609,6 +628,9 @@ export interface JobPayloadMap {
     'automation-execution-purge': AutomationExecutionPurgePayload;
     'automation-schedule-sweep': AutomationScheduleSweepPayload;
     'automation-recurring-sweep': AutomationRecurringSweepPayload;
+    'comment-email-fetch': CommentEmailFetchPayload;
+    'comment-email-sweep': CommentEmailSweepPayload;
+    'comment-email-purge': CommentEmailPurgePayload;
 }
 
 /** Union of all valid job names */
@@ -1023,6 +1045,29 @@ export const JOB_DEFAULTS: Record<JobName, {
         attempts: 1,
         backoff: { type: 'fixed', delay: 0 },
         removeOnComplete: 50,
+        removeOnFail: 100,
+    },
+    'comment-email-fetch': {
+        // As `intake-email-fetch`: five attempts backing off from 30 seconds;
+        // each attempt claims the reply under a lease, and the last one
+        // settles it FAILED itself. A message becomes one comment at most.
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 100,
+        removeOnFail: 500,
+    },
+    'comment-email-sweep': {
+        // The next quarter hour is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 50,
+        removeOnFail: 100,
+    },
+    'comment-email-purge': {
+        // The next daily run is the retry; every page it removed is committed.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 60_000 },
+        removeOnComplete: 30,
         removeOnFail: 100,
     },
 };

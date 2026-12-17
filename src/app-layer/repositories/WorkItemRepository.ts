@@ -2291,7 +2291,7 @@ export class WorkItemRepository {
                 project: { deletedAt: null, archivedAt: null },
             },
             take: ids.length,
-            select: { id: true, number: true, title: true, project: { select: { keyPrefix: true } } },
+            select: { id: true, projectId: true, number: true, title: true, project: { select: { keyPrefix: true } } },
         });
     }
 

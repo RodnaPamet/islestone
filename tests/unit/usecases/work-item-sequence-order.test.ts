@@ -15,7 +15,10 @@
  *     the watchers told the item was answered;
  *   - a mention (2.7d): the comment's or the edit's audit, then the mention's
  *     and the auto-watch's inside; then COMMIT, the mention bell, then the
- *     watcher fan-out (which skips the people just mentioned).
+ *     watcher fan-out (which skips the people just mentioned);
+ *   - a comment (5.4d): after the mention bell, the comment's own notices to
+ *     the watchers who chose them, then the fan-out, which skips the people
+ *     those notices rang too.
  *
  * Copied in shape from inflect-compliance's
  * `tests/unit/usecases/task-status-sequence-order.test.ts`, with the create
@@ -195,6 +198,15 @@ jest.mock('@/app-layer/usecases/work-item-shared', () => {
     };
 });
 
+/** The watchers the comment's own bell rings (5.4d); the fan-out skips them. */
+const commentedRung: string[] = [];
+jest.mock('@/app-layer/usecases/comment-email', () => ({
+    emitCommentNotices: jest.fn(async () => {
+        events.push('bell:commented');
+        return [...commentedRung];
+    }),
+}));
+
 import { bulkSetWorkItemState, createWorkItem, setWorkItemState, setWorkItemWaitingOn, updateWorkItem } from '@/app-layer/usecases/work-item';
 import { addComment, editComment } from '@/app-layer/usecases/work-item-collab';
 import { markWorkItemAnswer } from '@/app-layer/usecases/work-item-answer';
@@ -206,6 +218,7 @@ const ctx = makeRequestContext('OWNER');
 beforeEach(() => {
     events.length = 0;
     fieldSetRows.length = 0;
+    commentedRung.length = 0;
 });
 
 describe('work-item side-effect order', () => {
@@ -275,7 +288,8 @@ describe('work-item side-effect order', () => {
         ]);
     });
 
-    it('a comment mentioning someone: its audits inside; then COMMIT, the mention bell, then the watchers without them', async () => {
+    it('a comment mentioning someone: its audits inside; then COMMIT, the mention bell, the comment bell, then the watchers without either', async () => {
+        commentedRung.push('u-cy');
         await addComment(ctx, 'w1', { body: 'Can you look, <@u-ada>?' });
         expect(events).toEqual([
             'tx:begin',
@@ -285,7 +299,8 @@ describe('work-item side-effect order', () => {
             'automation:COMMENT_ADDED',
             'tx:commit',
             'bell:mentioned(u-ada)',
-            'watchers:fan-out(skip u-ada)',
+            'bell:commented',
+            'watchers:fan-out(skip u-ada,u-cy)',
         ]);
     });
 
@@ -322,7 +337,7 @@ describe('work-item side-effect order', () => {
 
     it('the author mentioning themselves records the mention and rings nobody', async () => {
         await addComment(ctx, 'w1', { body: `Note to self <@${ctx.userId}>` });
-        expect(events).toEqual(['tx:begin', 'audit:COMMENT_ADDED', 'audit:WORK_ITEM_MENTIONED', 'automation:COMMENT_ADDED', 'tx:commit', 'watchers:fan-out']);
+        expect(events).toEqual(['tx:begin', 'audit:COMMENT_ADDED', 'audit:WORK_ITEM_MENTIONED', 'automation:COMMENT_ADDED', 'tx:commit', 'bell:commented', 'watchers:fan-out']);
     });
 
     it('a refused transition writes nothing and emits nothing', async () => {

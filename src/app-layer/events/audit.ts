@@ -70,7 +70,7 @@ export async function logEvent(
         entityId: payload.entityId,
         action: payload.action,
         details: combinedDetails,
-        detailsJson: validateAuditDetailsJson(withApiKeyStamp(ctx, withAutomationStamp(ctx, payload.detailsJson))),
+        detailsJson: validateAuditDetailsJson(withEmailReplyStamp(ctx, withApiKeyStamp(ctx, withAutomationStamp(ctx, payload.detailsJson)))),
         requestId: ctx.requestId,
         metadataJson: safeMetadata,
     };
@@ -110,5 +110,21 @@ export function withApiKeyStamp(
 ): Record<string, unknown> | undefined {
     if (!ctx.apiKeyId) return detailsJson;
     const stamp = { via: 'api_key', apiKeyId: ctx.apiKeyId };
+    return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
+}
+
+/**
+ * A reply by email posted as its member's comment says so (sub-phase 5.4d,
+ * owner decision 715): `via: 'email'`, the comment address's id and the
+ * received reply's id, beside the member. Ids only, never an address. Every
+ * other context's payload is returned unchanged.
+ */
+export function withEmailReplyStamp(
+    ctx: Pick<RequestContext, 'emailReply'>,
+    detailsJson: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+    const mark = ctx.emailReply;
+    if (!mark) return detailsJson;
+    const stamp = { via: 'email', emailCommentAddressId: mark.addressId, inboundCommentEmailId: mark.inboundId };
     return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
 }

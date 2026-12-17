@@ -14,6 +14,9 @@
  * - `AutomationExecution`: the automation engine's execution log, its
  *   record, claim and settle (5.1d, owner decision 778; what an action
  *   changes stays audited by the usecase it runs).
+ * - `EmailCommentAddress` and `InboundCommentEmail`: comment by email's
+ *   addresses and received replies (5.4d; the decided map's "Privacy, audit
+ *   and encryption", decisions 714 to 718).
  *
  * The guard holds the set to exactly these, so a new exclusion fails here
  * until it is decided and listed.
@@ -24,7 +27,16 @@ import * as path from 'node:path';
 import { codeOf } from '../helpers/source-blocks';
 
 const PRISMA_FILE = path.resolve(__dirname, '../../src/lib/prisma.ts');
-const DECIDED = ['AuditLog', 'CalendarSyncedEvent', 'ApiIdempotentRequest', 'WebhookDelivery', 'WebhookDeliveryAttempt', 'AutomationExecution'];
+const DECIDED = [
+    'AuditLog',
+    'CalendarSyncedEvent',
+    'ApiIdempotentRequest',
+    'WebhookDelivery',
+    'WebhookDeliveryAttempt',
+    'AutomationExecution',
+    'EmailCommentAddress',
+    'InboundCommentEmail',
+];
 
 /** The string entries of the `EXCLUDED_MODELS` set literal, or null when there is no such literal. */
 export function excludedModels(source: string): string[] | null {

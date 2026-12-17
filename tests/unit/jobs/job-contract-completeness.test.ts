@@ -32,6 +32,8 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'automation-watchdog',
     'calendar-sync-dispatch',
     'checklist-record-pdf-sweep',
+    'comment-email-purge',
+    'comment-email-sweep',
     'cycle-rollover',
     'file-check-sweep',
     'file-removal',

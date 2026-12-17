@@ -133,13 +133,22 @@ describeFn('mentions', () => {
             }
         });
 
-        it('mails them at once by default, without the text', async () => {
+        it("mails them at once by default, with the comment's text (decision 714) and a reply address only for a person who may comment", async () => {
             const sent = await mails();
             expect(sent).toHaveLength(2);
             for (const m of sent) {
                 expect(m.subject).toBe('Mentioned on [SUP-1] Ship the release');
-                expect(`${m.bodyText} ${m.bodyHtml}`).not.toContain('launch');
+                // 5.4d amends decision 130 for this email alone: the comment's text, never in the subject.
+                expect(m.bodyText).toContain('the launch codes are 0000');
+                expect(m.bodyHtml).toContain('the launch codes are 0000');
             }
+            const max = sent.find((m) => m.bodyText.startsWith('Hi Max'))!;
+            const vic = sent.find((m) => m.bodyText.startsWith('Hi Vic'))!;
+            expect(max.replyTo).toMatch(/^c\.[a-z0-9]{20}@/);
+            expect(max.bodyText).toContain('Reply to this email to comment');
+            // A Viewer may not comment: the text, but no reply address.
+            expect(vic.replyTo).toBeNull();
+            expect(vic.bodyText).not.toContain('Reply to this email to comment');
         });
 
         it('adds them as watchers, audited as mentioned, and the comment\'s watcher bell skips them', async () => {

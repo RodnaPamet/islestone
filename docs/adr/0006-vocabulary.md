@@ -187,6 +187,7 @@ Rows for Phase 2 concepts are fixed by this ADR once signed. Rows for later phas
 | Intake email address | A project's address for requests by email, a random token at the intake domain (decided 2026-11-20; roadmap 2.6c). | `ProjectIntake.emailToken` | Intake email address | Inbox address |
 | Follow-up | A later email from the requester on a pending request (decided 2026-11-20; roadmap 2.6c). | `IntakeFollowUp` | Follow-up | Reply (as a model), Message |
 | Blocked sender | An email address, kept only as its lookup hash, whose requests a workspace or project drops (decided 2026-11-20; roadmap 2.6b and 2.6c). | `IntakeBlockedSender` | Blocked senders | Blacklist, Banned sender |
+| Comment by email | A comment a member posts by replying to an email about a work item: their own address, a verified sender, only while they may still comment (decided 2026-12-17, decisions 714 to 717; roadmap 5.4d). The address it is sent to is the member's comment address for the item. | `EmailCommentAddress`, `InboundCommentEmail`; enum `InboundCommentEmailStatus` | "Reply to this email to comment"; "Comments on items you watch" (the preference) | Reply (as a model: the Comment row's ban), Message, Thread |
 | Notification | A record that something needs a member's attention. | `Notification` | Shown in the Inbox | Alert, Message |
 | Inbox | A member's list of notifications. A notification the member has finished with is marked **Done** (`Notification.archivedAt`), shown under the Inbox's Done tab (decided 2026-11-20; roadmap 2.7c). | No model: a view over `Notification`; `Notification.archivedAt` | Inbox; Done, "Mark as done" | Intake, Feed, Dismiss, Clear (as an Inbox action) |
 | Notification preference | A member's choice, per notification type, of in-app on or off and email off, immediate or daily; the workspace's mute is the ceiling (decided 2026-11-20; roadmap 2.7c). | `NotificationPreference`; enum `EmailDelivery`: `OFF`, `IMMEDIATE`, `DAILY` | Notification preferences | Subscription (as a model), Setting (alone: `TenantNotificationSettings` is the workspace's), Alert rule |
@@ -510,6 +511,10 @@ One word is now used twice, and is recorded here rather than changed. **"Approve
 ### API words of sub-phase 5.2 — decided
 
 **Decided. Owner decision 652, 2026-12-12 (relayed; `docs/porting/maps/5.2.md`, question B12).** The words are API key, Scope and "Replace key" (5.2a), and Webhook, Delivery, Delivery log, "Send again", Signing secret and "Replace secret" (5.2c, whose rows joined this table with it, with "On hold"); never Token, PAT, Rotate, Hook, Subscription, Endpoint, Replay, Resend or Retry for these. Two code names follow: a key's ending by "Replace key" is the revoked reason `REPLACED` and its link is `replacesKeyId` (never "rolled"), and the scopes are written in the UI word where they are declared (`API_KEY_SCOPES`), as "Where code and UI differ" says. "Token" stays the word for what it already names (a form token, a collaboration token, a download token, a sign-in provider's token): the ban is for an API key only.
+
+### Comment by email words of sub-phase 5.4 — decided
+
+**Decided. Owner decision 717, 2026-12-17 (relayed; `docs/porting/maps/5.4.md`, question C20).** The words of 5.4 are Chat connection, Linked chat account, Chat channel, Item preview and Comment by email. Sub-phase 5.4d adds the Comment by email row to the "Views, intake and inbox" table; the chat rows and the Team row's qualification join with 5.4a, which builds them. "Reply" stays banned as a model name, and "Message" and "Thread" in identifiers: a reply by email is an `InboundCommentEmail`, the address an `EmailCommentAddress`.
 
 ### How Islestone avoids inflect-compliance's two-vocabulary state
 

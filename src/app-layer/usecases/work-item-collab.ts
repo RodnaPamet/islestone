@@ -58,10 +58,12 @@ import { recordMentionsInTx, writesAsPerson } from './mention';
 import { itemTextFromInput, itemTextFromStored, tokenAllowance, type ItemText, type ItemTextInput } from './item-text';
 import { loadReadablePage } from './page';
 import { bindCommentUploadsInTx, commentAttachmentsInTx } from './attachment';
+import { emitCommentNotices } from './comment-email';
 import { FileRepository } from '../repositories/FileRepository';
 import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem, throwWriteConflict } from './work-item-shared';
 import type { RequestContext } from '../types';
 import { appendAuditEntryOrQueue } from '@/lib/audit';
+import type { PrismaTx } from '@/lib/db-context';
 import { runInTenantContext } from '@/lib/db-context';
 import { badRequest, ConflictError, forbidden, notFound } from '@/lib/errors/types';
 import { clampLimit, computeKeysetPage, decodeCursor, InvalidCursorError, type KeysetOrder } from '@/lib/pagination';
@@ -134,7 +136,15 @@ function cleanBody(ctx: RequestContext, body: ItemTextInput): ItemText {
     return text;
 }
 
-export async function addComment(ctx: RequestContext, workItemId: string, input: { body: ItemTextInput; uploadIds?: readonly string[] }) {
+export interface AddCommentOptions {
+    /**
+     * Run in the comment's own transaction after its writes (5.4d: a reply
+     * by email settles its row there, so one message becomes one comment).
+     */
+    inTx?: (db: PrismaTx, created: { id: string }) => Promise<void>;
+}
+
+export async function addComment(ctx: RequestContext, workItemId: string, input: { body: ItemTextInput; uploadIds?: readonly string[] }, options: AddCommentOptions = {}) {
     assertCanCommentOnWorkItems(ctx);
     const text = cleanBody(ctx, input.body);
     const { comment, item, mentioned, mentions, files } = await runInTenantContext(ctx, async (db) => {
@@ -167,11 +177,16 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
             },
             db,
         );
+        if (options.inTx) await options.inTx(db, created);
         return { comment: created, item, mentioned: m.notify, mentions: m.recorded, files };
     });
-    // After the commit: the mention bells, then the watchers (not the people just mentioned).
-    await emitMentionBells(ctx, { id: workItemId, title: item.title, key: keyOf(item) }, { commentId: comment.id }, mentioned);
-    await emitWatcherActivity(ctx, [{ workItemId, kind: 'commented', discriminator: comment.id, detail: 'new comment', skipUserIds: mentioned }]);
+    // After the commit: the mention bells, then the comment's own notices to
+    // the watchers who chose them (5.4d), then the watchers' fan-out (not the
+    // people just mentioned, nor those the comment's own bell rang).
+    const shownItem = { id: workItemId, title: item.title, key: keyOf(item) };
+    await emitMentionBells(ctx, shownItem, { commentId: comment.id, document: text.document }, mentioned);
+    const rung = await emitCommentNotices(ctx, { ...shownItem, projectId: item.projectId }, { id: comment.id, document: text.document }, mentioned);
+    await emitWatcherActivity(ctx, [{ workItemId, kind: 'commented', discriminator: comment.id, detail: 'new comment', skipUserIds: [...mentioned, ...rung] }]);
     const { bodyJson: _stored, ...shown } = comment;
     return { ...shown, body: text.document, workItemId, mentions, attachments: files };
 }
@@ -235,7 +250,7 @@ export async function editComment(ctx: RequestContext, workItemId: string, comme
         const m = await recordMentionsInTx(db, ctx, source, text.mentionIds);
         return { item, mentioned: m.notify, mentions: m.recorded };
     });
-    await emitMentionBells(ctx, { id: workItemId, title: outcome.item.title, key: keyOf(outcome.item) }, { commentId }, outcome.mentioned);
+    await emitMentionBells(ctx, { id: workItemId, title: outcome.item.title, key: keyOf(outcome.item) }, { commentId, document: text.document }, outcome.mentioned);
     return { id: commentId, edited: true, body: text.document, mentions: outcome.mentions };
 }
 

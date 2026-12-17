@@ -1039,3 +1039,36 @@ executorRegistry.register('automation-execution-purge', async (payload) => {
     const r = await processAutomationExecutionPurge(forwarded);
     return makeResult('automation-execution-purge', startedAt, startMs, r.executions, r.executions, 0, { ...r });
 });
+
+// ── Comment by email (sub-phase 5.4d) ────────────────────────────────
+//
+// `comment-email-fetch` is enqueued by the webhook (`receiveCommentEmailEvent`)
+// and by the sweep, one per reply and attempt, never scheduled. A retryable
+// failure throws for the queue's backoff; the last attempt settles the reply.
+
+executorRegistry.register('comment-email-fetch', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processCommentEmail } = await import('../usecases/comment-email');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, inboundId: payload.inboundId };
+    const outcome = await processCommentEmail(forwarded);
+    return makeResult('comment-email-fetch', startedAt, startMs, 1, outcome === 'FAILED' ? 0 : 1, outcome === 'FAILED' ? 1 : 0, { outcome });
+});
+
+executorRegistry.register('comment-email-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processCommentEmailSweep } = await import('./comment-email');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processCommentEmailSweep(forwarded);
+    return makeResult('comment-email-sweep', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, { requeued: r.count });
+});
+
+executorRegistry.register('comment-email-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processCommentEmailPurge } = await import('./comment-email');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processCommentEmailPurge(forwarded);
+    return makeResult('comment-email-purge', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, { purged: r.count });
+});

@@ -113,6 +113,8 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
     'Comment.parentCommentId':
         'A pointer to the root comment a reply answers (a cuid, FK-checked to a comment of the same page); the text is Comment.body and Comment.bodyJson, encrypted.',
     // ── Mentions (sub-phase 2.7d) ──────────────────────────────────────
+    'InboundCommentEmail.commentId':
+        'An id: the comment an emailed reply became (5.4d), no FK so the row outlives the comment until its own purge.',
     'Mention.commentId':
         'A pointer to the comment that mentions the person (a cuid, FK-checked); the comment\'s text is Comment.body, encrypted.',
     // ── The marked answer (sub-phase 2.4b-c) ──────────────────────────

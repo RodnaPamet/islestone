@@ -103,6 +103,7 @@ x-runtime-env: &runtime-env
   AUTH_PUBLIC_SIGNUP: "${AUTH_PUBLIC_SIGNUP:-}"
   INTAKE_PUBLIC_FORMS: "${INTAKE_PUBLIC_FORMS:-}"
   INTAKE_EMAIL: "${INTAKE_EMAIL:-}"
+  EMAIL_COMMENTS: "${EMAIL_COMMENTS:-}"
   INTAKE_EMAIL_DOMAIN: "${INTAKE_EMAIL_DOMAIN:-}"
   RESEND_API_KEY: "${RESEND_API_KEY:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)
   RESEND_WEBHOOK_SECRET: "${RESEND_WEBHOOK_SECRET:-}" # pragma: allowlist secret (a reference, resolved from .env.prod)

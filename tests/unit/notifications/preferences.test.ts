@@ -24,11 +24,16 @@ import {
 const OPEN: PreferenceCeiling = { emailEnabled: true, mutedInAppTypes: [] };
 
 describe('preference defaults and types', () => {
-    it('every NotificationType has a default, and the bell is on for each', () => {
+    it('every NotificationType has a default, and the bell is on for each but the opt-in comment bell', () => {
         for (const type of Object.values(NotificationType)) {
             expect(PREFERENCE_DEFAULTS[type]).toBeDefined();
-            expect(PREFERENCE_DEFAULTS[type].inApp).toBe(true);
+            // 5.4d (decision 714): "Comments on items you watch" is off by
+            // default, bell and email; the existing bells are unchanged.
+            expect(PREFERENCE_DEFAULTS[type].inApp).toBe(type !== 'WORK_ITEM_COMMENTED');
         }
+        expect(PREFERENCE_DEFAULTS.WORK_ITEM_COMMENTED).toEqual({ inApp: false, email: 'OFF' });
+        expect(IMMEDIATE_EMAIL_TYPES as readonly string[]).toContain('WORK_ITEM_COMMENTED');
+        expect(PREFERENCE_DEFAULTS.EMAIL_COMMENT_NOT_POSTED).toEqual({ inApp: true, email: 'OFF' });
     });
 
     it('the grid lists exactly the types a bell writer emits', () => {
@@ -65,6 +70,7 @@ describe('preference defaults and types', () => {
             'AUTOMATION_AUTHOR_LEFT',
             'API_KEY_REVOKED',
             'WEBHOOK_HELD',
+            'EMAIL_COMMENT_NOT_POSTED',
         ]);
         // A webhook on hold (5.2c) rings its managers in the app alone.
         expect(PREFERENCE_DEFAULTS.WEBHOOK_HELD).toEqual({ inApp: true, email: 'OFF' });
@@ -105,7 +111,7 @@ describe('resolveDelivery', () => {
     it('with no row and no ceiling, is the default', () => {
         for (const type of PREFERENCE_TYPES) {
             const r = resolveDelivery(type, null, OPEN);
-            expect(r).toMatchObject({ isDefault: true, inApp: true, email: PREFERENCE_DEFAULTS[type].email, inAppCap: null, emailCap: null });
+            expect(r).toMatchObject({ isDefault: true, inApp: PREFERENCE_DEFAULTS[type].inApp, email: PREFERENCE_DEFAULTS[type].email, inAppCap: null, emailCap: null });
         }
     });
 

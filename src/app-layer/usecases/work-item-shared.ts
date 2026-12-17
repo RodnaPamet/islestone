@@ -35,6 +35,8 @@ import { reviewSummaryOf } from '../domain/review-steps';
 import { formatKey } from '../domain/work-item-key';
 import type { RequestContext } from '../types';
 import type { ReviewNoticeOut } from './review-engine';
+import { commentersAmong, commentReplyAddressesInTx, commentTextForEmailInTx } from './comment-email';
+import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { env } from '@/env';
 import type { PrismaTx } from '@/lib/db-context';
 import { runInTenantContext } from '@/lib/db-context';
@@ -510,7 +512,7 @@ export async function emitWatcherActivity(ctx: RequestContext, events: readonly 
 export async function emitMentionBells(
     ctx: RequestContext,
     item: { id: string; title: string; key: string },
-    source: { commentId: string | null },
+    source: { commentId: string | null; document?: ItemTextDocument },
     userIds: readonly string[],
 ): Promise<void> {
     const recipients = [...new Set(userIds)].filter((id) => id !== ctx.userId);
@@ -532,10 +534,17 @@ export async function emitMentionBells(
                 mentionedByName,
             });
             const deliveries = await memberDeliveries(db, ctx.tenantId, 'WORK_ITEM_MENTIONED', recipients);
-            for (const userId of recipients) {
-                if (deliveries.get(userId)?.email !== 'IMMEDIATE') continue;
+            const mailed = recipients.filter((id) => deliveries.get(id)?.email === 'IMMEDIATE' && byId.get(id)?.email);
+            // A comment's mention email carries its text and the person's
+            // reply address while comment by email is open (5.4d, decision
+            // 714); a description's carries neither.
+            const commentSource = source.commentId !== null && source.document !== undefined && mailed.length > 0;
+            const text = commentSource ? await commentTextForEmailInTx(db, ctx, source.document) : undefined;
+            const addresses = commentSource ? await commentReplyAddressesInTx(db, ctx, item.id, await commentersAmong(db, ctx, mailed)) : new Map<string, string>();
+            for (const userId of mailed) {
                 const recipient = byId.get(userId);
                 if (!recipient?.email) continue;
+                const replyTo = addresses.get(userId);
                 // An outbox row per person, at most MAX_MENTIONS_PER_TEXT; `enqueueEmail` is a write.
                 await enqueueEmail(db, {
                     tenantId: ctx.tenantId,
@@ -543,6 +552,7 @@ export async function emitMentionBells(
                     toEmail: recipient.email,
                     entityId: `${item.id}:${source.commentId ?? 'description'}`,
                     requestId: ctx.requestId,
+                    ...(replyTo ? { replyTo } : {}),
                     payload: {
                         recipientName: recipient.name || recipient.email,
                         mentionedByName,
@@ -550,6 +560,8 @@ export async function emitMentionBells(
                         workItemTitle: item.title,
                         workItemKey: item.key,
                         linkPath,
+                        ...(text ? { comment: text } : {}),
+                        ...(commentSource ? { replyable: replyTo !== undefined } : {}),
                     },
                 });
             }
