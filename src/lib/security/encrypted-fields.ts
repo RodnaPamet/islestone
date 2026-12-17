@@ -220,6 +220,12 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // at install, shown in Settings → Chat. Both CHECKed to a ciphertext shape
     // (migration 20270127120100_chat), both re-wrapped by the key rotations.
     ChatConnection: ['nameEncrypted', 'tokenEncrypted'],
+    // Chat channels (sub-phase 5.4b; the map's "Privacy, audit and
+    // encryption"): the Slack channel's name as Slack gave it when a member
+    // added the channel, shown in Settings → Chat and the rule builder, never
+    // logged or audited. CHECKed to a ciphertext shape (migration
+    // 20270129120100_chat_channels), re-wrapped by the key rotations.
+    ChatChannel: ['nameEncrypted'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

@@ -616,6 +616,28 @@ export interface ChatTeardownPayload {
     connectionId: string;
 }
 
+/**
+ * One automation execution's post to one chat channel (5.4b; C13): queued by
+ * Notify after its bells commit. Ids only: the rule's words and the item's
+ * fields are read when the job runs, under the rule's scope, and nothing is
+ * posted from the payload. `attempt` counts from 1; a 429 or a 5xx queues the
+ * next, at most three.
+ */
+export interface ChatChannelPostPayload {
+    tenantId: string;
+    /** For the item's link and the bell's link; null leaves them without one. */
+    tenantSlug: string | null;
+    executionId: string;
+    ruleId: string;
+    channelId: string;
+    /** The work item the event is about, or null. */
+    workItemId: string | null;
+    /** The event's entity, for a link to a page when there is no item. */
+    entityType: string;
+    entityId: string;
+    attempt: number;
+}
+
 /** Every 15 minutes (5.4d): pending replies whose job was lost are queued again. */
 export interface CommentEmailSweepPayload {
     tenantId?: string;
@@ -708,6 +730,7 @@ export interface JobPayloadMap {
     'chat-event': ChatEventPayload;
     'chat-preview': ChatPreviewPayload;
     'chat-teardown': ChatTeardownPayload;
+    'chat-channel-post': ChatChannelPostPayload;
 }
 
 /** Union of all valid job names */
@@ -1175,6 +1198,16 @@ export const JOB_DEFAULTS: Record<JobName, {
         attempts: 5,
         backoff: { type: 'exponential', delay: 30_000 },
         removeOnComplete: 100,
+        removeOnFail: 500,
+    },
+    'chat-channel-post': {
+        // Three attempts (the map's "Delivery"), counted by the job itself:
+        // a 429 queues the next after its `Retry-After` (at most 60 seconds),
+        // a 5xx or a lost answer after a backoff, each a job of its own
+        // (`ChatChannelPostPayload.attempt`). The queue never retries one.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 200,
         removeOnFail: 500,
     },
     'comment-email-fetch': {

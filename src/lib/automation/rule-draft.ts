@@ -70,7 +70,8 @@ export interface RuleDraft {
     conditions: Record<string, string[]>;
     schedule: ScheduleDraft;
     actionType: AutomationActionTypeName;
-    notify: { words: string; userIds: string[]; recipientListIds: string[]; roles: NotifyRole[] };
+    /** 5.4b: `chatChannelIds`, the chat channels the notice is also posted to (C13). */
+    notify: { words: string; userIds: string[]; recipientListIds: string[]; roles: NotifyRole[]; chatChannelIds: string[] };
     createItem: {
         projectId: string;
         templateId: string;
@@ -100,6 +101,8 @@ export interface RuleDraft {
     comment: { body: string };
     reviewStep: { name: string; mode: 'ALL' | 'ANY'; dueInWorkingDays: string; memberIds: string[]; recipientListIds: string[] };
     webhook: { webhookId: string };
+    /** 5.4b: the draft came from a template that posts to a chat channel, so it asks for one. */
+    channelWanted?: boolean;
     nextRuleId: string;
     elseRuleId: string;
     nextRuleDelayMinutes: string;
@@ -122,7 +125,7 @@ export function emptyDraft(): RuleDraft {
         conditions: {},
         schedule: { ...EMPTY_SCHEDULE, weekdays: [...EMPTY_SCHEDULE.weekdays] },
         actionType: 'NOTIFY',
-        notify: { words: '', userIds: [], recipientListIds: [], roles: [] },
+        notify: { words: '', userIds: [], recipientListIds: [], roles: [], chatChannelIds: [] },
         createItem: { projectId: '', templateId: '', typeId: '', title: '', stateId: '', priority: '', assigneeId: '', labelIds: [], dueInDays: '', asSubItem: false },
         setField: { field: 'state', stateId: '', priority: 'MEDIUM', date: EMPTY_DATE, add: [], remove: [], targetId: '', fieldId: '', fieldValue: null },
         assign: { kind: 'member', userId: '' },
@@ -221,7 +224,13 @@ export function scheduleConfigOf(d: RuleDraft): ScheduleConfig | null {
 function applyAction(d: RuleDraft, action: AutomationActionConfig): void {
     switch (action.actionType) {
         case 'NOTIFY':
-            d.notify = { words: action.config.words, userIds: [...action.config.userIds], recipientListIds: [...action.config.recipientListIds], roles: [...action.config.roles] };
+            d.notify = {
+                words: action.config.words,
+                userIds: [...action.config.userIds],
+                recipientListIds: [...action.config.recipientListIds],
+                roles: [...action.config.roles],
+                chatChannelIds: [...action.config.chatChannelIds],
+            };
             return;
         case 'CREATE_WORK_ITEM': {
             const c = action.config;
@@ -305,7 +314,14 @@ function dateTarget(d: DateDraft): { date?: string | null; offsetDays?: number }
 export function actionConfigOf(d: RuleDraft): unknown {
     switch (d.actionType) {
         case 'NOTIFY':
-            return { words: d.notify.words.trim(), userIds: d.notify.userIds, recipientListIds: d.notify.recipientListIds, roles: d.notify.roles };
+            return {
+                words: d.notify.words.trim(),
+                userIds: d.notify.userIds,
+                recipientListIds: d.notify.recipientListIds,
+                roles: d.notify.roles,
+                // 5.4b (C13).
+                chatChannelIds: d.notify.chatChannelIds,
+            };
         case 'CREATE_WORK_ITEM': {
             const c = d.createItem;
             return {
@@ -421,5 +437,7 @@ export function draftProblems(d: RuleDraft): string[] {
         if (d.actionType === 'SET_FIELD' || d.actionType === 'ASSIGN' || d.actionType === 'ADD_COMMENT' || d.actionType === 'ADD_REVIEW_STEP') out.push('actionNeedsItem');
         if (d.actionType === 'NOTIFY' && d.notify.roles.length > 0) out.push('rolesNeedItem');
     }
+    // 5.4b: a template that posts to a chat channel starts with none chosen.
+    if (d.actionType === 'NOTIFY' && d.notify.chatChannelIds.length === 0 && d.channelWanted) out.push('chatChannel');
     return out;
 }

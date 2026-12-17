@@ -9,6 +9,9 @@
  *     for Slack's install page, shows the callback's outcome, lists the linked
  *     accounts on request, and sends Disconnect only when the undo window
  *     closes (Undo sends nothing); without the key it reads nothing;
+ *   - (5.4b) its Chat channels list each channel with its state, who added it
+ *     and the rules that post there, offers Remove only to a manager and
+ *     sends it only when the undo window closes;
  *   - a member's chat accounts say what a link lets Slack do, "Link" leaves for
  *     Sign in with Slack, a member who may not link is told so, and Unlink is
  *     held behind the undo toast;
@@ -32,7 +35,7 @@ jest.mock('@/components/chat/navigate', () => ({ leaveForSlack: (url: string) =>
 import { ChatAccounts } from '@/components/chat/ChatAccounts';
 import { ChatSettings } from '@/components/chat/ChatSettings';
 import { __resetPendingUndoToastsForTest } from '@/components/ui/hooks/use-toast-with-undo';
-import type { ChatConnectionData, ChatSettingsView, MyChatAccountsView } from '@/lib/chat/types';
+import type { ChatChannelData, ChatChannelsView, ChatConnectionData, ChatSettingsView, MyChatAccountsView } from '@/lib/chat/types';
 
 import { installFetch, renderWorkspace } from '../helpers/work-items-harness';
 
@@ -118,6 +121,87 @@ describe('Settings → Chat', () => {
                 await jest.advanceTimersByTimeAsync(5_100);
             });
             expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/chat/connections/conn1']);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+});
+
+const CHANNEL: ChatChannelData = {
+    id: 'ch1',
+    provider: 'SLACK',
+    connectionId: 'conn1',
+    name: 'ops',
+    status: 'ENABLED',
+    removalReason: null,
+    sharedOutside: false,
+    postable: true,
+    addedBy: { userId: 'u1', name: 'Olive' },
+    addedAt: '2026-12-01T08:00:00.000Z',
+    rules: { count: 2, workspaceRules: 1, projects: [{ id: 'p1', name: 'Plant' }] },
+    version: 1,
+};
+
+function channels(over: Partial<ChatChannelsView> = {}): ChatChannelsView {
+    return { slackAvailable: true, channels: [CHANNEL, { ...CHANNEL, id: 'ch2', name: 'eng', status: 'REMOVED', removalReason: 'NOT_IN_CHANNEL', postable: false, addedBy: { userId: 'u9', name: null }, rules: { count: 0, workspaceRules: 0, projects: [] } }, { ...CHANNEL, id: 'ch3', name: 'partners', sharedOutside: true, postable: false, rules: { count: 1, workspaceRules: 0, projects: [] } }], channelLimit: 50, ...over };
+}
+
+describe('Settings → Chat channels (5.4b)', () => {
+    it('lists each channel with its state, who added it and the rules posting there', async () => {
+        installFetch({ 'GET /chat/connections': { body: settings() }, 'GET /chat/channels': { body: channels() } });
+        const { container } = renderWorkspace(<ChatSettings title="Chat" affordances={{ read: true, manage: true }} />);
+        const list = await screen.findByRole('list', { name: 'Chat channels' });
+        expect(list).toHaveTextContent('#ops');
+        expect(list).toHaveTextContent('Rules post here');
+        expect(list).toHaveTextContent('added by Olive');
+        expect(list).toHaveTextContent('2 rules post here: workspace rules, Plant');
+        expect(list).toHaveTextContent('Islestone left the channel: nothing is posted');
+        expect(list).toHaveTextContent('added by A former member');
+        expect(list).toHaveTextContent('No rule posts here.');
+        expect(list).toHaveTextContent('Shared with another organisation: nothing is posted');
+        expect(list).toHaveTextContent('1 rule posts here: in projects you cannot see');
+        expect(screen.getByRole('button', { name: 'Remove the channel ops' })).toBeInTheDocument();
+        expect(await axe(container)).toHaveNoViolations();
+    });
+
+    it('says when no channel is added, and offers no Remove to a reader', async () => {
+        installFetch({ 'GET /chat/connections': { body: settings() }, 'GET /chat/channels': { body: channels({ channels: [CHANNEL] }) } });
+        renderWorkspace(<ChatSettings title="Chat" affordances={{ read: true, manage: false }} />);
+        expect(await screen.findByRole('list', { name: 'Chat channels' })).toHaveTextContent('#ops');
+        expect(screen.queryByRole('button', { name: /^Remove the channel/ })).toBeNull();
+    });
+
+    it('reads no channels while Slack is unavailable', async () => {
+        const { calls } = installFetch({ 'GET /chat/connections': { body: settings({ slackAvailable: false }) }, 'GET /chat/channels': { body: channels() } });
+        renderWorkspace(<ChatSettings title="Chat" affordances={{ read: true, manage: true }} />);
+        await waitFor(() => expect(calls.some((c) => c.path === '/chat/connections')).toBe(true));
+        await act(async () => undefined);
+        expect(calls.some((c) => c.path === '/chat/channels')).toBe(false);
+        expect(screen.queryByRole('heading', { name: 'Chat channels' })).toBeNull();
+    });
+
+    it('sends Remove only when the undo window closes; Undo sends nothing', async () => {
+        const first = installFetch({ 'GET /chat/connections': { body: settings() }, 'GET /chat/channels': { body: channels({ channels: [CHANNEL] }) } });
+        renderWorkspace(<ChatSettings title="Chat" affordances={{ read: true, manage: true }} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove the channel ops' }));
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove the channel ops' })).toBeNull());
+        fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+        expect(first.calls.some((c) => c.method === 'DELETE')).toBe(false);
+        expect(await screen.findByRole('button', { name: 'Remove the channel ops' })).toBeInTheDocument();
+
+        jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+        try {
+            const { calls } = installFetch({
+                'GET /chat/connections': { body: settings() },
+                'GET /chat/channels': { body: channels({ channels: [CHANNEL] }) },
+                'DELETE /chat/channels/ch1': { body: { removed: true } },
+            });
+            fireEvent.click(screen.getByRole('button', { name: 'Remove the channel ops' }));
+            expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+            await act(async () => {
+                await jest.advanceTimersByTimeAsync(5_100);
+            });
+            expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/chat/channels/ch1']);
         } finally {
             jest.useRealTimers();
         }

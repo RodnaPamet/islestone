@@ -4,8 +4,10 @@
  * saves it as Draft or On through the rules route, so a template is never a
  * rule of its own and nothing is created by choosing one. Each uses only
  * emitted triggers (never a reserved name) and recipients by role, so it
- * needs no id a workspace may lack; a unit test parses every template's
- * action against the server's schemas.
+ * needs no id a workspace may lack, but for the two channel templates (5.4b),
+ * whose draft asks for a chat channel; a unit test parses every template's
+ * action against the server's schemas (a channel template's once a channel is
+ * chosen).
  *
  * Adapted from inflect-compliance's `src/data/automation-templates/index.ts`
  * (BUSL-1.1, PROVENANCE.md): the idea of a typed catalogue with a category,
@@ -19,7 +21,7 @@ import type { FilterOperator } from '@/app-layer/automation/filters';
 
 import { draftFromRule, type RuleDraft } from './rule-draft';
 
-export type AutomationTemplateCategory = 'notices' | 'assignment' | 'reviews' | 'checklists';
+export type AutomationTemplateCategory = 'notices' | 'channels' | 'assignment' | 'reviews' | 'checklists';
 
 export interface AutomationTemplate {
     id: string;
@@ -31,6 +33,8 @@ export interface AutomationTemplate {
     /** The action's configuration; `textKey` names the words or body under `automations.templates.<id>.text`. */
     action:
         | { kind: 'notify'; roles: Array<'ASSIGNEE' | 'WAITING_ON' | 'WATCHERS' | 'CREATOR'> }
+        /** 5.4b (C13): a post to a chat channel the person chooses (the draft asks for one). */
+        | { kind: 'notifyChannel' }
         | { kind: 'assign'; assignee: 'creator' }
         | { kind: 'comment' };
 }
@@ -63,6 +67,25 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
         actionType: 'NOTIFY',
         action: { kind: 'notify', roles: ['ASSIGNEE', 'WATCHERS'] },
     },
+    // 5.4b (C13): the two channel templates, each asking for a channel; never created for anyone.
+    {
+        id: 'newItemsToChannel',
+        category: 'channels',
+        triggerEvent: 'WORK_ITEM_CREATED',
+        filter: [],
+        conditions: {},
+        actionType: 'NOTIFY',
+        action: { kind: 'notifyChannel' },
+    },
+    {
+        id: 'doneToChannel',
+        category: 'channels',
+        triggerEvent: 'WORK_ITEM_STATE_CHANGED',
+        filter: [{ field: 'toCategory', operator: 'eq', value: 'DONE' }],
+        conditions: {},
+        actionType: 'NOTIFY',
+        action: { kind: 'notifyChannel' },
+    },
     {
         id: 'unassignedToCreator',
         category: 'assignment',
@@ -92,13 +115,15 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
     },
 ];
 
-export const AUTOMATION_TEMPLATE_CATEGORIES: readonly AutomationTemplateCategory[] = ['notices', 'assignment', 'reviews', 'checklists'];
+export const AUTOMATION_TEMPLATE_CATEGORIES: readonly AutomationTemplateCategory[] = ['notices', 'channels', 'assignment', 'reviews', 'checklists'];
 
 /** The action's configuration with the template's words (`text`, already translated). */
 export function templateActionConfig(tpl: AutomationTemplate, text: string): unknown {
     switch (tpl.action.kind) {
         case 'notify':
             return { words: text, userIds: [], recipientListIds: [], roles: tpl.action.roles };
+        case 'notifyChannel':
+            return { words: text, userIds: [], recipientListIds: [], roles: [], chatChannelIds: [] };
         case 'assign':
             return { assignee: { kind: tpl.action.assignee } };
         case 'comment':
@@ -136,5 +161,10 @@ export function draftFromTemplate(tpl: AutomationTemplate, texts: { name: string
         createdAt: now,
         updatedAt: now,
     });
+    if (tpl.action.kind === 'notifyChannel') {
+        // Its action parses only once a channel is chosen, so its words are placed here.
+        draft.notify = { ...draft.notify, words: texts.text };
+        draft.channelWanted = true;
+    }
     return draft;
 }

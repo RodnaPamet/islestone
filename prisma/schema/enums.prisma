@@ -190,6 +190,12 @@ enum NotificationType {
   /// token revoked, so the workspace's chat connection stopped. Bell only,
   /// to the holders of `integrations.manage`; never a Slack workspace's name.
   CHAT_CONNECTION_STOPPED
+  /// Sub-phase 5.4b: Slack said Islestone can no longer post to a chat
+  /// channel (the app left it, it was deleted or archived), so the channel
+  /// was marked removed; or the channel became shared with another
+  /// organisation and stops receiving posts. Bell only, to the holders of
+  /// `integrations.manage`; never a channel's name.
+  CHAT_CHANNEL_REMOVED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -889,4 +895,22 @@ enum ChatConnectionState {
 enum ChatConnectionStopReason {
   UNINSTALLED_AT_PROVIDER
   TOKEN_REFUSED
+}
+
+/// A chat channel's state (5.4b; docs/porting/maps/5.4.md, "Channel posts").
+/// REMOVED: Slack answered that Islestone can no longer post there; the row
+/// stays so a rule naming it fails by name (`CHAT_CHANNEL_GONE`), until a
+/// person adds it again or removes it.
+enum ChatChannelStatus {
+  ENABLED
+  REMOVED
+}
+
+/// Why Slack's answer removed a chat channel (5.4b): set exactly while
+/// REMOVED (CHECK). Slack's `not_in_channel`, `channel_not_found` and
+/// `is_archived`.
+enum ChatChannelRemovalReason {
+  NOT_IN_CHANNEL
+  CHANNEL_NOT_FOUND
+  ARCHIVED
 }

@@ -1,9 +1,10 @@
 # Chat: Slack
 
-Sub-phase 5.4a (ADR 0022; `docs/porting/maps/5.4.md`; owner decisions 698 to
-709). Slack lets members create work items from messages and see previews of
-links to work items, each act as the member who linked their Slack account.
-Channel posts through Notify are 5.4b's and are not built. Microsoft Teams is
+Sub-phases 5.4a and 5.4b (ADR 0022; `docs/porting/maps/5.4.md`; owner
+decisions 698 to 713). Slack lets members create work items from messages and
+see previews of links to work items, each act as the member who linked their
+Slack account (5.4a), and lets automation rules post to Slack channels a
+manager added, through Notify (5.4b, "Chat channels" below). Microsoft Teams is
 deferred to the port of inflect-compliance's Agent 365 integration (decision
 702, issue #223). Comment by email (5.4d) is in `docs/intake.md` and
 `docs/notifications.md`.
@@ -12,7 +13,9 @@ deferred to the port of inflect-compliance's Agent 365 integration (decision
 
 ADR 0006: a **Chat connection** is one workspace's link to one Slack
 workspace; a **Linked chat account** is a member's own Slack user; an **Item
-preview** is the card Slack shows for a link to a work item. Slack's own words
+preview** is the card Slack shows for a link to a work item; a **Chat
+channel** is a Slack channel a manager added for rules to post to (5.4b), and
+a rule's message there is a **post**. Slack's own words
 (installation, team, unfurl, bot, message) stay inside the adapter
 (`src/app-layer/integrations/providers/chat/`) and the payload parsers
 (`src/lib/chat/slack/`).
@@ -75,7 +78,8 @@ and nothing queues it again (decision 782).
 
 A member links their own Slack account on "Your chat accounts"
 (`/t/<slug>/account/chat`, reached from Inbox → Notification preferences, its
-one entry point until 5.4b gives the page a second use, decision 787;
+one entry point: decision 787 gives it an account-menu row once 5.4b gives
+the page a second use, and 5.4b did not give it one;
 `work_items.view`, a signed-in person past the workspace's MFA gate; a Guest
 links nothing, decision 204). "Link" (`POST /chat/identities/link`) answers
 Sign in with Slack's URL (OpenID Connect, scopes `openid profile`, the
@@ -136,8 +140,9 @@ Every act runs as the member the Slack user linked, re-read on the act
 audit entry it writes carries `via: 'slack'`, `chatConnectionId` and
 `chatIdentityId` (`withChatActStamp` in `src/app-layer/events/audit.ts`). A
 refusal is answered in Slack with one sentence and audited `AUTHZ_DENIED`
-with `via`. Chat offers only create, preview and link: no comment,
-assignment, state change, review response, time entry or sign-off.
+with `via`. Chat offers only create, preview, link and (for a manager) adding a channel:
+no comment, assignment, state change, review response, time entry or
+sign-off.
 
 **Create from a message** (decisions 706 and 707). "Create work item" on a
 message's menu: the member's link, their keys (`work_items.create` and
@@ -162,9 +167,9 @@ URL link added in the same transaction. `WORK_ITEM_CREATED` records
 `via: 'slack'` and the connection id, never the text or the channel. The form
 then shows "ISL-12 created" with a link.
 
-**`/islestone`**: `new <title>`, `link` (the account page's link), `help`;
-`channel` answers that adding channels is not available yet (5.4b); anything
-else answers help.
+**`/islestone`**: `new <title>`, `link` (the account page's link),
+`channel add` and `channel remove` (5.4b, "Chat channels" below), `help`;
+anything else answers help.
 
 **Item previews** (decisions 708, 709 and 712). A `link_shared` event naming
 work-item URLs on the deployment's host (`/t/<slug>/work-items/<KEY>`) of the
@@ -178,12 +183,102 @@ project key and a link, never a description, comment, field value or label
 (`itemPreviewBlocks`). A poster with no link gets Slack's own prompt to link,
 shown to them alone. Sent with `chat.unfurl` and the bot token.
 
+## Chat channels
+
+Sub-phase 5.4b (decisions 710 to 713; the map's C13 to C16, "Delivery" and
+"Rules no decision names (5.4b, as built)"). A rule's Notify may also post to
+Slack channels; a channel must first be added from Slack.
+
+**Adding and removing** (decision 711). A linked member holding
+`integrations.manage` runs `/islestone channel add` in the channel after
+inviting the app to it (`/invite @Islestone`). `addChatChannelFromSlack`
+(`src/app-layer/usecases/chat-channel.ts`) asks Slack's `conversations.info`
+first and refuses, with one sentence to the person alone:
+
+- anyone without `integrations.manage` (audited `AUTHZ_DENIED` with `via`);
+- a direct message or anything that is not a channel;
+- a channel the app is not in ("Invite Islestone first") or that Slack does
+  not find;
+- an archived channel;
+- a channel shared with another organisation, a pending or org-wide share, or
+  one Slack describes without saying whether it is shared (decision 712);
+- a workspace already holding 50 channels.
+
+The channel's id and name are recorded (the name sanitised and encrypted),
+audited `CHAT_CHANNEL_ADDED` with `via: 'slack'`, and the command is answered
+in the channel ("Islestone may now post to this channel"). A channel added
+before and since removed or found shared is the same row enabled again.
+`/islestone channel remove` in the channel, by the same person and key,
+deletes the row (audited `CHAT_CHANNEL_REMOVED`, `via: 'slack'`).
+
+**Settings → Chat** lists the channels (`GET /chat/channels`,
+`integrations.manage`, `listChatChannels`): each with its name, whether rules
+post there or why not (shared outside, the connection stopped, Slack's
+removal reason), who added it and when, and how many live rules post there
+and in which projects (workspace rules named as such, projects the reader
+cannot see left unnamed). "Remove" (`DELETE /chat/channels/<id>`, through the
+undo toast) deletes the row, audited `CHAT_CHANNEL_REMOVED` with
+`via: 'web'`. A rule still naming a removed channel fails until changed.
+
+**Notify's channels** (C13; decision 710). `NotifyConfig.chatChannelIds` holds
+at most five of the workspace's channel ids (`NOTIFY_CHAT_CHANNELS_MAX`); a
+Notify names at least one recipient or channel. Saving a rule that names
+channels asks the saver for `integrations.manage` (`saveKeysFor`, 400
+`ACTION_KEY_MISSING` and an `AUTHZ_DENIED` entry), and each channel must be one
+of the workspace's (404 otherwise; a removed channel may still be named, so a
+rule can be changed or turned off). The builder lists the channels that take
+posts, from the same route, only for a viewer who holds that key; the
+templates "Post new work items of a project to a channel" and "Post items
+that move to Done to a channel" ask for one. The execution needs no key of
+its own.
+
+When a rule's Notify runs, its bells and emails commit first; then
+`queueChatChannelPosts` reads each named channel under the workspace and
+queues one `chat-channel-post` for each that takes posts now. The execution
+Succeeds once at least one post is queued, its outcome naming each channel's
+result (`queued`, `removed`, `shared`, `disconnected`, `gone`,
+`not_queued`, `unavailable`); when none is queued it Fails
+`CHAT_CHANNEL_GONE`, `CHAT_CHANNEL_SHARED`, `CHAT_POST_NOT_QUEUED` or
+`CHAT_UNAVAILABLE`, even when people were notified. The executions' hourly
+limits apply before anything is queued, so a flood queues no post past them
+(`tests/integration/chat-channels.test.ts`).
+
+**The post** (`runChatChannelPost`, as the workspace's system user). The job
+reads the rule again (archived, changed to another action or no longer naming
+the channel: nothing posted), the channel (removed, shared or its connection
+stopped: nothing posted), and the item's preview fields under the rule's own
+scope (a project rule reads only its project's items; an item gone, deleted
+or out of scope: nothing posted). The post is the rule's words with `{key}`,
+`{title}` and `{state}` placed and sanitised, as plain text (Slack's
+formatting, mentions and links in the words are escaped), then the item's
+key, title, status name, assignee's name, due date, project key and link, the
+same fields an item preview shows and never a description, comment, field
+value or label; a page event's post links the page. Before posting it asks
+`conversations.info` again (C15): a channel now shared outside stops taking
+posts (`sharedOutside`, audited `CHAT_CHANNEL_SHARED`); one Slack no longer
+finds, archived, or the app left is marked `REMOVED` with its reason. Then
+`chat.postMessage` with the bot token, links not unfurled.
+
+- Slack's `not_in_channel`, `channel_not_found` and `is_archived` answers mark
+  the channel `REMOVED` with that reason, audited `CHAT_CHANNEL_REMOVED`.
+- A channel stopped either way rings the holders of `integrations.manage`
+  once (`CHAT_CHANNEL_REMOVED`, in-app only; under the row's lock, so a
+  second post meeting the same answer rings nobody).
+- A 429 is tried again after its `Retry-After` (at most 60 seconds), and a 5xx
+  or a lost answer after 5 then 30 seconds, three attempts in all; any other
+  answer (another error code from either method) is final and posts nothing,
+  logged by its code. A refused credential stops the connection as 5.4a's
+  calls do.
+- Posts are never stored; a post's text reaches no log line, audit entry or
+  metric (`chat.channel_posts` counts outcomes).
+
 ## Egress
 
 One module calls Slack, `src/app-layer/integrations/providers/chat/provider-http.ts`:
 `https://slack.com/api/<method>` for a fixed list of methods, through
 `safeFetch` (private addresses refused, the answer pinned, no redirect, 10
-seconds, a 1 MB body). A payload's `response_url` is followed only by
+seconds, a 1 MB body); `tests/guards/chat-egress.test.ts` pins that list
+(5.4b added `chat.postMessage`). A payload's `response_url` is followed only by
 `response-url.ts`, https on `hooks.slack.com` with no credentials, port, query
 or fragment, through `safeFetch`. The ID token's key set is fetched by
 `id-token.ts` through `safeFetch`. `tests/guards/chat-egress.test.ts` refuses
@@ -194,7 +289,9 @@ error message but ids, codes and statuses.
 ## The model
 
 `prisma/schema/chat.prisma`, migrations `20270127120000` (the notification
-type) and `20270127120100_chat`:
+type) and `20270127120100_chat` (5.4a), and `20270129120000` (the
+`CHAT_CHANNEL_REMOVED` notification type) and `20270129120100_chat_channels`
+(5.4b):
 
 - `ChatConnection`: the provider (`SLACK`), the Slack team id (unique with the
   provider across workspaces), the name and the token encrypted, the granted
@@ -210,11 +307,24 @@ type) and `20270127120100_chat`:
   connection), one per member and connection, when linked and last used. Left
   out of the audit extension (its link and unlink are audited by the
   usecases).
+- `ChatChannel` (5.4b): the connection (cascading), Slack's channel id (unique
+  with the connection; CHECKed `^[CG][A-Z0-9]{2,30}$`, so a direct message
+  never is one), its name encrypted (`nameEncrypted`, in the manifest, CHECKed
+  to the ciphertext shape; both rotations re-wrap it), `sharedOutside`, the
+  status (`ENABLED`, `REMOVED`) with its removal reason (`NOT_IN_CHANNEL`,
+  `CHANNEL_NOT_FOUND`, `ARCHIVED`; exactly when removed, by CHECK), who added
+  it and a version. At most 50 a workspace (`CHAT_CHANNELS_PER_WORKSPACE`,
+  counted under the connection's lock). Audited by the extension as well as
+  by its usecases. Two-tenant tests in `tests/integration/chat-isolation.test.ts`.
 
 `ChatRepository` is the only module with queries against them.
 
 ## Jobs
 
 `chat-event` (an uninstall or a revoked token, as the workspace's system user;
-three attempts), `chat-preview` (one `link_shared`; one attempt), and
-`chat-teardown` (a disconnect; five attempts). All on demand.
+three attempts), `chat-preview` (one `link_shared`; one attempt),
+`chat-teardown` (a disconnect; five attempts; since 5.4b it deletes the
+connection's channels before the links and the row, `channelsRemoved` in
+`CHAT_TORN_DOWN`), and `chat-channel-post` (5.4b: one rule's post to one
+channel; one BullMQ attempt, the job queuing its own next attempt). All on
+demand.

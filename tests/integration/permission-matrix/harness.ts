@@ -773,7 +773,8 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         case 'slackOn':
         case 'chatConnection':
         case 'ownChatIdentity':
-        case 'othersChatIdentity': {
+        case 'othersChatIdentity':
+        case 'chatChannel': {
             process.env.SLACK_APP_ID ??= 'AMATRIX01';
             process.env.SLACK_CLIENT_ID ??= '1111.2222';
             process.env.SLACK_CLIENT_SECRET ??= 'matrix-slack-client-secret'; // pragma: allowlist secret
@@ -798,6 +799,14 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
                 return row.id;
             });
             if (name === 'chatConnection') return { connectionId };
+            if (name === 'chatChannel') {
+                // 5.4b: a channel of the connection, through the repository so its name is encrypted.
+                const channelId = await runInTenantContext(owner, async (db) => {
+                    const row = await ChatRepository.createChannel(db, owner, { connectionId, providerChannelId: `C${team.slice(1)}`, name: `matrix-${team}`, addedByUserId: w.users.OWNER });
+                    return row.id;
+                });
+                return { connectionId, channelId };
+            }
             const userId = name === 'ownChatIdentity' ? me : w.users.ANN;
             const identity = await prisma.chatIdentity.create({ data: { tenantId: w.tenantId, connectionId, userId, providerUserId: `U${team.slice(1)}` } });
             return { connectionId, identityId: identity.id };

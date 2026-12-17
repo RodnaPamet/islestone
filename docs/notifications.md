@@ -543,7 +543,7 @@ in place of the watched-item bell for that comment (decision 755), and every
 refusal of the member's own reply but a throttled one rings
 `EMAIL_COMMENT_NOT_POSTED` (decision 757).
 
-## Slack (5.4a)
+## Slack (5.4a, 5.4b)
 
 Owner decision 703 ([docs/chat.md](chat.md); ADR 0022). One bell type,
 `CHAT_CONNECTION_STOPPED`, added in its own migration
@@ -561,6 +561,19 @@ first.
   `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types`
   (re-created in `20270127120100_chat`). A person's own Disconnect rings
   nobody.
+
+- **`CHAT_CHANNEL_REMOVED`** (5.4b; migration
+  `20270129120000_notification_type_chat_channel_removed`, the preference
+  CHECK re-created in `20270129120100_chat_channels` with 5.4a's whole list),
+  "Islestone can no longer post to a Slack channel": a rule's post found the
+  channel gone, archived or left by the app, or shared with another
+  organisation (decision 712), to the ACTIVE holders of `integrations.manage`
+  (at most 50), written in the transaction that marks the channel, under its
+  row's lock, so a second post meeting the same answer rings nobody. It says
+  why, links to Settings → Chat, and names no channel, rule or Slack
+  workspace. **In-app only**, as `CHAT_CONNECTION_STOPPED`. A person's own
+  "Remove" or `/islestone channel remove` rings nobody. Its writer is
+  `createChatChannelRemovedNotifications`.
 
 No act from Slack writes a bell of its own: a work item created from Slack
 rings what any create rings (`emitCreatedItemBells`), as the member who made

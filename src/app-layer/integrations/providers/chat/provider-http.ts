@@ -36,7 +36,7 @@ export const SLACK_ORIGIN = 'https://slack.com';
 export const SLACK_TIMEOUT_MS = 10_000;
 export const SLACK_JSON_MAX_BYTES = 1024 * 1024;
 
-/** The Web API methods 5.4a calls (the map's "Egress"), and nothing else. */
+/** The Web API methods 5.4a and 5.4b call (the map's "Egress"), and nothing else. */
 export const SLACK_METHODS = [
     'oauth.v2.access',
     'openid.connect.token',
@@ -47,6 +47,8 @@ export const SLACK_METHODS = [
     'conversations.info',
     'users.info',
     'apps.uninstall',
+    // 5.4b: a rule's post to a chat channel (C13).
+    'chat.postMessage',
 ] as const;
 export type SlackMethod = (typeof SLACK_METHODS)[number];
 

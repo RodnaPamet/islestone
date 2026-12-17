@@ -179,6 +179,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'CalendarSyncedEventState',
             // Sub-phase 4.6a: the canvas kind.
             'CanvasKind',
+            // Sub-phase 5.4b: chat channels.
+            'ChatChannelRemovalReason',
+            'ChatChannelStatus',
             'ChatConnectionState',
             'ChatConnectionStopReason',
             'ChatProvider',
@@ -287,8 +290,9 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // WorkImportStatus 10, ImportEntityKind 12, ImportEntityOutcome 8,
         // ImportPersonMatchBasis 3 and NotificationType +2 (5.5a);
         // NotificationType +1, ChatProvider 1, ChatConnectionState 3 and
-        // ChatConnectionStopReason 2 (5.4a).
-        expect(values).toBe(345);
+        // ChatConnectionStopReason 2 (5.4a); NotificationType +1,
+        // ChatChannelStatus 2 and ChatChannelRemovalReason 3 (5.4b).
+        expect(values).toBe(351);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

@@ -50,7 +50,7 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/work-items/data/use-review.ts': 'removing a reviewer and removing a review step not yet opened (the detail\'s review section, 2.8b)',
     'src/components/settings/api-keys/data/use-api-keys.ts': 'revoking an API key, one\'s own or (api_keys.manage) another person\'s (Settings → API keys, 5.2a)',
     'src/components/webhooks/data/use-webhooks.ts': 'deleting a webhook, which cancels its waiting deliveries (Settings → Webhooks, 5.2c)',
-    'src/components/chat/data/use-chat.ts': "disconnecting a Slack workspace, removing a member's linked account, and unlinking one's own (Settings → Chat and Your chat accounts, 5.4a)",
+    'src/components/chat/data/use-chat.ts': "disconnecting a Slack workspace, removing a member's linked account, and unlinking one's own (Settings → Chat and Your chat accounts, 5.4a), and removing a chat channel (Settings → Chat, 5.4b)",
     'src/components/settings/use-type-review-steps.ts': 'removing a default review step of a type (Settings → a type → Review steps, 2.8c)',
     'src/components/analytics/data/use-dashboards.ts': "a dashboard's delete and a widget's removal (the Analytics page's dashboards, 3.6d)",
     'src/components/pages/use-pages.ts': 'page delete with the pages below it (a tree\'s rows, a page\'s own header, 4.1a)',

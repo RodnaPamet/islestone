@@ -106,7 +106,7 @@ Run the usecase against the database with a bus dispatcher that collects events,
 
 ## Reserved events
 
-`RESERVED_AUTOMATION_EVENTS` names what a later part emits: source control (5.3) and chat (5.4). (5.1d moved the date and recurring triggers out of it.) A rule naming one is refused at save (`TRIGGER_RESERVED`); the dispatcher refuses an event outside the catalogue. Move a name from the reserved list into the catalogue in the change that adds its emitter.
+`RESERVED_AUTOMATION_EVENTS` names what a later part emits: source control (5.3). (5.1d moved the date and recurring triggers out of it; 5.4b removed chat's `CHAT_MESSAGE_RECEIVED` by decision 713: no rule fires on chat messages, and the name is unknown, not reserved.) A rule naming one is refused at save (`TRIGGER_RESERVED`); the dispatcher refuses an event outside the catalogue. Move a name from the reserved list into the catalogue in the change that adds its emitter.
 
 ---
 
@@ -191,6 +191,16 @@ Owner decisions 620, 625 as amended by 659, 627, 632 and 633; `docs/porting/maps
 - **Add review step** (`ADD_REVIEW_STEP`, decision 627) calls `appendWorkItemReviewStep` (`usecases/review.ts`): one step (a name, all or any, due in working days, members and workspace recipient lists) appended after the item's live round's steps, so it is never an opened one, or into a new planned round when the item has none; it never sends the round and never responds. At most once per rule and round, held by `AutomationReviewStepAddition` (`(tenantId, ruleId, roundId)` unique, insert-only for `app_user`) in the step's own transaction, so a person who removes the step does not see it added again. A closed item is Skipped `ITEM_CLOSED`; a step the review rules refuse (a reviewer who is the assignee, a full round) fails with the review's code. It needs `work_items.edit`.
 - **The builder** writes the schedule (`ScheduleFields` in `builder/TriggerFields.tsx`: days before, on or after the date; a frequency, a quarter-hour time, weekdays or a day of the month, with the calendar's zone named), and the rule's sheet says it in words (`scheduleWords`) with an On recurring rule's next fire. "Call webhook" lists the webhooks the viewer may read (`integrations.manage`) in the rule's scope.
 
+## Chat channels on Notify (5.4b)
+
+Owner decisions 710 to 713; `docs/chat.md`, "Chat channels"; `docs/porting/maps/5.4.md`, "Rules no decision names (5.4b, as built)".
+
+- **The target.** `NotifyConfig.chatChannelIds` (`src/lib/automation/action-config.ts`): at most five channel ids, no repeats, default none; a Notify names at least one recipient (a person, a list or a role) or a channel. Notify gained a target, not a new action type: no migration of `AutomationActionType`.
+- **The save** asks `integrations.manage` of the saver when the action names a channel (`saveKeysFor` in `src/lib/automation/action-keys.ts`, beside "Call webhook"; `ACTION_KEY_MISSING`), and `checkRule` refuses a channel that is not the workspace's (404 `Chat channel not found`). A removed channel may stay named, so a rule can be changed or turned off; its executions fail until then.
+- **The execution.** Notify writes its bells and emails in its transaction as before; after that commit it calls `queueChatChannelPosts` (`usecases/chat-channel.ts`), which queues one `chat-channel-post` a channel that takes posts now (job id `chat-channel-post-<execution>-<channel>-<attempt>`, so an execution queues each post once). The execution Succeeds once one post is queued, as "Call webhook" succeeds once its delivery is queued, its outcome `{ notified, mailed, channels: [{ id, result }] }`; with none queued it Fails with `CHAT_CHANNEL_GONE`, `CHAT_CHANNEL_SHARED`, `CHAT_POST_NOT_QUEUED` or `CHAT_UNAVAILABLE`, its detail naming channel ids and results only. The post's own outcome is the job's (`chat.channel_posts` metric and its log line), not written back to the execution.
+- **Limits.** The execution limits, depth and revisit apply before Notify runs, so a flood that is Skipped `LIMIT_REACHED` queues no post (`tests/integration/chat-channels.test.ts`).
+- **The builder** lists the channels taking posts (`ChannelsField` in `builder/ActionFields.tsx`, `GET /chat/channels`) only for a viewer holding `integrations.manage`, and says a rule naming channels needs that key to anyone else; the rule's sheet says "and post to #ops" for a reader of the channels and "a chat channel" for anyone else (`rule-words.ts`). Two templates (category "Chat channels") ask for a channel (`draftProblems`' `chatChannel`).
+
 ## Testing map
 
 - `tests/integration/automations.test.ts`: the event flow and the rollback, the actor and its audit stamp, the loop and the depth, the flood, the failing action and its hold, "Run again", the created item, the watchdog, the purge, the creator-left bell, two workspaces.
@@ -200,6 +210,7 @@ Owner decisions 620, 625 as amended by 659, 627, 632 and 633; `docs/porting/maps
 - `tests/rendered/automations.test.tsx` and `tests/unit/automation/rule-draft.test.ts`: the page, the sheets, the builder and its model.
 - `tests/unit/automation/rule-graph.test.ts`, `tests/rendered/automation-flow.test.tsx` and `tests/guards/react-flow-single-seam.test.ts`: the flow view's graph, layout and pre-check, the view, and its one door.
 - `tests/guards/automation-event-catalog-coherence.test.ts` and `tests/guards/person-only-predicate.test.ts`.
+- `tests/integration/chat-channels.test.ts`, `tests/unit/automation/rule-words-channels.test.ts` and the channel cases of `tests/rendered/automations.test.tsx`: Notify's channels, from the save to the post, and the flood with channel targets.
 - `tests/integration/automation-schedules.test.ts`, `tests/unit/automation/schedules.test.ts` and `tests/rendered/automation-schedules.test.tsx`: the schedules' saves and limits, both sweeps, Call webhook, Add review step and two workspaces; the schedule's schema, the date window and the recurring fires under daylight saving (property-tested); the builder's schedule and the sheet's words.
 
 ## Don'ts

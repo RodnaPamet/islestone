@@ -19,7 +19,11 @@
  *     an automation (`writesAsPerson` is false: the map's rule 3).
  *   - Notify: the people resolved at send time (`resolveListRecipients`,
  *     decision 79), the `AUTOMATION_NOTICE` bell and the immediate email by
- *     preference (decision 624).
+ *     preference (decision 624); and (5.4b, C13) one `chat-channel-post` job
+ *     per chat channel the rule names, queued after the bells commit
+ *     (`queueChatChannelPosts`): the execution succeeds once the posts are
+ *     queued, as "Call webhook" does, and fails `CHAT_CHANNEL_GONE` (or
+ *     `CHAT_CHANNEL_SHARED`) when no named channel takes a post.
  *   - Create work item: `createWorkItem` with the check for this rule's open
  *     item for the same source inside the create's own transaction (decision
  *     626).
@@ -77,6 +81,7 @@ import { setWorkItemCustomFieldValue } from '../usecases/custom-field';
 import { setWorkItemCycle } from '../usecases/cycle';
 import { setWorkItemMilestone } from '../usecases/milestone';
 import { appendWorkItemReviewStep } from '../usecases/review';
+import { queueChatChannelPosts, type ChannelPostsOutcome } from '../usecases/chat-channel';
 import { queueDeliveryToWebhook } from '../usecases/webhook-delivery';
 import { assignWorkItem, createWorkItem, setWorkItemState, setWorkItemWaitingOn, updateWorkItem } from '../usecases/work-item';
 import { addComment, addWorkItemLabels, removeWorkItemLabel } from '../usecases/work-item-collab';
@@ -396,7 +401,30 @@ async function notify(ctx: RequestContext, rule: ExecutableRule, config: NotifyA
         }
         return { notified: bells.created, mailed };
     });
-    return { status: 'SUCCEEDED', outcome: { notified, mailed } };
+    if (config.chatChannelIds.length === 0) return { status: 'SUCCEEDED', outcome: { notified, mailed } };
+    // 5.4b (C13; rule 22): the channels, queued after the bells' commit, never inside it.
+    const posts = await queueChatChannelPosts(ctx, {
+        ruleId: rule.id,
+        executionId: event.executionId,
+        tenantSlug: event.tenantSlug,
+        channelIds: config.chatChannelIds,
+        workItemId: item?.id ?? null,
+        entityType: event.entityType,
+        entityId: event.entityId,
+    });
+    if (posts.queued > 0) return { status: 'SUCCEEDED', outcome: { notified, mailed, channels: posts.channels } };
+    return { status: 'FAILED', ...channelFailure(posts.channels) };
+}
+
+/** No named channel took a post: why, by code, and a sentence naming how many (never a channel's name). */
+function channelFailure(channels: ChannelPostsOutcome['channels']): { code: string; detail: string } {
+    const n = channels.length;
+    if (channels.every((c) => c.result === 'shared')) {
+        return { code: 'CHAT_CHANNEL_SHARED', detail: `The ${n === 1 ? 'chat channel this rule posts to is' : `${n} chat channels this rule posts to are`} shared with another organisation.` };
+    }
+    if (channels.some((c) => c.result === 'not_queued')) return { code: 'CHAT_POST_NOT_QUEUED', detail: 'The posts to chat channels could not be queued.' };
+    if (channels.every((c) => c.result === 'unavailable')) return { code: 'CHAT_UNAVAILABLE', detail: 'Slack is not available on this deployment.' };
+    return { code: 'CHAT_CHANNEL_GONE', detail: `No chat channel this rule posts to takes posts: ${channels.map((c) => `${c.id} ${c.result}`).join(', ')}.` };
 }
 
 /** Thrown inside the create's transaction when this rule's open item for the source already exists (decision 626). */

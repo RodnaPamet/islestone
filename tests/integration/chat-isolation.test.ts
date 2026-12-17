@@ -1,6 +1,7 @@
 /**
- * Two-tenant isolation for the two tenant tables of sub-phase 5.4a, Slack:
- * ChatConnection and ChatIdentity (roadmap section 4).
+ * Two-tenant isolation for the tenant tables of sub-phase 5.4a, Slack:
+ * ChatConnection and ChatIdentity, and of 5.4b, ChatChannel (roadmap
+ * section 4).
  *
  * Every operation runs through `runInTenantContext` as tenant B, i.e. as
  * `app_user` with `app.tenant_id` = B: none may read, count, change or remove
@@ -72,6 +73,18 @@ const TABLES: ReadonlyArray<{ model: string; delegate: string; update: Record<st
             providerUserId: `U${s.team.slice(1)}Z`,
         }),
     },
+    {
+        model: 'ChatChannel',
+        delegate: 'chatChannel',
+        update: { sharedOutside: true },
+        insert: (s) => ({
+            tenantId: s.tenantId,
+            connectionId: s.connectionId,
+            providerChannelId: `C${s.team.slice(1)}Z`,
+            nameEncrypted: CIPHER,
+            addedByUserId: s.userId,
+        }),
+    },
 ];
 
 describeFn('chat tables — two-tenant isolation as app_user', () => {
@@ -98,6 +111,9 @@ describeFn('chat tables — two-tenant isolation as app_user', () => {
         });
         await prisma.chatIdentity.create({
             data: { tenantId: tenant.id, connectionId: connection.id, userId: user.id, providerUserId: `U${team.slice(1)}` },
+        });
+        await prisma.chatChannel.create({
+            data: { tenantId: tenant.id, connectionId: connection.id, providerChannelId: `C${team.slice(1)}`, nameEncrypted: CIPHER, addedByUserId: user.id },
         });
         return { tenantId: tenant.id, userId: user.id, otherUserId: other.id, connectionId: connection.id, team };
     }
@@ -157,8 +173,11 @@ describeFn('chat tables — two-tenant isolation as app_user', () => {
     it('the migration holds its CHECKs, and each refuses what it names', async () => {
         const checks = await prisma.$queryRaw<Array<{ conname: string }>>`
             SELECT conname FROM pg_constraint
-             WHERE conrelid IN ('"ChatConnection"'::regclass, '"ChatIdentity"'::regclass) AND contype = 'c' ORDER BY conname`;
+             WHERE conrelid IN ('"ChatConnection"'::regclass, '"ChatIdentity"'::regclass, '"ChatChannel"'::regclass) AND contype = 'c' ORDER BY conname`;
         expect(checks.map((c) => c.conname)).toEqual([
+            'ChatChannel_ciphertext_shape',
+            'ChatChannel_provider_channel_shape',
+            'ChatChannel_removal_reason_with_status',
             'ChatConnection_ciphertext_shape',
             'ChatConnection_provider_workspace_shape',
             'ChatConnection_scopes_bounded',
@@ -194,6 +213,16 @@ describeFn('chat tables — two-tenant isolation as app_user', () => {
         await expect(
             prisma.chatIdentity.create({ data: { tenantId: b.tenantId, connectionId: b.connectionId, userId: b.otherUserId, providerUserId: 'someone' } }),
         ).rejects.toThrow(/ChatIdentity_provider_user_shape/);
+        const channel = (data: Record<string, unknown>) =>
+            prisma.chatChannel.create({
+                data: { tenantId: b.tenantId, connectionId: b.connectionId, providerChannelId: `C${Math.floor(Math.random() * 1e9)}`, nameEncrypted: CIPHER, addedByUserId: b.userId, ...data },
+            });
+        // A direct message (`D…`) is not a channel; a name is never stored in the clear.
+        await expect(channel({ providerChannelId: 'D0DIRECT1' })).rejects.toThrow(/ChatChannel_provider_channel_shape/);
+        await expect(channel({ nameEncrypted: 'general' })).rejects.toThrow(/ChatChannel_ciphertext_shape/);
+        await expect(channel({ status: 'REMOVED' })).rejects.toThrow(/ChatChannel_removal_reason_with_status/);
+        await expect(channel({ removalReason: 'ARCHIVED' })).rejects.toThrow(/ChatChannel_removal_reason_with_status/);
+        await expect(channel({ status: 'REMOVED', removalReason: 'ARCHIVED' })).resolves.toBeTruthy();
     });
 
     it('one Slack team belongs to one workspace: the unique key spans workspaces', async () => {
@@ -221,6 +250,23 @@ describeFn('chat tables — two-tenant isolation as app_user', () => {
         await expect(
             prisma.chatIdentity.create({ data: { tenantId: b.tenantId, connectionId: b.connectionId, userId: a.otherUserId, providerUserId: 'UXB1' } }),
         ).rejects.toThrow();
+    });
+
+    it("B's channels cannot point at A's connection (raw client, RLS bypassed); one row a Slack channel and connection; a channel goes with its connection", async () => {
+        const a = sides.a!;
+        const b = sides.b!;
+        await expect(
+            prisma.chatChannel.create({ data: { tenantId: b.tenantId, connectionId: a.connectionId, providerChannelId: 'CXA1', nameEncrypted: CIPHER, addedByUserId: b.userId } }),
+        ).rejects.toThrow();
+        await expect(
+            prisma.chatChannel.create({ data: { tenantId: b.tenantId, connectionId: b.connectionId, providerChannelId: `C${b.team.slice(1)}`, nameEncrypted: CIPHER, addedByUserId: b.userId } }),
+        ).rejects.toThrow();
+        const connection = await prisma.chatConnection.create({
+            data: { tenantId: b.tenantId, provider: 'SLACK', providerWorkspaceId: 'TCASCADE1', nameEncrypted: CIPHER, tokenEncrypted: CIPHER, grantedScopes: [], connectedByUserId: b.userId },
+        });
+        const channel = await prisma.chatChannel.create({ data: { tenantId: b.tenantId, connectionId: connection.id, providerChannelId: 'CCASCADE1', nameEncrypted: CIPHER, addedByUserId: b.userId } });
+        await prisma.chatConnection.delete({ where: { id: connection.id } });
+        expect(await prisma.chatChannel.count({ where: { id: channel.id } })).toBe(0);
     });
 
     it('a linked account goes with the membership and with the connection (both cascade)', async () => {

@@ -2,7 +2,8 @@
  * The pure parts of the Slack adapter (sub-phase 5.4a): a message's text as
  * plain words, the links a preview is built for, the response URL's pinned
  * host, the payloads' parsers, `/islestone`'s words and the blocks
- * Islestone sends (`plain_text` only, Slack's limits held, links escaped).
+ * Islestone sends (`plain_text` only, Slack's limits held, links escaped),
+ * and (5.4b) a rule's channel post.
  */
 import * as fc from 'fast-check';
 
@@ -11,11 +12,13 @@ import { catalogueTranslator } from '@/lib/i18n/catalogue-format';
 import { PREVIEW_LINKS_MAX, previewableItemLink } from '@/lib/chat/item-links';
 import {
     SLACK_LIMITS,
+    channelPostBlocks,
     createWorkItemModal,
     createdModal,
     ephemeralText,
     ephemeralWithLink,
     escapeMrkdwn,
+    inChannelText,
     itemPreviewBlocks,
     mrkdwnLink,
     plainValue,
@@ -159,7 +162,12 @@ describe("Slack's payloads", () => {
         expect(slashCommandIntent('NEW')).toEqual({ word: 'new', title: '' });
         expect(slashCommandIntent('link')).toEqual({ word: 'link' });
         expect(slashCommandIntent('link me')).toEqual({ word: 'help' });
-        expect(slashCommandIntent('channel add')).toEqual({ word: 'channel' });
+        // 5.4b: `channel add` and `channel remove`; any other channel word answers help.
+        expect(slashCommandIntent('channel add')).toEqual({ word: 'channelAdd' });
+        expect(slashCommandIntent('Channel REMOVE')).toEqual({ word: 'channelRemove' });
+        expect(slashCommandIntent('channel')).toEqual({ word: 'help' });
+        expect(slashCommandIntent('channel add general')).toEqual({ word: 'help' });
+        expect(slashCommandIntent('channel list')).toEqual({ word: 'help' });
         expect(slashCommandIntent('')).toEqual({ word: 'help' });
         expect(slashCommandIntent('delete everything')).toEqual({ word: 'help' });
         expect(parseSlashCommand('team_id=T0123')).toBeNull();
@@ -233,5 +241,19 @@ describe('the blocks Islestone sends', () => {
         const created = createdModal(t, { key: 'ISL-2', title: 'Pump', url: `${APP}/x` });
         expect(created.blocks[0]!.text.text).toBe('ISL-2 created: Pump');
         expect(created.blocks[0]!.accessory.url).toBe(`${APP}/x`);
+    });
+
+    it("posts a rule's words as plain text, then the item's preview or a button, its fallback text escaped (5.4b)", () => {
+        const item = { key: 'ISL-3', title: 'Pump <b>', statusName: 'Done', assigneeName: 'Ana', dueDate: null, projectKey: 'ISL', url: `${APP}/t/a/work-items/ISL-3` };
+        const withItem = channelPostBlocks(t, { words: 'Done: <!here> & *ISL-3*', item, link: null });
+        expect(JSON.stringify(withItem.blocks)).not.toContain('"mrkdwn"');
+        expect(withItem.blocks[0]).toEqual({ type: 'section', text: { type: 'plain_text', text: 'Done: <!here> & *ISL-3*', emoji: false } });
+        expect(withItem.blocks.slice(1)).toEqual(itemPreviewBlocks(t, item).blocks);
+        expect(withItem.text).toBe('Done: &lt;!here&gt; &amp; *ISL-3*');
+        const withLink = channelPostBlocks(t, { words: 'A page changed', item: null, link: `${APP}/t/a/pages/p1` });
+        expect(withLink.blocks).toHaveLength(2);
+        expect(JSON.stringify(withLink.blocks[1])).toContain(`${APP}/t/a/pages/p1`);
+        expect(channelPostBlocks(t, { words: 'Words only', item: null, link: null }).blocks).toHaveLength(1);
+        expect(inChannelText('a <b> & c')).toEqual({ response_type: 'in_channel', text: 'a &lt;b&gt; &amp; c' });
     });
 });

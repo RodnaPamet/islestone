@@ -219,7 +219,8 @@ export type FixtureName =
     | 'slackOn'
     | 'chatConnection'
     | 'ownChatIdentity'
-    | 'othersChatIdentity';
+    | 'othersChatIdentity'
+    | 'chatChannel';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations' | 'chat';
@@ -1418,7 +1419,7 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
         { route: 'webhook-deliveries/[deliveryId]/route.ts', method: 'GET', key: 'integrations.manage', subject: 'a delivery', fixture: 'failedDelivery', expect: ADMIN },
         { route: 'webhook-deliveries/[deliveryId]/send-again/route.ts', method: 'POST', key: 'integrations.manage', subject: 'a delivery sent again', fixture: 'failedDelivery', body: () => ({}), expect: ADMIN },
     ],
-    // Sub-phase 5.4a (ADR 0022; owner decisions 703 to 705): Settings → Chat under integrations.manage
+    // Sub-phase 5.4a (ADR 0022; owner decisions 703 to 705), and 5.4b's channels: Settings → Chat under integrations.manage
     // (Owners and Admins); a member's own linked accounts under work_items.view (Viewers too, a guest nothing);
     // another member's link removed only under integrations.manage, asked in the usecase and audited.
     chat: [
@@ -1440,6 +1441,9 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: 'chat/identities/[identityId]/route.ts', method: 'DELETE', key: 'work_items.view', subject: "another member's linked chat account", fixture: 'othersChatIdentity',
             expect: c('ok', 'ok', 'refused', 'refused', g('denied'), 'refused', 'refused'),
         },
+        // Sub-phase 5.4b (C14; decision 703): the chat channels under integrations.manage, removing one a person's act.
+        { route: 'chat/channels/route.ts', method: 'GET', key: 'integrations.manage', subject: "the workspace's chat channels", fixture: 'chatChannel', reveals: (s) => s.channelId!, expect: ADMIN },
+        { route: 'chat/channels/[channelId]/route.ts', method: 'DELETE', key: 'integrations.manage', subject: 'a chat channel removed', fixture: 'chatChannel', expect: ADMIN },
     ],
 };
 

@@ -36,6 +36,9 @@ export const CREATED_TITLE_MAX = 200;
 
 // ─── Action configurations ───────────────────────────────────────────
 
+/** 5.4b (C13): a notice posts to at most this many chat channels. */
+export const NOTIFY_CHAT_CHANNELS_MAX = 5;
+
 /** Who a notice goes to, resolved at send time (decisions 79 and 624). */
 export const NOTIFY_ROLES = ['ASSIGNEE', 'WAITING_ON', 'WATCHERS', 'CREATOR'] as const;
 
@@ -45,9 +48,12 @@ export const NotifyConfig = z
         userIds: z.array(Id).max(50).default([]),
         recipientListIds: z.array(Id).max(10).default([]),
         roles: z.array(z.enum(NOTIFY_ROLES)).max(NOTIFY_ROLES.length).default([]),
+        // 5.4b (C13): the chat channels the notice is also posted to, at most five, each once.
+        chatChannelIds: z.array(Id).max(NOTIFY_CHAT_CHANNELS_MAX).default([]),
     })
     .strict()
-    .refine((c) => c.userIds.length + c.recipientListIds.length + c.roles.length > 0, 'A notice names at least one recipient.');
+    .refine((c) => new Set(c.chatChannelIds).size === c.chatChannelIds.length, 'A chat channel is named once.')
+    .refine((c) => c.userIds.length + c.recipientListIds.length + c.roles.length + c.chatChannelIds.length > 0, 'A notice names at least one recipient or chat channel.');
 
 export const CreateWorkItemConfig = z
     .object({

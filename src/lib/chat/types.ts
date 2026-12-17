@@ -66,3 +66,38 @@ export interface MyChatAccountsView {
     mayLink: boolean;
     accounts: MyChatAccount[];
 }
+
+// ─── Chat channels (5.4b) ────────────────────────────────────────────
+
+export type ChatChannelStatusValue = 'ENABLED' | 'REMOVED';
+export type ChatChannelRemovalReasonValue = 'NOT_IN_CHANNEL' | 'CHANNEL_NOT_FOUND' | 'ARCHIVED';
+
+/** One chat channel, as Settings → Chat and the rule builder read it. */
+export interface ChatChannelData {
+    id: string;
+    provider: ChatProviderValue;
+    connectionId: string;
+    /** The channel's name as Slack gave it when it was added (decrypted for the reader). */
+    name: string;
+    status: ChatChannelStatusValue;
+    removalReason: ChatChannelRemovalReasonValue | null;
+    /** Slack said it is shared with another organisation: nothing is posted until it is added again. */
+    sharedOutside: boolean;
+    /** Whether a rule's post reaches it now: enabled, not shared, its connection connected. */
+    postable: boolean;
+    addedBy: { userId: string; name: string | null };
+    addedAt: string;
+    /** The live rules that post to it: how many, and the projects of the project rules among them. */
+    rules: { count: number; workspaceRules: number; projects: Array<{ id: string; name: string }> };
+    version: number;
+}
+
+export interface ChatChannelsView {
+    slackAvailable: boolean;
+    channels: ChatChannelData[];
+    /** At most this many channels a workspace. */
+    channelLimit: number;
+}
+
+/** What a chat channel post did, as the execution log names it (per channel id). */
+export type ChatChannelPostQueueResult = 'queued' | 'removed' | 'shared' | 'gone' | 'disconnected' | 'unavailable' | 'not_queued';

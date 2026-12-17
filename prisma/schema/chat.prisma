@@ -2,7 +2,8 @@
 //  Slack (sub-phase 5.4a; docs/porting/maps/5.4.md, "Connecting", "Linking a
 //  chat account" and "The model"; ADR 0022; owner decisions 698 to 709).
 //  Written fresh for Islestone. Microsoft Teams is not modelled here
-//  (decision 702, issue #223); chat channels are 5.4b's.
+//  (decision 702, issue #223). Chat channels (`ChatChannel`) are 5.4b's
+//  (docs/porting/maps/5.4.md, "Channel posts").
 // ─────────────────────────────────────────────────────────────────
 
 /// One workspace's link to one Slack workspace (ADR 0006 "Chat connection"),
@@ -37,6 +38,7 @@ model ChatConnection {
 
   tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   identities ChatIdentity[]
+  channels   ChatChannel[]
 
   @@unique([provider, providerWorkspaceId])
   @@unique([id, tenantId])
@@ -67,4 +69,39 @@ model ChatIdentity {
   @@unique([connectionId, userId])
   @@index([tenantId, userId])
   @@index([tenantId, connectionId, linkedAt])
+}
+
+/// A Slack channel a linked member holding `integrations.manage` added with
+/// `/islestone channel add`, so an automation rule's Notify may post to it
+/// (sub-phase 5.4b; ADR 0006 "Chat channel"; owner decisions 710 to 712).
+/// Only Slack's channel id and the channel's name (encrypted) are kept;
+/// nothing Islestone posts is stored. A channel shared with another
+/// organisation is refused when added and, once it becomes shared,
+/// `sharedOutside` stops every post. Slack's
+/// `not_in_channel`, `channel_not_found` and `is_archived` mark it REMOVED
+/// with the reason; a person's "Remove" deletes the row. It goes with its
+/// connection (cascade).
+model ChatChannel {
+  id                String                    @id @default(cuid())
+  tenantId          String
+  connectionId      String
+  /// Slack's channel id (`C…` or `G…`), a plaintext identifier (CHECKed shape).
+  providerChannelId String
+  /// ENCRYPTED (manifest): the channel's name, shown in Settings → Chat and the builder.
+  nameEncrypted     String
+  /// Slack said the channel reaches another organisation (read at add and before each post).
+  sharedOutside     Boolean                   @default(false)
+  status            ChatChannelStatus         @default(ENABLED)
+  removalReason     ChatChannelRemovalReason?
+  /// Actor stamp, no FK: the member who ran `/islestone channel add`.
+  addedByUserId     String
+  version           Int                       @default(1)
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection ChatConnection @relation(fields: [connectionId, tenantId], references: [id, tenantId], onDelete: Cascade)
+
+  @@unique([connectionId, providerChannelId])
+  @@index([tenantId, createdAt])
 }

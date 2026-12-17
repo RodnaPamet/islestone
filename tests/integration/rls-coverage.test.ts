@@ -360,6 +360,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'ChatChannel',
             'ChatConnection',
             'ChatIdentity',
             'CheckResult',

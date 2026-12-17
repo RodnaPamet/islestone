@@ -18,6 +18,10 @@
  *   3. The Slack sign-in that links a chat account stays outside the auth
  *      library's seam (ADR 0004 A3): no chat file imports `next-auth` or
  *      `@next-auth/*`.
+ *   4. The Web API methods `provider-http.ts` may call are a fixed list, read
+ *      here from the source and pinned exactly (5.4b added `chat.postMessage`
+ *      for a rule's post to a chat channel, decision 782; a new method is a
+ *      change to this list, never a widened check).
  *
  * Population from git (`gitFiles`); comments masked (`codeOf`); proven against
  * a planted repository. Written in the pattern of `calendar-sync-egress.test.ts`.
@@ -29,6 +33,8 @@ import * as path from 'node:path';
 
 import { gitEnvFor, gitFiles, REPO_ROOT } from '../helpers/git-files';
 import { codeOf } from '../helpers/source-blocks';
+
+import { SLACK_METHODS, slackUrlAllowed } from '@/app-layer/integrations/providers/chat/provider-http';
 
 const CHAT_PATHS = [
     /^src\/app-layer\/integrations\/providers\/chat\//,
@@ -97,6 +103,9 @@ describe('chat egress, in this repository', () => {
                 'src/app-layer/usecases/chat-slack.ts',
                 'src/app-layer/usecases/chat-connection.ts',
                 'src/app-layer/usecases/chat-identity.ts',
+                'src/app-layer/usecases/chat-channel.ts',
+                'src/app/api/t/[tenantSlug]/chat/channels/route.ts',
+                'src/app/api/t/[tenantSlug]/chat/channels/[channelId]/route.ts',
                 'src/app/api/chat/slack/events/route.ts',
                 'src/app/api/integrations/chat/slack/callback/route.ts',
             ]),
@@ -105,6 +114,27 @@ describe('chat egress, in this repository', () => {
 
     it('only the three egress modules fetch, each once, through safeFetch, after its check', () => {
         expect(chatFetchSinks(REPO_ROOT)).toEqual([]);
+    });
+
+    it('the Web API methods are the fixed list, and only they pass the origin check (5.4b: chat.postMessage)', () => {
+        expect([...SLACK_METHODS].sort()).toEqual(
+            [
+                'apps.uninstall',
+                'chat.getPermalink',
+                'chat.postEphemeral',
+                'chat.postMessage',
+                'chat.unfurl',
+                'conversations.info',
+                'oauth.v2.access',
+                'openid.connect.token',
+                'users.info',
+                'views.open',
+            ].sort(),
+        );
+        for (const method of SLACK_METHODS) expect(slackUrlAllowed(`https://slack.com/api/${method}`)).toBe(true);
+        for (const method of ['chat.update', 'chat.delete', 'conversations.join', 'conversations.list', 'files.upload']) {
+            expect(slackUrlAllowed(`https://slack.com/api/${method}`)).toBe(false);
+        }
     });
 
     it('no Slack SDK or chat SDK is imported anywhere under src/ (decision 698)', () => {

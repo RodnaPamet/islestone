@@ -87,15 +87,16 @@ export const AUTOMATION_EVENT_NAMES = Object.keys(AUTOMATION_EVENTS) as Automati
 /**
  * Contract-only names: in the vocabulary, emitted by a later part, and never
  * accepted as a rule's trigger until then (`isKnownAutomationEvent` refuses
- * them; the save answers `TRIGGER_RESERVED`). Source control is 5.3's; chat
- * 5.4's. (The date triggers and recurring rules, reserved for 5.1d, moved into
- * the catalogue with their sweeps.)
+ * them; the save answers `TRIGGER_RESERVED`). Source control is 5.3's. (The
+ * date triggers and recurring rules, reserved for 5.1d, moved into the
+ * catalogue with their sweeps; 5.4's `CHAT_MESSAGE_RECEIVED` was removed by
+ * decision 713: Islestone reads no channel, so no rule fires on a chat
+ * message.)
  */
-export const RESERVED_AUTOMATION_EVENTS: Readonly<Record<string, '5.3' | '5.4'>> = {
+export const RESERVED_AUTOMATION_EVENTS: Readonly<Record<string, '5.3'>> = {
     PULL_REQUEST_OPENED: '5.3',
     PULL_REQUEST_MERGED: '5.3',
     BRANCH_LINKED: '5.3',
-    CHAT_MESSAGE_RECEIVED: '5.4',
 };
 
 export function isKnownAutomationEvent(name: string): name is AutomationEventName {

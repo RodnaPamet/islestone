@@ -1,6 +1,6 @@
 /**
  * Islestone's own Slack adapter (sub-phase 5.4a; ADR 0022; decision 698: the
- * Vercel Chat SDK is not adopted). The Web API methods 5.4a calls, each a
+ * Vercel Chat SDK is not adopted). The Web API methods 5.4a and 5.4b call, each a
  * small typed function over `slackRequest` (one fixed origin, `safeFetch`),
  * and the two authorize URLs a browser is sent to. Slack's words
  * (`team`, `bot`, `unfurl`, `trigger_id`) stay inside this module and its
@@ -192,6 +192,58 @@ export async function slackChannelSharing(token: string, channel: string): Promi
     if (c.is_ext_shared === true || c.is_pending_ext_shared === true || c.is_org_shared === true) return 'shared';
     if (c.is_ext_shared === false) return 'internal';
     return 'unknown';
+}
+
+export type SlackChannelState = 'internal' | 'shared' | 'archived' | 'gone' | 'unknown' | 'refused';
+
+export interface SlackChannelInfo {
+    /**
+     * `internal`: the organisation's own; `shared`: Slack Connect, shared or
+     * pending (decision 712); `archived`; `gone`: Slack does not find it, or
+     * the app cannot see it; `unknown`: Slack described it without saying
+     * whether it is shared (treated as shared by every caller); `refused`:
+     * Slack answered with another error code (`error`), which says nothing
+     * about the channel (no caller posts, none stops the channel).
+     */
+    state: SlackChannelState;
+    /** Whether the app is a member of the channel (`is_member`), so `chat.postMessage` reaches it. */
+    isMember: boolean;
+    /** The channel's name as Slack has it, at most 200 characters, or null. */
+    name: string | null;
+    /** Slack's error code when `state` is `refused`. */
+    error?: string;
+}
+
+/**
+ * `conversations.info` read whole for a chat channel (5.4b; C14 and C15): its
+ * state, whether the app is in it, and its name. A direct message (`is_im`,
+ * `is_mpim`) is not a channel and reads `gone`.
+ */
+export async function slackChannelInfo(token: string, channel: string): Promise<SlackChannelInfo> {
+    const answer = await slackRequest('conversations.info', { auth: { token }, form: { channel } });
+    if (!answer.ok) return answer.error === 'channel_not_found' ? { state: 'gone', isMember: false, name: null } : { state: 'refused', isMember: false, name: null, error: answer.error };
+    const c = answer.json.channel as Record<string, unknown> | undefined;
+    if (!c || typeof c !== 'object' || c.is_im === true || c.is_mpim === true) return { state: 'gone', isMember: false, name: null };
+    const name = str(c.name, 200);
+    const isMember = c.is_member === true;
+    if (c.is_archived === true) return { state: 'archived', isMember, name };
+    if (c.is_ext_shared === true || c.is_pending_ext_shared === true || c.is_org_shared === true) return { state: 'shared', isMember, name };
+    if (c.is_ext_shared === false) return { state: 'internal', isMember, name };
+    return { state: 'unknown', isMember, name };
+}
+
+/**
+ * `chat.postMessage` (`chat:write`; 5.4b, C13): one post of Block Kit to a
+ * channel the app is in, links not unfurled. Answers Slack's answer: `ok`, or
+ * `{ ok: false, error }` with the code (`not_in_channel`, `channel_not_found`,
+ * `is_archived` and the rest); a 429, a 5xx and a refused credential throw
+ * (`provider-http.ts` classifies them).
+ */
+export async function postSlackChannelMessage(token: string, channel: string, body: { text: string; blocks: unknown[] }): Promise<SlackAnswer> {
+    return slackRequest('chat.postMessage', {
+        auth: { token },
+        json: { channel, text: body.text, blocks: body.blocks, unfurl_links: false, unfurl_media: false },
+    });
 }
 
 /**
