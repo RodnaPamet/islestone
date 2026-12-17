@@ -52,14 +52,14 @@ import {
 import { visibleProjects } from '../policies/project-visibility';
 import { mayReadPages } from '../policies/page.policies';
 import { PageRepository } from '../repositories/PageRepository';
-import { assertLabelsUsable } from './work-item';
+import { assertLabelsUsable, getWorkItem } from './work-item';
 import { assertFieldWrite } from './field-set';
 import { recordMentionsInTx, writesAsPerson } from './mention';
 import { itemTextFromInput, itemTextFromStored, tokenAllowance, type ItemText, type ItemTextInput } from './item-text';
 import { loadReadablePage } from './page';
 import { bindCommentUploadsInTx, commentAttachmentsInTx } from './attachment';
 import { FileRepository } from '../repositories/FileRepository';
-import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem } from './work-item-shared';
+import { emitMentionBells, emitWatcherActivity, keyOf, loadVisibleItem, loadWritableItem, throwWriteConflict } from './work-item-shared';
 import type { RequestContext } from '../types';
 import { appendAuditEntryOrQueue } from '@/lib/audit';
 import { runInTenantContext } from '@/lib/db-context';
@@ -523,4 +523,51 @@ export async function removeWorkItemLabel(ctx: RequestContext, workItemId: strin
         await emitWorkItemEvent(ctx, 'WORK_ITEM_LABELS_CHANGED', item, item.version + 1, { added: [], removed: [labelId] }, db);
         return LabelRepository.listForItem(db, ctx, workItemId);
     });
+}
+
+/**
+ * Replace an item's labels with `labelIds` (the public API's `PUT
+ * …/labels`, sub-phase 5.2b, owner decision 642): the labels added and
+ * removed in one transaction, with the same rules as one label at a time
+ * (`addWorkItemLabels`, `removeWorkItemLabel`): usable labels of the item's
+ * team or the workspace, the type's field set (a hidden field takes none, a
+ * required one is not emptied on an open item), one version, one audit entry
+ * and one `WORK_ITEM_LABELS_CHANGED` event naming both lists. A single-field
+ * change: `If-Match` optional, its version checked when named. The same set
+ * writes nothing.
+ */
+export async function setWorkItemLabels(ctx: RequestContext, workItemId: string, labelIds: readonly string[], expectedVersion?: number) {
+    assertCanEditWorkItems(ctx);
+    const next = [...new Set(labelIds)];
+    await runInTenantContext(ctx, async (db) => {
+        const v = await visibleProjects(ctx, db);
+        // The item's row first, as every write of one item's labels and fields does.
+        await WorkItemRepository.lockForWrite(db, ctx, [workItemId]);
+        const item = await loadWritableItem(db, ctx, v, workItemId);
+        const current = new Set((await LabelRepository.listForItem(db, ctx, workItemId)).map((l) => l.labelId));
+        const added = next.filter((id) => !current.has(id));
+        const removed = [...current].filter((id) => !next.includes(id));
+        if (added.length === 0 && removed.length === 0) {
+            if (expectedVersion !== undefined && expectedVersion !== item.version) await throwWriteConflict(db, ctx, v, workItemId);
+            return;
+        }
+        if (added.length > 0) await assertLabelsUsable(db, ctx, added, item.teamId);
+        // The type's field set (2.4b-b): hidden labels take none; required ones are not emptied.
+        await assertFieldWrite(db, ctx, item, { labelIds: next });
+        // The version first: its WHERE is the version check (ADR 0002 §9).
+        const count = await WorkItemRepository.updateVersioned(db, ctx, v, workItemId, expectedVersion, {});
+        if (count === 0) await throwWriteConflict(db, ctx, v, workItemId);
+        if (removed.length > 0) await LabelRepository.detach(db, ctx, workItemId, removed);
+        if (added.length > 0) await LabelRepository.attach(db, ctx, workItemId, added);
+        await logEvent(db, ctx, {
+            action: 'WORK_ITEM_LABELS_CHANGED',
+            entityType: 'WorkItem',
+            entityId: workItemId,
+            details: `Changed the labels of ${keyOf(item)}`,
+            detailsJson: { category: 'entity_lifecycle', entityName: 'WorkItem', operation: 'updated', changedFields: ['labels'] },
+            metadata: { added, removed },
+        });
+        await emitWorkItemEvent(ctx, 'WORK_ITEM_LABELS_CHANGED', item, item.version + 1, { added, removed }, db);
+    });
+    return getWorkItem(ctx, workItemId);
 }

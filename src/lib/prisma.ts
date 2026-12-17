@@ -47,6 +47,11 @@ const EXCLUDED_MODELS = new Set([
     // the audit trail with sync traffic. Connections, settings and every
     // explicit logEvent of the sync stay audited.
     'CalendarSyncedEvent',
+    // The public API's idempotency bookkeeping (5.2b, owner decision 681,
+    // 2026-12-12): a claim, finish, release and purge per keyed request would
+    // fill the trail with bookkeeping; the writes it guards are audited by
+    // their own usecases.
+    'ApiIdempotentRequest',
 ]);
 
 /**

@@ -6,6 +6,8 @@
  * - `AuditLog`: the extension must not audit its own writes (recursion).
  * - `CalendarSyncedEvent`: calendar sync's bookkeeping of what it pushed
  *   (3.3b, owner decision 2026-11-26).
+ * - `ApiIdempotentRequest`: the public API's idempotency bookkeeping (5.2b,
+ *   owner decision 681).
  *
  * The guard holds the set to exactly these, so a new exclusion fails here
  * until it is decided and listed.
@@ -16,7 +18,7 @@ import * as path from 'node:path';
 import { codeOf } from '../helpers/source-blocks';
 
 const PRISMA_FILE = path.resolve(__dirname, '../../src/lib/prisma.ts');
-const DECIDED = ['AuditLog', 'CalendarSyncedEvent'];
+const DECIDED = ['AuditLog', 'CalendarSyncedEvent', 'ApiIdempotentRequest'];
 
 /** The string entries of the `EXCLUDED_MODELS` set literal, or null when there is no such literal. */
 export function excludedModels(source: string): string[] | null {

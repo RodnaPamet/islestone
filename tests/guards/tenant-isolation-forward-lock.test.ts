@@ -83,6 +83,7 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     // Sub-phase 5.2a.
     TenantApiKey: 'tests/integration/api-keys.test.ts', // pragma: allowlist secret — a model name and a test path, not a key
     TenantApiKeyProject: 'tests/integration/api-keys.test.ts',
+    ApiIdempotentRequest: 'tests/integration/api-v1-writes.test.ts',
     // Sub-phase 3.6d.
     Dashboard: 'tests/integration/dashboards.test.ts',
     DashboardWidget: 'tests/integration/dashboards.test.ts',

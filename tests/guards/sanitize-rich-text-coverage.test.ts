@@ -137,6 +137,8 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
         'contentJson is a copy of PageContent.contentJson taken by the collaboration server\'s store path (4.1e, decision 348): the shared page schema\'s projection, never a person\'s markup; it is rendered only through the export\'s Markdown escaping or sanitizeRichTextHtml (src/lib/pages/page-html.ts). A canvas version (4.2d, decision 395) holds the canvas schema\'s projection of its records in contentJson and the encoded Yjs state (base64) in state, both built by the store path through the canvas schema, which refuses what it does not know; the records are drawn by tldraw, never set as markup.',
     TimeOff:
         'type is a closed code (VACATION, SICK or OTHER; decisions 287 and 303), accepted only through TimeOffTypeSchema and padded by TimeOffRepository: never free text, never markup.',
+    ApiIdempotentRequest:
+        "responseBodyEncrypted is a v1 POST's own JSON answer (5.2b, decision 643), kept to be replayed byte for byte to the key that sent the request: built by the serializer from rows each usecase already sanitised, never rendered.",
 };
 
 /**
@@ -238,7 +240,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // 4.6b, an equipment entry's remark, decision 567); another
         // encrypted free-text model must be classified before it lands.
         expect(coverageEntries.map(([model]) => model).sort()).toEqual(['AutomationRule', 'CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'ElectricalEquipment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
-        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff']);
+        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'TimeOff', 'ApiIdempotentRequest']);
     });
 
     it.each(coverageEntries.length > 0 ? coverageEntries : [['(none)', '(none)', 'sanitizePlainText'] as const])(

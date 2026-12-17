@@ -326,6 +326,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
         // enumeration broke, every check above would pass over nothing).
         // An exact list, ratcheted up as tenant tables land.
         expect([...TENANT_SCOPED_MODELS].sort()).toEqual([
+            'ApiIdempotentRequest',
             'Attachment',
             'AttachmentSearchVector',
             'AuditLog',

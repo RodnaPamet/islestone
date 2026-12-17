@@ -305,6 +305,10 @@ export interface ApiKeyExpiryPayload {
     tenantId?: string;
 }
 
+export interface ApiIdempotencyPurgePayload {
+    tenantId?: string;
+}
+
 export interface TimesheetReminderPayload {
     tenantId?: string;
 }
@@ -546,6 +550,7 @@ export interface JobPayloadMap {
     'notification-purge': NotificationPurgePayload;
     'timesheet-reminder': TimesheetReminderPayload;
     'api-key-expiry': ApiKeyExpiryPayload;
+    'api-idempotency-purge': ApiIdempotencyPurgePayload;
     'search-index-rebuild': SearchIndexRebuildPayload;
     'rich-text-conversion': RichTextConversionPayload;
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
@@ -720,6 +725,14 @@ export const JOB_DEFAULTS: Record<JobName, {
     'api-key-expiry': {
         // Two attempts: a retry writes only the bells still missing (each is
         // deduplicated per key and expiry).
+        attempts: 2,
+        backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'api-idempotency-purge': {
+        // Two attempts: a retry deletes what is still past its expiry; a run
+        // missed loses nothing (an expired row is taken over by its next use).
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
         removeOnComplete: 30,

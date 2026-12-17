@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { OPENAPI_V1_PATH, buildOpenApiV1, renderOpenApiV1 } from '../../../scripts/openapi-v1';
-import { V1_ROUTES, routeFileOf } from '@/lib/api/v1/routes';
+import { V1_ROUTES, isIdempotent, routeFileOf } from '@/lib/api/v1/routes';
 import { API_KEY_SCOPES } from '@/lib/api-keys/scopes';
 
 import { REPO_ROOT, gitFiles } from '../../helpers/git-files';
@@ -28,8 +28,24 @@ describe('V1_ROUTES and the files under src/app/api/v1/', () => {
     const files = gitFiles(REPO_ROOT).filter((f) => f.startsWith(V1_DIR) && f.endsWith('/route.ts'));
 
     it('finds the population (an empty one would pass every check below)', () => {
-        expect(files.length).toBe(16);
-        expect(V1_ROUTES.length).toBe(16);
+        expect(files.length).toBe(26);
+        expect(V1_ROUTES.length).toBe(33);
+        expect(V1_ROUTES.filter((r) => r.method === 'GET').length).toBe(16);
+    });
+
+    it('every write row names its request (but DELETE and restore), and only writes name one', () => {
+        for (const row of V1_ROUTES) {
+            const takesBody = row.method === 'POST' || row.method === 'PUT' || row.method === 'PATCH';
+            const bodiless = row.operationId === 'restoreWorkItem';
+            expect({ op: row.operationId, request: Boolean(row.request) }).toEqual({ op: row.operationId, request: takesBody && !bodiless });
+        }
+    });
+
+    it('only POST rows are idempotent, and every write row takes a write scope', () => {
+        for (const row of V1_ROUTES) {
+            expect({ op: row.operationId, idempotent: isIdempotent(row) }).toEqual({ op: row.operationId, idempotent: row.method === 'POST' });
+            if (row.method !== 'GET') expect(['work_items:write', 'comments:write', 'work_items:delete']).toContain(row.scope);
+        }
     });
 
     it('every row has its file, and every file is a row', () => {

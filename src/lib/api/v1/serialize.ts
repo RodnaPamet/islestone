@@ -13,7 +13,9 @@
  */
 import type { ItemTextDocument } from '@/lib/pages/item-text';
 import { itemTextPlainText } from '@/lib/pages/item-text';
-import type { WorkItemListQueryInput } from './schemas';
+import type { z } from 'zod';
+
+import type { CreateWorkItemRequest, UpdateWorkItemRequest, WorkItemListQueryInput } from './schemas';
 
 type DateLike = Date | string | null | undefined;
 
@@ -255,4 +257,25 @@ export function toListQuery(q: WorkItemListQueryInput) {
         ...(statusCategory !== undefined ? { stateCategory: statusCategory } : {}),
         includeArchived: includeArchived === 'true',
     };
+}
+
+// ─── Write requests (5.2b) ──────────────────────────────────────────
+
+type CreateRequest = z.infer<typeof CreateWorkItemRequest>;
+type UpdateRequest = z.infer<typeof UpdateWorkItemRequest>;
+
+/** A create in the usecase's names (`statusId` → `stateId`, `waitingOnId` → `waitingOnUserId`). */
+export function toCreateInput(r: CreateRequest) {
+    const { statusId, waitingOnId, ...rest } = r;
+    return {
+        ...rest,
+        ...(statusId !== undefined ? { stateId: statusId } : {}),
+        ...(waitingOnId !== undefined ? { waitingOnUserId: waitingOnId } : {}),
+    };
+}
+
+/** A change split into its fields and its status (`statusId` → `stateId`), which is a write of its own. */
+export function toUpdateInput(r: UpdateRequest): { fields: Omit<UpdateRequest, 'statusId'>; stateId: string | undefined } {
+    const { statusId, ...fields } = r;
+    return { fields, stateId: statusId };
 }

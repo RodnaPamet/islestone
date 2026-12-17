@@ -247,11 +247,17 @@ describe('Observability Guard: Route handler coverage', () => {
     /**
      * A public API route (sub-phase 5.2a) is wrapped by `withApiKey`, which is
      * `withApiErrorHandling` with the key's authentication inside it: a v1
-     * route counts as wrapped when it exports through `withApiKey(`, and the
+     * route counts as wrapped when every method it exports goes through
+     * `withApiKey(` (5.2b), and the
      * wrapper itself is held to call `withApiErrorHandling`.
      */
     const isV1 = (f: string) => rel(f).startsWith('src/app/api/v1/');
-    const wrapped = (f: string) => readFile(f).includes('withApiErrorHandling') || (isV1(f) && /export const GET = withApiKey(?:<[^>]*>)?\(/.test(readFile(f)));
+    // Every method a v1 file exports (5.2b's writes beside 5.2a's reads) goes through `withApiKey(`.
+    const v1Wrapped = (src: string) => {
+        const exported = [...src.matchAll(/export\s+(?:const|async\s+function|function)\s+(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b/g)].map((m) => m[1]!);
+        return exported.length > 0 && exported.every((m) => new RegExp(`export const ${m} = withApiKey(?:<[^>]*>)?\\(`).test(src));
+    };
+    const wrapped = (f: string) => readFile(f).includes('withApiErrorHandling') || (isV1(f) && v1Wrapped(readFile(f)));
 
     it('every route file outside EXEMPT uses withApiErrorHandling', () => {
         const missing = routeFiles

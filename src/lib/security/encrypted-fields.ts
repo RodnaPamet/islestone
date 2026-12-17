@@ -185,6 +185,13 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // and CHECKed to a ciphertext shape. The rule's name and description stay
     // plaintext (they are listed and searched by nobody).
     AutomationRule: ['actionConfigJson'],
+    // Idempotent requests (sub-phase 5.2b; docs/porting/maps/5.2.md, "Privacy,
+    // audit and encryption"; owner decision 643): the first answer to a POST
+    // made with an `Idempotency-Key`, kept 24 hours to be replayed. It holds
+    // what the answer held (a work item's title and description, a comment's
+    // body), so it is encrypted, CHECKed to a ciphertext shape, never logged
+    // or audited, and purged after its expiry.
+    ApiIdempotentRequest: ['responseBodyEncrypted'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */
