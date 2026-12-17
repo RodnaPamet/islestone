@@ -157,6 +157,13 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     // Sub-phase 5.4d.
     EmailCommentAddress: 'tests/integration/comment-email-isolation.test.ts',
     InboundCommentEmail: 'tests/integration/comment-email-isolation.test.ts',
+    // Sub-phase 5.5a.
+    ImportSource: 'tests/integration/import-tables-isolation.test.ts',
+    WorkImport: 'tests/integration/import-tables-isolation.test.ts',
+    ImportStagedEntity: 'tests/integration/import-tables-isolation.test.ts',
+    ImportedEntity: 'tests/integration/import-tables-isolation.test.ts',
+    ImportedChange: 'tests/integration/import-tables-isolation.test.ts',
+    ImportPersonMatch: 'tests/integration/import-tables-isolation.test.ts',
 };
 
 /** Models proven only structurally, pending a two-tenant test. Empty, and should stay so. */

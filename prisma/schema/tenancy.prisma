@@ -163,6 +163,13 @@ model Tenant {
   webhooks                        Webhook[]
   webhookDeliveries               WebhookDelivery[]
   webhookDeliveryAttempts         WebhookDeliveryAttempt[]
+  // Sub-phase 5.5a: imports (ADR 0021).
+  importSources                   ImportSource[]
+  workImports                     WorkImport[]
+  importStagedEntities            ImportStagedEntity[]
+  importedEntities                ImportedEntity[]
+  importedChanges                 ImportedChange[]
+  importPersonMatches             ImportPersonMatch[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]

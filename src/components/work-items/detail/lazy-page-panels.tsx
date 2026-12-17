@@ -22,6 +22,8 @@ import { Component, lazy, Suspense, type ReactNode } from 'react';
 const PageLinkPicker = lazy(() => import('./page-panels').then((m) => ({ default: m.PageLinkPicker })));
 const MentionedInPagesPanel = lazy(() => import('./page-panels').then((m) => ({ default: m.MentionedInPagesPanel })));
 // Sub-phase 4.5b: the item's records, with their start dialog, loaded the same way.
+// Sub-phase 5.5a: the changes an import kept, under the Activity, loaded the same way.
+const ImportedChanges = lazy(() => import('./imported-changes').then((m) => ({ default: m.ImportedChanges })));
 const WorkItemChecklistRecords = lazy(() => import('@/components/checklists/record/WorkItemChecklistRecords').then((m) => ({ default: m.WorkItemChecklistRecords })));
 
 /** The placeholder while a panel's chunk loads: the shape of a control, nothing to read. */
@@ -80,6 +82,17 @@ export function LazyWorkItemChecklistRecords({ workItemId, project }: { workItem
         <PagePanelBoundary fallback={null}>
             <Suspense fallback={null}>
                 <WorkItemChecklistRecords workItemId={workItemId} project={project} />
+            </Suspense>
+        </PagePanelBoundary>
+    );
+}
+
+/** The changes an import kept on the item (5.5a), under the Activity; nothing while it loads. */
+export function LazyImportedChanges({ workItemId }: { workItemId: string }) {
+    return (
+        <PagePanelBoundary fallback={<Failed />}>
+            <Suspense fallback={null}>
+                <ImportedChanges workItemId={workItemId} />
             </Suspense>
         </PagePanelBoundary>
     );

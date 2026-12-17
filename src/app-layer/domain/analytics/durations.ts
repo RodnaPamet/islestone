@@ -8,6 +8,10 @@
  *     starting".
  *   - **Lead time** runs from its creation (its first recorded row) to its
  *     completion.
+ *   - An import's insert row (5.5a, decision 730) is an arrival: neither a
+ *     creation nor an entry into Started, so an imported item's durations
+ *     are measured only from changes made in Islestone (an item that arrived
+ *     has no creation, so no lead time).
  *   - **Age** is an open item's time in Started now: from its first entry into
  *     Started to the moment of reading, for an item whose picture is Started.
  *
@@ -25,8 +29,8 @@ export interface CompletionInstants<T extends RecordFact = RecordFact> {
     completedAt: Date;
     /** The first entry into Started at or before the completion; null: done without starting. */
     startedAt: Date | null;
-    /** The first recorded row. */
-    createdAt: Date;
+    /** The first recorded row; null when it is an import's arrival (5.5a). */
+    createdAt: Date | null;
 }
 
 /** One item's completion instants as of `asOf` (ms); null when it is not completed. */
@@ -37,18 +41,19 @@ export function completionInstantsAsOf<T extends RecordFact>(rows: readonly T[],
     let startedAt: Date | null = null;
     for (const r of rows) {
         if (r.at.getTime() > done) break;
-        if (r.stateCategory === 'STARTED') {
+        if (r.stateCategory === 'STARTED' && !r.arrival) {
             startedAt = r.at;
             break;
         }
     }
-    return { workItemId: c.workItemId, row: c.row, completedAt: c.row.at, startedAt, createdAt: rows[0]!.at };
+    return { workItemId: c.workItemId, row: c.row, completedAt: c.row.at, startedAt, createdAt: rows[0]!.arrival ? null : rows[0]!.at };
 }
 
-/** An open, started item's first start, as of `asOf`; null unless its picture is Started and live. */
+/** An open, started item's first start, as of `asOf`; null unless its picture is Started and live and it entered Started in Islestone. */
 export function ageStartAsOf<T extends RecordFact>(rows: readonly T[], asOf: number): { workItemId: string; row: T; startedAt: Date } | null {
     const picture = pictureAt(rows, asOf);
     if (!picture || picture.deleted || picture.stateCategory !== 'STARTED') return null;
-    const first = rows.find((r) => r.stateCategory === 'STARTED' && r.at.getTime() <= asOf)!;
+    const first = rows.find((r) => r.stateCategory === 'STARTED' && !r.arrival && r.at.getTime() <= asOf);
+    if (!first) return null;
     return { workItemId: picture.workItemId, row: picture, startedAt: first.at };
 }

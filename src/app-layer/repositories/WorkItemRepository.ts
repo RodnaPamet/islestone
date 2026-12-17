@@ -1176,6 +1176,40 @@ export class WorkItemRepository {
         });
     }
 
+    /**
+     * The items an import recorded, live or deleted (5.5a, decision 732: an
+     * import again keeps what people edited, restores what an undo deleted):
+     * each one's version, deletion and project, by id, at most a chunk's.
+     * Deleted rows are read on purpose (`deletedAt` selected, not filtered);
+     * visibility is the caller's.
+     */
+    static async importStates(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, ids: readonly string[]) {
+        const unique = [...new Set(ids)];
+        if (unique.length === 0) return [];
+        return db.workItem.findMany({
+            where: {
+                tenantId: ctx.tenantId,
+                id: { in: unique },
+                ...(v.kind === 'GRANTED' ? { projectId: { in: [...v.projectIds] } } : {}),
+            },
+            take: unique.length,
+            select: { id: true, version: true, deletedAt: true, deletionId: true, projectId: true, parentId: true, number: true, sortKey: true },
+        });
+    }
+
+    /** The live children of `parentIds` (an import's undo keeps a parent someone added a sub-item to, 5.5a). */
+    static async liveChildrenOf(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, parentIds: readonly string[]) {
+        const unique = [...new Set(parentIds)];
+        if (unique.length === 0) return [];
+        return db.workItem.findMany({
+            where: { tenantId: ctx.tenantId, parentId: { in: unique }, deletedAt: null, ...(v.kind === 'GRANTED' ? { projectId: { in: [...v.projectIds] } } : {}) },
+            orderBy: { id: 'asc' },
+            // A parent holds at most a few hundred sub-items; a page of 100 parents far fewer than this.
+            take: 20_000,
+            select: { id: true, parentId: true },
+        });
+    }
+
     // ── Row locks for multi-item writes (decision 173; `work-item-locks.ts`) ──
 
     /**
@@ -1423,6 +1457,8 @@ export class WorkItemRepository {
             startedAt: Date | null;
             completedAt: Date | null;
             cancelledAt: Date | null;
+            /** An import's source time (5.5a, decision 730); else now. */
+            createdAt?: Date;
         },
     ) {
         const row = await db.workItem.create({
@@ -2798,9 +2834,23 @@ export class CommentRepository {
     }
 
     /** A new item comment: its item-text document and its projection, together (4.1g, decision 340). */
-    static async create(db: PrismaTx, ctx: RequestContext, workItemId: string, text: { body: string; bodyJson: string }) {
+    /** A new comment by the caller, or by an import's author at the source's time (5.5a, decision 729). */
+    static async create(
+        db: PrismaTx,
+        ctx: RequestContext,
+        workItemId: string,
+        text: { body: string; bodyJson: string },
+        imported?: { authorUserId: string; createdAt?: Date },
+    ) {
         const row = await db.comment.create({
-            data: { tenantId: ctx.tenantId, workItemId, authorUserId: ctx.userId, body: text.body, bodyJson: text.bodyJson },
+            data: {
+                tenantId: ctx.tenantId,
+                workItemId,
+                authorUserId: imported?.authorUserId ?? ctx.userId,
+                body: text.body,
+                bodyJson: text.bodyJson,
+                ...(imported?.createdAt ? { createdAt: imported.createdAt } : {}),
+            },
             select: { id: true, workItemId: true, authorUserId: true, body: true, bodyJson: true, editedAt: true, createdAt: true },
         });
         recordNotice(db, ctx.tenantId, ...itemPartNotices('comments', [workItemId]));

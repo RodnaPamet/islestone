@@ -366,6 +366,8 @@ model WorkItem {
   /// Its members' comment addresses and their received replies (5.4d); they go with the item.
   emailCommentAddresses EmailCommentAddress[]
   inboundCommentEmails  InboundCommentEmail[]
+  /// The changes its source recorded before it was imported (5.5a, decision 730).
+  importedChanges       ImportedChange[]
 
   @@unique([tenantId, projectId, number])
   @@unique([id, tenantId])
@@ -940,6 +942,11 @@ model WorkItemTransition {
   estimateMinutes   Int?
   deleted           Boolean
   at                DateTime               @default(now())
+  /// Since 5.5a (owner decision 730): the import whose write inserted the item,
+  /// copied by the trigger from `app.import_id` onto an insert row only. The
+  /// analytics read such a row as the item's arrival: never a creation, a
+  /// start or a completion.
+  importId          String?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

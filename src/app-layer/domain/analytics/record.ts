@@ -27,6 +27,12 @@ export interface RecordFact {
     /** The estimates the row records (3.4a); NULL before. */
     estimatePoints?: number | null;
     estimateMinutes?: number | null;
+    /**
+     * An import's insert row (5.5a, decision 730; `WorkItemTransition.importId`
+     * set): the item's arrival, never a creation, a completion or an entry
+     * into Started. Absent on every other row.
+     */
+    arrival?: boolean;
 }
 
 /** The record's order: `at`, then the sequence id. */
@@ -62,7 +68,9 @@ export function pictureAt<T extends RecordFact>(rows: readonly T[], instant: num
  * category or at its creation. The database spells it `"stateCategory" =
  * 'DONE' AND "fromStateCategory" IS DISTINCT FROM 'DONE'`, where
  * `fromStateCategory` is the previous row's category (NULL on the first).
+ * An arrival (5.5a, decision 730) is never one: the database adds
+ * `"importId" IS NULL`, the predicate of the partial `_completions` index.
  */
-export function isCompletionRow(row: Pick<RecordFact, 'stateCategory'>, previous: Pick<RecordFact, 'stateCategory'> | null): boolean {
-    return row.stateCategory === 'DONE' && (previous === null || previous.stateCategory !== 'DONE');
+export function isCompletionRow(row: Pick<RecordFact, 'stateCategory' | 'arrival'>, previous: Pick<RecordFact, 'stateCategory'> | null): boolean {
+    return !row.arrival && row.stateCategory === 'DONE' && (previous === null || previous.stateCategory !== 'DONE');
 }

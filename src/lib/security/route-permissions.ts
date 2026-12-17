@@ -1659,6 +1659,53 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'integrations.manage',
         note: '"Send again" for one delivery: the same id and payload, a fresh signature.',
     },
+    // ── Imports (sub-phase 5.5a; owner decisions 724 to 740) ─────────
+    // admin.manage on every route (decision 724); the usecase also asks a
+    // person (an API key, an agent or an automation refused, audited) and the
+    // keys each chunk's writes ask, re-read when it runs. Closed (404 before
+    // the key) while IMPORTS is not open.
+    {
+        path: new RegExp(`^${T}\\/imports$`),
+        methods: ['GET'],
+        permission: 'admin.manage',
+        note: "The workspace's imports, newest first.",
+    },
+    {
+        path: new RegExp(`^${T}\\/imports\\/csv$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note: 'Upload a CSV file to a new import (at most 100 MB, staged and never stored, rule 22); "Import again" names the earlier import.',
+    },
+    {
+        path: new RegExp(`^${T}\\/imports\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'admin.manage',
+        note: 'One import: its file, mapping, dry run, progress and outcome (the progress poll).',
+    },
+    {
+        path: new RegExp(`^${T}\\/imports\\/[^\\/]+\\/(people|entities|refused\\.csv)$`),
+        methods: ['GET'],
+        permission: 'admin.manage',
+        note: "An import's people, its staged rows by outcome, and the refused rows as CSV (audited IMPORT_EXPORTED).",
+    },
+    {
+        path: new RegExp(`^${T}\\/imports\\/[^\\/]+\\/(mapping|people)$`),
+        methods: ['PUT'],
+        permission: 'admin.manage',
+        note: "Save an import's mapping or its people, on its version.",
+    },
+    {
+        path: new RegExp(`^${T}\\/imports\\/[^\\/]+\\/(dry-run|import|stop|resume|cancel|undo)$`),
+        methods: ['POST'],
+        permission: 'admin.manage',
+        note: "An import's acts, on its version; undo also asks work_items.delete and a typed confirmation.",
+    },
+    {
+        path: new RegExp(`^${T}\\/work-items\\/[^\\/]+\\/imported-changes$`),
+        methods: ['GET'],
+        permission: 'work_items.view',
+        note: "An item's imported changes (its Activity's history from the source) and its source key, with the item's visibility.",
+    },
     // ── Dashboards (sub-phase 3.6d; owner decisions 326 to 329) ──────
     // analytics.view on every route; the usecase asks analytics.share for a shared
     // dashboard and admits only its creator to change one (audited when refused).

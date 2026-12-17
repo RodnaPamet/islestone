@@ -38,6 +38,15 @@ const read = (rel: string) => codeOf(fs.readFileSync(path.join(ROOT, rel), 'utf8
  * `src/` must name the job.
  */
 const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
+    'import-dry-run':
+        "One import's dry run (sub-phase 5.5a, decision 731): enqueued by requestDryRun behind " +
+        'POST /api/t/:slug/imports/:id/dry-run, and again by processImportWatchdog when it stalls.',
+    'import-write':
+        "One chunk of an import (sub-phase 5.5a, decision 735): enqueued by startImport and resumeImport, " +
+        'by each chunk for the next (enqueueImportChunk) and by processImportWatchdog when the chain stalls.',
+    'import-undo':
+        "One import's undo (sub-phase 5.5a, decision 733): enqueued by undoImport behind POST /api/t/:slug/imports/:id/undo, " +
+        'and by resumeImport after a failed undo.',
     'key-rotation':
         'Admin-triggered once per workspace after a master-key change: dispatched by ' +
         'the key-rotation usecase behind POST /api/t/:slug/admin/key-rotation.',

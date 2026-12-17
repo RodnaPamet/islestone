@@ -233,3 +233,18 @@ export async function fanOut<T>(
 
     return { dispatched, failed };
 }
+
+/**
+ * An import chain's job id (sub-phase 5.5a): `import-<importId>-<step>`, one
+ * per import and step, so a second enqueue of the same step while the first
+ * waits is the same job (the dry run, a chunk at an ordinal, the undo). A
+ * resume or a delayed retry names its step with a suffix of its own. Colon
+ * free, as every id here (#3554).
+ */
+export function importJobId(importId: string, step: string): string {
+    const id = `import-${importId}-${step}`;
+    if (!isValidBullMqJobId(id)) {
+        throw new Error(`importJobId: "${id}" is not a valid BullMQ job id — the import id or step contains a colon`);
+    }
+    return id;
+}

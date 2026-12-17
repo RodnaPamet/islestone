@@ -135,6 +135,36 @@ export function keysBetween(a: string | null, b: string | null, n: number): stri
     return [...keysBetween(a, mid, left), mid, ...keysBetween(mid, b, n - 1 - left)];
 }
 
+/**
+ * The `i`th of `n` keys between `a` and `b`: exactly `keysBetween(a, b, n)[i]`,
+ * found by walking the same halving in O(log n) without building the list. A
+ * writer that places a long run in chunks (an import, 5.5a) asks it per row, so
+ * every key stays short where repeated appends after the last key would grow it
+ * by a character every 61 rows.
+ */
+export function keyAt(a: string | null, b: string | null, n: number, i: number): string {
+    if (!Number.isInteger(n) || n < 1) throw new InvalidSortKeyError(`Cannot generate ${n} keys.`);
+    if (!Number.isInteger(i) || i < 0 || i >= n) throw new InvalidSortKeyError(`Key ${i} of ${n} does not exist.`);
+    let lo = a;
+    let hi = b;
+    let count = n;
+    let index = i;
+    for (;;) {
+        const mid = between(lo, hi, false);
+        if (count === 1) return mid;
+        const left = Math.floor((count - 1) / 2);
+        if (index === left) return mid;
+        if (index < left) {
+            hi = mid;
+            count = left;
+        } else {
+            lo = mid;
+            index -= left + 1;
+            count = count - 1 - left;
+        }
+    }
+}
+
 /** A row coming back from a soft delete: its id and the key it kept. */
 export interface RestoredSortKeyRow {
     id: string;

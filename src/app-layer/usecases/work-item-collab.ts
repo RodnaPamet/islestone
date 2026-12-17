@@ -136,6 +136,51 @@ function cleanBody(ctx: RequestContext, body: ItemTextInput): ItemText {
     return text;
 }
 
+/**
+ * What an import's comment brings (5.5a, decisions 729 and 735): its author,
+ * the matched member or the workspace's system user, and the source's time.
+ */
+export interface ImportedCommentOptions {
+    importId: string;
+    authorUserId: string;
+    createdAt?: Date;
+}
+
+/**
+ * The comment path's in-transaction core (5.5a, decision 735; as 2.6a split
+ * the create): the comment, its projection's search vector and its audit
+ * entry. `addComment` runs it with the person's mentions, drafts and event;
+ * an import runs it with `imported`, which records no mention (decision 129),
+ * emits no automation event (decision 734) and names the import.
+ */
+export async function addCommentInTx(
+    db: PrismaTx,
+    ctx: RequestContext,
+    item: { id: string; projectId: string; number: number; project: { keyPrefix: string } },
+    text: Pick<ItemText, 'plainText' | 'json'>,
+    imported?: ImportedCommentOptions,
+) {
+    const workItemId = item.id;
+    const created = await CommentRepository.create(
+        db,
+        ctx,
+        workItemId,
+        { body: text.plainText, bodyJson: text.json },
+        imported ? { authorUserId: imported.authorUserId, createdAt: imported.createdAt } : undefined,
+    );
+    // Its search vector (2.7f, ADR 0008), from the projection, in this transaction.
+    await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId: created.id }, text.plainText);
+    await logEvent(db, ctx, {
+        action: 'COMMENT_ADDED',
+        entityType: 'Comment',
+        entityId: created.id,
+        details: imported ? `Imported a comment on ${keyOf(item)}` : `Commented on ${keyOf(item)}`,
+        detailsJson: { category: 'entity_lifecycle', entityName: 'Comment', operation: 'created', ...(imported ? { via: 'import' as const } : {}) },
+        metadata: imported ? { workItemId, importId: imported.importId, authorUserId: imported.authorUserId } : { workItemId },
+    });
+    return created;
+}
+
 export interface AddCommentOptions {
     /**
      * Run in the comment's own transaction after its writes (5.4d: a reply
@@ -149,20 +194,10 @@ export async function addComment(ctx: RequestContext, workItemId: string, input:
     const text = cleanBody(ctx, input.body);
     const { comment, item, mentioned, mentions, files } = await runInTenantContext(ctx, async (db) => {
         const item = await loadWritableItem(db, ctx, await visibleProjects(ctx, db), workItemId);
-        const created = await CommentRepository.create(db, ctx, workItemId, { body: text.plainText, bodyJson: text.json });
-        // Its search vector (2.7f, ADR 0008), from the projection, in this transaction.
-        await SearchVectorRepository.replaceForSource(db, ctx, { workItemId, commentId: created.id }, text.plainText);
+        const created = await addCommentInTx(db, ctx, item, text);
         // The drafts the person attached while writing it (4.4b), bound in this transaction.
         const bound = await bindCommentUploadsInTx(db, ctx, workItemId, created.id, input.uploadIds ?? []);
         const files = bound.length > 0 ? ((await commentAttachmentsInTx(db, ctx, item, [created])).get(created.id) ?? []) : [];
-        await logEvent(db, ctx, {
-            action: 'COMMENT_ADDED',
-            entityType: 'Comment',
-            entityId: created.id,
-            details: `Commented on ${keyOf(item)}`,
-            detailsJson: { category: 'entity_lifecycle', entityName: 'Comment', operation: 'created' },
-            metadata: { workItemId },
-        });
         const m = await recordMentionsInTx(db, ctx, { workItemId, projectId: item.projectId, key: keyOf(item), commentId: created.id }, text.mentionIds);
         // An automation's own comment emits too (the map's rule 3); the depth limit bounds it.
         await emitAutomationEvent(

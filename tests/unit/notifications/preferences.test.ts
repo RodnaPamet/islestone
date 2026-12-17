@@ -71,6 +71,9 @@ describe('preference defaults and types', () => {
             'API_KEY_REVOKED',
             'WEBHOOK_HELD',
             'EMAIL_COMMENT_NOT_POSTED',
+            // 5.5a: an import's end rings its person in the app alone.
+            'IMPORT_COMPLETED',
+            'IMPORT_FAILED',
         ]);
         // A webhook on hold (5.2c) rings its managers in the app alone.
         expect(PREFERENCE_DEFAULTS.WEBHOOK_HELD).toEqual({ inApp: true, email: 'OFF' });

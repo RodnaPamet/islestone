@@ -225,12 +225,14 @@ describe('search vectors — one seam', () => {
             'src/app-layer/usecases/electrical-pack-pdf-render.ts#renderElectricalPackPdf',
             'src/app-layer/usecases/item-text-conversion.ts#commentsPage',
             'src/app-layer/usecases/item-text-conversion.ts#descriptionsPage',
-            'src/app-layer/usecases/work-item-collab.ts#addComment',
+            // 5.5a: the comment's in-transaction core, shared by a person's comment and an import's.
+            'src/app-layer/usecases/work-item-collab.ts#addCommentInTx',
             'src/app-layer/usecases/work-item-collab.ts#deleteComment',
             'src/app-layer/usecases/work-item-collab.ts#editComment',
             'src/app-layer/usecases/work-item.ts#createWorkItemInTx',
             'src/app-layer/usecases/work-item.ts#insertTemplateItemInTx',
-            'src/app-layer/usecases/work-item.ts#updateWorkItem',
+            // 5.5a: the edit's in-transaction core, shared by a person's edit and an import's.
+            'src/app-layer/usecases/work-item.ts#updateWorkItemInTx',
         ]);
     });
 

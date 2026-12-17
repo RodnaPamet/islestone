@@ -66,6 +66,8 @@ export const PREFERENCE_TYPES = [
     'WEBHOOK_HELD',
     'WORK_ITEM_COMMENTED',
     'EMAIL_COMMENT_NOT_POSTED',
+    'IMPORT_COMPLETED',
+    'IMPORT_FAILED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -116,7 +118,8 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * (migration `20270121120200_api_keys`); from 5.2c a webhook on hold
  * (migration `20270123120100_webhooks`); from 5.4d an emailed reply that was
  * not posted (decision 715: never answered by email; migration
- * `20270125120300_comment_email`).
+ * `20270125120300_comment_email`); from 5.5a the import's end, completed
+ * or failed (decision 734; migration `20270126120200_imports`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',
@@ -129,6 +132,8 @@ export const IN_APP_ONLY_TYPES = [
     'API_KEY_REVOKED',
     'WEBHOOK_HELD',
     'EMAIL_COMMENT_NOT_POSTED',
+    'IMPORT_COMPLETED',
+    'IMPORT_FAILED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
@@ -234,6 +239,8 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     WORK_ITEM_COMMENTED: { inApp: false, email: 'OFF' },
     // 5.4d (decision 715): your emailed reply was not posted, in the bell only.
     EMAIL_COMMENT_NOT_POSTED: { inApp: true, email: 'OFF' },
+    IMPORT_COMPLETED: { inApp: true, email: 'OFF' },
+    IMPORT_FAILED: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

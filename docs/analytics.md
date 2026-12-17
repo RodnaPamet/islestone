@@ -13,6 +13,16 @@ Every measure reads `WorkItemTransition` (decision 310), never a stored series; 
 - **The partial index** `WorkItemTransition_completions` on `("tenantId", "projectId", "at")` with exactly that predicate serves throughput and durations. Prisma cannot declare it (the drift check does not see it); a query spells the predicate exactly. `tests/integration/analytics-record.test.ts` holds the column, the trigger body and the index.
 - **The only module with SQL against the record** is `WorkItemTransitionRepository` (the cycle burn-up's two reads moved into it from `CycleRepository`).
 
+### Arrivals (5.5a)
+
+An import (`docs/imports.md`; decision 730, ADR 0014 §15) sets `app.import_id` in each chunk's transaction, and the trigger copies it onto each new item's insert row as `WorkItemTransition.importId`; nothing else writes the column. Such a row is the item's **arrival**, and every reader treats it so:
+
+- **Not a creation.** `WorkItemTransition_creations` and the counts' creations add `"importId" IS NULL`; an imported item has no lead time (`createdAt` reads NULL in `completionDurations`, and the pure `completionInstants` answers `createdAt: null`), and the Lead time chart leaves it out.
+- **Not a completion.** `WorkItemTransition_completions` adds `"importId" IS NULL`; an item imported into Done completes only when it later moves into Done in Islestone (`isCompletionRow` refuses an arrival, `completionSpans` skips it), and cumulative flow does not count it as entering Done in the window.
+- **Not a start.** The first start that cycle time and age read is a STARTED row that is not an arrival; an item imported into Started has no cycle time or age until it starts again in Islestone.
+
+The forecast's history therefore begins at the import for imported work. The property tests over random histories (`tests/integration/analytics-record.test.ts`) include arrivals, and `tests/unit/domain/analytics-arrival.test.ts` holds the pure rules.
+
 ## Definitions
 
 The pure, client-safe module `src/app-layer/domain/analytics/` holds every rule; the SQL reads implement the same rules, each with a property test against the pure module on random histories (reopens, deletions and restores, cancels, moves, inserts into Done, a deleted project, ties at one instant) in five zones.

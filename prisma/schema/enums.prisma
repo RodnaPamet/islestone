@@ -180,6 +180,12 @@ enum NotificationType {
   /// not posted. Bell only, never an email (so no loop with an
   /// auto-responder); never the reply's text.
   EMAIL_COMMENT_NOT_POSTED
+  /// Sub-phase 5.5a: an import you started or last resumed completed (owner
+  /// decision 734: the one bell an import rings); bell only, counts only.
+  IMPORT_COMPLETED
+  /// Sub-phase 5.5a: an import you started or last resumed failed, with its
+  /// code; bell only.
+  IMPORT_FAILED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -797,4 +803,63 @@ enum WebhookDeliveryFailure {
   WEBHOOK_OFF
   WEBHOOK_HELD
   WEBHOOK_DELETED
+}
+
+/// Where an import reads from (5.5a; ADR 0006 "Import source"): a Jira Cloud
+/// site (5.5b), a Linear workspace (5.5c) or a CSV file, its own source.
+enum ImportSourceKind {
+  JIRA
+  LINEAR
+  CSV
+}
+
+/// One import's state (5.5a; docs/porting/maps/5.5.md, "The flows").
+enum WorkImportStatus {
+  MAPPING
+  CHECKING
+  CHECKED
+  IMPORTING
+  STOPPED
+  FAILED
+  COMPLETED
+  UNDOING
+  UNDONE
+  CANCELLED
+}
+
+/// What a staged or imported thing is (5.5a), in the import's write order.
+enum ImportEntityKind {
+  PROJECT
+  WORKFLOW_STATE
+  WORK_ITEM_TYPE
+  LABEL
+  CYCLE
+  MILESTONE
+  CUSTOM_FIELD
+  WORK_ITEM
+  COMMENT
+  RELATION
+  WATCHER
+  ATTACHMENT
+}
+
+/// What the import did with one staged thing (5.5a): the dry run counts the
+/// same outcomes (decision 731).
+enum ImportEntityOutcome {
+  CREATED
+  UPDATED
+  RESTORED
+  UNCHANGED
+  KEPT_EDITED
+  SKIPPED
+  REFUSED
+  FAILED
+}
+
+/// How a source person was matched (decision 728): an exact address
+/// suggested and confirmed, chosen by a person, or Nobody.
+enum ImportPersonMatchBasis {
+  EMAIL
+  CHOSEN
+  NOBODY
 }

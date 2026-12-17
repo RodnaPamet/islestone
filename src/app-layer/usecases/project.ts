@@ -198,6 +198,53 @@ async function recordProjectPageNotices(db: PrismaTx, ctx: RequestContext, proje
     recordNotice(db, ctx.tenantId, ...pageNotices('scope', pageIds));
 }
 
+/**
+ * An import's project (5.5a, decisions 724 and 725): created in the chunk's
+ * transaction with the prefix the mapping chose (never one the workspace has
+ * held), audited `via: 'import'` with the import. The caller asserted
+ * `projects.create`.
+ */
+export async function createImportedProjectInTx(
+    db: PrismaTx,
+    ctx: RequestContext,
+    input: { teamId: string; name: string; keyPrefix: string },
+    importId: string,
+) {
+    const name = sanitizePlainText(input.name).trim();
+    const keyPrefix = checkedPrefix(input.keyPrefix);
+    if (!(await TeamRepository.getById(db, ctx, input.teamId))) throw notFound('Team not found');
+    await assertPrefixFree(db, ctx, keyPrefix);
+    await ensureDefaultWorkItemTypes(db, ctx);
+    const created = await ProjectRepository.create(db, ctx, { teamId: input.teamId, name, keyPrefix, dueDate: undefined, initiativeId: null });
+    await logEvent(db, ctx, {
+        action: 'PROJECT_CREATED',
+        entityType: 'Project',
+        entityId: created.id,
+        details: `Created project ${name} (${keyPrefix}) from an import`,
+        detailsJson: { category: 'entity_lifecycle', entityName: 'Project', operation: 'created', summary: 'PROJECT_CREATED', via: 'import' },
+        metadata: { teamId: input.teamId, keyPrefix, importId },
+    });
+    return toProjectDto(created);
+}
+
+/** An import's project deleted by its undo, or restored by a later import of the source (5.5a, decision 733). */
+export async function setImportedProjectDeletedInTx(db: PrismaTx, ctx: RequestContext, projectId: string, deleted: boolean, importId: string): Promise<boolean> {
+    const project = await ProjectRepository.getAny(db, ctx, projectId);
+    if (!project || Boolean(project.deletedAt) === deleted) return false;
+    if (deleted) await ProjectRepository.softDelete(db, ctx, projectId);
+    else await ProjectRepository.restore(db, ctx, projectId);
+    await recordProjectPageNotices(db, ctx, projectId);
+    await logEvent(db, ctx, {
+        action: deleted ? 'PROJECT_DELETED' : 'PROJECT_RESTORED',
+        entityType: 'Project',
+        entityId: projectId,
+        details: `${deleted ? 'Deleted' : 'Restored'} project ${project.name} ${deleted ? 'with its import\'s undo' : 'with an import'}`,
+        detailsJson: { category: 'entity_lifecycle', entityName: 'Project', operation: deleted ? 'deleted' : 'restored', via: 'import' },
+        metadata: { importId },
+    });
+    return true;
+}
+
 export async function setProjectArchived(ctx: RequestContext, projectId: string, archived: boolean) {
     assertCanArchiveProject(ctx);
     const out = await runInTenantContext(ctx, async (db) => {

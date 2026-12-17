@@ -1072,3 +1072,50 @@ executorRegistry.register('comment-email-purge', async (payload) => {
     const r = await processCommentEmailPurge(forwarded);
     return makeResult('comment-email-purge', startedAt, startMs, r.tenants, r.tenants - r.failedTenants, r.failedTenants, { purged: r.count });
 });
+
+// ── Imports (sub-phase 5.5a) ────────────────────────────────────────
+
+executorRegistry.register('import-dry-run', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportDryRun } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, importId: payload.importId };
+    const r = await processImportDryRun(forwarded);
+    return makeResult('import-dry-run', startedAt, startMs, r.rows, r.outcome === 'done' ? r.rows : 0, r.outcome === 'failed' ? 1 : 0, { outcome: r.outcome });
+});
+
+executorRegistry.register('import-write', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportWrite } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, importId: payload.importId, ordinal: payload.ordinal };
+    const r = await processImportWrite(forwarded);
+    return makeResult('import-write', startedAt, startMs, r.rows, r.rows, r.outcome === 'failed' ? 1 : 0, { outcome: r.outcome });
+});
+
+executorRegistry.register('import-undo', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportUndo } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, importId: payload.importId };
+    const r = await processImportUndo(forwarded);
+    return makeResult('import-undo', startedAt, startMs, r.rows, r.rows, r.outcome === 'failed' ? 1 : 0, { outcome: r.outcome });
+});
+
+executorRegistry.register('import-watchdog', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportWatchdog } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processImportWatchdog(forwarded);
+    return makeResult('import-watchdog', startedAt, startMs, r.restarted, r.restarted, 0, { ...r });
+});
+
+executorRegistry.register('import-staged-purge', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processImportStagedPurge } = await import('./imports');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processImportStagedPurge(forwarded);
+    return makeResult('import-staged-purge', startedAt, startMs, r.purged, r.purged, 0, { ...r });
+});

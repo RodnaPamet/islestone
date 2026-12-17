@@ -48,6 +48,7 @@ import {
     COMMENT_NOT_POSTED_NOTIFICATION_TITLE,
     COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
 } from './comment-email';
+import { IMPORT_NOTIFICATION_COPY } from './import';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -97,5 +98,9 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
         { type: WEBHOOK_HELD_NOTIFICATION_TYPE, title: WEBHOOK_HELD_NOTIFICATION_TITLE },
         { type: COMMENTED_NOTIFICATION_TYPE, title: COMMENTED_NOTIFICATION_TITLE },
         { type: COMMENT_NOT_POSTED_NOTIFICATION_TYPE, title: COMMENT_NOT_POSTED_NOTIFICATION_TITLE },
+        ...(Object.keys(IMPORT_NOTIFICATION_COPY) as Array<keyof typeof IMPORT_NOTIFICATION_COPY>).map((type) => ({
+            type,
+            title: IMPORT_NOTIFICATION_COPY[type].title,
+        })),
     ];
 }

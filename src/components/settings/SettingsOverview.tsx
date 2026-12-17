@@ -21,7 +21,7 @@ import type { WorkConfigAffordances } from '@/lib/work-items/types';
 
 import { useLabels, useProjects, useProjectTemplates, useTeams, useWorkItemTypes } from './settings-data';
 
-const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload', 'files', 'electricalDesign', 'electricalEquipment', 'apiKeys', 'webhooks'] as const;
+const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload', 'files', 'electricalDesign', 'electricalEquipment', 'apiKeys', 'webhooks', 'import'] as const;
 type SectionKey = (typeof SECTIONS)[number];
 
 const SECTION_PATH: Record<SectionKey, string> = {
@@ -42,9 +42,10 @@ const SECTION_PATH: Record<SectionKey, string> = {
     electricalEquipment: '/settings/electrical-equipment',
     apiKeys: '/settings/api-keys',
     webhooks: '/settings/webhooks',
+    import: '/settings/import',
 };
 
-export function SettingsOverview({ title, affordances }: { title: string; affordances: WorkConfigAffordances }) {
+export function SettingsOverview({ title, affordances, importsOpen = false }: { title: string; affordances: WorkConfigAffordances; importsOpen?: boolean }) {
     const t = useTranslations('settings');
     const tenantHref = useTenantHref();
     const teams = useTeams();
@@ -72,6 +73,7 @@ export function SettingsOverview({ title, affordances }: { title: string; afford
         electricalEquipment: undefined,
         apiKeys: undefined,
         webhooks: undefined,
+        import: undefined,
     };
     const readOnly = !affordances.manageWorkConfig && !affordances.createProject;
     const hasTeam = (counts.teams ?? 0) > 0;
@@ -111,7 +113,7 @@ export function SettingsOverview({ title, affordances }: { title: string; afford
             )}
             <nav aria-label={t('sections.label')}>
                 <ul className="grid grid-cols-1 gap-default md:grid-cols-2">
-                    {SECTIONS.map((key) => (
+                    {SECTIONS.filter((key) => key !== 'import' || importsOpen).map((key) => (
                         <li key={key}>
                             <Card as="section" aria-labelledby={`settings-section-${key}`} className="h-full space-y-tight">
                                 <Heading level={2} id={`settings-section-${key}`}>

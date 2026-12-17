@@ -43,6 +43,8 @@ import { declineIntakeRequest, sendIntakeRequest } from '@/app-layer/usecases/in
 import { setProjectIntake } from '@/app-layer/usecases/intake-settings';
 import { createLabel } from '@/app-layer/usecases/label';
 import { startMfaEnrollment, verifyMfaEnrollment } from '@/app-layer/usecases/mfa-enrollment';
+import { processImportDryRun, processImportWrite } from '@/app-layer/usecases/import/import-run';
+import { createCsvImport, getWorkImport, requestDryRun, setImportMapping, startImport, stopImport } from '@/app-layer/usecases/import/work-import';
 import { createMilestone } from '@/app-layer/usecases/milestone';
 import { createPage, deletePage } from '@/app-layer/usecases/page';
 import { addPageComment } from '@/app-layer/usecases/page-comment';
@@ -308,6 +310,54 @@ async function openStep(w: World, itemId: string, memberIds: string[], sender: R
 /** "Timesheets need approval" on for the matrix's workspace (3.4c). */
 async function approvalOn(w: World, prisma: PrismaClient): Promise<void> {
     await prisma.tenantTimeSettings.upsert({ where: { tenantId: w.tenantId }, create: { tenantId: w.tenantId, approvalRequired: true }, update: { approvalRequired: true } });
+}
+
+/**
+ * A CSV import of two rows made by the OWNER and brought to `stage` (5.5a):
+ * every import of the workspace still in progress is cancelled first (one at
+ * a time, decision 740), so each cell starts from its own import. The jobs
+ * run here, in the test, as the worker would run them.
+ */
+async function importAt(w: World, prisma: PrismaClient, stage: 'fresh' | 'mapped' | 'checked' | 'importing' | 'stopped' | 'completed'): Promise<Record<string, string>> {
+    const owner = ctxAs(w, 'OWNER');
+    await prisma.workImport.updateMany({ where: { tenantId: w.tenantId, status: { in: ['CHECKING', 'IMPORTING', 'UNDOING'] } }, data: { status: 'CANCELLED' } });
+    const csv = new TextEncoder().encode('Title,Notes\nFirst row,one\nSecond row,two\n');
+    let imp = await createCsvImport(owner, (async function* () { yield csv; })(), { fileName: 'matrix.csv' });
+    const seq = nextSeq();
+    if (stage !== 'fresh') {
+        imp = await setImportMapping(
+            owner,
+            imp.id,
+            {
+                version: 1,
+                target: { kind: 'new', teamId: w.subject.teamId!, name: `Imported ${seq}`, keyPrefix: `IM${seq}` },
+                columns: [{ target: 'title' }, { target: 'description' }],
+                statuses: {},
+                types: {},
+                defaultTypeId: w.subject.typeId!,
+                priorities: {},
+                defaults: {},
+            },
+            imp.version,
+        );
+    }
+    if (stage !== 'fresh' && stage !== 'mapped') {
+        await requestDryRun(owner, imp.id, imp.version);
+        await processImportDryRun({ tenantId: w.tenantId, importId: imp.id });
+        imp = await getWorkImport(owner, imp.id);
+    }
+    if (stage === 'importing' || stage === 'stopped' || stage === 'completed') imp = await startImport(owner, imp.id, imp.version);
+    if (stage === 'stopped') imp = await stopImport(owner, imp.id, imp.version);
+    if (stage === 'completed') {
+        for (let i = 0; i < 10 && imp.status === 'IMPORTING'; i++) {
+            const row = await prisma.workImport.findUniqueOrThrow({ where: { id: imp.id }, select: { cursorJson: true } });
+            const cursor = row.cursorJson as { phase?: string; ordinal?: number } | null;
+            await processImportWrite({ tenantId: w.tenantId, importId: imp.id, ordinal: cursor?.phase === 'items' ? (cursor.ordinal ?? 0) : -1 });
+            imp = await getWorkImport(owner, imp.id);
+        }
+        if (imp.status !== 'COMPLETED') throw new Error(`the matrix's import did not complete: ${imp.status} ${imp.failureCode ?? ''}`);
+    }
+    return { importId: imp.id, version: String(imp.version), confirmation: imp.undoConfirmation ?? '' };
 }
 
 /** Build a row's fresh subject for one caller. */
@@ -724,6 +774,18 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
             const k = await createApiKey(ctxAs(w, 'ANN'), { name: `Ann's ${nextSeq()}`, scopes: ['workspace:read'] });
             return { keyId: k.key.id };
         }
+        case 'freshImport':
+            return importAt(w, prisma, 'fresh');
+        case 'mappedImport':
+            return importAt(w, prisma, 'mapped');
+        case 'checkedImport':
+            return importAt(w, prisma, 'checked');
+        case 'importingImport':
+            return importAt(w, prisma, 'importing');
+        case 'stoppedImport':
+            return importAt(w, prisma, 'stopped');
+        case 'completedImport':
+            return importAt(w, prisma, 'completed');
         case 'ownDashboard': {
             const d = await createDashboard(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, visibility: 'PERSONAL' });
             return { dashboardId: d.id, version: String(d.version) };
@@ -892,7 +954,7 @@ export async function callAs(row: MatrixRow, role: MatrixRole, w: World, prisma:
     if (row.ifMatch) headers['if-match'] = `"${row.ifMatch(subject)}"`;
     if (row.headers) Object.assign(headers, row.headers(subject));
     const abort = new AbortController();
-    const req = new NextRequest(url, { method: row.method, headers, signal: abort.signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const req = new NextRequest(url, { method: row.method, headers, signal: abort.signal, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
 
     auth.mockImplementation(async () => sessionFor(w, role));
     const mod = (await import(`../../../${TENANT_API_ROOT}${row.route}`)) as Record<string, Handler>;

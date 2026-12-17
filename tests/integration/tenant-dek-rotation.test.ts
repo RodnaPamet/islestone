@@ -266,6 +266,12 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'FileUpload.fileName',
             // Sub-phase 3.2a: goals' and initiatives' descriptions.
             'Goal.description',
+            // Sub-phase 5.5a: an import's people, credential, staged rows, the
+            // source's changes, and its mapping and scope.
+            'ImportPersonMatch.displayNameEncrypted',
+            'ImportSource.credentialEncrypted',
+            'ImportStagedEntity.payloadEncrypted',
+            'ImportedChange.changeEncrypted',
             'Initiative.description',
             // Sub-phase 2.6c: a follow-up email's text.
             'IntakeFollowUp.body',
@@ -296,6 +302,8 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'Webhook.signingSecretEncrypted',
             'Webhook.urlEncrypted',
             'WebhookDelivery.payloadJson',
+            'WorkImport.mappingEncrypted',
+            'WorkImport.scopeEncrypted',
             'WorkItem.description',
             // Sub-phase 4.1g: a description's item-text document (decision 369).
             'WorkItem.descriptionJson',

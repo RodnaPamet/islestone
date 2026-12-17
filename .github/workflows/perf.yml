@@ -294,8 +294,9 @@ jobs:
           path: playwright-report
           retention-days: 14
 
-  # The intake fuzz properties at 20,000 cases each (H2f, decision 178), in
-  # band so their per-input time bounds measure one property at a time.
+  # The intake fuzz properties at 20,000 cases each (H2f, decision 178), and
+  # since 5.5a the import file's (tests/unit/import/fuzz/), in band so their
+  # per-input time bounds measure one property at a time.
   intake-fuzz:
     name: Intake fuzzing (20,000 cases)
     if: github.event_name != 'push'
@@ -312,8 +313,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Fuzz the intake parsers and schemas (a failure prints FC_SEED and FC_PATH)
-        run: npx jest --selectProjects node --testPathPatterns tests/unit/intake/fuzz --ci --runInBand
+      - name: Fuzz the intake and import parsers and schemas (a failure prints FC_SEED and FC_PATH)
+        run: npx jest --selectProjects node --testPathPatterns 'tests/unit/(intake|import)/fuzz' --ci --runInBand
         env:
           FC_NUM_RUNS: '20000'
 
@@ -362,12 +363,59 @@ jobs:
         env:
           STRESS_SCALE: '4'
 
+  # The CSV import at 50,000 rows (sub-phase 5.5a, Hardening H5; decision
+  # 740): the dry run's counts equal the import's and the workspace's rows,
+  # an interrupted chain and a second import, as the pull request's 2,000.
+  # As ci.yml's Integration job: Islestone's Postgres image through PgBouncer
+  # in transaction mode, an authenticated Redis; throwaway values.
+  import-50k:
+    name: CSV import (50,000 rows)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    services:
+      redis:
+        image: redis:7.4.12-alpine3.22
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_test
+      DIRECT_DATABASE_URL: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_test
+      DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:6432/islestone_test
+      DIRECT_DATABASE_URL_TEST: postgresql://islestone:islestone_ci@127.0.0.1:5432/islestone_test
+      REDIS_URL: redis://:islestone_ci@127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build and start Postgres and PgBouncer (scripts/ci-postgres.sh)
+        run: scripts/ci-postgres.sh islestone_test --pgbouncer
+      - name: Configure Redis (noeviction, password)
+        run: |
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET maxmemory-policy noeviction
+          docker exec ${{ job.services.redis.id }} redis-cli CONFIG SET requirepass islestone_ci
+      - run: npm run migrate:deploy
+      - name: The CSV import at 50,000 rows
+        run: npm run test:integration -- --ci tests/integration/import-csv.test.ts
+        env:
+          IMPORT_CSV_ROWS: '50000'
+
   # A red night opens one issue, or comments on the open one. This job runs
   # no repository code and is the only one with a write scope.
   report:
     name: Report a red night
-    needs: [perf, intake-fuzz, concurrency-stress]
-    if: always() && (needs.perf.result == 'failure' || needs.intake-fuzz.result == 'failure' || needs.concurrency-stress.result == 'failure') && github.event_name == 'schedule'
+    needs: [perf, intake-fuzz, concurrency-stress, import-50k]
+    if: always() && (needs.perf.result == 'failure' || needs.intake-fuzz.result == 'failure' || needs.concurrency-stress.result == 'failure' || needs.import-50k.result == 'failure') && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -388,6 +436,7 @@ jobs:
           PERF_RESULT: ${{ needs.perf.result }}
           FUZZ_RESULT: ${{ needs.intake-fuzz.result }}
           STRESS_RESULT: ${{ needs.concurrency-stress.result }}
+          IMPORT_RESULT: ${{ needs.import-50k.result }}
         run: |
           title='Nightly performance run is red'
           {
@@ -399,6 +448,10 @@ jobs:
             fi
             if [ "$STRESS_RESULT" = failure ]; then
               echo 'The concurrency suite failed at STRESS_SCALE=4 (tests/integration/concurrency/, issue #70): a race that loses only some rounds. Its log names the test and the round; run it with `STRESS_SCALE=4 npm run test:integration -- <file>` through PgBouncer (docs/porting/maps/H2.md part 2). A deadlock (40P01) or an expired transaction is a lock-order or queue defect to fix, never a retry to add.'
+              echo
+            fi
+            if [ "$IMPORT_RESULT" = failure ]; then
+              echo 'The CSV import at 50,000 rows failed (tests/integration/import-csv.test.ts, sub-phase 5.5a, H5): its counts did not reconcile with the dry run, or a step ran out of its time. Run it with `IMPORT_CSV_ROWS=50000 npm run test:integration -- tests/integration/import-csv.test.ts` (docs/imports.md, "Tests").'
               echo
             fi
             if [ "$PERF_RESULT" = failure ]; then

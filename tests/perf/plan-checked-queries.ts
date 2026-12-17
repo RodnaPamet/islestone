@@ -718,6 +718,9 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'CommentEmailRepository.findInbound': 'one received reply by its unique svix-id or email id (the webhook\'s repeat check, 5.4d)',
     'CommentEmailRepository.getInbound': 'one received reply by primary key (the fetch job, 5.4d)',
     'CommentEmailRepository.processedByDedupeHash': "one received reply by the unique (tenantId, sourceDedupeHash), the message's hash (the job's one message, one comment, 5.4d)",
+    // Sub-phase 5.5a: an import's reads of the items it wrote.
+    'WorkItemRepository.importStates': 'items by primary key, at most the ids of one page of imported entities (100 a chunk or an undo page; 5.5a)',
+    'WorkItemRepository.liveChildrenOf': "the live children of at most 100 named parents on @@index([tenantId, parentId, sortKey]), bounded at 20,000 (the undo's keep set, 5.5a)",
     'ChecklistRecordRepository.resultOf': 'one result by its unique key (a record and a check; the result write, 4.5b)',
     'ChecklistRecordRepository.resultById': 'one result by primary key (the evidence routes, 4.5b)',
     'ChecklistRecordRepository.evidenceProjectOf': 'one result by primary key, joined to its record and project (the evidence gate, 4.5b)',

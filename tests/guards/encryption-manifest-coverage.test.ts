@@ -90,6 +90,10 @@ const NOT_SENSITIVE: Readonly<Record<string, string>> = {
         'SHA-256 of a completed record\'s canonical record (4.5b, decision 474): a digest written once at completion, compared and never read as text.',
     'ChecklistSection.contentHash':
         'SHA-256 of a section\'s title, rule and checks (4.5a): what decides whether a sign-off carries over a move (4.5b); a digest, not text.',
+    'ImportStagedEntity.contentHash':
+        'SHA-256 of a staged source row\'s canonical payload (5.5a, decision 731; CHECKed 64 hex): a digest the dry run compares, never read as text; the row it digests is encrypted beside it.',
+    'ImportedEntity.contentHash':
+        'SHA-256 of the fields an import last wrote from a source row (5.5a, decision 732): compared by "Import again" to tell an unchanged row from a changed one; a digest, never read as text.',
     'CalendarSyncedEvent.contentHash':
         'A truncated sha256 over the pushed title, date and link (32 hex, CHECKed): it detects a change without storing the content; the title is plaintext on the item anyway (ADR 0002 §11).',
     // ── Search vectors (sub-phase 2.7f) ────────────────────────────────

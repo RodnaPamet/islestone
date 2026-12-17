@@ -204,6 +204,15 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // scope when the delivery is built, kept for the log's 30 days so "Send
     // again" sends the same bytes, never logged or audited.
     WebhookDelivery: ['payloadJson'],
+    // Sub-phase 5.5a: imports (docs/imports.md, "Privacy"; owner decisions
+    // 722, 728, 730 and 731). A source's credential, an import's scope and
+    // mapping, the staged copy (the source's data as read), an item's
+    // imported changes and a source person's name.
+    ImportSource: ['credentialEncrypted'],
+    WorkImport: ['scopeEncrypted', 'mappingEncrypted'],
+    ImportStagedEntity: ['payloadEncrypted'],
+    ImportedChange: ['changeEncrypted'],
+    ImportPersonMatch: ['displayNameEncrypted'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

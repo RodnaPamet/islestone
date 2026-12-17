@@ -65,10 +65,11 @@ function Scatter({ data, width, height }: { data: DurationsResponse; width: numb
 
 /** Lead times in whole working days: `[days, count]`, every day from 0 to the longest. */
 export function leadTimeBuckets(points: DurationsResponse['points']): Array<[number, number]> {
-    if (points.length === 0) return [];
+    const measured = points.filter((p): p is typeof p & { leadTime: number } => p.leadTime !== null);
+    if (measured.length === 0) return [];
     const counts = new Map<number, number>();
     let max = 0;
-    for (const p of points) {
+    for (const p of measured) {
         const d = Math.floor(p.leadTime);
         counts.set(d, (counts.get(d) ?? 0) + 1);
         max = Math.max(max, d);

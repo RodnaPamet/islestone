@@ -156,6 +156,22 @@ export class MembershipRepository {
         });
     }
 
+    /**
+     * The workspace's ACTIVE members, never a Guest, whose address hashes to
+     * one of `hashes` (an import's people suggestions, 5.5a, decision 728 and
+     * the map's rule 11: an exact address only, never a name).
+     */
+    static async activeByEmailHashes(db: PrismaTx, ctx: RequestContext, hashes: readonly string[]): Promise<Array<{ userId: string; emailHash: string }>> {
+        const unique = [...new Set(hashes)];
+        if (unique.length === 0) return [];
+        const rows = await db.tenantMembership.findMany({
+            where: { tenantId: ctx.tenantId, status: 'ACTIVE', role: { not: 'GUEST' }, user: { emailHash: { in: unique } } },
+            take: unique.length,
+            select: { userId: true, user: { select: { emailHash: true } } },
+        });
+        return rows.flatMap((r) => (r.user.emailHash ? [{ userId: r.userId, emailHash: r.user.emailHash }] : []));
+    }
+
     /** Name and address of the given users (decrypted by the PII extension). */
     static async contactsOf(db: PrismaTx, userIds: readonly string[]) {
         if (userIds.length === 0) return [];

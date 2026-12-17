@@ -47,7 +47,7 @@ import { useCurrentUserId, usePermissions, useTenantContext, useTenantHref } fro
 import type { ActivityEntryRow, RelationRow } from '@/lib/work-items/types';
 
 import { memberLabel, useMembers, useWorkConfig } from '../data/use-work-config';
-import { LazyPageLinkPicker } from './lazy-page-panels';
+import { LazyImportedChanges, LazyPageLinkPicker } from './lazy-page-panels';
 import {
     itemPaths,
     useWorkItemCollab,
@@ -322,6 +322,7 @@ export function ActivityPanel({ workItemId }: { workItemId: string }) {
                     );
                 })}
             </ol>
+            <LazyImportedChanges workItemId={workItemId} />
         </section>
     );
 }
