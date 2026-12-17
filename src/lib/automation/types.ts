@@ -8,6 +8,8 @@
  * Written fresh for Islestone.
  */
 import type { PermissionKey } from '@/lib/security/permission-key';
+import type { AutomationActionTypeName } from '@/lib/automation/action-config';
+import type { ScheduleConfig } from '@/lib/automation/schedule';
 
 export type AutomationRuleStatusName = 'DRAFT' | 'ENABLED' | 'DISABLED' | 'ARCHIVED';
 export type AutomationExecutionStatusName = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'SKIPPED' | 'CANCELLED' | 'TIMED_OUT';
@@ -23,7 +25,11 @@ export interface AutomationRuleData {
     triggerEvent: string;
     triggerFilter: unknown;
     conditions: unknown;
-    actionType: 'NOTIFY' | 'CREATE_WORK_ITEM' | 'SET_FIELD' | 'ASSIGN' | 'ADD_COMMENT';
+    /** 5.1d: a date trigger's offset or a recurring schedule; null for an event trigger. */
+    scheduleConfig: ScheduleConfig | null;
+    /** 5.1d: an On recurring rule's next fire (ISO), else null. */
+    nextFireAt: string | null;
+    actionType: AutomationActionTypeName;
     actionConfig: unknown;
     nextRuleId: string | null;
     elseRuleId: string | null;

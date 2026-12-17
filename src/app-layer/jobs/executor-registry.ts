@@ -1013,6 +1013,24 @@ executorRegistry.register('automation-watchdog', async (payload) => {
     return makeResult('automation-watchdog', startedAt, startMs, r.timedOut + r.neverStarted, r.timedOut + r.neverStarted, 0, { ...r });
 });
 
+executorRegistry.register('automation-schedule-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationScheduleSweep } = await import('./automation-schedules');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAutomationScheduleSweep(forwarded);
+    return makeResult('automation-schedule-sweep', startedAt, startMs, r.rules, r.fired, 0, { ...r });
+});
+
+executorRegistry.register('automation-recurring-sweep', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processAutomationRecurringSweep } = await import('./automation-schedules');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processAutomationRecurringSweep(forwarded);
+    return makeResult('automation-recurring-sweep', startedAt, startMs, r.fired + r.skipped, r.fired, 0, { ...r });
+});
+
 executorRegistry.register('automation-execution-purge', async (payload) => {
     const startedAt = new Date().toISOString();
     const startMs = performance.now();

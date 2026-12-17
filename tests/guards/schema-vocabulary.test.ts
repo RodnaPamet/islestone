@@ -278,6 +278,7 @@ describe('the schema speaks ADR 0006', () => {
             'AuditOutbox',
             'AutomationCreatedWorkItem',
             'AutomationExecution',
+            'AutomationReviewStepAddition',
             'AutomationRule',
             'BillableRate',
             'CalendarConnection',

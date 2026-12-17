@@ -25,12 +25,12 @@ import { useResolveWorkItemKey } from '@/components/work-items/data/use-work-ite
 import { actionKeysFor } from '@/lib/automation/action-keys';
 import { parseActionConfig } from '@/lib/automation/action-config';
 import { AUTOMATION_PAGES, type AutomationDryRunData, type AutomationPageAffordances, type AutomationRuleData } from '@/lib/automation/types';
-import { triggerHasItem, triggerRunsOnItem } from '@/lib/automation/rule-draft';
+import { triggerHasItem, triggerRunsOnItem } from '@/lib/automation/trigger-item';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 
 import { automationRefusal, useAutomationRule, useAutomationWrites, useRuleExecutions } from './data/use-automations';
 import { ExecutionStatusBadge } from './ExecutionLogView';
-import { actionWords, conditionCount, filterWords, statusKey, triggerWords } from './rule-words';
+import { actionWords, conditionCount, filterWords, scheduleWords, statusKey, triggerWords } from './rule-words';
 import { useRuleNames } from './use-rule-names';
 
 const STATUS_VARIANT = { held: 'warning', DRAFT: 'neutral', ENABLED: 'success', DISABLED: 'neutral', ARCHIVED: 'neutral' } as const;
@@ -87,13 +87,14 @@ function RuleDetails({
     const t = useTranslations('automations');
     const toast = useToast();
     const writes = useAutomationWrites();
-    const names = useRuleNames(rules);
+    const names = useRuleNames(rules, { webhooks: affordances.heldKeys.includes('integrations.manage') });
     const [busy, setBusy] = useState(false);
     const tWords = useCallback((key: string, values?: Record<string, string | number>) => t(key, values), [t]);
     const s = statusKey(rule);
     const action = parseActionConfig(rule.actionType, rule.actionConfig);
     const keys = action ? actionKeysFor(action) : [];
     const filters = filterWords(tWords, rule.triggerFilter);
+    const schedule = scheduleWords(tWords, rule);
     const conditions = conditionCount(rule.conditions);
 
     const setStatus = async (status: 'ENABLED' | 'DISABLED') => {
@@ -132,6 +133,10 @@ function RuleDetails({
                     <dt className="text-content-muted">{t('sheet.when')}</dt>
                     <dd>
                         <p>{triggerWords(tWords, rule.triggerEvent)}</p>
+                        {schedule && <p data-testid="automation-rule-schedule">{schedule}</p>}
+                        {rule.nextFireAt && rule.status === 'ENABLED' && !rule.held && (
+                            <p className="text-content-muted">{t('sheet.nextFire', { at: formatDateTime(rule.nextFireAt) })}</p>
+                        )}
                         {filters.length > 0 && (
                             <ul className="list-disc pl-5 text-content-muted" aria-label={t('sheet.filter')}>
                                 {filters.map((f, i) => (

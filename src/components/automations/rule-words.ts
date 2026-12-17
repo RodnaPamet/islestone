@@ -25,6 +25,8 @@ export interface RuleNames {
     person: (id: string) => string | undefined;
     list: (id: string) => string | undefined;
     rule: (id: string) => string | undefined;
+    /** 5.1d: a webhook's name, for a reader who may read webhooks; otherwise none. */
+    webhook: (id: string) => string | undefined;
 }
 
 function named(t: Translate, name: string | undefined): string {
@@ -116,6 +118,37 @@ export function actionWords(t: Translate, rule: Pick<AutomationRuleData, 'action
         }
         case 'ADD_COMMENT':
             return t('words.addComment');
+        case 'ADD_REVIEW_STEP': {
+            const c = action.config;
+            const who = [...c.memberIds.map((id) => named(t, names.person(id))), ...c.recipientListIds.map((id) => named(t, names.list(id)))];
+            return t('words.addReviewStep', { name: c.name, who: who.join(', '), days: c.dueInWorkingDays });
+        }
+        case 'WEBHOOK':
+            return t('words.callWebhook', { name: names.webhook(action.config.webhookId) ?? t('words.aWebhook') });
+    }
+}
+
+/**
+ * The rule's schedule in one sentence (5.1d): "3 days before", "on the day",
+ * "every working day at 09:00", "on Monday and Friday at 08:30", "on day 1 of
+ * the month at 09:00"; `null` for an event trigger.
+ */
+export function scheduleWords(t: Translate, rule: Pick<AutomationRuleData, 'scheduleConfig'>): string | null {
+    const s = rule.scheduleConfig;
+    if (!s) return null;
+    if (s.kind === 'DATE') {
+        if (s.offsetDays === 0) return t('schedule.words.onTheDay');
+        return s.offsetDays < 0 ? t('schedule.words.daysBefore', { days: -s.offsetDays }) : t('schedule.words.daysAfter', { days: s.offsetDays });
+    }
+    switch (s.frequency) {
+        case 'DAILY':
+            return t('schedule.words.daily', { time: s.time });
+        case 'WORKING_DAYS':
+            return t('schedule.words.workingDays', { time: s.time });
+        case 'WEEKLY':
+            return t('schedule.words.weekly', { days: (s.weekdays ?? []).map((d) => t(`schedule.weekdays.${d}`)).join(', '), time: s.time });
+        case 'MONTHLY':
+            return s.dayOfMonth === 'LAST' ? t('schedule.words.monthlyLast', { time: s.time }) : t('schedule.words.monthly', { day: s.dayOfMonth ?? 1, time: s.time });
     }
 }
 

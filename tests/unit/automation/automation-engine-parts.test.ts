@@ -71,8 +71,15 @@ describe('the action configurations', () => {
         expect(parseActionConfig('SET_FIELD', { field: 'dueDate', value: { offsetDays: -3 } })).not.toBeNull();
         expect(parseActionConfig('CREATE_WORK_ITEM', { projectId: 'p', title: 'x' })).toBeNull();
         expect(parseActionConfig('ASSIGN', { assignee: { kind: 'creator' } })).not.toBeNull();
+        // 5.1d: a webhook names one configured webhook and nothing else (decision 659: no URL, no secret).
         expect(parseActionConfig('WEBHOOK', {})).toBeNull();
-        expect(AUTOMATION_ACTION_TYPES).not.toContain('WEBHOOK');
+        expect(parseActionConfig('WEBHOOK', { webhookId: 'w1' })).toEqual({ actionType: 'WEBHOOK', config: { webhookId: 'w1' } });
+        expect(parseActionConfig('WEBHOOK', { webhookId: 'w1', url: 'https://example.com' })).toBeNull();
+        // 5.1d: a review step names its reviewers (decision 627); one with nobody does not parse.
+        expect(parseActionConfig('ADD_REVIEW_STEP', { name: 'Finance', mode: 'ALL', dueInWorkingDays: 3 })).toBeNull();
+        expect(parseActionConfig('ADD_REVIEW_STEP', { name: 'Finance', mode: 'ANY', dueInWorkingDays: 3, recipientListIds: ['l1'] })).toMatchObject({ actionType: 'ADD_REVIEW_STEP', config: { memberIds: [], recipientListIds: ['l1'] } });
+        expect(parseActionConfig('ADD_REVIEW_STEP', { name: 'Finance', mode: 'ALL', dueInWorkingDays: 0, memberIds: ['u1'] })).toBeNull();
+        expect(AUTOMATION_ACTION_TYPES).toEqual(['NOTIFY', 'CREATE_WORK_ITEM', 'SET_FIELD', 'ASSIGN', 'ADD_COMMENT', 'ADD_REVIEW_STEP', 'WEBHOOK']);
     });
 
     it('a rule names a savable status only, and the limits stay within the deployment’s', () => {

@@ -11,6 +11,7 @@
 import type { PrismaClient } from '@prisma/client';
 
 import { PAGE_COMMENTS_MAX } from '@/app-layer/repositories/PageCommentRepository';
+import { seedAutomationCounts } from '../../scripts/seed-scale/automations';
 import { PAGE_RATIOS } from '../../scripts/seed-scale/pages';
 import { canvasCount, REFERENCE_RATIOS } from '../../scripts/seed-scale/references';
 import { seedScale } from '../../scripts/seed-scale/seed';
@@ -63,6 +64,9 @@ describeFn('the scale seeder (mini shape)', () => {
             // Sub-phase 3.6a: a back-dated year in the record, about six rows an item.
             expect(w.transitionRows).toBeGreaterThan(w.items * 3);
             expect(w.yearCompletions).toBeGreaterThan(w.items * 0.3);
+            // Sub-phase 5.1d: automation rules and their execution log.
+            const automations = seedAutomationCounts(w.items);
+            expect(w).toMatchObject({ automationRules: automations.rules, automationExecutions: automations.executions });
         }
 
         // Hardening H3: the sibling's timeline project, its shape, and the timeline read scheduling all of it as the heavy member.

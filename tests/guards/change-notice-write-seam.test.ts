@@ -83,6 +83,8 @@ const EXEMPT: Record<string, string> = {
         "the purge of attachments removed ATTACHMENT_PURGE_DAYS ago (4.4a): their item's `attachments` notice went out with the removal, and no live view shows them since",
     'src/app-layer/repositories/AutomationRuleRepository.ts#recordOutcome':
         "the engine's own bookkeeping after each execution (its run of failures and last execution time, 5.1a): a notice per execution would flood the stream; the execution log refreshes on its own interval, and a hold that follows is noticed by `hold`",
+    'src/app-layer/repositories/AutomationRuleRepository.ts#claimRecurringFire':
+        "the recurring sweep's claim of a rule's next fire (5.1d): every 15 minutes it moves `nextFireAt` only; the fire's execution is what the page shows, and a notice per fire would ring every open Automations page each quarter hour",
     'src/app-layer/repositories/ItemTextConversionRepository.ts#writeComments':
         "the one-time rich-text conversion (4.1g, decision 373): a comment's words do not change, only the column it is read from, so no view shows anything new",
 };

@@ -28,6 +28,15 @@ scripts/worker.ts  ──►  executorRegistry.execute(name, payload)
                         registered executors
 ```
 
+The worker runs five jobs at once and has no queue-wide rate limiter (owner
+decision 779, 2026-12-17): the 50 jobs a minute inherited from 1.6 capped the
+whole product at 3,000 jobs an hour, below one workspace's 5,000 automation
+executions an hour (decision 622), and a burst of item writes, each an
+`automation-event-dispatch` job, held emails, file checks and every other job
+behind it. Concurrency bounds the database work; a flood is bounded by the
+feature's own limits (the automation execution limits, the webhook engine's
+in-flight cap, the calendar dispatcher's 5,000).
+
 | File | What |
 |---|---|
 | `src/app-layer/jobs/types.ts` | `JobPayloadMap` (the job names and their typed payloads), `JOB_DEFAULTS` (attempts, backoff, retention per job), `JobRunResult`, `QUEUE_NAME` and `NamesEveryField`. (The due-item shapes 1.6 kept for an email due digest left with that digest in 2.7c.) |

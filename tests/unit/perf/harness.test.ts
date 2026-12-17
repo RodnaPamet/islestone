@@ -11,11 +11,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
+import { AUTOMATION_JOB_NAMES, automationSampleDone, budgetProblems, JOB_QUEUE_NAME, pauseJobQueue, releaseJobQueue, judge, judgeRatios, knownFindingAt, refusalsOf, renderMarkdown, summarise, takeSamples, timelineAnswerCounts, TIMELINE_WIRE_FORMAT as HARNESS_WIRE_FORMAT, verdictOf, type Attempt, type Budgets, type ScenarioResult } from '../../../scripts/perf/lib.mjs';
 import type { TimelineData } from '@/lib/work-items/timeline';
 import { encodeTimeline, TIMELINE_WIRE_FORMAT } from '@/lib/work-items/timeline-wire';
 import { functionBodyOf } from '../../helpers/source-blocks';
 import { TIME_TOTALS_LIMITS } from '@/lib/time/totals';
+import { QUEUE_NAME, type JobName } from '@/app-layer/jobs/types';
 
 const ROOT = path.resolve(__dirname, '../../..');
 const budgets = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/perf/budgets.json'), 'utf8')) as Budgets;
@@ -77,6 +78,12 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
     // its first measurement and reported, not enforced, until the owner settles question 511.
     'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
+    // Decision 777 (5.1d; docs/porting/maps/5.1.md, "Decided by the owner (5.1d)"), replacing decision 752's p50 400 /
+    // p95 800, which was set on a figure that counted the seed's rules' executions too: the ten rules' executions after
+    // one update with the seed's workspace rules running as well (about 16 an update), from the measurement after
+    // decisions 778 and 779 (p50 622, p95 818 ms) rounded up. Raised for this scenario alone; reported, not enforced,
+    // until the nightly 100k run has measured it.
+    'automation-dispatch': { '10k': { p50: 700, p95: 900 }, '100k': { p50: 700, p95: 900 } },
     // 4.4b's (docs/porting/maps/4.4.md, "Performance (H2's rules)"), in decision 167's terms: an item's attachments
     // at the detail's budget, the palette's file-name search at the search's.
     'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },
@@ -201,7 +208,7 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'check-result-save', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['automation-dispatch', 'bulk-state', 'canvas-create-items-10', 'check-result-save', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));
@@ -263,6 +270,138 @@ describe('a run that measured nothing is refused (decision 168)', () => {
     });
 });
 
+describe('a sample that says stop ends its scenario (5.1d, automation-dispatch)', () => {
+    // CI's run 50059713577 spent 55 samples × 30 s waiting on a worker whose queue was behind:
+    // a stopped scenario ends at once and is refused for the samples it did not take.
+    it('takes every sample while none says stop', async () => {
+        const runs: number[] = [];
+        const r = await takeSamples(async (run) => (runs.push(run), { ok: true, status: 200, ms: 10 + run, problem: null }), { samples: 3, warmup: 2 });
+        expect(runs).toEqual([0, 1, 2, 3, 4]);
+        expect(r).toMatchObject({ ok: 3, statuses: { 200: 3 }, stopped: false, times: [12, 13, 14], problems: [] });
+    });
+
+    it('stops after the sample that says stop, so the run is refused instead of waiting out every sample', async () => {
+        let calls = 0;
+        const r = await takeSamples(
+            async (run) => {
+                calls++;
+                return run < 3 ? { ok: true, status: 200, ms: 5, problem: null } : { ok: false, status: 'error', ms: Number.NaN, problem: '0 of 10 executions finished in 30 s', stop: true };
+            },
+            { samples: 50, warmup: 1 },
+        );
+        expect(calls).toBe(4);
+        expect(r.stopped).toBe(true);
+        expect(r.problems).toEqual(['0 of 10 executions finished in 30 s', 'stopped after 3 of 50 samples']);
+        const refused = refusalsOf({ ok: r.ok, samples: r.samples, statuses: r.statuses, summary: summarise(r.times), problems: r.problems });
+        expect(refused[0]).toBe('2 of 50 samples succeeded (statuses: 200×2, error×1)');
+    });
+
+    it('stops in the warm-up too, taking no sample', async () => {
+        let calls = 0;
+        const r = await takeSamples(async () => (calls++, { ok: false, status: 'error', ms: Number.NaN, problem: 'behind', stop: true }), { samples: 50, warmup: 5 });
+        expect(calls).toBe(1);
+        expect(r).toMatchObject({ ok: 0, stopped: true, problems: ['behind', 'stopped in the warm-up, at run 1 of 5'] });
+        expect(refusalsOf({ ok: r.ok, samples: r.samples, statuses: r.statuses, summary: summarise(r.times), problems: r.problems })).toContain('nothing was measured');
+    });
+
+    it('counts a runner that throws as a failed sample and goes on', async () => {
+        const r = await takeSamples(async (run) => {
+            if (run === 1) throw new Error('socket hang up');
+            return { ok: true, status: 200, ms: 1, problem: null };
+        }, { samples: 3, warmup: 0 });
+        expect(r).toMatchObject({ ok: 2, statuses: { 200: 2, error: 1 }, problems: ['socket hang up'], stopped: false });
+    });
+});
+
+describe("automation-dispatch's sample counts only its own rules' executions (5.1d)", () => {
+    const ruleIds = ['r1', 'r2', 'r3'];
+    const row = (id: string, ruleId: string, status = 'SUCCEEDED', entityId = 'item') => ({ id, ruleId, entityId, status });
+
+    it('is not done while any of its rules has not finished, whatever else ran on the item', () => {
+        // The seed's workspace rules run on the same update: three of theirs finished, one of the scenario's running.
+        const rows = [row('s1', 'seed-a'), row('s2', 'seed-b'), row('s3', 'seed-c'), row('e1', 'r1'), row('e2', 'r2'), row('e3', 'r3', 'RUNNING')];
+        expect(automationSampleDone(rows, { itemId: 'item', ruleIds, seen: new Set() })).toEqual({ done: null, finished: 2 });
+    });
+
+    it('is done when each rule has one finished execution, and answers one a rule', () => {
+        const rows = [row('s1', 'seed-a'), row('e1', 'r1'), row('e2', 'r2', 'FAILED'), row('e3', 'r3'), row('x', 'r1', 'SUCCEEDED', 'other-item')];
+        const { done, finished } = automationSampleDone(rows, { itemId: 'item', ruleIds, seen: new Set() });
+        expect(finished).toBe(3);
+        expect(done?.map((e) => e.id).sort()).toEqual(['e1', 'e2', 'e3']);
+    });
+
+    it('runs before every other write, whose events the worker is still running long after', () => {
+        // The writes are run in budgets.json's order; behind them, the sample waits on their queue (CI run 50059713577).
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id)[0]).toBe('automation-dispatch');
+    });
+
+    it("never counts an earlier sample's executions", () => {
+        const rows = [row('e1', 'r1'), row('e2', 'r2'), row('e3', 'r3'), row('e4', 'r1')];
+        expect(automationSampleDone(rows, { itemId: 'item', ruleIds, seen: new Set(['e1', 'e2', 'e3']) })).toEqual({ done: null, finished: 1 });
+    });
+});
+
+describe('the worker paused after automation-dispatch (decision 780)', () => {
+    /** BullMQ's queue as the harness uses it, in memory: a paused flag, the running jobs, the waiting ones. */
+    function fakeQueue(waiting: string[], active: number[] = []) {
+        const jobs = waiting.map((name, i) => ({ id: String(i), name, removed: false }));
+        const state = { paused: false, active: [...active], resumed: 0 };
+        return {
+            state,
+            jobs,
+            queue: {
+                pause: async () => void (state.paused = true),
+                resume: async () => void ((state.paused = false), state.resumed++),
+                // Each read finds one fewer job running, as the worker finishes them.
+                getActiveCount: async () => state.active.shift() ?? 0,
+                getJobs: async (_types: string[], start: number, end: number) =>
+                    jobs.filter((j) => !j.removed).slice(start, end + 1).map((j) => ({ name: j.name, remove: async () => void (j.removed = true) })),
+            },
+        };
+    }
+
+    it('names the worker\'s queue and its automation jobs', () => {
+        expect(JOB_QUEUE_NAME).toBe(QUEUE_NAME);
+        const known: JobName[] = ['automation-event-dispatch', 'automation-rule-chain-dispatch'];
+        expect([...AUTOMATION_JOB_NAMES]).toEqual(known);
+    });
+
+    it('pauses the queue and waits for the jobs already running, so none overlaps the next write', async () => {
+        const f = fakeQueue([], [3, 2, 1]);
+        let clock = 0;
+        const r = await pauseJobQueue(f.queue, { sleep: async (ms) => void (clock += ms), now: () => clock });
+        expect(f.state.paused).toBe(true);
+        expect(r).toEqual({ settled: true, active: 0 });
+        expect(clock).toBe(150);
+    });
+
+    it('stops waiting after its bound and says how many still run', async () => {
+        const f = fakeQueue([], Array.from({ length: 1000 }, () => 1));
+        let clock = 0;
+        const r = await pauseJobQueue(f.queue, { sleep: async (ms) => void (clock += ms), now: () => clock, waitMs: 200 });
+        expect(r).toEqual({ settled: false, active: 1 });
+        expect(f.state.paused).toBe(true);
+    });
+
+    it('releases the queue: the automation jobs the paused writes queued are removed, every other job stays, and it resumes', async () => {
+        const names = [...Array.from({ length: 2500 }, (_, i) => (i % 5 === 0 ? 'notification-outbox-flush' : 'automation-event-dispatch')), 'automation-rule-chain-dispatch', 'file-check'];
+        const f = fakeQueue(names);
+        f.state.paused = true;
+        const { removed } = await releaseJobQueue(f.queue, { pageSize: 300 });
+        expect(removed).toBe(2001);
+        expect(f.jobs.filter((j) => !j.removed).map((j) => j.name).sort()).toEqual([...Array.from({ length: 500 }, () => 'notification-outbox-flush'), 'file-check'].sort());
+        expect(f.state).toMatchObject({ paused: false, resumed: 1 });
+    });
+
+    it('pauses only after automation-dispatch, and releases before and after the writes', () => {
+        const body = functionBodyOf(runSource, 'runScenarios');
+        expect(body).toContain("if (id === 'automation-dispatch' && jobs) await jobs.pause();");
+        const api = functionBodyOf(runSource, 'runApi');
+        expect(api.indexOf('await jobs.release()')).toBeLessThan(api.indexOf('runScenarios('));
+        expect(api.lastIndexOf('await jobs.release()')).toBeGreaterThan(api.indexOf('runScenarios('));
+    });
+});
+
 describe('budgets with the tolerance and one re-run', () => {
     const s = scenario({ p50: 40, p95: 100 });
 
@@ -314,7 +453,7 @@ describe('an answer size budget (decision 420)', () => {
     });
 
     it('refuses the timeline run that measured no size, and gzips an answer the server sent uncompressed', () => {
-        const body = functionBodyOf(runSource, 'runApi');
+        const body = functionBodyOf(runSource, 'runScenarios');
         expect(body).toMatch(/if \(scenario\.answerKB && !size\) m\.problems = /);
         expect(body).toMatch(/judge\(m\.summary, scenario, shape, budgets\.tolerance, size\)/);
         expect(runSource).toMatch(/gzipBytes: r\.gzipped \? r\.raw\.length : gzipSync\(plain\)\.length/);

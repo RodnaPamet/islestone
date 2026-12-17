@@ -1086,6 +1086,35 @@ export class WorkItemRepository {
     }
 
     /** The detail read: the item, its state, type, project, labels and parent, bounded. */
+    /**
+     * The automation engine's snapshot of one item (`readItemSnapshot`, 5.1a):
+     * the columns a rule's conditions, placeholders and recipients read, its
+     * project's key prefix and archive and its state's name, by primary key
+     * under the same visibility as `getById`. Never the description, labels,
+     * field values or counts the detail reads: the engine reads this once for
+     * every rule an event runs, so the detail's read was most of a Notify's
+     * time (5.1d's `automation-dispatch`).
+     */
+    static async automationSnapshot(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string) {
+        return db.workItem.findFirst({
+            where: { id, tenantId: ctx.tenantId, deletedAt: null, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
+            select: {
+                id: true,
+                title: true,
+                number: true,
+                version: true,
+                projectId: true,
+                teamId: true,
+                stateId: true,
+                assigneeId: true,
+                waitingOnUserId: true,
+                createdByUserId: true,
+                project: { select: { keyPrefix: true, archivedAt: true } },
+                state: { select: { name: true } },
+            },
+        });
+    }
+
     static async getById(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, id: string) {
         return db.workItem.findFirst({
             where: { id, tenantId: ctx.tenantId, deletedAt: null, AND: [projectVisibilityWhere(v, { includeArchived: true })] },
@@ -2612,6 +2641,38 @@ export class WorkItemRepository {
                 waitingOn: { select: { status: true } },
                 project: { select: { keyPrefix: true } },
             },
+        });
+    }
+
+    /**
+     * The automation date sweep's items (5.1d, decision 620): one page of a
+     * workspace's open, live items in live, unarchived projects (the job form
+     * of the visibility predicate) due between `from` and `to` inclusive, in
+     * one project when the rule is a project's. Keyset on `(dueDate, id)`,
+     * served by `[tenantId, stateCategory, dueDate]` (or the project's
+     * `[tenantId, projectId, dueDate, id]`). Ids and dates only.
+     */
+    static async dueForAutomation(
+        db: PrismaTx,
+        tenantId: string,
+        window: { from: Date; to: Date },
+        projectId: string | null,
+        after: { dueDate: Date; id: string } | null,
+        take: number,
+    ) {
+        return db.workItem.findMany({
+            where: {
+                tenantId,
+                deletedAt: null,
+                stateCategory: OPEN_CATEGORY_FILTER,
+                dueDate: { gte: window.from, lte: window.to },
+                ...(projectId ? { projectId } : {}),
+                project: { deletedAt: null, archivedAt: null },
+                ...(after ? { OR: [{ dueDate: { gt: after.dueDate } }, { dueDate: after.dueDate, id: { gt: after.id } }] } : {}),
+            },
+            orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+            take,
+            select: { id: true, projectId: true, teamId: true, version: true, dueDate: true },
         });
     }
 

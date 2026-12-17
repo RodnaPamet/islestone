@@ -53,7 +53,7 @@ import { executeAction, readItemSnapshot, type ActionEvent, type ActionResult, t
 import { automationContext, automationEngineContext } from './automation-context';
 import { hasConditions, itemMeetsConditions } from './conditions';
 import { chainMarkOf } from './event-contracts';
-import { AUTOMATION_EVENTS, isKnownAutomationEvent, type AutomationEventName } from './events';
+import { AUTOMATION_EVENTS, isKnownAutomationEvent, isRuleScopedAutomationEvent, type AutomationEventName } from './events';
 import { isFilterGroup, matchesFilter } from './filters';
 
 /** The deepest execution that runs: depth 0 is a person's or a job's write (decision 621). */
@@ -183,6 +183,11 @@ export async function dispatchAutomationEvent(payload: AutomationEventDispatchPa
         logger.warn('automation event refused', { component: 'automation', event: event.event });
         return { matched: 0, outcomes: [] };
     }
+    // A date trigger or a recurring fire (5.1d) is emitted for one rule, never broadcast.
+    if (isRuleScopedAutomationEvent(event.event) && payload.targetRuleId === undefined) {
+        logger.warn('automation rule-scoped event without its rule refused', { component: 'automation', event: event.event });
+        return { matched: 0, outcomes: [] };
+    }
     const engine = await automationEngineContext(payload.tenantId);
     const slug = await runInTenantContext(engine, (db) => resolveTenantSlugForLinks(db, engine));
     const candidates = await runInTenantContext(engine, (db) =>
@@ -197,13 +202,15 @@ export async function dispatchAutomationEvent(payload: AutomationEventDispatchPa
     const matching = candidates.slice(0, AUTOMATION_FANOUT_READ).filter((r) => (runNow ? r.id === payload.targetRuleId : triggerMatches(r, event)));
     const mark = chainMarkOf(event.data);
     const manual = payload.triggeredBy === 'MANUAL';
+    // A date trigger or a recurring fire (5.1d) runs the one rule it was emitted for.
+    const scheduled = (payload.triggeredBy === 'SCHEDULE' || payload.triggeredBy === 'RECURRING') && payload.targetRuleId !== undefined ? payload.triggeredBy : null;
     const outcomes: RunOutcome[] = [];
     for (const [index, rule] of matching.entries()) {
         const lineage: Lineage = {
             depth: mark?.depth ?? 0,
             rootExecutionId: mark?.rootExecutionId ?? null,
             sourceExecutionId: mark?.sourceExecutionId ?? null,
-            triggeredBy: manual ? 'MANUAL' : 'EVENT',
+            triggeredBy: manual ? 'MANUAL' : (scheduled ?? 'EVENT'),
             triggeredByUserId: manual ? (payload.triggeredByUserId ?? null) : null,
             idempotencyKey: manual ? `${rule.id}:manual:${randomUUID()}` : `${rule.id}:${event.stableKey}`,
         };
@@ -331,7 +338,7 @@ async function act(engine: RequestContext, slug: string | null, rule: Automation
     let item: ItemSnapshot | null = null;
     if (itemId) {
         item = await readItemSnapshot(ctx, itemId);
-        const needsItem = action.actionType === 'SET_FIELD' || action.actionType === 'ASSIGN' || action.actionType === 'ADD_COMMENT';
+        const needsItem = action.actionType === 'SET_FIELD' || action.actionType === 'ASSIGN' || action.actionType === 'ADD_COMMENT' || action.actionType === 'ADD_REVIEW_STEP';
         if (!item && needsItem) return { status: 'SKIPPED', code: 'ITEM_GONE' };
         if (item?.archived && needsItem) return { status: 'SKIPPED', code: 'PROJECT_ARCHIVED' };
     }

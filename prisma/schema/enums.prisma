@@ -684,6 +684,10 @@ enum AutomationActionType {
   SET_FIELD
   ASSIGN
   ADD_COMMENT
+  /// 5.1d (decision 627): appended to the item's steps not yet opened.
+  ADD_REVIEW_STEP
+  /// 5.1d (decision 659): a delivery queued to a configured webhook.
+  WEBHOOK
 }
 
 /// One execution's state (5.1a; ADR 0006 "Execution").
@@ -704,6 +708,10 @@ enum AutomationExecutionCause {
   EVENT
   NEXT_RULE
   MANUAL
+  /// 5.1d: a date trigger from the daily date sweep (decision 620).
+  SCHEDULE
+  /// 5.1d: a recurring rule's fire from the recurring sweep (decision 620).
+  RECURRING
 }
 
 /// Why an API key was revoked (5.2a; docs/porting/maps/5.2.md, "The model"):

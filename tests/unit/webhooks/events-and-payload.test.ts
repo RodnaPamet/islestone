@@ -4,9 +4,9 @@
  * words (a status, never a state), carries no workspace id and no internal
  * chain, and names an item only by what the delivery read.
  */
-import { AUTOMATION_EVENT_NAMES } from '@/app-layer/automation/events';
+import { AUTOMATION_EVENT_NAMES, RULE_SCOPED_AUTOMATION_EVENTS } from '@/app-layer/automation/events';
 import { serializeEventData, serializeWebhookPayload, webhookActorOf } from '@/lib/api/v1/serialize';
-import { eventGroupOf, isWebhookEvent, publicEventName, WEBHOOK_PUBLIC_EVENT_NAMES, WEBHOOK_TEST_EVENT, WEBHOOK_TEST_EVENT_NAME } from '@/lib/webhooks/events';
+import { eventGroupOf, isWebhookEvent, publicEventName, WEBHOOK_EVENT_NAMES, WEBHOOK_PUBLIC_EVENT_NAMES, WEBHOOK_TEST_EVENT, WEBHOOK_TEST_EVENT_NAME } from '@/lib/webhooks/events';
 import { maskWebhookUrl } from '@/lib/webhooks/types';
 
 describe('public event names', () => {
@@ -34,6 +34,16 @@ describe('public event names', () => {
         expect(publicEventName(WEBHOOK_TEST_EVENT_NAME)).toBe('webhook.test');
         expect(publicEventName('COMMENT_ADDED')).toBe('comment.added');
         expect(eventGroupOf('CHECKLIST_SECTION_SIGNED')).toBe('checklist_section');
+    });
+
+    it('names the rule-scoped events of 5.1d but lets no webhook listen to them', () => {
+        for (const name of RULE_SCOPED_AUTOMATION_EVENTS) {
+            expect(isWebhookEvent(name)).toBe(false);
+            expect(WEBHOOK_EVENT_NAMES).not.toContain(name);
+        }
+        expect(WEBHOOK_EVENT_NAMES.length).toBe(AUTOMATION_EVENT_NAMES.length - RULE_SCOPED_AUTOMATION_EVENTS.length);
+        expect(publicEventName('WORK_ITEM_DUE')).toBe('work_item.due');
+        expect(publicEventName('RULE_SCHEDULE_FIRED')).toBe('automation_rule.schedule_fired');
     });
 });
 

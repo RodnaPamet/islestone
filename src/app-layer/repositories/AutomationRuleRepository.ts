@@ -34,6 +34,8 @@ const RULE_SELECT = {
     triggerEvent: true,
     triggerFilterJson: true,
     conditionJson: true,
+    scheduleConfigJson: true,
+    nextFireAt: true,
     actionType: true,
     actionConfigJson: true,
     nextRuleId: true,
@@ -61,6 +63,10 @@ export interface AutomationRuleWrite {
     triggerEvent: string;
     triggerFilterJson: Prisma.InputJsonValue | typeof Prisma.DbNull;
     conditionJson: Prisma.InputJsonValue | typeof Prisma.DbNull;
+    /** 5.1d: a date trigger's offset or a recurring schedule; DbNull for an event trigger. */
+    scheduleConfigJson: Prisma.InputJsonValue | typeof Prisma.DbNull;
+    /** 5.1d: an On recurring rule's next fire, else null (CHECK). */
+    nextFireAt: Date | null;
     actionType: AutomationActionType;
     /** JSON text; encrypted by the extension. */
     actionConfigJson: string;
@@ -104,6 +110,8 @@ export class AutomationRuleRepository {
                 triggerEvent: data.triggerEvent,
                 triggerFilterJson: data.triggerFilterJson,
                 conditionJson: data.conditionJson,
+                scheduleConfigJson: data.scheduleConfigJson,
+                nextFireAt: data.nextFireAt,
                 actionType: data.actionType,
                 actionConfigJson: data.actionConfigJson,
                 nextRuleId: data.nextRuleId,
@@ -192,7 +200,7 @@ export class AutomationRuleRepository {
         id: string,
         version: number,
         actorUserId: string,
-        data: Partial<AutomationRuleWrite> & { heldAt?: Date | null; holdReason?: AutomationRuleHold | null; consecutiveFailures?: number; deletedAt?: Date | null },
+        data: Partial<AutomationRuleWrite> & { heldAt?: Date | null; holdReason?: AutomationRuleHold | null; consecutiveFailures?: number; deletedAt?: Date | null; nextFireAt?: Date | null },
     ): Promise<AutomationRuleRow | null> {
         const { count } = await db.automationRule.updateMany({
             where: { id, tenantId, version },
@@ -233,6 +241,84 @@ export class AutomationRuleRepository {
         const row = await db.automationRule.findFirst({ where: { id, tenantId }, select: { id: true, projectId: true } });
         if (row) recordNotice(db, tenantId, ruleNotice(row));
         return true;
+    }
+
+    /**
+     * Recurring rules On in the workspace (5.1d, decision 632: at most 50),
+     * read under the workspace's rule lock by a save that turns one On.
+     */
+    static async countRecurringOn(db: PrismaTx, tenantId: string, exceptId: string | null): Promise<number> {
+        return db.automationRule.count({
+            where: { tenantId, triggerEvent: 'RULE_SCHEDULE_FIRED', status: 'ENABLED', deletedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
+        });
+    }
+
+    /**
+     * The workspaces with a recurring rule due (5.1d), across workspaces for
+     * the recurring sweep, read under `runWithoutRls({ reason:
+     * 'cross-tenant-sweep' })` on `AutomationRule_nextFireAt_idx`: ids only.
+     */
+    static async workspacesWithDueRecurring(db: PrismaTx, now: Date, take: number): Promise<string[]> {
+        const rows = await db.automationRule.findMany({
+            where: { nextFireAt: { lte: now }, status: 'ENABLED', heldAt: null, deletedAt: null, tenant: { deletedAt: null } },
+            distinct: ['tenantId'],
+            orderBy: [{ tenantId: 'asc' }],
+            take,
+            select: { tenantId: true },
+        });
+        return rows.map((r) => r.tenantId);
+    }
+
+    /** One workspace's recurring rules due now (5.1d), soonest first, at most `take`. */
+    static async dueRecurring(db: PrismaTx, tenantId: string, now: Date, take: number): Promise<AutomationRuleRow[]> {
+        return db.automationRule.findMany({
+            where: { tenantId, triggerEvent: 'RULE_SCHEDULE_FIRED', nextFireAt: { lte: now }, status: 'ENABLED', heldAt: null, deletedAt: null },
+            orderBy: [{ nextFireAt: 'asc' }, { id: 'asc' }],
+            take,
+            select: RULE_SELECT,
+        });
+    }
+
+    /**
+     * The recurring sweep's claim (5.1d): move a rule's `nextFireAt` from the
+     * time it read to the next one, only while it still holds the time read
+     * and the rule is On and not held. Answers whether this call claimed it,
+     * so two sweeps never fire one time twice. The engine's bookkeeping: no
+     * version bump, no actor stamp and no change notice (nothing a person sees
+     * changed but the next time, which the page reads with the rule).
+     */
+    static async claimRecurringFire(db: PrismaTx, tenantId: string, id: string, read: Date, next: Date | null): Promise<boolean> {
+        const { count } = await db.automationRule.updateMany({
+            where: { id, tenantId, nextFireAt: read, status: 'ENABLED', heldAt: null, deletedAt: null },
+            data: { nextFireAt: next },
+        });
+        return count === 1;
+    }
+
+    /**
+     * Date-trigger rules On in a workspace (5.1d), for the daily date sweep:
+     * the three date triggers on `(tenantId, triggerEvent, status)`, at most
+     * `take` (the sweep reads one past its bound and logs a truncation).
+     */
+    static async dateTriggerRules(db: PrismaTx, tenantId: string, take: number): Promise<AutomationRuleRow[]> {
+        return db.automationRule.findMany({
+            where: { tenantId, triggerEvent: { in: ['WORK_ITEM_DUE', 'CYCLE_STARTED', 'MILESTONE_DUE'] }, status: 'ENABLED', heldAt: null, deletedAt: null },
+            orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
+            take,
+            select: RULE_SELECT,
+        });
+    }
+
+    /** The workspaces with a date-trigger rule On (5.1d), across workspaces for the daily date sweep: ids only. */
+    static async workspacesWithDateRules(db: PrismaTx, take: number): Promise<string[]> {
+        const rows = await db.automationRule.findMany({
+            where: { triggerEvent: { in: ['WORK_ITEM_DUE', 'CYCLE_STARTED', 'MILESTONE_DUE'] }, status: 'ENABLED', heldAt: null, deletedAt: null, tenant: { deletedAt: null } },
+            distinct: ['tenantId'],
+            orderBy: [{ tenantId: 'asc' }],
+            take,
+            select: { tenantId: true },
+        });
+        return rows.map((r) => r.tenantId);
     }
 
     /** The Analytics tab's rule counts (5.1b): live rules, those On, and those on hold. */

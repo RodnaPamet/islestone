@@ -58,6 +58,14 @@ const EXCLUDED_MODELS = new Set([
     // again", "Send test", a hold and the purge stay audited by their usecases.
     'WebhookDelivery',
     'WebhookDeliveryAttempt',
+    // The automation engine's execution log (5.1d, owner decision 778,
+    // 2026-12-17): each execution's record, claim and settle wrote about four
+    // rows of the immutable trail (some 20,000 an hour in a busy workspace)
+    // and about 5 ms an execution. The log is itself the record, kept 90 days
+    // (decision 628); what an action changes is audited by the usecase it
+    // runs, and a person's cancel, "Run again" and the purge by their own
+    // `logEvent` entries.
+    'AutomationExecution',
 ]);
 
 /**

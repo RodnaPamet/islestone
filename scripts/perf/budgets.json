@@ -263,6 +263,15 @@
       "label": "A canvas opened: its page read, the collaboration token and the first sync of its 200 shapes, wall clock",
       "budgets": { "10k": { "p50": 150, "p95": 300 }, "100k": { "p50": 150, "p95": 300 } }
     },
+    "automation-dispatch": {
+      "write": true,
+      "label": "Automations: an item's update with ten rules of its own and the seed's workspace rules matching, until each of its ten rules' executions has finished in the worker (PATCH /work-items/:id, then the execution log)",
+      "budgets": { "10k": { "p50": 700, "p95": 900 }, "100k": { "p50": 700, "p95": 900 } },
+      "samples": 50,
+      "warmup": 5,
+      "enforced": false,
+      "reportedBecause": "decision 777, replacing decision 752 (docs/porting/maps/5.1.md, 'Decided by the owner (5.1d)'): reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
+    },
     "create": {
       "write": true,
       "label": "Write: create with a description",

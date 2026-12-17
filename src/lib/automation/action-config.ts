@@ -11,12 +11,17 @@
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e (BUSL-1.1), as that file is.
  */
 import { z } from 'zod';
+import { REVIEW_LIMITS } from '@/app-layer/domain/review-limits';
 
 const Id = z.string().trim().min(1).max(64);
 const DateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A date is YYYY-MM-DD.');
 
-/** The five 5.1a action types (decision 612); the database enum is `AutomationActionType`. */
-export const AUTOMATION_ACTION_TYPES = ['NOTIFY', 'CREATE_WORK_ITEM', 'SET_FIELD', 'ASSIGN', 'ADD_COMMENT'] as const;
+/**
+ * The action types (decision 612): 5.1a's five, then 5.1d's "Add review step"
+ * (decision 627) and "Call webhook" (decision 659). The database enum is
+ * `AutomationActionType`.
+ */
+export const AUTOMATION_ACTION_TYPES = ['NOTIFY', 'CREATE_WORK_ITEM', 'SET_FIELD', 'ASSIGN', 'ADD_COMMENT', 'ADD_REVIEW_STEP', 'WEBHOOK'] as const;
 export type AutomationActionTypeName = (typeof AUTOMATION_ACTION_TYPES)[number];
 
 export const WORK_ITEM_PRIORITIES = ['NONE', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'] as const;
@@ -112,12 +117,38 @@ export const AddCommentConfig = z
     })
     .strict();
 
+/**
+ * "Add review step" (decision 627): one step appended to the item's steps not
+ * yet opened, its reviewers members or recipient lists (2.8a's step input,
+ * one step), all or any, due so many working days after it opens.
+ */
+export const REVIEW_STEP_MODES = ['ALL', 'ANY'] as const;
+
+export const AddReviewStepConfig = z
+    .object({
+        name: z.string().trim().min(1).max(REVIEW_LIMITS.stepNameMax),
+        mode: z.enum(REVIEW_STEP_MODES),
+        dueInWorkingDays: z.number().int().min(REVIEW_LIMITS.minDueInWorkingDays).max(REVIEW_LIMITS.maxDueInWorkingDays),
+        memberIds: z.array(Id).max(REVIEW_LIMITS.maxMembersPerStep).default([]),
+        recipientListIds: z.array(Id).max(REVIEW_LIMITS.maxListsPerStep).default([]),
+    })
+    .strict()
+    .refine((c) => c.memberIds.length + c.recipientListIds.length > 0, 'A step names at least one reviewer or recipient list.');
+
+/**
+ * "Call webhook" (decision 659): the webhook configured in Settings → Webhooks
+ * the rule's delivery goes to, on 5.2c's engine. No URL or secret of its own.
+ */
+export const WebhookConfig = z.object({ webhookId: Id }).strict();
+
 export const ACTION_CONFIG_BY_TYPE = {
     NOTIFY: NotifyConfig,
     CREATE_WORK_ITEM: CreateWorkItemConfig,
     SET_FIELD: SetFieldConfig,
     ASSIGN: AssignConfig,
     ADD_COMMENT: AddCommentConfig,
+    ADD_REVIEW_STEP: AddReviewStepConfig,
+    WEBHOOK: WebhookConfig,
 } as const satisfies Record<AutomationActionTypeName, z.ZodType>;
 
 export type NotifyActionConfig = z.infer<typeof NotifyConfig>;
@@ -125,13 +156,17 @@ export type CreateWorkItemActionConfig = z.infer<typeof CreateWorkItemConfig>;
 export type SetFieldActionConfig = z.infer<typeof SetFieldConfig>;
 export type AssignActionConfig = z.infer<typeof AssignConfig>;
 export type AddCommentActionConfig = z.infer<typeof AddCommentConfig>;
+export type AddReviewStepActionConfig = z.infer<typeof AddReviewStepConfig>;
+export type WebhookActionConfig = z.infer<typeof WebhookConfig>;
 
 export type AutomationActionConfig =
     | { actionType: 'NOTIFY'; config: NotifyActionConfig }
     | { actionType: 'CREATE_WORK_ITEM'; config: CreateWorkItemActionConfig }
     | { actionType: 'SET_FIELD'; config: SetFieldActionConfig }
     | { actionType: 'ASSIGN'; config: AssignActionConfig }
-    | { actionType: 'ADD_COMMENT'; config: AddCommentActionConfig };
+    | { actionType: 'ADD_COMMENT'; config: AddCommentActionConfig }
+    | { actionType: 'ADD_REVIEW_STEP'; config: AddReviewStepActionConfig }
+    | { actionType: 'WEBHOOK'; config: WebhookActionConfig };
 
 /** Parse a configuration against its action type; `null` when it does not parse. */
 export function parseActionConfig(actionType: string, raw: unknown): AutomationActionConfig | null {
@@ -154,6 +189,14 @@ export function parseActionConfig(actionType: string, raw: unknown): AutomationA
         }
         case 'ADD_COMMENT': {
             const r = AddCommentConfig.safeParse(raw);
+            return r.success ? { actionType, config: r.data } : null;
+        }
+        case 'ADD_REVIEW_STEP': {
+            const r = AddReviewStepConfig.safeParse(raw);
+            return r.success ? { actionType, config: r.data } : null;
+        }
+        case 'WEBHOOK': {
+            const r = WebhookConfig.safeParse(raw);
             return r.success ? { actionType, config: r.data } : null;
         }
         default:

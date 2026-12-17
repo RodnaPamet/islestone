@@ -329,6 +329,77 @@ export async function setWorkItemReviewSteps(ctx: RequestContext, workItemId: st
     return getWorkItemReview(ctx, workItemId);
 }
 
+/**
+ * What an "Add review step" execution asks before and after it appends: has
+ * this rule already added a step to the round, and record that it has, in the
+ * step's own transaction (decision 627: at most once per rule and round).
+ */
+export interface AppendStepOnce {
+    alreadyAdded(db: PrismaTx, roundId: string): Promise<boolean>;
+    record(db: PrismaTx, roundId: string): Promise<void>;
+}
+
+/**
+ * Append one step to the item's steps not yet opened (5.1d, decision 627; the
+ * automation's "Add review step"): after every step of the live round, so a
+ * step added while a round is open waits until the steps before it complete,
+ * or as the first step of a new planned round when the item has none. No
+ * step is replaced, and nobody responds. Refused on a closed item
+ * (`ITEM_CLOSED`) and past the round's step limit (`TOO_MANY_STEPS`); the step
+ * is checked as the editor's are (`cleanSteps`). Takes the round's version
+ * itself: the caller acts on the round as it finds it under the lock. Audited
+ * `WORK_ITEM_REVIEW_STEPS_CHANGED` with `appended` and ids, never a name.
+ */
+export async function appendWorkItemReviewStep(
+    ctx: RequestContext,
+    workItemId: string,
+    input: ReviewStepInput,
+    once: AppendStepOnce,
+): Promise<{ added: true; roundId: string; position: number } | { added: false; roundId: string }> {
+    assertCanEditWorkItems(ctx);
+    return runInTenantContext(ctx, async (db) => {
+        const { item, round } = await lockForReview(db, ctx, workItemId);
+        if (isClosed(item)) throw new ConflictError('A closed work item gets no review step.', { reason: 'ITEM_CLOSED' });
+        if (round && (await once.alreadyAdded(db, round.id))) return { added: false as const, roundId: round.id };
+        const existing = round?.steps ?? [];
+        if (existing.length + 1 > REVIEW_LIMITS.maxSteps) {
+            throw badRequest(`A round has at most ${REVIEW_LIMITS.maxSteps} steps.`, { reason: 'TOO_MANY_STEPS' });
+        }
+        const position = existing.reduce((m, s) => Math.max(m, s.position), 0) + 1;
+        const steps = await cleanSteps(db, ctx, item, [input], position);
+        let target = round;
+        if (!target) {
+            const number = (await ReviewRepository.lastRoundNumber(db, ctx, workItemId)) + 1;
+            await ReviewRepository.createRound(db, ctx, workItemId, number);
+            target = (await ReviewRepository.liveRound(db, ctx, workItemId))!;
+        }
+        await ReviewRepository.createSteps(db, ctx, { id: target.id, workItemId }, steps);
+        if (round) {
+            const count = await ReviewRepository.updateRound(db, ctx, round.id, round.version, {});
+            if (count === 0) throw roundChanged(round);
+        }
+        await once.record(db, target.id);
+        await logEvent(db, ctx, {
+            action: 'WORK_ITEM_REVIEW_STEPS_CHANGED',
+            entityType: 'WorkItem',
+            entityId: workItemId,
+            details: `Added a review step to ${formatKey(item.project.keyPrefix, item.number)}`,
+            detailsJson: {
+                category: 'custom',
+                event: 'review_steps_changed',
+                roundId: target.id,
+                removedStepIds: [],
+                appended: true,
+                stepCount: 1,
+                memberIds: steps[0]!.memberIds,
+                recipientListIds: steps[0]!.recipientListIds,
+            },
+            metadata: { roundId: target.id, stepCount: 1, appended: true },
+        });
+        return { added: true as const, roundId: target.id, position };
+    });
+}
+
 // ─── Send for review (decision 155) ───────────────────────────────────────
 
 /**

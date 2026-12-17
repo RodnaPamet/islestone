@@ -225,6 +225,32 @@ describeFn('automations: the engine (5.1a)', () => {
         expect((await verifyAuditChain(ws.tenantId)).valid).toBe(true);
     });
 
+    it('writes no audit row for the execution log itself, while its action is audited (decision 778)', async () => {
+        const rule = await createAutomationRule(ws.owner, {
+            name: 'Start what is created, quietly',
+            projectId: ws.projectId,
+            triggerEvent: 'WORK_ITEM_CREATED',
+            actionType: 'SET_FIELD',
+            actionConfig: { field: 'state', stateId: ws.states['In progress']!.id },
+            status: 'ENABLED',
+        });
+        const before = await prisma.auditLog.count({ where: { tenantId: ws.tenantId, entity: 'AutomationExecution' } });
+        const created = await item('Moved by a quiet rule');
+        await drain();
+
+        // The execution was recorded, claimed and settled: three writes to the log.
+        const [execution] = await executionsOf(rule.id);
+        expect(execution).toMatchObject({ status: 'SUCCEEDED', entityId: created.id });
+        expect(execution!.startedAt).not.toBeNull();
+        expect(execution!.finishedAt).not.toBeNull();
+        // None of them reached the audit trail.
+        expect(await prisma.auditLog.count({ where: { tenantId: ws.tenantId, entity: 'AutomationExecution' } })).toBe(before);
+        // What the action changed did, through the usecase it ran, naming the execution.
+        const changed = await prisma.auditLog.findFirstOrThrow({ where: { tenantId: ws.tenantId, entityId: created.id, action: 'WORK_ITEM_STATE_CHANGED' } });
+        expect(changed.detailsJson).toMatchObject({ via: 'automation', ruleId: rule.id, executionId: execution!.id });
+        expect((await verifyAuditChain(ws.tenantId)).valid).toBe(true);
+    });
+
     it('ends a loop: a rule that comes round again under one root is refused REVISIT', async () => {
         const inProgress = ws.states['In progress']!.id;
         const todo = ws.states['Todo']!.id;

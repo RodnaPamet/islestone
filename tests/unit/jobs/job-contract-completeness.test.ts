@@ -27,6 +27,8 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'attachment-purge',
     'audit-outbox-flush',
     'automation-execution-purge',
+    'automation-recurring-sweep',
+    'automation-schedule-sweep',
     'automation-watchdog',
     'calendar-sync-dispatch',
     'checklist-record-pdf-sweep',

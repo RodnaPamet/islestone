@@ -35,6 +35,14 @@ model AutomationRule {
   /// Conditions over the item as it is now, in the list's filter grammar
   /// (decision 619).
   conditionJson        Json?
+  /// A date trigger's offset or a recurring rule's schedule (5.1d, decision
+  /// 620; `src/lib/automation/schedule.ts`): set exactly on a rule whose
+  /// trigger a schedule drives (CHECK `AutomationRule_schedule_iff_trigger`).
+  scheduleConfigJson   Json?
+  /// A recurring rule's next fire (5.1d): written only by a save and by the
+  /// recurring sweep's claim, NULL unless the rule is an On recurring rule
+  /// (CHECK `AutomationRule_next_fire_recurring_only`).
+  nextFireAt           DateTime?
   actionType           AutomationActionType
   /// The action's configuration as JSON text, ENCRYPTED.
   actionConfigJson     String
@@ -56,20 +64,23 @@ model AutomationRule {
   updatedAt            DateTime             @updatedAt
   deletedAt            DateTime?
 
-  tenant       Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  project      Project?                    @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  nextRule     AutomationRule?             @relation("AutomationNextRule", fields: [nextRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
-  nextOf       AutomationRule[]            @relation("AutomationNextRule")
-  elseRule     AutomationRule?             @relation("AutomationElseRule", fields: [elseRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
-  elseOf       AutomationRule[]            @relation("AutomationElseRule")
+  tenant       Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  project      Project?                       @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  nextRule     AutomationRule?                @relation("AutomationNextRule", fields: [nextRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  nextOf       AutomationRule[]               @relation("AutomationNextRule")
+  elseRule     AutomationRule?                @relation("AutomationElseRule", fields: [elseRuleId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction)
+  elseOf       AutomationRule[]               @relation("AutomationElseRule")
   executions   AutomationExecution[]
   createdItems AutomationCreatedWorkItem[]
+  reviewSteps  AutomationReviewStepAddition[]
 
   @@unique([id, tenantId])
   /// The dispatcher's read: a workspace's live rules of one event.
   @@index([tenantId, triggerEvent, status])
   /// The rules list and a project's rules.
   @@index([tenantId, projectId])
+  /// The recurring sweep's read across workspaces: rules due to fire (5.1d).
+  @@index([nextFireAt])
   @@index([nextRuleId, tenantId])
   @@index([elseRuleId, tenantId])
 }
@@ -144,6 +155,28 @@ model AutomationCreatedWorkItem {
   @@index([tenantId, ruleId, sourceEntityId])
   @@index([ruleId, tenantId])
   @@index([workItemId, tenantId])
+}
+
+/// A review step a rule's "Add review step" added to one round (5.1d,
+/// decision 627): a rule adds a step at most once per round, whatever a
+/// person then does to the step. Written only by the action, in the step's
+/// own transaction; cascades with the rule and with the round (the item's
+/// purge).
+model AutomationReviewStepAddition {
+  id         String   @id @default(cuid())
+  tenantId   String
+  ruleId     String
+  roundId    String
+  workItemId String
+  createdAt  DateTime @default(now())
+
+  tenant Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rule   AutomationRule      @relation(fields: [ruleId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  round  WorkItemReviewRound @relation(fields: [roundId, workItemId, tenantId], references: [id, workItemId, tenantId], onDelete: Cascade)
+
+  @@unique([tenantId, ruleId, roundId])
+  @@index([ruleId, tenantId])
+  @@index([roundId, workItemId, tenantId])
 }
 
 /// The workspace's execution limits (decision 622): no row is the defaults,

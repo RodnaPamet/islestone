@@ -1,6 +1,6 @@
 # Automation events and rule dispatch
 
-The contributor guide for the backend of automation rules: "when this happens, do that" (sub-phase 5.1a; `docs/porting/maps/5.1.md`, decisions 612 to 634; ADR 0019). 5.1a ships the engine with no page: rules are created through the API. The Automations page and the builder are 5.1b's, the flow view 5.1c's ("The flow view (5.1c)" below), date triggers, recurring rules, the webhook action and "Add review step" 5.1d's. **Build on these primitives; never write a second bus, dispatcher or executor.**
+The contributor guide for the backend of automation rules: "when this happens, do that" (sub-phase 5.1a; `docs/porting/maps/5.1.md`, decisions 612 to 634; ADR 0019). 5.1a ships the engine with no page: rules are created through the API. The Automations page and the builder are 5.1b's, the flow view 5.1c's ("The flow view (5.1c)" below), date triggers, recurring rules, "Call webhook" and "Add review step" 5.1d's ("Schedules, webhooks and review steps (5.1d)" below). **Build on these primitives; never write a second bus, dispatcher or executor.**
 
 Copied and adapted from inflect-compliance's `docs/automation-events.md` at `5528464fc54a8681956f3b9ce23ca9c075f0420e` (BUSL-1.1): its structure kept, its compliance examples replaced by Islestone's, its action list and the canvas sub-flows removed, and the loop limits, the execution limits, the actor and the reserved events added.
 
@@ -16,7 +16,7 @@ src/app-layer/automation/
 ├── automation-bus.ts    emit / subscribe / the dispatcher seam, the cascade mark
 ├── bus-bootstrap.ts     wires the bus to BullMQ at startup
 ├── automation-context.ts the execution's context: the system user cut to the action's keys
-├── action-executor.ts   executeAction(): Notify, Create work item, Set field, Assign, Add comment
+├── action-executor.ts   executeAction(): Notify, Create work item, Set field, Assign, Add comment, Add review step, Call webhook
 ├── engine.ts            the dispatcher and the Next and Otherwise rules: limits, depth, revisit, holds
 ├── emit-item.ts         emitWorkItemEvent(): the work-item emitters' one shape
 └── index.ts             the barrel: emitAutomationEvent and the catalogue
@@ -28,6 +28,10 @@ src/app-layer/usecases/automation-execution.ts               the log, cancel and
 src/app-layer/policies/automation.policies.ts                automations.view / automations.manage
 src/app-layer/notifications/automation.ts                    the four bells
 src/app-layer/jobs/automation.ts                             dispatch, chained rules, the watchdog, the purge
+src/app-layer/jobs/automation-schedules.ts                   the date sweep and the recurring sweep (5.1d)
+src/app-layer/usecases/automation-schedule.ts                a recurring rule's calendar and next fire (5.1d)
+src/app-layer/domain/automation/                             date-triggers.ts, recurring.ts: pure, property-tested (5.1d)
+src/lib/automation/schedule.ts                               the schedule's schema, client-safe (5.1d)
 ```
 
 **Persistence.** `prisma/schema/automation.prisma`: `AutomationRule` (the workspace's, or one project's), `AutomationExecution` (one attempt of one rule for one event), `AutomationCreatedWorkItem` (the item a "Create work item" made, for decision 626's one-open-item check), `TenantAutomationSettings` (an Admin's lower limits) and `TenantAutomationUsage` (the hourly counts). Migrations `20270120120000_…` to `20270120120500_automations` (each new enum value in its own migration). A rule's action configuration is encrypted as one document (`actionConfigJson`, in the manifest); names, descriptions and execution rows are plaintext and hold no content.
@@ -102,7 +106,7 @@ Run the usecase against the database with a bus dispatcher that collects events,
 
 ## Reserved events
 
-`RESERVED_AUTOMATION_EVENTS` names what a later part emits: the date sweep and recurring rules (5.1d), source control (5.3), chat (5.4). A rule naming one is refused at save (`TRIGGER_RESERVED`); the dispatcher refuses an event outside the catalogue. Move a name from the reserved list into the catalogue in the change that adds its emitter.
+`RESERVED_AUTOMATION_EVENTS` names what a later part emits: source control (5.3) and chat (5.4). (5.1d moved the date and recurring triggers out of it.) A rule naming one is refused at save (`TRIGGER_RESERVED`); the dispatcher refuses an event outside the catalogue. Move a name from the reserved list into the catalogue in the change that adds its emitter.
 
 ---
 
@@ -133,13 +137,13 @@ await emitAutomationEvent(ctx, { event: 'CYCLE_COMPLETED', entityType: 'Cycle', 
 - **Execution limits** (decision 622): 5,000 executions an hour a workspace and 500 a rule, lowerable by an Admin (`PUT /automation-settings`); past one, Skipped `LIMIT_REACHED`, and one `AUTOMATION_LIMIT_REACHED` bell a scope and hour to the ACTIVE holders of `automations.manage`.
 - **Failures** (decision 623): an action's refusal is a Failed execution with its code (the usecase's own reason, else one by status) and never retried; ten in a row, a setting the rule names that is gone, or its project archived put it on hold (`AUTOMATION_RULE_HELD`, audited). Turning it On clears the hold. "Run again" (`POST /automation-rules/:id/re-trigger`) replays one execution's event for that rule.
 - **The watchdog** (`automation-watchdog`, every five minutes): Running past the rule's timeout (15 minutes when unset) is Timed out; Pending for 30 minutes is Failed `NEVER_STARTED`.
-- **The log** (decision 628): `automation-execution-purge` (03:35 UTC) drops executions after 90 days with one counts-only audit entry.
+- **The log** (decision 628): `automation-execution-purge` (03:35 UTC) drops executions after 90 days with one counts-only audit entry. The log is its own record: the audit extension skips `AutomationExecution` (decision 778), so an execution's record, claim and settle write no `entity_lifecycle` row; what its action changes is audited by the usecase the action runs, and a person's cancel and "Run again" by their own entries.
 
 ---
 
 ## Extending the executor
 
-`executeAction(ctx, rule, event, item)` switches on the action type and calls the usecase a person would call (the map's rule 4): never a repository write. To add an action type (5.1d's webhook and review step):
+`executeAction(ctx, rule, event, item)` switches on the action type and calls the usecase a person would call (the map's rule 4): never a repository write. To add an action type (as 5.1d added "Call webhook" and "Add review step"):
 
 - a new `AutomationActionType` value in a migration of its own, its configuration schema in `automation.schemas.ts` (`ACTION_CONFIG_BY_TYPE`), its keys in `AUTOMATION_ACTION_KEYS`, and its `case`;
 - return `SUCCEEDED` with an outcome of ids, `SKIPPED` with a code, or `FAILED` with a code; never throw (`failure()` turns a usecase's error into a code);
@@ -174,6 +178,19 @@ The page reads what the routes answer and nothing else. Its tabs are `/automatio
 - **Setting a Next or Otherwise rule.** For a viewer the server says may build rules, dragging from a card's Next or Otherwise handle (or an arrow's head) onto another card sends the rule's versioned `PATCH` with `nextRuleId` or `elseRuleId`; the arrow waits as "Saving…" until the server answers. A refusal, the pre-check's or the server's (`RULE_WOULD_CYCLE`, `OUT_OF_SCOPE`, `ACTION_KEY_MISSING`, a version conflict), is a red arrow named "Not set" and a sentence above the canvas. Nothing is removed from the flow view: clearing a Next or Otherwise rule is the builder's.
 - **Keyboard.** Cards are not focusable as such; each card's name is a button that opens the rule's sheet, whose Edit opens the builder, where Next and Otherwise are chosen from lists. The list view is the default.
 
+## Schedules, webhooks and review steps (5.1d)
+
+Owner decisions 620, 625 as amended by 659, 627, 632 and 633; `docs/porting/maps/5.1.md`, "Rules no decision names (5.1d, as built)".
+
+- **Four triggers emitted for one rule.** `WORK_ITEM_DUE`, `CYCLE_STARTED` and `MILESTONE_DUE` (date triggers) and `RULE_SCHEDULE_FIRED` (a recurring rule) are `RULE_SCOPED_AUTOMATION_EVENTS` (`events.ts`): a date rule's offset is its own and a recurring rule's time is its own, so each fire is for ONE rule. The sweeps never use the bus: they enqueue `automation-event-dispatch` with the rule in `targetRuleId` and the cause (`SCHEDULE` or `RECURRING`, recorded as the execution's `triggeredBy`), and the dispatcher refuses such an event without a target. A webhook never listens to them (`WebhookEventName` leaves them out); "Call webhook" may still send one, under its public name (`work_item.due`, `cycle.started`, `milestone.due`, `automation_rule.schedule_fired`).
+- **The schedule** is one client-safe schema, `ScheduleConfigSchema` (`src/lib/automation/schedule.ts`): `{ kind: 'DATE', offsetDays }` (−365 to 365; negative is before the date) or `{ kind: 'RECURRING', frequency, time, weekdays?, dayOfMonth? }` (`DAILY`, `WORKING_DAYS`, `WEEKLY` with one to seven ISO weekdays, `MONTHLY` with 1 to 28 or `LAST`; `HH:MM` on a quarter hour). It is `AutomationRule.scheduleConfigJson`, set exactly on a rule whose trigger a schedule drives (400 `SCHEDULE_REQUIRED` / `SCHEDULE_NOT_ALLOWED`, and the CHECK `AutomationRule_schedule_iff_trigger`). A cycle's start is heard by workspace rules only (400 `TRIGGER_WORKSPACE_ONLY`).
+- **The date sweep** (`automation-schedule-sweep`, 00:20 in `NOTIFICATIONS_TZ`): for every On, unheld date rule, the open live items of live, unarchived projects due (`WorkItemRepository.dueForAutomation`, plan-checked), the milestones due and the cycles starting on today minus the offset, and the day before as the catch-up (`entityDateWindow`), each fired with the stable key `<entityId>:<date>`: a second sweep, the catch-up or a restart never fires one rule twice for one entity and date, and a moved date fires again for its new date. At most 2,000 fires a rule a sweep (a truncation is logged). "Today" is today in `NOTIFICATIONS_TZ`, as the due reminders and the cycle rollover read it; entity dates are date-only.
+- **The recurring sweep** (`automation-recurring-sweep`, every 15 minutes at :02, :17, :32 and :47): every On, unheld recurring rule whose `nextFireAt` has passed fires once, for the latest missed time within 24 hours (`latestMissedFire`; older ones are skipped), with the stable key `<ruleId>:<scheduledFor>`, then moves `nextFireAt` on by one conditional claim (`AutomationRuleRepository.claimRecurringFire`, on the `nextFireAt` it read). A fire not enqueued is not claimed, so the next sweep makes it. `nextFireAt` is computed by the pure `nextRecurringFire` (`domain/automation/recurring.ts`) on every save that turns a recurring rule on or changes its schedule, and is NULL while the rule is not On (CHECK `AutomationRule_next_fire_recurring_only`). The time is read in the rule's calendar's zone (a project rule's team's working calendar, else the workspace's, else `NOTIFICATIONS_TZ`; `recurringCalendarFor`); a daylight-saving gap moves a fire to the next quarter hour that exists that day, an overlap fires once, and a fire is always on a later local day than the one before (at most once a day, decision 632). At most 50 recurring rules are On in a workspace (409 `RECURRING_LIMIT`, counted under the workspace's rule lock). A recurring rule names no item: Notify (no roles), Call webhook and Create work item only.
+- **Spread over the hours.** A sweep's fires for one rule past the first 400, and for one workspace past the first 4,000, are enqueued with whole hours of delay (`fireDelayMs`), so one sweep does not spend the rule's (500) or the workspace's (5,000) hourly limit at once (decision 622). A fire the limit still refuses is `LIMIT_REACHED`; its key being taken, it is never made up.
+- **Call webhook** (`WEBHOOK`, decision 659): the action names a live webhook of the workspace, or of the rule's own project (400 `OUT_OF_SCOPE`; 404 when gone), and queues one delivery on 5.2c's engine through `queueDeliveryToWebhook` (cause `AUTOMATION`, the execution's id as its event key and `executionId`), so the delivery has 5.2c's signing, retries and log and no rule holds a URL or a secret. The execution Succeeds once the delivery is queued, its outcome naming the delivery; a webhook Off, held or moved to another project fails it by name (`WEBHOOK_OFF`, `WEBHOOK_HELD`, `WEBHOOK_OUT_OF_SCOPE`), a deleted one holds the rule (`SETTING_GONE`). Saving the action asks `integrations.manage` of the saver (`SAVE_ONLY_KEYS`); the execution itself needs no key.
+- **Add review step** (`ADD_REVIEW_STEP`, decision 627) calls `appendWorkItemReviewStep` (`usecases/review.ts`): one step (a name, all or any, due in working days, members and workspace recipient lists) appended after the item's live round's steps, so it is never an opened one, or into a new planned round when the item has none; it never sends the round and never responds. At most once per rule and round, held by `AutomationReviewStepAddition` (`(tenantId, ruleId, roundId)` unique, insert-only for `app_user`) in the step's own transaction, so a person who removes the step does not see it added again. A closed item is Skipped `ITEM_CLOSED`; a step the review rules refuse (a reviewer who is the assignee, a full round) fails with the review's code. It needs `work_items.edit`.
+- **The builder** writes the schedule (`ScheduleFields` in `builder/TriggerFields.tsx`: days before, on or after the date; a frequency, a quarter-hour time, weekdays or a day of the month, with the calendar's zone named), and the rule's sheet says it in words (`scheduleWords`) with an On recurring rule's next fire. "Call webhook" lists the webhooks the viewer may read (`integrations.manage`) in the rule's scope.
+
 ## Testing map
 
 - `tests/integration/automations.test.ts`: the event flow and the rollback, the actor and its audit stamp, the loop and the depth, the flood, the failing action and its hold, "Run again", the created item, the watchdog, the purge, the creator-left bell, two workspaces.
@@ -183,6 +200,7 @@ The page reads what the routes answer and nothing else. Its tabs are `/automatio
 - `tests/rendered/automations.test.tsx` and `tests/unit/automation/rule-draft.test.ts`: the page, the sheets, the builder and its model.
 - `tests/unit/automation/rule-graph.test.ts`, `tests/rendered/automation-flow.test.tsx` and `tests/guards/react-flow-single-seam.test.ts`: the flow view's graph, layout and pre-check, the view, and its one door.
 - `tests/guards/automation-event-catalog-coherence.test.ts` and `tests/guards/person-only-predicate.test.ts`.
+- `tests/integration/automation-schedules.test.ts`, `tests/unit/automation/schedules.test.ts` and `tests/rendered/automation-schedules.test.tsx`: the schedules' saves and limits, both sweeps, Call webhook, Add review step and two workspaces; the schedule's schema, the date window and the recurring fires under daylight saving (property-tested); the builder's schedule and the sheet's words.
 
 ## Don'ts
 

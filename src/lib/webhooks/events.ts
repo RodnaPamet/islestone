@@ -7,8 +7,13 @@
  * a dotted UI word (`WORK_ITEM_STATE_CHANGED` → `work_item.status_changed`:
  * a workflow state is a status in public). The table is exhaustive over the
  * catalogue (a new event fails the type check until it is named here), and
- * reserved names (5.1d, 5.3, 5.4) are not in it, so no webhook may choose one
- * until its part emits it.
+ * reserved names (5.3, 5.4) are not in it, so no webhook may choose one until
+ * its part emits it.
+ *
+ * 5.1d's date triggers and recurring fire are named too, but no webhook may
+ * listen to them: each is emitted for one rule (`RULE_SCOPED_AUTOMATION_EVENTS`),
+ * never broadcast, so a webhook hears one only through that rule's "Call
+ * webhook" (decision 659), whose delivery carries the event's public name.
  *
  * `webhook.test` is "Send test"'s event: never chosen, never emitted by the
  * bus. (The map first called it `ping`; "Ping" is in ADR 0006's never-list.)
@@ -16,7 +21,10 @@
  * Client-safe (the Settings form groups the events by entity): it imports
  * only the import-free catalogue. Written fresh for Islestone.
  */
-import { AUTOMATION_EVENT_NAMES, type AutomationEventName } from '@/app-layer/automation/events';
+import { AUTOMATION_EVENT_NAMES, isRuleScopedAutomationEvent, type AutomationEventName, type RuleScopedAutomationEventName } from '@/app-layer/automation/events';
+
+/** The catalogue events a webhook may listen to: every one but the rule-scoped events of 5.1d. */
+export type WebhookEventName = Exclude<AutomationEventName, RuleScopedAutomationEventName>;
 
 export const WEBHOOK_PUBLIC_EVENT_NAMES: Readonly<Record<AutomationEventName, string>> = {
     WORK_ITEM_CREATED: 'work_item.created',
@@ -55,6 +63,11 @@ export const WEBHOOK_PUBLIC_EVENT_NAMES: Readonly<Record<AutomationEventName, st
     PAGE_RESTORED: 'page.restored',
     PAGE_EDITED: 'page.edited',
     PAGE_COMMENT_ADDED: 'page_comment.added',
+    // 5.1d: heard only through a rule's "Call webhook" (decision 659).
+    WORK_ITEM_DUE: 'work_item.due',
+    CYCLE_STARTED: 'cycle.started',
+    MILESTONE_DUE: 'milestone.due',
+    RULE_SCHEDULE_FIRED: 'automation_rule.schedule_fired',
 };
 
 /** "Send test"'s event: a delivery with no item, logged and never counted toward a hold. */
@@ -63,17 +76,23 @@ export const WEBHOOK_TEST_EVENT = 'webhook.test' as const;
 export const WEBHOOK_TEST_EVENT_NAME = 'WEBHOOK_TEST' as const;
 
 /** The events a webhook may choose, in the catalogue's order. */
-export const WEBHOOK_EVENT_NAMES: readonly AutomationEventName[] = AUTOMATION_EVENT_NAMES;
+export const WEBHOOK_EVENT_NAMES: readonly WebhookEventName[] = AUTOMATION_EVENT_NAMES.filter(
+    (n): n is WebhookEventName => !isRuleScopedAutomationEvent(n),
+);
+
+function isNamedEvent(name: string): name is AutomationEventName {
+    return Object.prototype.hasOwnProperty.call(WEBHOOK_PUBLIC_EVENT_NAMES, name);
+}
 
 /** Is `name` a catalogue event a webhook may listen to? */
-export function isWebhookEvent(name: string): name is AutomationEventName {
-    return Object.prototype.hasOwnProperty.call(WEBHOOK_PUBLIC_EVENT_NAMES, name);
+export function isWebhookEvent(name: string): name is WebhookEventName {
+    return isNamedEvent(name) && !isRuleScopedAutomationEvent(name);
 }
 
 /** A stored event name's public name; the test event's own, and the name itself for one the catalogue no longer has. */
 export function publicEventName(name: string): string {
     if (name === WEBHOOK_TEST_EVENT_NAME) return WEBHOOK_TEST_EVENT;
-    return isWebhookEvent(name) ? WEBHOOK_PUBLIC_EVENT_NAMES[name] : name.toLowerCase();
+    return isNamedEvent(name) ? WEBHOOK_PUBLIC_EVENT_NAMES[name] : name.toLowerCase();
 }
 
 /** The entity group a public name belongs to (its part before the dot), for the form's grouping. */

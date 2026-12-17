@@ -30,6 +30,8 @@ import {
     type AutomationRuleData,
 } from '@/lib/automation/types';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
+import { WEBHOOK_PATHS } from '@/components/webhooks/data/use-webhooks';
+import type { WebhookListResponse } from '@/lib/webhooks/types';
 
 const RULE_KINDS = ['automationRule'] as const;
 /** How often a shown execution log is read again (no notice carries an execution). */
@@ -45,6 +47,15 @@ export function automationRefusal(err: unknown, fallback: string): string {
 export function useAutomationRules() {
     useLiveRevalidate(RULE_KINDS, () => [AUTOMATION_PATHS.rules]);
     return useTenantSWR<{ items: AutomationRuleData[] }>(AUTOMATION_PATHS.rules, { keepPreviousData: true });
+}
+
+/**
+ * The workspace's webhooks a "Call webhook" may name (5.1d, decision 659),
+ * read only for a viewer who holds `integrations.manage` (the page's held
+ * keys say so); anyone else reads none and sees "a webhook".
+ */
+export function useWebhookChoices(enabled: boolean) {
+    return useTenantSWR<WebhookListResponse>(enabled ? WEBHOOK_PATHS.list : null);
 }
 
 /** One rule, read again when it changes. */

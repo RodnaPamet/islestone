@@ -72,6 +72,9 @@ export interface PerfWorld {
     /** Sub-phase 4.5b: a result of the seed with a file of evidence, and that file. */
     evidenceResultId: string;
     evidenceFileId: string;
+    /** Sub-phase 5.1d: the live automation rule with the most executions, and its trigger (the dispatcher's read). */
+    automationRuleId: string;
+    automationEvent: string;
     /** Sub-phase 4.5b: an item a record was carried out against. */
     recordItemId: string;
 }
@@ -220,6 +223,12 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
     );
     const recordItem = await one<{ id: string }>(db, `SELECT "workItemId" AS "id" FROM "ChecklistRecord" WHERE "tenantId" = $1 AND "workItemId" IS NOT NULL ORDER BY "id" LIMIT 1`, tenantId);
+    const automationRule = await one<{ id: string; triggerEvent: string }>(
+        db,
+        `SELECT r."id", r."triggerEvent" FROM "AutomationRule" r JOIN "AutomationExecution" e ON e."ruleId" = r."id"
+          WHERE r."tenantId" = $1 AND r."deletedAt" IS NULL GROUP BY r."id" ORDER BY count(*) DESC, r."id" LIMIT 1`,
+        tenantId,
+    );
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -265,5 +274,7 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         evidenceResultId: evidence.checkResultId,
         evidenceFileId: evidence.storedFileId,
         recordItemId: recordItem.id,
+        automationRuleId: automationRule.id,
+        automationEvent: automationRule.triggerEvent,
     };
 }

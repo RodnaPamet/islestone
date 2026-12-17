@@ -41,11 +41,13 @@ import { parseArgs } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
+import { Queue } from 'bullmq';
+import IORedis from 'ioredis';
 import { Agent, request } from 'undici';
 import WS from 'ws';
 import * as Y from 'yjs';
 
-import { budgetProblems, judge, judgeRatios, knownFindingAt, renderMarkdown, summarise, timelineAnswerCounts, verdictOf } from './lib.mjs';
+import { automationSampleDone, budgetProblems, JOB_QUEUE_NAME, judge, judgeRatios, knownFindingAt, pauseJobQueue, releaseJobQueue, renderMarkdown, summarise, takeSamples, timelineAnswerCounts, verdictOf } from './lib.mjs';
 
 /**
  * The seed's password for every account it makes (the owner and each
@@ -298,6 +300,50 @@ async function harnessItemsCanvas(teamId) {
                 if (!isOk(r.status)) process.stderr.write(`perf: could not delete the canvas scenario's items: ${r.status}\n`);
             }
             madeIds.length = 0;
+        },
+    };
+}
+
+/**
+ * The automation scenario's rules (5.1d, `automation-dispatch`): a project of its own with one item, and ten On
+ * rules of that project on the item's update, each a Notify to the item's creator, made as the workspace's owner
+ * when the run measures it and archived, with the item deleted, when the write pass ends. Nothing else in the
+ * harness writes in the project, so no other scenario runs these rules. The executions run in the worker
+ * (`serve.sh` starts it beside the app).
+ */
+const AUTOMATION_PROJECT_PREFIX = `PA${Date.now().toString(36).toUpperCase().slice(-8)}`;
+const AUTOMATION_RULES = 10;
+async function harnessAutomations(teamId, typeId) {
+    const owner = await signInAs(`owner@${slug}.seed.invalid`);
+    const as = { cookie: owner.cookie };
+    const project = await call('POST', api('/projects'), { body: { teamId, name: `Perf harness automations ${AUTOMATION_PROJECT_PREFIX}`, keyPrefix: AUTOMATION_PROJECT_PREFIX }, headers: as });
+    if (project.status !== 201) usage(`could not make the harness's automation project: ${project.status}`);
+    const projectId = bodyOf(project).id;
+    const made = await call('POST', api('/work-items'), { body: { projectId, typeId, title: 'Perf harness automation item' }, headers: as });
+    if (made.status !== 201) usage(`could not make the harness's automation item: ${made.status}`);
+    const rules = [];
+    for (let i = 0; i < AUTOMATION_RULES; i++) {
+        const r = await call('POST', api('/automation-rules'), {
+            body: { name: `Perf harness rule ${i + 1}`, projectId, triggerEvent: 'WORK_ITEM_UPDATED', actionType: 'NOTIFY', actionConfig: { words: 'Perf harness: {key}', roles: ['CREATOR'] }, status: 'ENABLED' },
+            headers: as,
+        });
+        if (r.status !== 201) usage(`could not make the harness's automation rule: ${r.status} ${JSON.stringify(bodyOf(r)).slice(0, 200)}`);
+        rules.push(bodyOf(r));
+    }
+    return {
+        cookie: owner.cookie,
+        item: { id: bodyOf(made).id, version: bodyOf(made).version },
+        /** The scenario's own rules: a sample waits for one finished execution of each (`automationSampleDone`). */
+        ruleIds: rules.map((r) => r.id),
+        /** Executions already counted, so a sample counts only its own. */
+        seen: new Set(),
+        remove: async () => {
+            for (const rule of rules) {
+                const r = await call('DELETE', api(`/automation-rules/${rule.id}`), { headers: { ...as, 'if-match': `"${rule.version}"` } });
+                if (!isOk(r.status)) process.stderr.write(`perf: could not archive the automation scenario's rule: ${r.status}\n`);
+            }
+            const gone = await call('DELETE', api(`/work-items/${bodyOf(made).id}`), { headers: as });
+            if (!isOk(gone.status)) process.stderr.write(`perf: could not delete the automation scenario's item: ${gone.status}\n`);
         },
     };
 }
@@ -566,9 +612,11 @@ async function discover(userId) {
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
     // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
+    // Automations (5.1d's `automation-dispatch`): ten rules on one item of a project of its own.
+    const automations = !only || only.has('automation-dispatch') ? await harnessAutomations(project.teamId, types[0].id) : null;
     // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
     const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, timeExport, attachmentItem, dashboard, canvas, itemsCanvas, previews, record };
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, timeExport, attachmentItem, dashboard, canvas, itemsCanvas, automations, previews, record };
 }
 
 /**
@@ -805,6 +853,37 @@ function scenarioRunners(w) {
             }
             return { ok: r.status === 201 && !problem, status: r.status, ms: r.ms, problem };
         },
+        // Automations (5.1d; the map's "an item update with ten matching rules, to the last execution's end"): the
+        // item's title changed as the owner, then the execution log read until each of the scenario's ten rules
+        // has finished its execution for the update (the seed's workspace rules run on it too, and are not
+        // counted). The dispatch and the executions run in the worker, after the write's commit. It is the first
+        // write: the writes after it emit thousands of events into a workspace with the seed's rules, which the
+        // worker is still running long after (and which spend the workspace's hourly execution limit, decision
+        // 622), so a sample taken behind them measures that queue, not the dispatch.
+        'automation-dispatch': async (run) => {
+            const a = w.automations;
+            if (!a) return { ok: false, status: 'error', ms: NaN, problem: 'the harness made no automation rules' };
+            const started = performance.now();
+            const r = await call('PATCH', api(`/work-items/${a.item.id}`), { body: { title: `Perf harness automation item ${run}` }, headers: { cookie: a.cookie, 'if-match': `"${a.item.version}"` } });
+            if (!isOk(r.status)) return { ok: false, status: r.status, ms: NaN, problem: null };
+            a.item.version = bodyOf(r).version;
+            const until = Date.now() + 30_000;
+            for (;;) {
+                const log = await call('GET', api('/automation-executions?limit=50'), { headers: { cookie: a.cookie } });
+                if (!isOk(log.status)) return { ok: false, status: log.status, ms: NaN, problem: 'the execution log did not answer' };
+                const { done, finished } = automationSampleDone(bodyOf(log).items ?? [], { itemId: a.item.id, ruleIds: a.ruleIds, seen: a.seen });
+                if (done) {
+                    const ms = performance.now() - started;
+                    for (const e of done) a.seen.add(e.id);
+                    const failed = done.find((e) => e.status !== 'SUCCEEDED');
+                    return { ok: !failed, status: 200, ms, problem: failed ? `an execution ended ${failed.status} (${failed.failureReason ?? 'no reason'})` : null };
+                }
+                // Not finished in 30 s: every later sample would wait on the same worker, so the
+                // scenario stops here (`takeSamples`) and the run fails for the samples it did not take.
+                if (Date.now() > until) return { ok: false, status: 'error', ms: NaN, problem: `${finished} of ${AUTOMATION_RULES} rules' executions finished in 30 s (is the worker running, or its queue behind?)`, stop: true };
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+        },
         // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
         'canvas-create-items-10': single(
             'POST',
@@ -912,36 +991,63 @@ function scenarioRunners(w) {
     };
 }
 
-/** Warm a scenario, then take its samples one after another. */
+/** Warm a scenario, then take its samples one after another (`takeSamples`: a sample that says `stop` ends it). */
 async function measure(id, runner, scenario) {
     const samples = samplesOverride ?? scenario.samples ?? budgets.samples;
     const warmup = warmupOverride ?? scenario.warmup ?? budgets.warmup;
-    let run = 0;
-    for (let i = 0; i < warmup; i++) await runner(run++);
-    const times = [];
-    const statuses = {};
-    const problemSet = new Set();
-    let ok = 0;
-    for (let i = 0; i < samples; i++) {
-        let s;
-        try {
-            s = await runner(run++);
-        } catch (err) {
-            s = { ok: false, status: 'error', ms: NaN, problem: String(err?.message ?? err).slice(0, 200) };
-        }
-        statuses[s.status] = (statuses[s.status] ?? 0) + 1;
-        if (s.problem) problemSet.add(s.problem);
-        if (s.ok) {
-            ok++;
-            times.push(s.ms);
-        }
-    }
-    return { samples, warmup, ok, statuses, problems: [...problemSet], summary: summarise(times) };
+    const { times, stopped, ...taken } = await takeSamples(runner, { samples, warmup });
+    if (stopped) process.stderr.write(`perf: ${id} stopped: ${taken.problems.join('; ')}\n`);
+    return { ...taken, summary: summarise(times) };
+}
+
+/**
+ * The worker's queue, for the writes' pass when `automation-dispatch` runs (owner decision 780): released before the
+ * writes (a run that died paused leaves no paused queue), paused once the scenario has measured, so the later writes
+ * measure the write alone and not the seed's rules running beside it, and released when the writes end.
+ */
+function jobQueueControl() {
+    if (!process.env.REDIS_URL) usage('automation-dispatch needs REDIS_URL, the worker\'s Redis (the harness pauses its queue after the scenario, decision 780)');
+    const connection = new IORedis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+    const queue = new Queue(JOB_QUEUE_NAME, { connection });
+    return {
+        pause: async () => {
+            const r = await pauseJobQueue(queue, { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now: () => Date.now() });
+            process.stderr.write(`perf: the worker's queue paused for the later writes${r.settled ? '' : ` (${r.active} jobs still running after 30 s)`}\n`);
+        },
+        release: async () => {
+            const { removed } = await releaseJobQueue(queue);
+            if (removed > 0) process.stderr.write(`perf: the worker's queue resumed; ${removed} automation jobs the paused writes queued were removed\n`);
+        },
+        close: async () => {
+            await queue.close();
+            connection.disconnect();
+        },
+    };
 }
 
 async function runApi(world, writes) {
     const runners = scenarioRunners(world);
     const out = {};
+    const jobs = writes && world.automations ? jobQueueControl() : null;
+    if (jobs) await jobs.release();
+    try {
+        await runScenarios(runners, writes, out, jobs);
+    } finally {
+        if (jobs) {
+            await jobs.release();
+            await jobs.close();
+        }
+    }
+    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
+    await runners._closeStreams();
+    // The canvas scenario's items (4.2c) go with the pass that made them.
+    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
+    // The automation scenario's rules and item (5.1d) go with it too.
+    if (writes && world.automations) await world.automations.remove();
+    return out;
+}
+
+async function runScenarios(runners, writes, out, jobs) {
     for (const [id, scenario] of Object.entries(budgets.scenarios)) {
         if (only && !only.has(id)) continue;
         if (Boolean(scenario.write) !== writes) continue;
@@ -977,12 +1083,9 @@ async function runApi(world, writes) {
             if (!(args.enforce && verdict?.missed && verdict.blocking)) break;
         }
         out[id] = { label: scenario.label, reportedBecause: scenario.reportedBecause, knownFinding: knownFindingAt(scenario, shape) ?? undefined, attempts };
+        // Decision 780: the writes after it measure the write alone.
+        if (id === 'automation-dispatch' && jobs) await jobs.pause();
     }
-    // The live scenarios' streams (4.3a) are closed with the pass that opened them.
-    await runners._closeStreams();
-    // The canvas scenario's items (4.2c) go with the pass that made them.
-    if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
-    return out;
 }
 
 /** Ten clients at once over the read scenarios: throughput, reported, never budgeted (map part 1.4). */

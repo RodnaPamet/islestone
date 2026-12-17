@@ -11,14 +11,15 @@
  *
  * Copied from inflect-compliance `src/app-layer/schemas/automation.schemas.ts`
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e (BUSL-1.1): the action configs
- * replaced by Islestone's five 5.1a actions (the webhook and the review step
- * are 5.1d's), every object `.strict()`, `z.enum` over string tuples rather
+ * replaced by Islestone's five 5.1a actions and 5.1d's webhook and review
+ * step, every object `.strict()`, `z.enum` over string tuples rather
  * than the deprecated `z.nativeEnum`, the scope (`projectId`) added, the SLA
  * fields renamed `timeout*` (the map's rule 9).
  */
 import { z } from 'zod';
 
 import { SavedViewFiltersSchema } from '@/lib/schemas/saved-view';
+import { ScheduleConfigSchema } from '@/lib/automation/schedule';
 
 import {
     ACTION_CONFIG_BY_TYPE,
@@ -26,6 +27,7 @@ import {
     AUTOMATION_ACTION_TYPES,
     AUTOMATION_PLACEHOLDERS,
     AddCommentConfig,
+    AddReviewStepConfig,
     AssignConfig,
     COMMENT_BODY_MAX,
     CREATED_TITLE_MAX,
@@ -35,6 +37,7 @@ import {
     NotifyConfig,
     SetFieldConfig,
     WORK_ITEM_PRIORITIES,
+    WebhookConfig,
     parseActionConfig,
 } from '@/lib/automation/action-config';
 
@@ -47,6 +50,7 @@ export {
     AUTOMATION_ACTION_TYPES,
     AUTOMATION_PLACEHOLDERS,
     AddCommentConfig,
+    AddReviewStepConfig,
     AssignConfig,
     COMMENT_BODY_MAX,
     CREATED_TITLE_MAX,
@@ -56,16 +60,19 @@ export {
     NotifyConfig,
     SetFieldConfig,
     WORK_ITEM_PRIORITIES,
+    WebhookConfig,
     parseActionConfig,
 };
 export type {
     AddCommentActionConfig,
+    AddReviewStepActionConfig,
     AssignActionConfig,
     AutomationActionConfig,
     AutomationActionTypeName,
     CreateWorkItemActionConfig,
     NotifyActionConfig,
     SetFieldActionConfig,
+    WebhookActionConfig,
 } from '@/lib/automation/action-config';
 
 const Id = z.string().trim().min(1).max(64);
@@ -114,6 +121,8 @@ export const CreateAutomationRuleSchema = z
         conditions: ItemConditionsSchema.nullable().optional(),
         actionType: z.enum(AUTOMATION_ACTION_TYPES),
         actionConfig: z.unknown(),
+        /** 5.1d: a date trigger's offset or a recurring schedule, for those triggers only (decision 620). */
+        scheduleConfig: ScheduleConfigSchema.nullable().optional(),
         nextRuleId: Id.nullable().optional(),
         elseRuleId: Id.nullable().optional(),
         nextRuleDelayMinutes: z.number().int().min(0).max(10_080).optional(),
@@ -139,6 +148,7 @@ export const UpdateAutomationRuleSchema = z
         conditions: ItemConditionsSchema.nullable().optional(),
         actionType: z.enum(AUTOMATION_ACTION_TYPES).optional(),
         actionConfig: z.unknown().optional(),
+        scheduleConfig: ScheduleConfigSchema.nullable().optional(),
         nextRuleId: Id.nullable().optional(),
         elseRuleId: Id.nullable().optional(),
         nextRuleDelayMinutes: z.number().int().min(0).max(10_080).optional(),

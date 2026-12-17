@@ -205,4 +205,18 @@ export class CycleRepository {
             select: scheduleSelect,
         });
     }
+
+    /**
+     * The automation date sweep's cycles (5.1d, decision 620): starting
+     * between `from` and `to` inclusive, of any team, not yet closed. Ids and
+     * dates only, earliest first, at most `take`.
+     */
+    static async startingForAutomation(db: PrismaTx, tenantId: string, window: { from: Date; to: Date }, take: number) {
+        return db.cycle.findMany({
+            where: { tenantId, startsOn: { gte: window.from, lte: window.to }, completedAt: null },
+            orderBy: [{ startsOn: 'asc' }, { id: 'asc' }],
+            take,
+            select: { id: true, teamId: true, startsOn: true },
+        });
+    }
 }

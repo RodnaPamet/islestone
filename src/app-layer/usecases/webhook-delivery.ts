@@ -315,20 +315,26 @@ export async function insertNamedDeliveryInTx(db: PrismaTx, ctx: RequestContext,
 /**
  * Queue one delivery to a named webhook of the workspace, in a transaction of
  * its own (5.1d's "Call webhook" queues through here, decision 659). A webhook
- * that is not On, held or deleted is refused by name; nothing is queued.
+ * that is not On, held or deleted is refused by name; nothing is queued. With
+ * `scope`, a project's webhook takes only that project's events (5.1d): one
+ * whose project is not the event's is refused `WEBHOOK_OUT_OF_SCOPE`, so a
+ * webhook moved to another project after a rule named it hears nothing of the
+ * old one.
  */
 export async function queueDeliveryToWebhook(
     tenantId: string,
     webhookId: string,
     spec: NamedDelivery,
     now: Date = new Date(),
-): Promise<{ queued: true; deliveryId: string | null } | { queued: false; reason: 'WEBHOOK_NOT_FOUND' | 'WEBHOOK_OFF' | 'WEBHOOK_HELD' }> {
+    scope?: { projectId: string | null },
+): Promise<{ queued: true; deliveryId: string | null } | { queued: false; reason: 'WEBHOOK_NOT_FOUND' | 'WEBHOOK_OFF' | 'WEBHOOK_HELD' | 'WEBHOOK_OUT_OF_SCOPE' }> {
     const ctx = await systemContext(tenantId, 'webhook-dispatch');
     const out = await runInTenantContext(ctx, async (db) => {
         const w = await WebhookRepository.getById(db, tenantId, webhookId);
         if (!w || w.deletedAt) return { queued: false as const, reason: 'WEBHOOK_NOT_FOUND' as const };
         if (w.status !== 'ENABLED') return { queued: false as const, reason: 'WEBHOOK_OFF' as const };
         if (w.heldAt) return { queued: false as const, reason: 'WEBHOOK_HELD' as const };
+        if (scope && w.projectId && w.projectId !== scope.projectId) return { queued: false as const, reason: 'WEBHOOK_OUT_OF_SCOPE' as const };
         const row = await insertNamedDeliveryInTx(db, ctx, webhookId, spec, now);
         return { queued: true as const, row };
     });

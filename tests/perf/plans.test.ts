@@ -25,6 +25,8 @@ import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/pr
 import { ChecklistRepository } from '@/app-layer/repositories/ChecklistRepository';
 import { ChecklistRecordRepository } from '@/app-layer/repositories/ChecklistRecordRepository';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
+import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
+import { AutomationRuleRepository } from '@/app-layer/repositories/AutomationRuleRepository';
 import { DashboardRepository } from '@/app-layer/repositories/DashboardRepository';
 import { FileRepository } from '@/app-layer/repositories/FileRepository';
 import { PAGE_COMMENTS_MAX, PageCommentRepository } from '@/app-layer/repositories/PageCommentRepository';
@@ -375,6 +377,10 @@ const RUNNERS: Record<string, Runner> = {
         return WorkItemRepository.rolloverCandidates(db, ctx, w.currentCycleId, 500);
     },
     'templates: open items of a project': (w, db, ctx, v) => WorkItemRepository.openItemsForTemplate(db, ctx, v, w.projectId, null, 500),
+    'job: the automation date sweep': (w, db) => {
+        const t = today().getTime();
+        return WorkItemRepository.dueForAutomation(db, w.tenantId, { from: new Date(t - DAY), to: new Date(t) }, null, null, 500);
+    },
     'job: due reminders': (w, db) => {
         const t = today().getTime();
         return WorkItemRepository.dueCandidates(db, w.tenantId, [new Date(t), new Date(t + DAY), new Date(t + 7 * DAY)], null, 500);
@@ -432,6 +438,9 @@ const RUNNERS: Record<string, Runner> = {
         WorkItemTransitionRepository.completionSpanRows(db, ctx, recordScope(v, { projectIds: [w.bigProjectId] }), { from: new Date(Date.now() - 64 * 7 * DAY), asOf: new Date() }, 20_001),
     // Dashboards (3.6d): the heavy member's list.
     "dashboards: a person's list": (w, db, ctx) => DashboardRepository.list(db, ctx),
+    "automations: the dispatcher's rules for an event": (w, db) => AutomationRuleRepository.listForEvent(db, w.tenantId, w.automationEvent, w.projectId, 501),
+    'automations: the execution log, newest first': (w, db) => AutomationExecutionRepository.listPage(db, w.tenantId, {}, { limit: 50 }),
+    "automations: a rule's executions": (w, db) => AutomationExecutionRepository.listPage(db, w.tenantId, { ruleId: w.automationRuleId }, { limit: 50 }),
     'job: the search-index rebuild': async (w, db, ctx) => {
         // One page of each kind, through the keyset (after 'c', which sorts before every cuid): a page
         // reads its own rows only, so its cost does not grow with the workspace (issue #79).

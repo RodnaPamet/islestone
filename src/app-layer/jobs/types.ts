@@ -495,7 +495,12 @@ export interface AutomationEventDispatchPayload {
     tenantId: string;
     event: SerializedAutomationEvent;
     targetRuleId?: string;
-    triggeredBy?: 'EVENT' | 'MANUAL';
+    /**
+     * `SCHEDULE` (a date trigger from the daily date sweep) and `RECURRING` (a
+     * recurring rule's fire) are 5.1d's, each with the rule in `targetRuleId`:
+     * those events are emitted for one rule, never broadcast (decision 620).
+     */
+    triggeredBy?: 'EVENT' | 'MANUAL' | 'SCHEDULE' | 'RECURRING';
     triggeredByUserId?: string;
     /** "Run now" on an item (5.1b): only `targetRuleId` runs, its trigger filter set aside (the event is made from the item, not emitted). */
     runNow?: boolean;
@@ -520,6 +525,16 @@ export interface AutomationWatchdogPayload {
 
 /** 03:35 UTC: executions older than 90 days and spent usage counts (decision 628). */
 export interface AutomationExecutionPurgePayload {
+    tenantId?: string;
+}
+
+/** 00:20 in NOTIFICATIONS_TZ (5.1d, decision 620): the date triggers' daily sweep, every workspace or one. */
+export interface AutomationScheduleSweepPayload {
+    tenantId?: string;
+}
+
+/** Every 15 minutes (5.1d, decision 620): recurring rules whose next fire has passed, every workspace or one. */
+export interface AutomationRecurringSweepPayload {
     tenantId?: string;
 }
 
@@ -592,6 +607,8 @@ export interface JobPayloadMap {
     'automation-rule-chain-dispatch': AutomationRuleChainDispatchPayload;
     'automation-watchdog': AutomationWatchdogPayload;
     'automation-execution-purge': AutomationExecutionPurgePayload;
+    'automation-schedule-sweep': AutomationScheduleSweepPayload;
+    'automation-recurring-sweep': AutomationRecurringSweepPayload;
 }
 
 /** Union of all valid job names */
@@ -991,6 +1008,21 @@ export const JOB_DEFAULTS: Record<JobName, {
         attempts: 3,
         backoff: { type: 'exponential', delay: 60_000 },
         removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'automation-schedule-sweep': {
+        // A retry fires nothing twice: each fire's key names the entity and
+        // its date, and the day after makes up a missed night (the catch-up).
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 60_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'automation-recurring-sweep': {
+        // The next sweep 15 minutes later is the retry: an unclaimed time stays due.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 50,
         removeOnFail: 100,
     },
 };

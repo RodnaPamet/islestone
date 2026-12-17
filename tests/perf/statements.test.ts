@@ -313,6 +313,40 @@ function canvasItems(n: number): Scenario {
  */
 const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 34, 10: 295, 100: 2_908 };
 
+/**
+ * Statements per request (5.1d), measured on a fresh 10k seed (2026-12-17): the rules list 2 (the tenant binding,
+ * the rules), the execution log's first page 2, an event rule's save 9 (the workspace's rule lock, the chain read,
+ * the visibility read, the insert and its change notice, the audit entry and its chain) and a recurring rule's 11 (the
+ * same, and the rules On counted, the workspace calendar read for its next fire).
+ */
+const AUTOMATION_BUDGET = { list: 2, log: 2, saveEvent: 9, saveRecurring: 11 } as const;
+
+async function removePerfRules(direct: PrismaClient, w: PerfWorld): Promise<void> {
+    await direct.automationRule.deleteMany({ where: { tenantId: w.tenantId, name: { startsWith: 'Perf rule ' } } });
+}
+
+function automationSave(kind: 'event' | 'recurring'): Scenario {
+    return {
+        name: `automations: save ${kind === 'event' ? 'an event rule' : 'a recurring rule'}`,
+        file: `${ROUTES}/automation-rules/route.ts`,
+        method: 'POST',
+        as: 'approver',
+        setup: removePerfRules,
+        teardown: removePerfRules,
+        path: () => '/automation-rules',
+        body: (w, run) => ({
+            name: `Perf rule ${kind} ${run + 1}`,
+            triggerEvent: kind === 'event' ? 'WORK_ITEM_CREATED' : 'RULE_SCHEDULE_FIRED',
+            ...(kind === 'recurring' ? { scheduleConfig: { kind: 'RECURRING', frequency: 'WORKING_DAYS', time: '09:15' } } : {}),
+            actionType: 'NOTIFY',
+            actionConfig: { words: 'Perf notice', userIds: [w.heavyUserId] },
+            status: kind === 'event' ? 'DRAFT' : 'ENABLED',
+        }),
+        budget: kind === 'event' ? AUTOMATION_BUDGET.saveEvent : AUTOMATION_BUDGET.saveRecurring,
+        answers: (b) => b.includes(`"name":"Perf rule ${kind}`),
+    };
+}
+
 const SCENARIOS: Scenario[] = [
     // The list's reads (the list, a board column, My Work and the two live reads below) each read the paperclip's
     // count after the page: one grouped statement over the page's ids (owner decision 517 raised these five from 8 to 9).
@@ -520,6 +554,13 @@ const SCENARIOS: Scenario[] = [
     // 15 measured, answered as written with no read back). The setup writes the heavy member's dashboards on the direct connection; each run's If-Match is the
     // version the run before left (the warm-up is run -1).
     { name: 'dashboards: the list', file: `${ROUTES}/dashboards/route.ts`, method: 'GET', setup: perfDashboards, path: () => '/dashboards', budget: 3, answers: (b) => b.includes(`"id":"${PERF_DASHBOARD_ID}"`) },
+    // Automations (5.1d; docs/performance.md, "Automations (5.1d)"): the Rules tab's list, the Execution log's first page,
+    // and a rule's save by the owner (an event rule, and a recurring rule, which also counts the rules On under the
+    // workspace's rule lock and reads the workspace calendar for its next fire). Each save's rule is removed after.
+    { name: 'automations: the rules list', file: `${ROUTES}/automation-rules/route.ts`, method: 'GET', path: () => '/automation-rules', budget: AUTOMATION_BUDGET.list },
+    { name: 'automations: the execution log', file: `${ROUTES}/automation-executions/route.ts`, method: 'GET', path: () => '/automation-executions?limit=50', budget: AUTOMATION_BUDGET.log },
+    automationSave('event'),
+    automationSave('recurring'),
     {
         name: 'dashboards: one dashboard and its widgets',
         file: `${ROUTES}/dashboards/[dashboardId]/route.ts`,

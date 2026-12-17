@@ -114,6 +114,36 @@ export interface RunVerdict {
 
 export declare const SHAPES: readonly string[];
 export declare function summarise(samples: number[]): Summary;
+export interface Sample {
+    ok: boolean;
+    status: number | string;
+    ms: number;
+    problem: string | null;
+    /** End the scenario here: a cause every later sample would wait on too. */
+    stop?: boolean;
+}
+export interface ExecutionRow {
+    id: string;
+    ruleId: string;
+    entityId: string;
+    status: string;
+    failureReason?: string | null;
+}
+export declare function automationSampleDone(rows: ExecutionRow[], scope: { itemId: string; ruleIds: string[]; seen: Set<string> }): { done: ExecutionRow[] | null; finished: number };
+export declare const JOB_QUEUE_NAME: string;
+export declare const AUTOMATION_JOB_NAMES: readonly string[];
+export interface JobQueueLike {
+    pause(): Promise<void>;
+    resume(): Promise<void>;
+    getActiveCount(): Promise<number>;
+    getJobs(types: string[], start: number, end: number, asc: boolean): Promise<Array<{ name: string; remove(): Promise<void> } | undefined>>;
+}
+export declare function pauseJobQueue(queue: JobQueueLike, options: { sleep: (ms: number) => Promise<void>; now: () => number; waitMs?: number }): Promise<{ settled: boolean; active: number }>;
+export declare function releaseJobQueue(queue: JobQueueLike, options?: { pageSize?: number }): Promise<{ removed: number }>;
+export declare function takeSamples(
+    runner: (run: number) => Promise<Sample>,
+    counts: { samples: number; warmup: number },
+): Promise<{ samples: number; warmup: number; ok: number; statuses: Record<string, number>; problems: string[]; times: number[]; stopped: boolean }>;
 export declare function budgetProblems(budgets: unknown): string[];
 export declare function refusalsOf(result: Pick<Attempt, 'ok' | 'samples' | 'statuses' | 'summary' | 'problems'>): string[];
 export declare function knownFindingAt(scenario: ScenarioBudget, shape: string): KnownFinding | null;
