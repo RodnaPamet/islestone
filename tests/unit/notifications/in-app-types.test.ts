@@ -37,6 +37,7 @@ import { PAGE_COMMENT_NOTIFICATION_TITLE, PAGE_COMMENT_NOTIFICATION_TYPE } from 
 import { FILE_HELD_NOTIFICATION_COPY } from '@/app-layer/notifications/file-held';
 import { API_KEY_NOTIFICATION_COPY } from '@/app-layer/notifications/api-key';
 import { AUTOMATION_NOTIFICATION_COPY } from '@/app-layer/notifications/automation';
+import { WEBHOOK_HELD_NOTIFICATION_TITLE, WEBHOOK_HELD_NOTIFICATION_TYPE } from '@/app-layer/notifications/webhook';
 import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
@@ -88,6 +89,7 @@ describe('the in-app type catalogue', () => {
             ...Object.entries(AUTOMATION_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
             // Sub-phase 5.2a: an API key expiring, and one revoked by an admin.
             ...Object.entries(API_KEY_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
+            { type: WEBHOOK_HELD_NOTIFICATION_TYPE, title: WEBHOOK_HELD_NOTIFICATION_TITLE },
         ]);
     });
 

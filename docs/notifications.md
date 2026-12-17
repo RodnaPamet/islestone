@@ -480,6 +480,12 @@ Owner decisions 645, 646 and 649 ([docs/api.md](api.md); ADR 0020). Two bell typ
 - **`API_KEY_EXPIRING`**: to the person whose key expires within seven days, from the daily `api-key-expiry` job (07:40 in `NOTIFICATIONS_TZ`); only keys with an expiry (decision 649), live, in a live workspace; one per key and expiry date (a replaced key's new date reminds again). In the app by default, and in the daily digest (`DAILY`, the default); `IMMEDIATE` is not offered.
 - **`API_KEY_REVOKED`**: to the person whose key an Owner or Admin revoked (`api_keys.manage`), after the revoke's commit, naming the key and the admin who revoked it; never for one's own revoke, a replacement or a member's removal. **In-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270121120200_api_keys`).
 
+## Webhooks (5.2c)
+
+Owner decisions 653 and 656 ([docs/webhooks.md](webhooks.md); ADR 0020 §13). One bell type, added in its own migration (`20270123120000_notification_type_webhook_held`); its writer is `src/app-layer/notifications/webhook.ts` and asks `isInAppTypeEnabled` first.
+
+- **`WEBHOOK_HELD`**: a webhook was put on hold (repeated failures for three days, a refused URL, or its project archived), to the ACTIVE holders of `integrations.manage` (at most 50), since no person owns a webhook. Rung after the commit that holds it, by the delivery, the sweep or the queueing; one row a webhook, hold and person. It names the webhook, its host and why, links to its page in Settings → Webhooks, and never carries the URL's path or query or a payload. **In-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270123120100_webhooks`).
+
 ## Retention (2.7c)
 
 Owner decision 135. The nightly `notification-purge` (03:10 UTC) deletes, per

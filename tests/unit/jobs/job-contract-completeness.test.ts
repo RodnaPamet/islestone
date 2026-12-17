@@ -47,6 +47,8 @@ const EXPECTED_SCHEDULED_JOB_NAMES: readonly string[] = [
     'rich-text-conversion',
     'search-index-rebuild',
     'timesheet-reminder',
+    'webhook-delivery-purge',
+    'webhook-delivery-sweep',
     'work-item-due-notification',
     'work-item-purge',
     'work-item-recurrence',

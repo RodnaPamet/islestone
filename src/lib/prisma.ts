@@ -52,6 +52,12 @@ const EXCLUDED_MODELS = new Set([
     // fill the trail with bookkeeping; the writes it guards are audited by
     // their own usecases.
     'ApiIdempotentRequest',
+    // Webhook deliveries and their attempts (5.2c, put to the owner with the
+    // sub-phase): each delivery's insert, claim, attempt and settle would
+    // write several rows per event and webhook. A webhook's own writes, "Send
+    // again", "Send test", a hold and the purge stay audited by their usecases.
+    'WebhookDelivery',
+    'WebhookDeliveryAttempt',
 ]);
 
 /**

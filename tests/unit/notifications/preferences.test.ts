@@ -64,7 +64,11 @@ describe('preference defaults and types', () => {
             'AUTOMATION_LIMIT_REACHED',
             'AUTOMATION_AUTHOR_LEFT',
             'API_KEY_REVOKED',
+            'WEBHOOK_HELD',
         ]);
+        // A webhook on hold (5.2c) rings its managers in the app alone.
+        expect(PREFERENCE_DEFAULTS.WEBHOOK_HELD).toEqual({ inApp: true, email: 'OFF' });
+        expect(emailChoicesFor('WEBHOOK_HELD')).toEqual(['OFF']);
         // A held file (4.4b) rings the bell alone: the uploader and the admins learn of it in the app.
         expect(PREFERENCE_DEFAULTS.FILE_QUARANTINED).toEqual({ inApp: true, email: 'OFF' });
         expect(PREFERENCE_DEFAULTS.FILE_UNCHECKED).toEqual({ inApp: true, email: 'OFF' });

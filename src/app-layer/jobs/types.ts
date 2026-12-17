@@ -309,6 +309,24 @@ export interface ApiIdempotencyPurgePayload {
     tenantId?: string;
 }
 
+// ─── Webhooks (sub-phase 5.2c; docs/porting/maps/5.2.md, "Jobs") ───
+
+/** One attempt of one webhook delivery (on demand; job id per delivery and attempt time). */
+export interface WebhookDeliveryPayload {
+    tenantId: string;
+    deliveryId: string;
+}
+
+/** The 5-minute sweep: lapsed leases, due deliveries whose job is missing, due holds. */
+export interface WebhookDeliverySweepPayload {
+    tenantId?: string;
+}
+
+/** The nightly purge of deliveries past the log's 30 days (decision 657). */
+export interface WebhookDeliveryPurgePayload {
+    tenantId?: string;
+}
+
 export interface TimesheetReminderPayload {
     tenantId?: string;
 }
@@ -551,6 +569,9 @@ export interface JobPayloadMap {
     'timesheet-reminder': TimesheetReminderPayload;
     'api-key-expiry': ApiKeyExpiryPayload;
     'api-idempotency-purge': ApiIdempotencyPurgePayload;
+    'webhook-delivery': WebhookDeliveryPayload;
+    'webhook-delivery-sweep': WebhookDeliverySweepPayload;
+    'webhook-delivery-purge': WebhookDeliveryPurgePayload;
     'search-index-rebuild': SearchIndexRebuildPayload;
     'rich-text-conversion': RichTextConversionPayload;
     'calendar-sync-dispatch': CalendarSyncDispatchPayload;
@@ -735,6 +756,29 @@ export const JOB_DEFAULTS: Record<JobName, {
         // missed loses nothing (an expired row is taken over by its next use).
         attempts: 2,
         backoff: { type: 'fixed', delay: 300_000 },
+        removeOnComplete: 30,
+        removeOnFail: 100,
+    },
+    'webhook-delivery': {
+        // One attempt each: an attempt's own failure is the delivery's retry
+        // schedule (decision 656), never BullMQ's. A database or queue error
+        // before the claim leaves the row due, and the sweep queues it again.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 1000,
+        removeOnFail: 1000,
+    },
+    'webhook-delivery-sweep': {
+        // The next sweep five minutes later is the retry.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 50,
+        removeOnFail: 100,
+    },
+    'webhook-delivery-purge': {
+        // Each page is committed on its own; a retry deletes what is still past the window.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 60_000 },
         removeOnComplete: 30,
         removeOnFail: 100,
     },

@@ -18,7 +18,9 @@ import {
 } from '@/app-layer/policies/electrical.policies';
 import { fileSettingsAffordances, type FileSettingsAffordances } from '@/app-layer/policies/file.policies';
 import { goalAffordances } from '@/app-layer/policies/goal.policies';
+import { webhookAffordances } from '@/app-layer/policies/webhook.policies';
 import { workloadAffordances } from '@/app-layer/policies/workload.policies';
+import type { WebhookAffordances } from '@/lib/webhooks/types';
 import type { WorkloadAffordances } from '@/lib/workload/types';
 import type { GoalAffordances } from '@/lib/goals/types';
 import { notFound } from 'next/navigation';
@@ -55,6 +57,8 @@ export async function settingsPageAccess(
     electricalDesign: ElectricalDesignSettingsAffordances;
     /** Settings → Equipment library's writes (4.6b, `admin.manage`, decision 413). */
     electricalEquipment: EquipmentLibraryAffordances;
+    /** Settings → Webhooks (5.2c, `integrations.manage`; every write a signed-in person's). */
+    webhooks: WebhookAffordances;
 }> {
     const session = await getSessionOrThrow();
     let ctx;
@@ -93,5 +97,7 @@ export async function settingsPageAccess(
         electricalDesign: electricalDesignSettingsAffordances(ctx),
         // Settings → Equipment library (4.6b): the usecase's own predicate.
         electricalEquipment: equipmentLibraryAffordances(ctx),
+        // Settings → Webhooks (5.2c): the usecases' own predicates.
+        webhooks: webhookAffordances(ctx),
     };
 }

@@ -21,7 +21,7 @@ import type { WorkConfigAffordances } from '@/lib/work-items/types';
 
 import { useLabels, useProjects, useProjectTemplates, useTeams, useWorkItemTypes } from './settings-data';
 
-const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload', 'files', 'electricalDesign', 'electricalEquipment', 'apiKeys'] as const;
+const SECTIONS = ['teams', 'workItemTypes', 'labels', 'projects', 'projectTemplates', 'workingCalendars', 'intake', 'notifications', 'recipientLists', 'calendarSync', 'timeTracking', 'workload', 'files', 'electricalDesign', 'electricalEquipment', 'apiKeys', 'webhooks'] as const;
 type SectionKey = (typeof SECTIONS)[number];
 
 const SECTION_PATH: Record<SectionKey, string> = {
@@ -41,6 +41,7 @@ const SECTION_PATH: Record<SectionKey, string> = {
     electricalDesign: '/settings/electrical-design',
     electricalEquipment: '/settings/electrical-equipment',
     apiKeys: '/settings/api-keys',
+    webhooks: '/settings/webhooks',
 };
 
 export function SettingsOverview({ title, affordances }: { title: string; affordances: WorkConfigAffordances }) {
@@ -70,6 +71,7 @@ export function SettingsOverview({ title, affordances }: { title: string; afford
         electricalDesign: undefined,
         electricalEquipment: undefined,
         apiKeys: undefined,
+        webhooks: undefined,
     };
     const readOnly = !affordances.manageWorkConfig && !affordances.createProject;
     const hasTeam = (counts.teams ?? 0) > 0;

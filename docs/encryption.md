@@ -310,6 +310,16 @@ workspace's DEK, CHECKed to a ciphertext shape; the request's value and body
 are stored only as SHA-256 hashes. The rows live at most 24 hours, so a
 rotation's sweep re-wraps whatever is there and the purge removes the rest.
 
+A webhook's URL and signing secrets (sub-phase 5.2c, decision 655;
+`docs/webhooks.md`) are `Webhook.urlEncrypted`, `signingSecretEncrypted` and
+`previousSigningSecretEncrypted`, and every delivery's body, which holds a
+work item's title, status name and project key (decision 654), is
+`WebhookDelivery.payloadJson`: all in the manifest under the workspace's DEK
+and CHECKed to a ciphertext shape. Only the URL's host is plaintext. A
+rotation's sweep re-wraps them like any manifest field; "Send again" decrypts
+the stored body and sends its bytes unchanged, and the purge removes bodies
+after 30 days.
+
 ### Who a rotation acts as
 
 Owner decision, 2026-11-19, for both rotations

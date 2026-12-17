@@ -192,6 +192,18 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // body), so it is encrypted, CHECKed to a ciphertext shape, never logged
     // or audited, and purged after its expiry.
     ApiIdempotentRequest: ['responseBodyEncrypted'],
+    // Webhooks (sub-phase 5.2c; docs/porting/maps/5.2.md, "Privacy, audit and
+    // encryption"; owner decisions 653 to 655): the URL (its query may hold a
+    // receiver's secret), the signing secret and the secret before the last
+    // "Replace secret". Each CHECKed to a ciphertext shape; the host is
+    // plaintext, for display. A secret is answered only at creation and
+    // replacement.
+    Webhook: ['urlEncrypted', 'signingSecretEncrypted', 'previousSigningSecretEncrypted'],
+    // A delivery's payload (decision 654): it holds a work item's title, the
+    // name of its status and its project's key, read under the webhook's
+    // scope when the delivery is built, kept for the log's 30 days so "Send
+    // again" sends the same bytes, never logged or audited.
+    WebhookDelivery: ['payloadJson'],
 } as const;
 
 /** Set of model names with at least one encrypted field. Fast-path check. */

@@ -222,6 +222,11 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
             'TimeEntrySource',
             'TimesheetStatus',
             'ViewLayout',
+            'WebhookDeliveryCause',
+            'WebhookDeliveryFailure',
+            'WebhookDeliveryStatus',
+            'WebhookHold',
+            'WebhookStatus',
             'WorkItemPriority',
             'WorkItemRelationType',
             'WorkflowStateCategory',
@@ -263,8 +268,10 @@ describeFn('every Prisma enum value exists in its physical Postgres type', () =>
         // CanvasKind 2 (4.6a); NotificationType +4, EmailNotificationType +1,
         // AutomationRuleStatus 4, AutomationRuleHold 3, AutomationActionType 5,
         // AutomationExecutionStatus 7 and AutomationExecutionCause 3 (5.1a);
-        // NotificationType +2 and ApiKeyRevokedReason 4 (5.2a).
-        expect(values).toBe(265);
+        // NotificationType +2 and ApiKeyRevokedReason 4 (5.2a); NotificationType +1,
+        // WebhookStatus 2, WebhookHold 3, WebhookDeliveryStatus 5,
+        // WebhookDeliveryCause 4 and WebhookDeliveryFailure 9 (5.2c).
+        expect(values).toBe(289);
 
         // No `@@map`ed enum: ADR 0006 rule 3. The mapping half is proved with
         // planted inputs below instead.

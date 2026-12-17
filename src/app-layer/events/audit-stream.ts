@@ -20,9 +20,8 @@
  *   3. **HMAC-signed.** Each batch carries an `X-Islestone-Signature:
  *      sha256=<hex>` header computed over the JSON body using the
  *      tenant's HMAC secret (which the schema stores encrypted via the
- *      Epic B field-encryption manifest). The same shape the existing
- *      `verifyHmacSha256` helper expects — tenants can plug it into a
- *      receiver they wrote against any other Islestone webhook.
+ *      Epic B field-encryption manifest). A receiver recomputes the HMAC
+ *      over the body it received and compares the hex text exactly.
  *
  * Privacy + payload shape
  * -----------------------

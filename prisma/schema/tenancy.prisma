@@ -158,6 +158,10 @@ model Tenant {
   apiKeys                         TenantApiKey[]
   apiKeyProjects                  TenantApiKeyProject[]
   apiIdempotentRequests           ApiIdempotentRequest[]
+  // Sub-phase 5.2c: webhooks and their delivery log.
+  webhooks                        Webhook[]
+  webhookDeliveries               WebhookDelivery[]
+  webhookDeliveryAttempts         WebhookDeliveryAttempt[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]

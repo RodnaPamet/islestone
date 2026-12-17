@@ -261,9 +261,18 @@ signed-in paths (not machine callers) that ask `requirePermission` for the
 state's workspace and refuse a state minted for another person
 (`docs/calendar-sync.md`).
 
-Outbound webhooks sign their body with `computeHmacSha256`
-(`src/app-layer/integrations/webhook-crypto.ts`) and build their headers
-with `buildOutboundHeaders` (`src/app-layer/events/webhook-headers.ts`).
+The audit stream signs its batches with `computeHmacSha256`
+(`src/app-layer/integrations/webhook-crypto.ts`, which holds the signer
+alone since issue #216: its unused verifiers decoded both signatures
+before comparing them, so one spelled another way verified too, and were
+removed; a verifier compares a signature as text in its one spelling) and builds its headers with
+`buildOutboundHeaders` (`src/app-layer/events/webhook-headers.ts`).
+Webhook deliveries (5.2c, `docs/webhooks.md`) are signed by Standard
+Webhooks through `src/lib/webhooks/standard-signature.ts`, the same
+construction the inbound Svix check verifies, and every attempt is posted
+by `src/app-layer/events/webhook-send.ts` through `safeFetch`, an SSRF
+sink row: https only, the address resolved and checked on every attempt,
+no redirect.
 
 ## Secret detection
 

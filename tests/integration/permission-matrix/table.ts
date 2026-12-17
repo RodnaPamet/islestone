@@ -207,7 +207,9 @@ export type FixtureName =
     | 'freshRule'
     | 'freshExecution'
     | 'ownApiKey'
-    | 'othersApiKey';
+    | 'othersApiKey'
+    | 'freshWebhook'
+    | 'failedDelivery';
 
 /** The matrix's route roots: one integration file each (map part 3, "Shape"). */
 export type MatrixRoot = 'work-items' | 'reviews' | 'projects' | 'configuration' | 'intake' | 'notifications' | 'admin-security' | 'time' | 'workload' | 'analytics' | 'pages' | 'checklists' | 'automations';
@@ -1356,6 +1358,27 @@ export const MATRIX: Readonly<Record<MatrixRoot, readonly MatrixRow[]>> = {
             route: 'automation-settings/route.ts', method: 'PUT', key: 'automations.manage', subject: "the workspace's execution limits lowered",
             body: () => ({ workspaceHourlyLimit: 4000, ruleHourlyLimit: 400 }), expect: ADMIN,
         },
+        // Sub-phase 5.2c: webhooks under integrations.manage (Owners and Admins), every write a person's.
+        { route: 'webhooks/route.ts', method: 'GET', key: 'integrations.manage', subject: "the workspace's webhooks", fixture: 'freshWebhook', reveals: (s) => s.webhookId!, expect: ADMIN },
+        {
+            route: 'webhooks/route.ts', method: 'POST', key: 'integrations.manage', subject: 'a new webhook',
+            body: (s) => ({ name: `Hook ${s.seq}`, url: 'https://hooks.example.com/new', eventNames: ['WORK_ITEM_CREATED'] }), expect: ADMIN,
+        },
+        { route: 'webhooks/[webhookId]/route.ts', method: 'GET', key: 'integrations.manage', subject: 'a webhook', fixture: 'freshWebhook', expect: ADMIN },
+        {
+            route: 'webhooks/[webhookId]/route.ts', method: 'PATCH', key: 'integrations.manage', subject: "a webhook's name", fixture: 'freshWebhook',
+            ifMatch: (s) => s.version!, body: (s) => ({ name: `Renamed ${s.seq}` }), expect: ADMIN,
+        },
+        { route: 'webhooks/[webhookId]/route.ts', method: 'DELETE', key: 'integrations.manage', subject: 'a webhook deleted', fixture: 'freshWebhook', expect: ADMIN },
+        { route: 'webhooks/[webhookId]/secret/route.ts', method: 'POST', key: 'integrations.manage', subject: "a webhook's signing secret replaced", fixture: 'freshWebhook', body: () => ({}), expect: ADMIN },
+        { route: 'webhooks/[webhookId]/test/route.ts', method: 'POST', key: 'integrations.manage', subject: 'a test sent to a webhook', fixture: 'freshWebhook', body: () => ({}), expect: ADMIN },
+        { route: 'webhooks/[webhookId]/deliveries/route.ts', method: 'GET', key: 'integrations.manage', subject: "a webhook's delivery log", fixture: 'failedDelivery', reveals: (s) => s.deliveryId!, expect: ADMIN },
+        {
+            route: 'webhooks/[webhookId]/send-again/route.ts', method: 'POST', key: 'integrations.manage', subject: "a webhook's failed deliveries sent again", fixture: 'failedDelivery',
+            body: () => ({ from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date(Date.now() + 60_000).toISOString() }), expect: ADMIN,
+        },
+        { route: 'webhook-deliveries/[deliveryId]/route.ts', method: 'GET', key: 'integrations.manage', subject: 'a delivery', fixture: 'failedDelivery', expect: ADMIN },
+        { route: 'webhook-deliveries/[deliveryId]/send-again/route.ts', method: 'POST', key: 'integrations.manage', subject: 'a delivery sent again', fixture: 'failedDelivery', body: () => ({}), expect: ADMIN },
     ],
 };
 

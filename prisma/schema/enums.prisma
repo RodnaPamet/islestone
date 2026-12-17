@@ -167,6 +167,10 @@ enum NotificationType {
   /// Sub-phase 5.2a: a holder of `api_keys.manage` revoked one of your API
   /// keys; its name, never the key.
   API_KEY_REVOKED
+  /// Sub-phase 5.2c: a webhook was put on hold (decision 656: only failing
+  /// for 3 days with at least 20 deliveries; or its URL refused, or its
+  /// project archived): bell only, to the holders of `integrations.manage`.
+  WEBHOOK_HELD
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -712,4 +716,53 @@ enum ApiKeyRevokedReason {
   BY_ADMIN
   MEMBER_REMOVED
   REPLACED
+}
+
+/// A webhook On or Off (5.2c; the UI's On and Off; decision 653).
+enum WebhookStatus {
+  ENABLED
+  DISABLED
+}
+
+/// Why a webhook is on hold (5.2c; decision 656): its deliveries only failed
+/// for 3 days, at least 20 of them; its project was archived; or its URL was
+/// refused (a private address, at an attempt). Turning it On clears it.
+enum WebhookHold {
+  REPEATED_FAILURES
+  PROJECT_ARCHIVED
+  URL_REFUSED
+}
+
+/// Why a delivery was made (5.2c): an event the webhook listens to, an
+/// automation's "Call webhook" action (5.1d, decision 659), "Send test", or
+/// "Send again" (decision 658).
+enum WebhookDeliveryCause {
+  EVENT
+  AUTOMATION
+  TEST
+  SENT_AGAIN
+}
+
+/// Where a delivery is (5.2c): waiting for its next attempt, being sent (a
+/// lease), received with a 2xx, failed for good, or cancelled before it was
+/// sent (its webhook turned Off, held or deleted).
+enum WebhookDeliveryStatus {
+  PENDING
+  SENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+/// How an attempt or a delivery failed (5.2c; decision 656).
+enum WebhookDeliveryFailure {
+  URL_REFUSED
+  REDIRECT_REFUSED
+  TIMED_OUT
+  CONNECTION_FAILED
+  HTTP_STATUS
+  ATTEMPTS_EXHAUSTED
+  WEBHOOK_OFF
+  WEBHOOK_HELD
+  WEBHOOK_DELETED
 }

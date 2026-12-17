@@ -63,6 +63,7 @@ export const PREFERENCE_TYPES = [
     'AUTOMATION_AUTHOR_LEFT',
     'API_KEY_EXPIRING',
     'API_KEY_REVOKED',
+    'WEBHOOK_HELD',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -108,7 +109,8 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * `20270111120200_attachment_search`); from 5.1a the three bells about rules
  * themselves (decisions 622, 623 and 631; migration
  * `20270120120500_automations`); from 5.2a a key someone else revoked
- * (migration `20270121120200_api_keys`).
+ * (migration `20270121120200_api_keys`); from 5.2c a webhook on hold
+ * (migration `20270123120100_webhooks`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',
@@ -119,6 +121,7 @@ export const IN_APP_ONLY_TYPES = [
     'AUTOMATION_LIMIT_REACHED',
     'AUTOMATION_AUTHOR_LEFT',
     'API_KEY_REVOKED',
+    'WEBHOOK_HELD',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
@@ -215,6 +218,8 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     // 5.2a: a key that expires in 7 days, by email in the daily digest by default; a key revoked by an admin, the bell only.
     API_KEY_EXPIRING: { inApp: true, email: 'DAILY' },
     API_KEY_REVOKED: { inApp: true, email: 'OFF' },
+    // 5.2c (decision 656): a webhook put on hold, to holders of `integrations.manage`, in the bell only.
+    WEBHOOK_HELD: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

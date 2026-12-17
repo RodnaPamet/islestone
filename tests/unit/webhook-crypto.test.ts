@@ -1,16 +1,14 @@
 /**
- * Webhook crypto — HMAC-SHA256 verification and GitHub-style signatures.
+ * Webhook crypto — HMAC-SHA256 signing.
  *
  * Copied from inflect-compliance `tests/integration/webhook.test.ts` at
  * 5528464fc54a8681956f3b9ce23ca9c075f0420e. It needs no database, so it is a
  * unit test here. The signature-header extraction cases return with
- * `extractSignature` in sub-phase 5.3.
+ * `extractSignature` in sub-phase 5.3; the verification cases went with the
+ * verifiers in 5.2c (issue #216: nothing called them, and they accepted more
+ * than one spelling of a signature).
  */
-import {
-    computeHmacSha256,
-    verifyHmacSha256,
-    verifyGitHubSignature,
-} from '@/app-layer/integrations/webhook-crypto';
+import { computeHmacSha256 } from '@/app-layer/integrations/webhook-crypto';
 
 describe('Webhook Crypto', () => {
     const secret = 'test-webhook-secret-12345'; // pragma: allowlist secret — test-only HMAC key
@@ -45,63 +43,6 @@ describe('Webhook Crypto', () => {
             const sig1 = computeHmacSha256(payload, 'secret-a');
             const sig2 = computeHmacSha256(payload, 'secret-b');
             expect(sig1).not.toBe(sig2);
-        });
-    });
-
-    // ── Verification ──
-
-    describe('verifyHmacSha256', () => {
-        it('accepts valid signature', () => {
-            const sig = computeHmacSha256(payload, secret, 'hex');
-            expect(verifyHmacSha256(payload, sig, secret, 'hex')).toBe(true);
-        });
-
-        it('rejects wrong signature', () => {
-            expect(verifyHmacSha256(payload, 'deadbeef'.repeat(8), secret, 'hex')).toBe(false);
-        });
-
-        it('rejects tampered payload', () => {
-            const sig = computeHmacSha256(payload, secret, 'hex');
-            expect(verifyHmacSha256(payload + 'x', sig, secret, 'hex')).toBe(false);
-        });
-
-        it('rejects wrong secret', () => {
-            const sig = computeHmacSha256(payload, secret, 'hex');
-            expect(verifyHmacSha256(payload, sig, 'wrong-secret', 'hex')).toBe(false);
-        });
-
-        it('rejects empty inputs', () => {
-            expect(verifyHmacSha256('', 'sig', secret)).toBe(false);
-            expect(verifyHmacSha256(payload, '', secret)).toBe(false);
-            expect(verifyHmacSha256(payload, 'sig', '')).toBe(false);
-        });
-
-        it('rejects mismatched length signatures', () => {
-            expect(verifyHmacSha256(payload, 'short', secret)).toBe(false);
-        });
-    });
-
-    // ── GitHub Signature ──
-
-    describe('verifyGitHubSignature', () => {
-        it('accepts valid sha256= prefixed signature', () => {
-            const hmac = computeHmacSha256(payload, secret, 'hex');
-            const header = `sha256=${hmac}`;
-
-            expect(verifyGitHubSignature(payload, header, secret)).toBe(true);
-        });
-
-        it('rejects signature without sha256= prefix', () => {
-            const hmac = computeHmacSha256(payload, secret, 'hex');
-            expect(verifyGitHubSignature(payload, hmac, secret)).toBe(false);
-        });
-
-        it('rejects invalid signature', () => {
-            expect(verifyGitHubSignature(payload, 'sha256=invalid', secret)).toBe(false);
-        });
-
-        it('rejects empty header', () => {
-            expect(verifyGitHubSignature(payload, '', secret)).toBe(false);
         });
     });
 });

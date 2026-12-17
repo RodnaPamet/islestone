@@ -8,6 +8,9 @@
  *   (3.3b, owner decision 2026-11-26).
  * - `ApiIdempotentRequest`: the public API's idempotency bookkeeping (5.2b,
  *   owner decision 681).
+ * - `WebhookDelivery`, `WebhookDeliveryAttempt`: the webhook engine's
+ *   bookkeeping of each delivery and attempt (5.2c, built as the option put
+ *   to the owner with the sub-phase; the webhook's own acts stay audited).
  *
  * The guard holds the set to exactly these, so a new exclusion fails here
  * until it is decided and listed.
@@ -18,7 +21,7 @@ import * as path from 'node:path';
 import { codeOf } from '../helpers/source-blocks';
 
 const PRISMA_FILE = path.resolve(__dirname, '../../src/lib/prisma.ts');
-const DECIDED = ['AuditLog', 'CalendarSyncedEvent', 'ApiIdempotentRequest'];
+const DECIDED = ['AuditLog', 'CalendarSyncedEvent', 'ApiIdempotentRequest', 'WebhookDelivery', 'WebhookDeliveryAttempt'];
 
 /** The string entries of the `EXCLUDED_MODELS` set literal, or null when there is no such literal. */
 export function excludedModels(source: string): string[] | null {

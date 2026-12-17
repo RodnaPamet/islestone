@@ -21,6 +21,7 @@
 import { buildTenantSystemJobContext } from '../context-system';
 import { dispatchAutomationEvent, dispatchChainedRule, type DispatchResult, type RunOutcome } from '../automation/engine';
 import { logEvent } from '../events/audit';
+import { queueWebhookDeliveriesForEvent } from '../usecases/webhook-delivery';
 import { AutomationExecutionRepository, AutomationUsageRepository } from '../repositories/AutomationExecutionRepository';
 import type { AutomationEventDispatchPayload, AutomationRuleChainDispatchPayload } from './types';
 import { runInTenantContext } from '@/lib/db-context';
@@ -42,8 +43,18 @@ const PURGE_PAGE = 1_000;
 /** At most this many purge pages per workspace and run. */
 const PURGE_PAGES_PER_RUN = 100;
 
+/**
+ * One committed event: the workspace's rules on it, then (5.2c) its webhook
+ * deliveries, each idempotent by its key, so a retried job writes nothing
+ * twice. A rule's "Run again" or "Run now" names one rule and queues no
+ * delivery (`queueWebhookDeliveriesForEvent`).
+ */
 export async function processAutomationEventDispatch(payload: AutomationEventDispatchPayload): Promise<DispatchResult> {
-    return runJob('automation-event-dispatch', () => dispatchAutomationEvent(payload));
+    return runJob('automation-event-dispatch', async () => {
+        const result = await dispatchAutomationEvent(payload);
+        await queueWebhookDeliveriesForEvent(payload);
+        return result;
+    });
 }
 
 export async function processAutomationRuleChainDispatch(payload: AutomationRuleChainDispatchPayload): Promise<RunOutcome | null> {

@@ -1620,6 +1620,45 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'api_keys.create',
         note: '"Replace key": one\'s own live key; the old one expires 24 hours later (decision 649).',
     },
+    // ── Webhooks (sub-phase 5.2c; docs/webhooks.md) ──────────────────
+    // integrations.manage on every route; every write is a person's act (the
+    // usecase refuses an API key, an agent, a job and the system user).
+    {
+        path: new RegExp(`^${T}\\/webhooks$`),
+        methods: ['GET', 'POST'],
+        permission: 'integrations.manage',
+        note: "The workspace's webhooks, and add one (its signing secret answered once).",
+    },
+    {
+        path: new RegExp(`^${T}\\/webhooks\\/[^\\/]+$`),
+        methods: ['GET', 'PATCH', 'DELETE'],
+        permission: 'integrations.manage',
+        note: 'One webhook: read with its URL, change on its version (If-Match), delete.',
+    },
+    {
+        path: new RegExp(`^${T}\\/webhooks\\/[^\\/]+\\/(secret|test|send-again)$`),
+        methods: ['POST'],
+        permission: 'integrations.manage',
+        note: '"Replace secret", "Send test", and "Send again" for the failed deliveries in a window.',
+    },
+    {
+        path: new RegExp(`^${T}\\/webhooks\\/[^\\/]+\\/deliveries$`),
+        methods: ['GET'],
+        permission: 'integrations.manage',
+        note: "A webhook's delivery log (30 days, never a response body).",
+    },
+    {
+        path: new RegExp(`^${T}\\/webhook-deliveries\\/[^\\/]+$`),
+        methods: ['GET'],
+        permission: 'integrations.manage',
+        note: 'One delivery with its attempts and payload.',
+    },
+    {
+        path: new RegExp(`^${T}\\/webhook-deliveries\\/[^\\/]+\\/send-again$`),
+        methods: ['POST'],
+        permission: 'integrations.manage',
+        note: '"Send again" for one delivery: the same id and payload, a fresh signature.',
+    },
     // ── Dashboards (sub-phase 3.6d; owner decisions 326 to 329) ──────
     // analytics.view on every route; the usecase asks analytics.share for a shared
     // dashboard and admits only its creator to change one (audited when refused).
