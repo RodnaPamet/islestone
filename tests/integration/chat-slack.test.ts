@@ -47,6 +47,7 @@ import { getPermissionsForRole } from '@/lib/permissions';
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
+import { startStatementCounter, type StatementCounter } from '../helpers/statement-counter';
 import { makeRequestContext } from '../helpers/make-context';
 import { seedWorkWorld, type WorkWorld } from '../helpers/work-fixture';
 
@@ -97,6 +98,9 @@ describeFn('Slack, end to end against a fake Slack', () => {
         refuseCalls: false,
     };
     let keys: { publicJwk: Record<string, unknown>; privateKey: CryptoKey };
+    /** Statements counted from an act's start to Slack's `views.open` (owner decision 783). */
+    let counter: StatementCounter | null = null;
+    const statementsAtViewsOpen: Array<readonly string[]> = [];
 
     const ctxOf = (side: Side, who: Who): RequestContext =>
         makeRequestContext(roles[who], { tenantId: side.tenantId, tenantSlug: side.slug, userId: side.users[who], appPermissions: getPermissionsForRole(roles[who]), requestId: `chat-${who}-${Math.random()}` });
@@ -141,6 +145,7 @@ describeFn('Slack, end to end against a fake Slack', () => {
                 case 'openid.connect.token':
                     return json({ ok: true, id_token: await idToken(slack.oidcNonce, slack.signedInUser, slack.signedInTeam) });
                 case 'views.open':
+                    if (counter) statementsAtViewsOpen.push([...counter.statements]);
                     return json({ ok: true, view: { id: 'V1' } });
                 case 'chat.getPermalink':
                     return json({ ok: true, permalink: 'https://acme.slack.com/archives/C0CHAN1/p1700000000000100' });
@@ -410,6 +415,30 @@ describeFn('Slack, end to end against a fake Slack', () => {
         expect(JSON.stringify(created.metadataJson ?? created.detailsJson)).toContain('slack');
         const identity = await prisma.chatIdentity.findFirstOrThrow({ where: { userId: a.users.MEG } });
         expect(identity.lastActedAt).not.toBeNull();
+    });
+
+    it('the form opens after at most four statements, from the message menu and from /islestone new (rule 30, decision 783)', async () => {
+        const post = await interactions();
+        const command = await commands();
+        // Warm the process's caches (the workspace's key, the client's first connection), as every act after the first finds them.
+        await post(signedRequest('/api/chat/slack/interactions', shortcutBody('UMEG01', 'warm')), undefined as never);
+        statementsAtViewsOpen.length = 0;
+        counter = startStatementCounter();
+        try {
+            await post(signedRequest('/api/chat/slack/interactions', shortcutBody('UMEG01', 'Pump broken <@UANA01>')), undefined as never);
+            counter.reset();
+            const slash = new URLSearchParams({ command: '/islestone', text: 'new Valve leaks', team_id: TEAM, user_id: 'UMEG01', channel_id: 'C0CHAN1', trigger_id: `trigger-${Math.random()}`, response_url: 'https://hooks.slack.com/commands/TACME01/1/abc' }).toString();
+            const res = await command(signedRequest('/api/chat/slack/commands', slash), undefined as never);
+            expect(res.status).toBe(200);
+        } finally {
+            counter.stop();
+            counter = null;
+        }
+        expect(statementsAtViewsOpen).toHaveLength(2);
+        for (const before of statementsAtViewsOpen) {
+            // The connection with its workspace, token, link and member; the tenant transaction's set_config; the projects; the types.
+            expect(before.length).toBeLessThanOrEqual(4);
+        }
     });
 
     it('the submit refuses what the member may not do, beside the field, and creates nothing', async () => {

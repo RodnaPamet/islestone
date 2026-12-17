@@ -117,6 +117,21 @@ extension would:
 interpolated table outside the sweeps; the conversion names its tables
 literally.
 
+## Raw reads
+
+A raw read selects a manifest column as it is stored, and the extension does
+not decrypt it. One reader does that on purpose: **a Slack act's read**
+(sub-phase 5.4a, owner decision 783; `ChatRepository.slackActorOf`), which
+reads the connection, its workspace, the link and the member in one statement
+before the workspace is known, the bot token among them. Its caller decrypts
+the token with `tenantFieldDecrypter` (`src/lib/security/tenant-field-encryption.ts`)
+exactly as the extension's read path does: a `v2:` value under the
+workspace's current DEK, falling back to the previous one while a DEK rotation
+is in flight, a `v1:` value under the global key. Anything else, a value
+neither key opens, or a DEK that cannot be resolved is a thrown error, never
+the ciphertext handed on; the act is then answered as if the workspace were
+not connected.
+
 ## `User.email` and `User.emailHash`
 
 A ciphertext cannot be matched: AES-GCM with a random IV encrypts the same

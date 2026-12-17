@@ -13,10 +13,14 @@
  *     `chat-preview`, `app_uninstalled` and `tokens_revoked` as `chat-event`.
  *   - **A person's act** (the shortcut, the modal's submit, `/islestone`, the
  *     project options) runs as the member the Slack user linked, re-read on
- *     the act (`resolveMemberContext`: ACTIVE, the act's keys; a Guest holds
+ *     the act (by `resolveMemberContext`'s rule: ACTIVE, the act's keys; a Guest holds
  *     none, decision 204), with `ctx.chatAct` so every audit entry it writes
  *     carries `via: 'slack'` and the connection and link ids. A Slack user
  *     with no link is asked to link and nothing else happens.
+ *   - **The act's reads** (owner decision 783): the connection, its
+ *     workspace, the link and the member in one statement, then the form's
+ *     choices in one tenant transaction, at most four statements before
+ *     `views.open`.
  *   - **Create** goes through `createWorkItemInTx` in the project's create
  *     queue, refused after a 1.5-second wait rather than answered late (rule
  *     30); the description is the modal's text as a plain string, recording
@@ -29,6 +33,8 @@
  * Nothing from a payload reaches a log line, an audit entry or a metric but
  * ids, codes and statuses (rule 24). Written fresh for Islestone.
  */
+import type { MembershipStatus, Role } from '@prisma/client';
+
 import { logEvent } from '../events/audit';
 import { IntegrationAuthError } from '../integrations/http-errors';
 import {
@@ -48,7 +54,7 @@ import { ProjectRepository } from '../repositories/ProjectRepository';
 import { WorkItemTypeRepository } from '../repositories/WorkItemTypeRepository';
 import { WorkItemLinkRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
-import { resolveMemberContext } from '../context-system';
+import { memberContextFromMembership, resolveMemberContext } from '../context-system';
 import { enqueueCalendarSync } from './calendar-sync-enqueue';
 import { chatJobId, stopOnRefusedCredential } from './chat-connection';
 import { FIELD_HIDDEN, FIELD_SET_UNMET } from './field-set';
@@ -83,6 +89,7 @@ import { recordChatAct, recordChatReceived } from '@/lib/observability/metrics';
 import { logger } from '@/lib/observability/logger';
 import { getRedis } from '@/lib/redis';
 import { hasPermission } from '@/lib/security/permission-key';
+import { tenantFieldDecrypter } from '@/lib/security/tenant-field-encryption';
 
 /** A create waits at most this long for the project's create queue before answering "busy" (rule 30). */
 export const CHAT_CREATE_QUEUE_WAIT_MS = 1500;
@@ -211,28 +218,44 @@ type ActorResolution =
     | { kind: 'not_active'; connection: ResolvedChatConnection }
     | { kind: 'unknown' };
 
-/** The Slack user's link and member, re-read on the act (rule 7), and the connection's token. */
+/**
+ * The Slack user's link and member, re-read on the act (rule 7), and the
+ * connection's token, in ONE statement (owner decision 783: with the form's
+ * choices, at most four statements before `views.open`): the connection, its
+ * workspace, the link and the member under `webhook-ingest`
+ * (`ChatRepository.slackActorOf`), the member resolved by the rule
+ * `resolveMemberContext` applies (`memberContextFromMembership`), and the
+ * token decrypted with the workspace's key only for a member.
+ */
 async function resolveSlackActor(teamId: string, providerUserId: string, job: string): Promise<ActorResolution> {
-    const connection = await resolveSlackConnection(teamId);
-    if (!connection) return { kind: 'unknown' };
-    const scope = { tenantId: connection.tenantId };
-    const { identity, token } = await runInTenantJobContext({ tenantId: connection.tenantId, source: job }, async (db) => {
-        const [identity, token] = await Promise.all([
-            ChatRepository.identityOfProviderUser(db, scope, connection.connectionId, providerUserId),
-            ChatRepository.tokenOf(db, scope, connection.connectionId),
-        ]);
-        return { identity, token };
-    });
-    if (!token) return { kind: 'unknown' };
-    if (!identity) return { kind: 'not_linked', connection };
-    const member = await resolveMemberContext({ tenantId: connection.tenantId, userId: identity.userId, job, discriminator: identity.id });
-    if (!member) return { kind: 'not_active', connection };
+    const row = await runWithoutRls({ reason: 'webhook-ingest' }, (db) => ChatRepository.slackActorOf(db, teamId, providerUserId));
+    if (!row || row.state !== 'CONNECTED' || row.tenantDeletedAt || !row.tokenEncrypted) return { kind: 'unknown' };
+    const connection: ResolvedChatConnection = { tenantId: row.tenantId, tenantSlug: row.tenantSlug, connectionId: row.connectionId };
+    if (!row.identityId || !row.userId) return { kind: 'not_linked', connection };
+    const resolved = memberContextFromMembership(
+        row.memberRole && row.memberStatus
+            ? {
+                  role: row.memberRole as Role,
+                  status: row.memberStatus as MembershipStatus,
+                  customRole: row.customRoleId && row.customRoleBaseRole ? { baseRole: row.customRoleBaseRole as Role, grantsJson: row.customRoleGrantsJson } : null,
+              }
+            : null,
+        { tenantId: row.tenantId, userId: row.userId, job, discriminator: row.identityId, tenantSlug: row.tenantSlug },
+    );
+    if (!resolved.ok) return { kind: 'not_active', connection };
+    let token: string;
+    try {
+        token = (await tenantFieldDecrypter(row.tenantId))(row.tokenEncrypted);
+    } catch (err) {
+        logger.warn('slack token could not be read', { component: 'chat', tenantId: row.tenantId, error: err instanceof Error ? err.name : 'unknown' });
+        return { kind: 'unknown' };
+    }
     return {
         kind: 'member',
         connection,
         token,
-        identityId: identity.id,
-        ctx: { ...member, tenantSlug: member.tenantSlug ?? connection.tenantSlug, chatAct: { provider: 'slack', connectionId: connection.connectionId, identityId: identity.id } },
+        identityId: row.identityId,
+        ctx: { ...resolved.ctx, chatAct: { provider: 'slack', connectionId: row.connectionId, identityId: row.identityId } },
     };
 }
 

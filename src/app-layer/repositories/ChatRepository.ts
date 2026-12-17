@@ -1,9 +1,11 @@
 /**
  * The chat tables' one module of queries (sub-phase 5.4a; ADR 0022):
  * `ChatConnection` and `ChatIdentity`. Every tenant read and write filters by
- * `tenantId`; the one global read, a connection by its Slack team, runs only
- * under `runWithoutRls({ reason: 'webhook-ingest' })` from the receivers and
- * never selects the token. The bot token is read only by `tokenOf`.
+ * `tenantId`; the two global reads, a connection by its Slack team and a
+ * Slack act's connection, link and member (`slackActorOf`), run only under
+ * `runWithoutRls({ reason: 'webhook-ingest' })` from the receivers. The bot
+ * token is read only by `tokenOf` and `slackActorOf`, which hands the stored
+ * ciphertext to its caller to decrypt with the workspace's key.
  *
  * Written fresh for Islestone.
  */
@@ -13,6 +15,23 @@ import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
 
 type Ctx = Pick<RequestContext, 'tenantId'>;
+
+/** {@link ChatRepository.slackActorOf}'s row: enums as text, the token as stored. */
+export interface SlackActorRow {
+    connectionId: string;
+    tenantId: string;
+    state: string;
+    tokenEncrypted: string | null;
+    tenantSlug: string;
+    tenantDeletedAt: Date | null;
+    identityId: string | null;
+    userId: string | null;
+    memberRole: string | null;
+    memberStatus: string | null;
+    customRoleId: string | null;
+    customRoleBaseRole: string | null;
+    customRoleGrantsJson: unknown;
+}
 
 /** At most this many connections of one provider a workspace (the map's "The switches and the gate"). */
 export const CHAT_CONNECTIONS_PER_PROVIDER = 5;
@@ -72,6 +91,35 @@ export class ChatRepository {
             where: { provider_providerWorkspaceId: { provider, providerWorkspaceId } },
             select: { id: true, tenantId: true, state: true, tenant: { select: { slug: true, deletedAt: true } } },
         });
+    }
+
+    /**
+     * A Slack act's whole read, in ONE statement before the workspace is known
+     * (owner decision 783: the reads before `views.open` are at most four), under
+     * `webhook-ingest`: the connection a Slack team names with its workspace's
+     * slug and liveness, its bot token as stored (decrypted by the caller with
+     * `tenantFieldDecrypter`, since a raw read is invisible to the extension),
+     * and the Slack user's link with its member's role, status and custom role,
+     * exactly the columns `resolveMemberContext` reads. The link's columns are
+     * NULL for a Slack user with no link, the member's for a link whose
+     * membership is gone.
+     */
+    static async slackActorOf(db: PrismaTx, providerWorkspaceId: string, providerUserId: string): Promise<SlackActorRow | null> {
+        const rows = await db.$queryRaw<SlackActorRow[]>`
+            SELECT c."id" AS "connectionId", c."tenantId", c."state"::text AS "state", c."tokenEncrypted",
+                   t."slug" AS "tenantSlug", t."deletedAt" AS "tenantDeletedAt",
+                   i."id" AS "identityId", i."userId",
+                   m."role"::text AS "memberRole", m."status"::text AS "memberStatus",
+                   r."id" AS "customRoleId", r."baseRole"::text AS "customRoleBaseRole", r."grantsJson" AS "customRoleGrantsJson"
+              FROM "ChatConnection" c
+              JOIN "Tenant" t ON t."id" = c."tenantId"
+              LEFT JOIN "ChatIdentity" i
+                     ON i."connectionId" = c."id" AND i."tenantId" = c."tenantId" AND i."providerUserId" = ${providerUserId}
+              LEFT JOIN "TenantMembership" m ON m."tenantId" = i."tenantId" AND m."userId" = i."userId"
+              LEFT JOIN "TenantCustomRole" r ON r."id" = m."customRoleId"
+             WHERE c."provider" = 'SLACK'::"ChatProvider" AND c."providerWorkspaceId" = ${providerWorkspaceId}
+             LIMIT 1`;
+        return rows[0] ?? null;
     }
 
     /** The decrypted bot token of a CONNECTED connection, or null. */

@@ -67,13 +67,15 @@ once (`CHAT_CONNECTION_STOPPED`, in-app only).
 (which revokes it), then deletes the links and the row in one transaction,
 audited `CHAT_DISCONNECTED` and `CHAT_TORN_DOWN` (rule 25). A credential Slack
 no longer honours means the app is already gone: the teardown finishes
-locally. A throttle or an outage retries; the connection waits in
-`DISCONNECTING`.
+locally. A throttle or an outage retries, five attempts in all; a teardown
+that fails five times leaves the connection in `DISCONNECTING` with no button,
+and nothing queues it again (decision 782).
 
 ## Linking your Slack account
 
 A member links their own Slack account on "Your chat accounts"
-(`/t/<slug>/account/chat`, reached from Inbox → Notification preferences;
+(`/t/<slug>/account/chat`, reached from Inbox → Notification preferences, its
+one entry point until 5.4b gives the page a second use, decision 787;
 `work_items.view`, a signed-in person past the workspace's MFA gate; a Guest
 links nothing, decision 204). "Link" (`POST /chat/identities/link`) answers
 Sign in with Slack's URL (OpenID Connect, scopes `openid profile`, the
@@ -130,7 +132,7 @@ seconds (`src/app-layer/usecases/chat-slack.ts`).
 ## Acts from Slack
 
 Every act runs as the member the Slack user linked, re-read on the act
-(`resolveMemberContext`: ACTIVE, the act's keys), with `ctx.chatAct`, so every
+(`resolveMemberContext`'s rule: ACTIVE, the act's keys), with `ctx.chatAct`, so every
 audit entry it writes carries `via: 'slack'`, `chatConnectionId` and
 `chatIdentityId` (`withChatActStamp` in `src/app-layer/events/audit.ts`). A
 refusal is answered in Slack with one sentence and audited `AUTHZ_DENIED`
@@ -143,7 +145,12 @@ message's menu: the member's link, their keys (`work_items.create` and
 types, and the message's mentions as display names (`users.info`, at most
 ten, within 800 ms), then `views.open` with the form (project, type, title as
 the message's first line, description as the message, and a sentence that it
-links back). More than 100 projects use Slack's external select, answered by
+links back). The reads before `views.open` are four statements
+(decision 783): the connection, its workspace, the stored token, the link and
+the member in one read under `webhook-ingest` (`ChatRepository.slackActorOf`,
+the token decrypted with the workspace's key by `tenantFieldDecrypter`), then
+the form's choices in one tenant transaction (its `set_config`, the projects,
+the types); `tests/integration/chat-slack.test.ts` counts them. More than 100 projects use Slack's external select, answered by
 `/options`. `/islestone new <title>` opens the same form with the title.
 On submit, the item is created through `createWorkItemInTx` in the project's
 create queue, refused with "Islestone is busy" after a 1.5-second wait
@@ -165,7 +172,7 @@ connection's own workspace, at most five, posted in a conversation (never
 while typed in the composer), is queued as `chat-preview`. The job builds the
 previews for the poster's linked membership: ACTIVE with `work_items.view`,
 in a channel `conversations.info` confirms is the organisation's own (a shared,
-pending or undescribed channel gets none), each item live and visible to
+pending or undescribed channel, and a direct message, get none: decision 786), each item live and visible to
 them. A preview shows the key, title, status name, assignee's name, due date,
 project key and a link, never a description, comment, field value or label
 (`itemPreviewBlocks`). A poster with no link gets Slack's own prompt to link,
