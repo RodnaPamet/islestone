@@ -154,7 +154,7 @@ describe('downloadFromSource: the media hop', () => {
     it('follows one redirect to the media origin without the credential and streams the bytes', async () => {
         const { http } = await load();
         transport = async (url) =>
-            url.startsWith(MEDIA) ? new Response('hello', { status: 200 }) : new Response(null, { status: 303, headers: { location: `${MEDIA}/file/1/binary?token=t` } });
+            new URL(url).origin === MEDIA ? new Response('hello', { status: 200 }) : new Response(null, { status: 303, headers: { location: `${MEDIA}/file/1/binary?token=t` } });
         const file = target();
         expect(await http.downloadFromSource(`${SITE}/rest/api/3/attachment/content/1`, { Authorization: 'Basic abc' }, file, 100n)).toBe(5n);
         expect(fs.readFileSync(file, 'utf8')).toBe('hello');
@@ -173,7 +173,7 @@ describe('downloadFromSource: the media hop', () => {
             expect(fs.existsSync(file)).toBe(false);
         }
         expect(sent.some((s) => s.url.includes('169.254.169.254') || s.url.includes('evil.test'))).toBe(false);
-        transport = async (url) => new Response(null, { status: 302, headers: { location: url.startsWith(MEDIA) ? `${MEDIA}/second` : `${MEDIA}/first` } });
+        transport = async (url) => new Response(null, { status: 302, headers: { location: new URL(url).origin === MEDIA ? `${MEDIA}/second` : `${MEDIA}/first` } });
         await expect(http.downloadFromSource(`${SITE}/a/1`, {}, target(), 100n)).rejects.toMatchObject({ code: 'REDIRECT_REFUSED' });
     });
 
