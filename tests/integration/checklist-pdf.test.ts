@@ -33,7 +33,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 
-import type { PrismaClient } from '@prisma/client';
+import type { FileCheck, PrismaClient } from '@prisma/client';
 import sharp from 'sharp';
 
 jest.mock('@/app-layer/jobs/queue', () => ({ enqueue: jest.fn(async () => ({ id: 'job' })) }));
@@ -43,6 +43,7 @@ import { enqueue } from '@/app-layer/jobs/queue';
 import { processChecklistRecordPdf, processChecklistRecordPdfSweep } from '@/app-layer/jobs/checklist-records';
 import { CHECKLIST_PDF_NOTE, CHECKLIST_PDF_NOTE_MARKER } from '@/app-layer/notifications/email/checklist-record-completed';
 import { processOutbox } from '@/app-layer/notifications/processOutbox';
+import { ChecklistRecordRepository, evidenceStateOf } from '@/app-layer/repositories/ChecklistRecordRepository';
 import type { RequestContext } from '@/app-layer/types';
 import { afterFileCheck } from '@/app-layer/usecases/attachment-effects';
 import { readAttachmentFile } from '@/app-layer/usecases/attachment';
@@ -58,6 +59,7 @@ import { removeTenantMember } from '@/app-layer/usecases/tenant-admin';
 import { listWorkItemTypes } from '@/app-layer/usecases/work-item-type';
 import { verifyAuditChain } from '@/lib/audit';
 import type { ChecklistRecordData } from '@/lib/checklists/record-types';
+import { runInTenantContext } from '@/lib/db-context';
 import { stagedUploadPath } from '@/lib/files/config';
 import { FakeScanner } from '@/lib/files/fake-scanner';
 import type { FileScanner } from '@/lib/files/clamd';
@@ -66,7 +68,7 @@ import { PDF_IMAGES_MAX, type ChecklistRecordPdfModel, type PdfImage } from '@/l
 import { createTenantWithDek } from '@/lib/security/tenant-key-manager';
 
 import { prismaTestClient, resetDatabase } from '../helpers/db';
-import { availableAttachment, TINY_PNG } from '../helpers/file-fixture';
+import { availableAttachment, heldAttachment, TINY_PNG } from '../helpers/file-fixture';
 import { makeRequestContext } from '../helpers/make-context';
 
 import { DB_AVAILABLE } from './db-helper';
@@ -514,6 +516,102 @@ describeFn('a checklist record PDF and its sending', () => {
 
         it('every write was audited and the chain verifies', async () => {
             expect((await verifyAuditChain(tenantId)).valid).toBe(true);
+        });
+    });
+
+    describe("the reads of a record's evidence by its results' ids (issue #219)", () => {
+        let a: ChecklistRecordData;
+        let b: ChecklistRecordData;
+        let open: ChecklistRecordData;
+        let empty: ChecklistRecordData;
+
+        beforeAll(async () => {
+            a = await completedRecord('Evidence A');
+            b = await completedRecord('Evidence B');
+            // A Started record with files on two results: two on one (one held), one on another.
+            open = await startChecklistRecord(member, { checklistId, projectId, name: 'Evidence open', signers: { [sectionKey]: signer.userId } });
+            const gate = await recordCheckResult(member, open.id, checkOf(open, 'Gate locked').id, { value: 'PASSED' });
+            const alarm = await recordCheckResult(member, open.id, checkOf(open, 'Alarm set').id, { value: 'PASSED' });
+            await availableAttachment(member, { workItemId: null, checkResultId: gate.result.id, fileName: 'gate.pdf' });
+            await availableAttachment(member, { workItemId: null, checkResultId: alarm.result.id, bytes: TINY_PNG, fileName: 'alarm-open.png' });
+            await heldAttachment(member, { workItemId: null, checkResultId: alarm.result.id, fileName: 'alarm-held.txt' });
+            empty = await startChecklistRecord(member, { checklistId, projectId, signers: { [sectionKey]: signer.userId } });
+        }, 120_000);
+
+        it("the PDF's evidence files: as the relation filter read them, and no other record's", async () => {
+            const read = (ctx: RequestContext, recordId: string) => runInTenantContext(ctx, (db) => ChecklistRecordRepository.evidenceFilesOf(db, ctx, recordId));
+            // The read before issue #219: one statement with a relation filter on the result's record.
+            const reference = (recordId: string) =>
+                runInTenantContext(member, (db) =>
+                    db.attachment.findMany({
+                        where: { tenantId, parent: 'CHECK_RESULT', deletedAt: null, checkResult: { tenantId, recordId } },
+                        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                        select: {
+                            id: true,
+                            checkResultId: true,
+                            storedFile: {
+                                select: { id: true, fileName: true, byteCount: true, sha256: true, check: true, allowedAt: true, storageKey: true, contentType: true, previewKey: true, provider: true },
+                            },
+                        },
+                    }),
+                );
+            const ofA = await read(member, a.id);
+            expect(ofA).toEqual(await reference(a.id));
+            expect(ofA.map((f) => f.storedFile.fileName)).toEqual(['alarm-panel.png']);
+            const resultsOfA = await prisma.checkResult.findMany({ where: { tenantId, recordId: a.id }, select: { id: true } });
+            expect(resultsOfA.map((r) => r.id)).toContain(ofA[0]!.checkResultId);
+            const ofB = await read(member, b.id);
+            expect(ofB).toEqual(await reference(b.id));
+            expect(ofB).toHaveLength(1);
+            expect(ofB[0]!.id).not.toBe(ofA[0]!.id);
+            const ofOpen = await read(member, open.id);
+            expect(ofOpen).toEqual(await reference(open.id));
+            expect(ofOpen.map((f) => f.storedFile.fileName).sort()).toEqual(['alarm-held.txt', 'alarm-open.png', 'gate.pdf']);
+            // A record with no results reads nothing, and another workspace reads nothing of this one.
+            expect(await read(member, empty.id)).toEqual([]);
+            expect(await read(outsider, a.id)).toEqual([]);
+        });
+
+        it("the view's evidence summary: the counts and hashes the IN (SELECT …) read gave, and no other record's", async () => {
+            const read = (ctx: RequestContext, recordId: string) => runInTenantContext(ctx, (db) => ChecklistRecordRepository.evidenceOf(db, ctx, recordId));
+            // The read before issue #219, summarised as evidenceOf summarises it. Its rows came in no stated
+            // order, so each result's hashes are compared sorted (the record's hash sorts them too).
+            const reference = async (ctx: RequestContext, recordId: string) => {
+                const rows = await runInTenantContext(ctx, (db) =>
+                    db.$queryRaw<Array<{ checkResultId: string; check: FileCheck; allowedAt: Date | null; storageKey: string | null; sha256: string | null }>>`
+                        SELECT a."checkResultId", f."check", f."allowedAt", f."storageKey", f."sha256"
+                          FROM "Attachment" a
+                          JOIN "StoredFile" f ON f."id" = a."storedFileId" AND f."tenantId" = a."tenantId"
+                         WHERE a."tenantId" = ${ctx.tenantId} AND a."deletedAt" IS NULL AND a."parent" = 'CHECK_RESULT'
+                           AND a."checkResultId" IN (SELECT r."id" FROM "CheckResult" r WHERE r."tenantId" = ${ctx.tenantId} AND r."recordId" = ${recordId})`,
+                );
+                const counts = new Map<string, { available: number; checking: number; held: number }>();
+                const hashes = new Map<string, string[]>();
+                for (const row of rows) {
+                    const c = counts.get(row.checkResultId) ?? { available: 0, checking: 0, held: 0 };
+                    const state = evidenceStateOf(row);
+                    c[state]++;
+                    counts.set(row.checkResultId, c);
+                    if (state === 'available' && row.sha256) hashes.set(row.checkResultId, [...(hashes.get(row.checkResultId) ?? []), row.sha256]);
+                }
+                return { rows: rows.length, counts, hashes };
+            };
+            const sorted = (hashes: Map<string, string[]>) => new Map([...hashes].map(([k, v]) => [k, [...v].sort()]));
+            for (const w of [a, b, open, empty]) {
+                const got = await read(member, w.id);
+                const want = await reference(member, w.id);
+                expect(got.counts).toEqual(want.counts);
+                expect(sorted(got.hashes)).toEqual(sorted(want.hashes));
+            }
+            expect((await reference(member, open.id)).rows).toBe(3);
+            const ofOpen = await read(member, open.id);
+            expect([...ofOpen.counts.values()].sort((x, y) => x.available + x.held - (y.available + y.held))).toEqual([
+                { available: 1, checking: 0, held: 0 },
+                { available: 1, checking: 0, held: 1 },
+            ]);
+            expect([...ofOpen.hashes.values()].flat()).toHaveLength(2);
+            expect((await read(member, empty.id)).counts.size).toBe(0);
+            expect((await read(outsider, a.id)).counts.size).toBe(0);
         });
     });
 
