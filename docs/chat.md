@@ -78,8 +78,8 @@ and nothing queues it again (decision 782).
 
 A member links their own Slack account on "Your chat accounts"
 (`/t/<slug>/account/chat`, reached from Inbox → Notification preferences, its
-one entry point: decision 787 gives it an account-menu row once 5.4b gives
-the page a second use, and 5.4b did not give it one;
+one entry point: decision 787 gave it an account-menu row once 5.4b gave
+the page a second use, 5.4b gave it none, and decision 797 leaves the row out;
 `work_items.view`, a signed-in person past the workspace's MFA gate; a Guest
 links nothing, decision 204). "Link" (`POST /chat/identities/link`) answers
 Sign in with Slack's URL (OpenID Connect, scopes `openid profile`, the
