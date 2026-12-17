@@ -77,9 +77,9 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
     // its first measurement and reported, not enforced, until the owner settles question 511.
     'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
-    // 5.1d's (docs/porting/maps/5.1.md, "Performance"): ten rules' executions after one update, reported and not
-    // enforced, its budget an owner question for H5.
-    'automation-dispatch': { '10k': { p95: 2000 }, '100k': { p95: 2000 } },
+    // Decision 752 (5.1d; docs/porting/maps/5.1.md, "Decided by the owner (5.1d)"): ten rules' executions after one
+    // update, reported and not enforced until the nightly 100k run has measured it.
+    'automation-dispatch': { '10k': { p50: 400, p95: 800 }, '100k': { p50: 400, p95: 800 } },
     // 4.4b's (docs/porting/maps/4.4.md, "Performance (H2's rules)"), in decision 167's terms: an item's attachments
     // at the detail's budget, the palette's file-name search at the search's.
     'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },

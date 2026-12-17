@@ -25,7 +25,7 @@ import { useResolveWorkItemKey } from '@/components/work-items/data/use-work-ite
 import { actionKeysFor } from '@/lib/automation/action-keys';
 import { parseActionConfig } from '@/lib/automation/action-config';
 import { AUTOMATION_PAGES, type AutomationDryRunData, type AutomationPageAffordances, type AutomationRuleData } from '@/lib/automation/types';
-import { triggerHasItem, triggerRunsOnItem } from '@/lib/automation/rule-draft';
+import { triggerHasItem, triggerRunsOnItem } from '@/lib/automation/trigger-item';
 import { useTenantHref } from '@/lib/tenant-context-provider';
 
 import { automationRefusal, useAutomationRule, useAutomationWrites, useRuleExecutions } from './data/use-automations';

@@ -24,6 +24,7 @@ import { AUTOMATION_EVENTS, type AutomationEventName } from '@/app-layer/automat
 import type { FilterOperator } from '@/app-layer/automation/filters';
 import { RECURRING_FREQUENCIES, parseScheduleConfig, scheduleKindFor, type RecurringFrequency, type ScheduleConfig } from '@/lib/automation/schedule';
 
+import { triggerHasItem } from './trigger-item';
 import type { AutomationRuleData } from './types';
 
 export type NotifyRole = (typeof NOTIFY_ROLES)[number];
@@ -376,15 +377,7 @@ export function draftKeys(d: RuleDraft, held: readonly PermissionKey[]): { needs
     return { needs, missing: asked.filter((k) => !held.includes(k)) };
 }
 
-/** Does the trigger name a work item, so item conditions and item actions apply? */
-export function triggerHasItem(event: string): boolean {
-    return event in AUTOMATION_EVENTS && AUTOMATION_EVENTS[event as AutomationEventName].item !== 'none';
-}
-
-/** Can the rule run on a work item a person names ("Run now")? Only when its trigger is about the item itself. */
-export function triggerRunsOnItem(event: string): boolean {
-    return event in AUTOMATION_EVENTS && AUTOMATION_EVENTS[event as AutomationEventName].item === 'entity';
-}
+export { triggerHasItem, triggerRunsOnItem } from './trigger-item';
 
 /** The body the create and change routes take. `projectId` is fixed once a rule exists. */
 export function draftToBody(d: RuleDraft, opts: { includeProject: boolean }) {

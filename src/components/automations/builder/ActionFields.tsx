@@ -24,7 +24,7 @@ import { useAllUsableRecipientLists } from '@/components/recipient-lists/use-rec
 import { useProjectCustomFields } from '@/components/work-items/data/use-custom-fields';
 import { useItemTemplates } from '@/components/work-items/data/use-item-templates';
 import { AUTOMATION_ACTION_TYPES, COMMENT_BODY_MAX, CREATED_TITLE_MAX, NOTICE_WORDS_MAX, NOTIFY_ROLES, REVIEW_STEP_MODES, type AutomationActionTypeName } from '@/lib/automation/action-config';
-import { REVIEW_LIMITS } from '@/app-layer/domain/review-steps';
+import { REVIEW_LIMITS } from '@/app-layer/domain/review-limits';
 
 import { useWebhookChoices } from '../data/use-automations';
 import type { DateDraft, NotifyRole, Priority, RuleDraft, SetFieldName } from '@/lib/automation/rule-draft';

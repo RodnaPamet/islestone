@@ -11,7 +11,7 @@
  * at 5528464fc54a8681956f3b9ce23ca9c075f0420e (BUSL-1.1), as that file is.
  */
 import { z } from 'zod';
-import { REVIEW_LIMITS } from '@/app-layer/domain/review-steps';
+import { REVIEW_LIMITS } from '@/app-layer/domain/review-limits';
 
 const Id = z.string().trim().min(1).max(64);
 const DateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'A date is YYYY-MM-DD.');

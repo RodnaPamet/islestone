@@ -36,7 +36,7 @@ Roadmap 5.1 asks for rules that react to what happens in a workspace ("when an i
 ## What would change this decision
 
 - 6.3's agent-run action, which must name an accountable person for what an agent started by a rule does.
-- 5.2's delivery log, which may move the webhook action onto its retries (decision 625).
+- 5.2's delivery log, which may move the webhook action onto its retries (decision 625). Done by decision 659: 5.1d's "Call webhook" queues a delivery on 5.2c's engine (decision 754).
 - Billing (8.1), which may tie the execution limits to a plan.
 - A workspace that needs rules built by project editors (decision 616's option B).
 

@@ -365,11 +365,11 @@
     "automation-dispatch": {
       "write": true,
       "label": "Automations: an item's update with ten matching rules, until the last of its ten executions has finished in the worker (PATCH /work-items/:id, then the execution log)",
-      "budgets": { "10k": { "p95": 2000 }, "100k": { "p95": 2000 } },
+      "budgets": { "10k": { "p50": 400, "p95": 800 }, "100k": { "p50": 400, "p95": 800 } },
       "samples": 50,
       "warmup": 5,
       "enforced": false,
-      "reportedBecause": "5.1d (docs/porting/maps/5.1.md, 'Performance'): reported, its budget an owner question for H5; the figure here is a placeholder no run judges"
+      "reportedBecause": "decision 752 (docs/porting/maps/5.1.md, 'Decided by the owner (5.1d)'): reported and not enforced until the nightly 100k run has measured it, as 3.6's analytics scenarios were"
     },
     "canvas-create-items-10": {
       "write": true,
