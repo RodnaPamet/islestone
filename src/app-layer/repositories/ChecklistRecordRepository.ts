@@ -716,13 +716,26 @@ export class ChecklistRecordRepository {
 
     /**
      * Every live evidence file of a record's results, the removed results'
-     * included, with its decrypted name (the PDF lists each): by `checkResultId
-     * IN` the record's results on `Attachment_tenantId_checkResultId_idx`,
-     * bounded by the results' own bound times the per-result cap.
+     * included, with its decrypted name (the PDF lists each), bounded by the
+     * results' own bound times the per-result cap. Two reads, so the read
+     * follows the record and not the workspace (issue #219): the record's
+     * result ids on `CheckResult_tenantId_recordId_idx` (the same rows
+     * `results` reads), then their attachments by those ids, each probed on
+     * `Attachment_tenantId_checkResultId_idx`. A relation filter
+     * (`checkResult: { recordId }`) let the planner walk that index by its
+     * `tenantId` prefix over every result's attachment in the workspace and
+     * merge-join, which grew about tenfold from the 10k seed to the 100k.
      */
     static async evidenceFilesOf(db: PrismaTx, ctx: Ctx, recordId: string) {
+        const results = await db.checkResult.findMany({
+            where: { tenantId: ctx.tenantId, recordId },
+            orderBy: { id: 'asc' },
+            take: RECORD_RESULTS_TAKE,
+            select: { id: true },
+        });
+        if (results.length === 0) return [];
         return db.attachment.findMany({
-            where: { tenantId: ctx.tenantId, parent: 'CHECK_RESULT', deletedAt: null, checkResult: { tenantId: ctx.tenantId, recordId } },
+            where: { tenantId: ctx.tenantId, parent: 'CHECK_RESULT', deletedAt: null, checkResultId: { in: results.map((r) => r.id) } },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             take: RECORD_RESULTS_TAKE * ATTACHMENTS_PER_CHECK_RESULT,
             select: {

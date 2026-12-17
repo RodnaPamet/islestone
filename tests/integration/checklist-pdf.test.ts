@@ -43,6 +43,7 @@ import { enqueue } from '@/app-layer/jobs/queue';
 import { processChecklistRecordPdf, processChecklistRecordPdfSweep } from '@/app-layer/jobs/checklist-records';
 import { CHECKLIST_PDF_NOTE, CHECKLIST_PDF_NOTE_MARKER } from '@/app-layer/notifications/email/checklist-record-completed';
 import { processOutbox } from '@/app-layer/notifications/processOutbox';
+import { ChecklistRecordRepository } from '@/app-layer/repositories/ChecklistRecordRepository';
 import type { RequestContext } from '@/app-layer/types';
 import { afterFileCheck } from '@/app-layer/usecases/attachment-effects';
 import { readAttachmentFile } from '@/app-layer/usecases/attachment';
@@ -58,6 +59,7 @@ import { removeTenantMember } from '@/app-layer/usecases/tenant-admin';
 import { listWorkItemTypes } from '@/app-layer/usecases/work-item-type';
 import { verifyAuditChain } from '@/lib/audit';
 import type { ChecklistRecordData } from '@/lib/checklists/record-types';
+import { runInTenantContext } from '@/lib/db-context';
 import { stagedUploadPath } from '@/lib/files/config';
 import { FakeScanner } from '@/lib/files/fake-scanner';
 import type { FileScanner } from '@/lib/files/clamd';
@@ -515,6 +517,42 @@ describeFn('a checklist record PDF and its sending', () => {
         it('every write was audited and the chain verifies', async () => {
             expect((await verifyAuditChain(tenantId)).valid).toBe(true);
         });
+    });
+
+    describe("the PDF's read of a record's evidence files (issue #219)", () => {
+        it("reads the record's own files by its results' ids, as the relation filter read them, and no other record's", async () => {
+            const a = await completedRecord('Evidence A');
+            const b = await completedRecord('Evidence B');
+            const empty = await startChecklistRecord(member, { checklistId, projectId, signers: { [sectionKey]: signer.userId } });
+            const read = (ctx: RequestContext, recordId: string) => runInTenantContext(ctx, (db) => ChecklistRecordRepository.evidenceFilesOf(db, ctx, recordId));
+            // The read before issue #219: one statement with a relation filter on the result's record.
+            const reference = (recordId: string) =>
+                runInTenantContext(member, (db) =>
+                    db.attachment.findMany({
+                        where: { tenantId, parent: 'CHECK_RESULT', deletedAt: null, checkResult: { tenantId, recordId } },
+                        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+                        select: {
+                            id: true,
+                            checkResultId: true,
+                            storedFile: {
+                                select: { id: true, fileName: true, byteCount: true, sha256: true, check: true, allowedAt: true, storageKey: true, contentType: true, previewKey: true, provider: true },
+                            },
+                        },
+                    }),
+                );
+            const ofA = await read(member, a.id);
+            expect(ofA).toEqual(await reference(a.id));
+            expect(ofA.map((f) => f.storedFile.fileName)).toEqual(['alarm-panel.png']);
+            const resultsOfA = await prisma.checkResult.findMany({ where: { tenantId, recordId: a.id }, select: { id: true } });
+            expect(resultsOfA.map((r) => r.id)).toContain(ofA[0]!.checkResultId);
+            const ofB = await read(member, b.id);
+            expect(ofB).toEqual(await reference(b.id));
+            expect(ofB).toHaveLength(1);
+            expect(ofB[0]!.id).not.toBe(ofA[0]!.id);
+            // A record with no results reads nothing, and another workspace reads nothing of this one.
+            expect(await read(member, empty.id)).toEqual([]);
+            expect(await read(outsider, a.id)).toEqual([]);
+        }, 60_000);
     });
 
     describe('the largest record', () => {
