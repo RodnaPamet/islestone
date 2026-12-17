@@ -468,10 +468,12 @@ Each needs ADR 0006 rows before its first model or label (rule 1), and two need 
 
 #### 5.4 Chat and email (M)
 - **Prompt:** "Add Slack and Microsoft Teams: create an item from a message, unfurl item links, notify channels, and reply-to-comment by email. Evaluate the Vercel Chat SDK (MIT) for a shared bot codebase and record the result in an ADR."
+- **Owner decision, 2026-12-17 (decision 696).** 5.4 stays in scope whole. Its porting map is `docs/porting/maps/5.4.md`, with open questions C1 to C21 for the owner; question CN will become decision 697 + N. The map recommends not adopting the Chat SDK (it handles neither link unfurling nor message actions, and its calls bypass `safeFetch`), writing the Slack and Teams adapters by hand, posting to channels through 5.1's Notify action, and comments by email on 2.6c's receiving path, in four pull requests.
 
 #### 5.5 Importers (L)
-- **Source:** `jira.js`, `@linear/sdk`, `asana`, `trello.js`.
+- **Source:** `jira.js`, `@linear/sdk`.
 - **Prompt:** "Build importers for Jira, Linear, Asana, Trello and CSV as resumable background jobs with a dry-run report, field mapping, user matching by email, preserved keys and history where the source exposes them, and idempotent re-runs keyed on source ids."
+- **Owner decision, 2026-12-17 (decision 697).** 5.5 is narrowed to CSV, Jira and Linear. The Asana and Trello importers are dropped, and so are their source packages (`asana`, `trello.js`). The prompt above keeps its original wording; read it for these three sources only.
 
 **Hardening H5.**
 - Every outbound request goes through `safeFetch`; a test proves private addresses and DNS rebinding are refused.
