@@ -61,6 +61,9 @@ describeFn('the scale seeder (mini shape)', () => {
             expect(w.busyPageComments).toBeGreaterThanOrEqual(PAGE_RATIOS.busyPageComments);
             expect(w.busyPageComments).toBeGreaterThan(PAGE_COMMENTS_MAX);
             expect(w.timeOffDates).toBeGreaterThanOrEqual(25);
+            // Sub-phase 5.4d (decision 758): comment addresses on the live items and about three replies an item (verify.ts checks their shape).
+            expect(w.commentAddresses).toBeGreaterThan(w.liveItems);
+            expect(w.commentReplies).toBeGreaterThan(w.liveItems * 2);
             // Sub-phase 3.6a: a back-dated year in the record, about six rows an item.
             expect(w.transitionRows).toBeGreaterThan(w.items * 3);
             expect(w.yearCompletions).toBeGreaterThan(w.items * 0.3);

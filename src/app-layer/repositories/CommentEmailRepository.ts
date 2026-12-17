@@ -95,16 +95,34 @@ export class CommentEmailRepository {
         await db.emailCommentAddress.updateMany({ where: { tenantId: ctx.tenantId, id }, data: { lastUsedAt: at } });
     }
 
-    /** Remove addresses expired before `before` (the purge), one page. */
-    static async purgeExpiredAddresses(db: PrismaTx, ctx: Ctx, before: Date): Promise<number> {
+    /**
+     * The address a token names, across workspaces (the webhook resolves it
+     * before any workspace is known, under `webhook-ingest`): one probe of
+     * the unique `EmailCommentAddress_tokenHash_key`.
+     */
+    static async addressByTokenHash(db: PrismaTx, tokenHash: string) {
+        return db.emailCommentAddress.findUnique({
+            where: { tokenHash },
+            select: { id: true, tenantId: true, userId: true, workItemId: true, expiresAt: true, tenant: { select: { slug: true, deletedAt: true } } },
+        });
+    }
+
+    /** One page of the addresses expired before `before`, oldest first (the purge's read, on `(tenantId, expiresAt)`). */
+    static async expiredAddressPage(db: PrismaTx, ctx: Ctx, before: Date): Promise<string[]> {
         const page = await db.emailCommentAddress.findMany({
             where: { tenantId: ctx.tenantId, expiresAt: { lt: before } },
             orderBy: { expiresAt: 'asc' },
             take: COMMENT_EMAIL_PURGE_PAGE,
             select: { id: true },
         });
-        if (page.length === 0) return 0;
-        const r = await db.emailCommentAddress.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: page.map((p) => p.id) } } });
+        return page.map((p) => p.id);
+    }
+
+    /** Remove addresses expired before `before` (the purge), one page. */
+    static async purgeExpiredAddresses(db: PrismaTx, ctx: Ctx, before: Date): Promise<number> {
+        const ids = await CommentEmailRepository.expiredAddressPage(db, ctx, before);
+        if (ids.length === 0) return 0;
+        const r = await db.emailCommentAddress.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: ids } } });
         return r.count;
     }
 
@@ -202,26 +220,40 @@ export class CommentEmailRepository {
         return row !== null;
     }
 
-    /** Pending replies received before `before` whose lease, if any, has run out: the sweep. */
-    static async stalePending(db: PrismaTx, ctx: Ctx, before: Date, now: Date) {
-        return db.inboundCommentEmail.findMany({
-            where: { tenantId: ctx.tenantId, status: 'PENDING', receivedAt: { lt: before }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }] },
-            orderBy: { receivedAt: 'asc' },
-            take: COMMENT_EMAIL_SWEEP_TAKE,
-            select: { id: true, attempts: true },
-        });
+    /**
+     * Pending replies received before `before` whose lease, if any, has run
+     * out: the sweep. Raw SQL naming the 'PENDING' literal, so the partial
+     * `InboundCommentEmail_pending` ("tenantId", "receivedAt") can serve it: a
+     * bound status cannot prove the index's predicate (decision 758).
+     */
+    static async stalePending(db: PrismaTx, ctx: Ctx, before: Date, now: Date): Promise<Array<{ id: string; attempts: number }>> {
+        return db.$queryRaw<Array<{ id: string; attempts: number }>>`
+            SELECT r."id", r."attempts"
+              FROM "InboundCommentEmail" r
+             WHERE r."tenantId" = ${ctx.tenantId}
+               AND r."status" = 'PENDING'
+               AND r."receivedAt" < ${before}
+               AND (r."leaseUntil" IS NULL OR r."leaseUntil" < ${now})
+             ORDER BY r."receivedAt"
+             LIMIT ${COMMENT_EMAIL_SWEEP_TAKE}`;
     }
 
-    /** Remove settled replies received before `before` (the purge), one page. */
-    static async purgeInbound(db: PrismaTx, ctx: Ctx, before: Date): Promise<number> {
+    /** One page of the settled replies received before `before`, oldest first (the purge's read, on `(tenantId, receivedAt)`). */
+    static async purgeableInboundPage(db: PrismaTx, ctx: Ctx, before: Date): Promise<string[]> {
         const page = await db.inboundCommentEmail.findMany({
             where: { tenantId: ctx.tenantId, receivedAt: { lt: before }, status: { not: 'PENDING' } },
             orderBy: { receivedAt: 'asc' },
             take: COMMENT_EMAIL_PURGE_PAGE,
             select: { id: true },
         });
-        if (page.length === 0) return 0;
-        const r = await db.inboundCommentEmail.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: page.map((p) => p.id) } } });
+        return page.map((p) => p.id);
+    }
+
+    /** Remove settled replies received before `before` (the purge), one page. */
+    static async purgeInbound(db: PrismaTx, ctx: Ctx, before: Date): Promise<number> {
+        const ids = await CommentEmailRepository.purgeableInboundPage(db, ctx, before);
+        if (ids.length === 0) return 0;
+        const r = await db.inboundCommentEmail.deleteMany({ where: { tenantId: ctx.tenantId, id: { in: ids } } });
         return r.count;
     }
 

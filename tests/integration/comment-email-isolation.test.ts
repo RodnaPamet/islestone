@@ -167,7 +167,7 @@ describeFn('comment-by-email tables — two-tenant isolation as app_user', () =>
             'InboundCommentEmail_settled_at',
         ]);
         const [pending] = await prisma.$queryRaw<Array<{ def: string }>>`SELECT pg_get_indexdef('"InboundCommentEmail_pending"'::regclass) AS def`;
-        expect(pending!.def).toMatch(/WHERE \(status = 'PENDING'::"InboundCommentEmailStatus"\)/);
+        expect(pending!.def).toMatch(/\("tenantId", "receivedAt"\) WHERE \(status = 'PENDING'::"InboundCommentEmailStatus"\)/);
 
         const b = sides.b!;
         const expiresAt = new Date(Date.now() + 86_400_000);

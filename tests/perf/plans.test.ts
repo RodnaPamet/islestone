@@ -24,6 +24,7 @@ import { SORT_KEY_REBALANCE_LENGTH } from '@/app-layer/domain/fractional-index';
 import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/project-visibility';
 import { ChecklistRepository } from '@/app-layer/repositories/ChecklistRepository';
 import { ChecklistRecordRepository } from '@/app-layer/repositories/ChecklistRecordRepository';
+import { CommentEmailRepository } from '@/app-layer/repositories/CommentEmailRepository';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
 import { AutomationRuleRepository } from '@/app-layer/repositories/AutomationRuleRepository';
@@ -447,6 +448,16 @@ const RUNNERS: Record<string, Runner> = {
         await SearchVectorRepository.staleDescriptionPage(db, ctx, 'c', { force: false });
         return SearchVectorRepository.staleCommentPage(db, ctx, 'c', { force: true });
     },
+    // Comment by email (5.4d, decision 758): each read as the webhook, the sweep and the purge take it.
+    'email comments: an address by token hash': (w, db) => CommentEmailRepository.addressByTokenHash(db, w.commentAddressTokenHash),
+    "email comments: the throttles' counts": async (w, db, ctx) => {
+        await CommentEmailRepository.countInboundSince(db, ctx, new Date(Date.now() - 3_600_000), w.commentAddressId);
+        return CommentEmailRepository.countInboundSince(db, ctx, new Date(Date.now() - DAY));
+    },
+    'email comments: due and stale replies': (w, db, ctx) => CommentEmailRepository.stalePending(db, ctx, new Date(Date.now() - 15 * 60_000), new Date()),
+    // The pages only: the purge deletes them after, which a plan check must not.
+    'email comments: the purge page': (w, db, ctx) => CommentEmailRepository.purgeableInboundPage(db, ctx, new Date(Date.now() - 30 * DAY)),
+    'email comments: expired addresses': (w, db, ctx) => CommentEmailRepository.expiredAddressPage(db, ctx, new Date()),
     'job: the attachment purge': async (w, db, ctx) => {
         // Both pages as the purge takes them (a removal ninety days back finds none on the seed, and every seeded
         // file is attached: the cost is finding that out on the two indexes, decision 550).

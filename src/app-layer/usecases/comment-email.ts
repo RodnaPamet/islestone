@@ -250,12 +250,7 @@ interface ResolvedCommentAddress {
 
 /** The live comment address a token names, or null (one indexed read). */
 async function resolveCommentAddress(token: string, now: Date): Promise<ResolvedCommentAddress | null> {
-    const row = await runWithoutRls({ reason: 'webhook-ingest' }, (db) =>
-        db.emailCommentAddress.findUnique({
-            where: { tokenHash: commentTokenHash(token) },
-            select: { id: true, tenantId: true, userId: true, workItemId: true, expiresAt: true, tenant: { select: { slug: true, deletedAt: true } } },
-        }),
-    );
+    const row = await runWithoutRls({ reason: 'webhook-ingest' }, (db) => CommentEmailRepository.addressByTokenHash(db, commentTokenHash(token)));
     if (!row || row.expiresAt <= now || row.tenant.deletedAt) return null;
     return { id: row.id, tenantId: row.tenantId, tenantSlug: row.tenant.slug, userId: row.userId, workItemId: row.workItemId };
 }

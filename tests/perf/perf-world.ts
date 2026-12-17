@@ -77,6 +77,13 @@ export interface PerfWorld {
     automationEvent: string;
     /** Sub-phase 4.5b: an item a record was carried out against. */
     recordItemId: string;
+    /**
+     * Sub-phase 5.4d: the heavy member's live comment address with the most received replies, on a live item of a
+     * live, unarchived project (the webhook's read, the throttles, the job), and its token's stored hash.
+     */
+    commentAddressId: string;
+    commentAddressTokenHash: string;
+    commentAddressItemId: string;
 }
 
 export function perfShape(): string {
@@ -229,6 +236,16 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
           WHERE r."tenantId" = $1 AND r."deletedAt" IS NULL GROUP BY r."id" ORDER BY count(*) DESC, r."id" LIMIT 1`,
         tenantId,
     );
+    const commentAddress = await one<{ id: string; tokenHash: string; workItemId: string }>(
+        db,
+        `SELECT a."id", a."tokenHash", a."workItemId" FROM "EmailCommentAddress" a
+           JOIN "WorkItem" w ON w."id" = a."workItemId" AND w."deletedAt" IS NULL
+           JOIN "Project" p ON p."id" = w."projectId" AND p."deletedAt" IS NULL AND p."archivedAt" IS NULL
+          WHERE a."tenantId" = $1 AND a."userId" = $2 AND a."expiresAt" > now()
+          ORDER BY (SELECT count(*) FROM "InboundCommentEmail" r WHERE r."addressId" = a."id") DESC, a."id" LIMIT 1`,
+        tenantId,
+        heavy.id,
+    );
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -276,5 +293,8 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         recordItemId: recordItem.id,
         automationRuleId: automationRule.id,
         automationEvent: automationRule.triggerEvent,
+        commentAddressId: commentAddress.id,
+        commentAddressTokenHash: commentAddress.tokenHash,
+        commentAddressItemId: commentAddress.workItemId,
     };
 }
