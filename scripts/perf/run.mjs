@@ -302,6 +302,48 @@ async function harnessItemsCanvas(teamId) {
     };
 }
 
+/**
+ * The automation scenario's rules (5.1d, `automation-dispatch`): a project of its own with one item, and ten On
+ * rules of that project on the item's update, each a Notify to the item's creator, made as the workspace's owner
+ * when the run measures it and archived, with the item deleted, when the write pass ends. Nothing else in the
+ * harness writes in the project, so no other scenario runs these rules. The executions run in the worker
+ * (`serve.sh` starts it beside the app).
+ */
+const AUTOMATION_PROJECT_PREFIX = `PA${Date.now().toString(36).toUpperCase().slice(-8)}`;
+const AUTOMATION_RULES = 10;
+async function harnessAutomations(teamId, typeId) {
+    const owner = await signInAs(`owner@${slug}.seed.invalid`);
+    const as = { cookie: owner.cookie };
+    const project = await call('POST', api('/projects'), { body: { teamId, name: `Perf harness automations ${AUTOMATION_PROJECT_PREFIX}`, keyPrefix: AUTOMATION_PROJECT_PREFIX }, headers: as });
+    if (project.status !== 201) usage(`could not make the harness's automation project: ${project.status}`);
+    const projectId = bodyOf(project).id;
+    const made = await call('POST', api('/work-items'), { body: { projectId, typeId, title: 'Perf harness automation item' }, headers: as });
+    if (made.status !== 201) usage(`could not make the harness's automation item: ${made.status}`);
+    const rules = [];
+    for (let i = 0; i < AUTOMATION_RULES; i++) {
+        const r = await call('POST', api('/automation-rules'), {
+            body: { name: `Perf harness rule ${i + 1}`, projectId, triggerEvent: 'WORK_ITEM_UPDATED', actionType: 'NOTIFY', actionConfig: { words: 'Perf harness: {key}', roles: ['CREATOR'] }, status: 'ENABLED' },
+            headers: as,
+        });
+        if (r.status !== 201) usage(`could not make the harness's automation rule: ${r.status} ${JSON.stringify(bodyOf(r)).slice(0, 200)}`);
+        rules.push(bodyOf(r));
+    }
+    return {
+        cookie: owner.cookie,
+        item: { id: bodyOf(made).id, version: bodyOf(made).version },
+        /** Executions already counted, so a sample counts only its own. */
+        seen: new Set(),
+        remove: async () => {
+            for (const rule of rules) {
+                const r = await call('DELETE', api(`/automation-rules/${rule.id}`), { headers: { ...as, 'if-match': `"${rule.version}"` } });
+                if (!isOk(r.status)) process.stderr.write(`perf: could not archive the automation scenario's rule: ${r.status}\n`);
+            }
+            const gone = await call('DELETE', api(`/work-items/${bodyOf(made).id}`), { headers: as });
+            if (!isOk(gone.status)) process.stderr.write(`perf: could not delete the automation scenario's item: ${gone.status}\n`);
+        },
+    };
+}
+
 async function getJson(p, at = slug) {
     const r = await call('GET', api(p, at));
     if (r.status !== 200) throw new Error(`GET ${p}: ${r.status} ${String(bodyOf(r)).slice(0, 200)}`);
@@ -566,9 +608,11 @@ async function discover(userId) {
     const canvas = !only || only.has('canvas-open') ? await harnessCanvas() : null;
     // "Create work items" (4.2c's `canvas-create-items-10`): an empty canvas of its own.
     const itemsCanvas = !only || only.has('canvas-create-items-10') ? await harnessItemsCanvas(project.teamId) : null;
+    // Automations (5.1d's `automation-dispatch`): ten rules on one item of a project of its own.
+    const automations = !only || only.has('automation-dispatch') ? await harnessAutomations(project.teamId, types[0].id) : null;
     // Files with bytes (4.4c, decision 519): the seed's sampled image and PDF attachments, found by their name.
     const previews = !only || only.has('file-preview') ? await sampledPreviews() : [];
-    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, timeExport, attachmentItem, dashboard, canvas, itemsCanvas, previews, record };
+    return { userId, projects: sized, project, big, bigStates, todo, selectField, item, open, backlog, unstarted, started, typeId: types[0].id, timeline, columns, timeWeek, timeItem, timeExport, attachmentItem, dashboard, canvas, itemsCanvas, automations, previews, record };
 }
 
 /**
@@ -805,6 +849,33 @@ function scenarioRunners(w) {
             }
             return { ok: r.status === 201 && !problem, status: r.status, ms: r.ms, problem };
         },
+        // Automations (5.1d; the map's "an item update with ten matching rules, to the last execution's end"): the
+        // item's title changed as the owner, then the execution log read until the update's ten executions have
+        // finished. The dispatch and the executions run in the worker, after the write's commit.
+        'automation-dispatch': async (run) => {
+            const a = w.automations;
+            if (!a) return { ok: false, status: 'error', ms: NaN, problem: 'the harness made no automation rules' };
+            const FINISHED = new Set(['SUCCEEDED', 'FAILED', 'SKIPPED', 'CANCELLED', 'TIMED_OUT']);
+            const started = performance.now();
+            const r = await call('PATCH', api(`/work-items/${a.item.id}`), { body: { title: `Perf harness automation item ${run}` }, headers: { cookie: a.cookie, 'if-match': `"${a.item.version}"` } });
+            if (!isOk(r.status)) return { ok: false, status: r.status, ms: NaN, problem: null };
+            a.item.version = bodyOf(r).version;
+            const until = Date.now() + 30_000;
+            for (;;) {
+                const log = await call('GET', api('/automation-executions?limit=50'), { headers: { cookie: a.cookie } });
+                if (!isOk(log.status)) return { ok: false, status: log.status, ms: NaN, problem: 'the execution log did not answer' };
+                const mine = (bodyOf(log).items ?? []).filter((e) => e.entityId === a.item.id && !a.seen.has(e.id));
+                const done = mine.filter((e) => FINISHED.has(e.status));
+                if (done.length >= AUTOMATION_RULES) {
+                    const ms = performance.now() - started;
+                    for (const e of done) a.seen.add(e.id);
+                    const failed = done.find((e) => e.status !== 'SUCCEEDED');
+                    return { ok: !failed, status: 200, ms, problem: failed ? `an execution ended ${failed.status} (${failed.failureReason ?? 'no reason'})` : null };
+                }
+                if (Date.now() > until) return { ok: false, status: 'error', ms: NaN, problem: `${done.length} of ${AUTOMATION_RULES} executions finished in 30 s (is the worker running?)` };
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+        },
         // "Create work items" from ten shapes (4.2c): one all-or-nothing create of ten items in a project of its own, as the dialog sends it.
         'canvas-create-items-10': single(
             'POST',
@@ -982,6 +1053,8 @@ async function runApi(world, writes) {
     await runners._closeStreams();
     // The canvas scenario's items (4.2c) go with the pass that made them.
     if (writes && world.itemsCanvas) await world.itemsCanvas.removeItems();
+    // The automation scenario's rules and item (5.1d) go with it too.
+    if (writes && world.automations) await world.automations.remove();
     return out;
 }
 

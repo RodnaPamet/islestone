@@ -361,3 +361,20 @@ export class AutomationCreatedWorkItemRepository {
         await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`automation-create:${tenantId}:${ruleId}:${sourceEntityId}`}))`;
     }
 }
+
+/**
+ * The rounds a rule's "Add review step" has added a step to (5.1d, decision
+ * 627: at most once per rule and round). The only writer of
+ * `AutomationReviewStepAddition`; written in the step's own transaction, under
+ * the item's review lock, so two executions of one rule cannot both add.
+ */
+export class AutomationReviewStepAdditionRepository {
+    static async exists(db: PrismaTx, tenantId: string, ruleId: string, roundId: string): Promise<boolean> {
+        const row = await db.automationReviewStepAddition.findUnique({ where: { tenantId_ruleId_roundId: { tenantId, ruleId, roundId } }, select: { id: true } });
+        return row !== null;
+    }
+
+    static async record(db: PrismaTx, tenantId: string, ruleId: string, roundId: string, workItemId: string): Promise<void> {
+        await db.automationReviewStepAddition.create({ data: { tenantId, ruleId, roundId, workItemId } });
+    }
+}

@@ -45,6 +45,14 @@ const describeFn = DB_AVAILABLE ? describe : describe.skip;
 const APPEND_ONLY_TABLES: readonly string[] = ['AuditLog'];
 
 /**
+ * Tenant tables app_user may only read and insert into, with no trail of their
+ * own (sub-phase 5.1d): `AutomationReviewStepAddition` records that a rule
+ * added its one review step to a round, so a delete or an update would let the
+ * rule add another; the round's and the rule's cascades remove it as the owner.
+ */
+const INSERT_ONLY_TABLES: readonly string[] = ['AutomationReviewStepAddition'];
+
+/**
  * Tenant tables app_user may only read (sub-phase 2.5a): their one writer is a
  * SECURITY DEFINER trigger, so no request can forge, change or remove a row.
  */
@@ -337,6 +345,7 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'AuditOutbox',
             'AutomationCreatedWorkItem',
             'AutomationExecution',
+            'AutomationReviewStepAddition',
             'AutomationRule',
             'BillableRate',
             'CalendarConnection',
@@ -445,7 +454,11 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
         // it explicitly; this is the check that it did. The append-only audit
         // trail is the exception: SELECT and INSERT, asserted in the next test.
         const tables = [...TENANT_SCOPED_MODELS, ...ORG_SCOPED_MODELS.keys()].filter(
-            (t) => !APPEND_ONLY_TABLES.includes(t) && !READ_ONLY_TABLES.includes(t) && !DRAIN_ONLY_TABLES.includes(t),
+            (t) =>
+                !APPEND_ONLY_TABLES.includes(t) &&
+                !INSERT_ONLY_TABLES.includes(t) &&
+                !READ_ONLY_TABLES.includes(t) &&
+                !DRAIN_ONLY_TABLES.includes(t),
         );
         const missing: string[] = [];
         for (const table of tables) {
@@ -507,6 +520,21 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             }
         }
         expect(held).toEqual(DRAIN_ONLY_TABLES.flatMap((t) => [`SELECT ON "${t}"`, `DELETE ON "${t}"`]));
+    });
+
+    test('app_user holds SELECT and INSERT, and nothing more, on the insert-only tables', async () => {
+        const held: string[] = [];
+        for (const table of INSERT_ONLY_TABLES) {
+            for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+                const [row] = await prisma.$queryRawUnsafe<Array<{ ok: boolean }>>(
+                    `SELECT has_table_privilege('app_user', $1, $2) AS ok`,
+                    `"${table}"`,
+                    privilege,
+                );
+                if (row?.ok) held.push(`${privilege} ON "${table}"`);
+            }
+        }
+        expect(held).toEqual(INSERT_ONLY_TABLES.flatMap((t) => [`SELECT ON "${t}"`, `INSERT ON "${t}"`]));
     });
 
     test('app_user holds SELECT and INSERT, and nothing more, on the append-only audit trails', async () => {

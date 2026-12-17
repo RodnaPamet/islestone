@@ -34,6 +34,8 @@ The events are the automation engine's catalogue (`docs/automation-events.md`), 
 
 A new event joins the catalogue only when the part that emits it ships; the names above never change (v1's additive rule).
 
+A webhook cannot listen to the four triggers a schedule drives (5.1d): a date trigger's offset and a recurring rule's time belong to one rule, so `work_item.due`, `cycle.started`, `milestone.due` and `automation_rule.schedule_fired` are never offered among a webhook's events and a save naming one is refused. They reach a webhook only through a rule's "Call webhook" action, a delivery with cause `AUTOMATION` (`docs/automation-events.md`, "Schedules, webhooks and review steps (5.1d)").
+
 ## The payload
 
 Every delivery's body is one JSON object:

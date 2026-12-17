@@ -6031,14 +6031,20 @@
             "PAGE_DELETED": "A page is deleted",
             "PAGE_RESTORED": "A page is restored",
             "PAGE_EDITED": "A page is edited",
-            "PAGE_COMMENT_ADDED": "A comment is added to a page"
+            "PAGE_COMMENT_ADDED": "A comment is added to a page",
+            "WORK_ITEM_DUE": "A work item's due date comes",
+            "CYCLE_STARTED": "A cycle starts",
+            "MILESTONE_DUE": "A milestone's due date comes",
+            "RULE_SCHEDULE_FIRED": "On a schedule"
         },
         "actions": {
             "NOTIFY": "Notify",
             "CREATE_WORK_ITEM": "Create work item",
             "SET_FIELD": "Set field",
             "ASSIGN": "Assign",
-            "ADD_COMMENT": "Add comment"
+            "ADD_COMMENT": "Add comment",
+            "ADD_REVIEW_STEP": "Add review step",
+            "WEBHOOK": "Call webhook"
         },
         "col": {
             "name": "Name",
@@ -6073,7 +6079,10 @@
             "assignTo": "Assign to {name}",
             "assignCreator": "Assign to the item's creator",
             "unassign": "Unassign",
-            "addComment": "Add a comment"
+            "addComment": "Add a comment",
+            "addReviewStep": "Add the review step “{name}” for {who}, due in {days} working days",
+            "callWebhook": "Call the webhook {name}",
+            "aWebhook": "a webhook"
         },
         "operators": {
             "eq": "is",
@@ -6167,7 +6176,11 @@
             "fromVersionNumber": "From version",
             "toVersionNumber": "To version",
             "editorUserId": "Editor",
-            "commentId": "Comment"
+            "commentId": "Comment",
+            "date": "Date",
+            "offsetDays": "Days before or after",
+            "fireDay": "Day it fires",
+            "scheduledFor": "Scheduled time"
         },
         "hold": {
             "REPEATED_FAILURES": "It failed ten times in a row. Turn it on again once its cause is fixed.",
@@ -6204,7 +6217,8 @@
             "turnOn": "Turn on",
             "archive": "Archive",
             "recent": "Recent executions",
-            "noExecutions": "This rule has not run yet."
+            "noExecutions": "This rule has not run yet.",
+            "nextFire": "Next: {at}"
         },
         "tools": {
             "heading": "Test and run",
@@ -6400,7 +6414,7 @@
             "conditionsHint": "Conditions on the item as it is when the rule runs, in the work-item list's filters. None: every item.",
             "then": "Then",
             "action": "Action",
-            "actionNoItemHint": "This trigger names no work item: only Notify (people and lists) and Create work item act on it.",
+            "actionNoItemHint": "This trigger names no work item: only Notify (people and lists), Call webhook and Create work item act on it.",
             "pickAction": "Choose an action…",
             "words": "Words",
             "placeholdersHint": "'{key}', '{title}' and '{state}' are replaced with the item's.",
@@ -6471,7 +6485,7 @@
             "runsAsAutomation": "Automation, the workspace's own user: never you or anyone else.",
             "keys": "It acts with: {keys}",
             "noKeys": "It needs no key beyond reading.",
-            "missingKeys": "You do not hold {keys}, which this action needs, so you cannot save it.",
+            "missingKeys": "You do not hold {keys}, which saving this action needs, so you cannot save it.",
             "status": "Status",
             "stillNeeded": "Still needed",
             "problems": {
@@ -6479,15 +6493,76 @@
                 "trigger": "A trigger.",
                 "action": "The action's required fields.",
                 "conditionsNeedItem": "This trigger names no work item: remove the conditions.",
-                "actionNeedsItem": "This trigger names no work item: choose Notify or Create work item.",
-                "rolesNeedItem": "This trigger names no work item: notify people or lists, not roles."
+                "actionNeedsItem": "This trigger names no work item: choose Notify, Call webhook or Create work item.",
+                "rolesNeedItem": "This trigger names no work item: notify people or lists, not roles.",
+                "schedule": "The schedule."
             },
             "saved": "Rule saved",
             "created": "Rule created",
             "failed": "Could not save the rule.",
             "cancel": "Cancel",
             "save": "Save",
-            "create": "Create"
+            "create": "Create",
+            "reviewStepHint": "Added after the item's steps not yet opened, once per round. A step added while a round is open waits for the steps before it. Automation never responds.",
+            "reviewStepName": "Step name",
+            "reviewStepMode": "Who must sign off",
+            "reviewStepModes": {
+                "ALL": "Everyone asked",
+                "ANY": "Any one of them"
+            },
+            "reviewStepDue": "Due in working days",
+            "reviewStepDueHint": "{min} to {max} working days after the step opens.",
+            "reviewStepPeople": "Reviewers",
+            "reviewStepLists": "Recipient lists",
+            "webhook": "Webhook",
+            "pickWebhook": "Choose a webhook…",
+            "webhookHint": "A webhook from Settings → Webhooks: the workspace's, or this rule's project's. Its retries, signing and delivery log are the webhook's.",
+            "webhookNeedsKey": "Only someone who manages webhooks can point a rule at one."
+        },
+        "schedule": {
+            "dateLegend": "When, from the date",
+            "dateHint": "Once for each item, cycle or milestone and date, from a daily check shortly after midnight.",
+            "whenLabel": "When",
+            "when": {
+                "before": "Days before",
+                "on": "On the day",
+                "after": "Days after"
+            },
+            "days": "Days",
+            "daysHint": "1 to {max}.",
+            "recurringLegend": "Schedule",
+            "recurringHint": "At most once a day. A recurring rule names no work item: it can notify, call a webhook or create a work item.",
+            "frequencyLabel": "Repeats",
+            "frequency": {
+                "DAILY": "Every day",
+                "WORKING_DAYS": "Every working day",
+                "WEEKLY": "Some days of the week",
+                "MONTHLY": "One day a month"
+            },
+            "time": "Time",
+            "weekdaysLabel": "Days of the week",
+            "weekdays": {
+                "1": "Monday",
+                "2": "Tuesday",
+                "3": "Wednesday",
+                "4": "Thursday",
+                "5": "Friday",
+                "6": "Saturday",
+                "7": "Sunday"
+            },
+            "dayOfMonth": "Day of the month",
+            "lastDay": "The last day",
+            "zoneHint": "In the working calendar's time zone: the project's team's for a project rule, the workspace's otherwise.",
+            "words": {
+                "onTheDay": "On the day",
+                "daysBefore": "{days, plural, one {# day} other {# days}} before",
+                "daysAfter": "{days, plural, one {# day} other {# days}} after",
+                "daily": "Every day at {time}",
+                "workingDays": "Every working day at {time}",
+                "weekly": "Every {days} at {time}",
+                "monthly": "On day {day} of each month at {time}",
+                "monthlyLast": "On the last day of each month at {time}"
+            }
         }
     }
 }

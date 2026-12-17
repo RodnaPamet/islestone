@@ -23,6 +23,13 @@
  *   - Create work item: `createWorkItem` with the check for this rule's open
  *     item for the same source inside the create's own transaction (decision
  *     626).
+ *   - Add review step (5.1d, decision 627): `appendWorkItemReviewStep`, after
+ *     the item's steps not yet opened, at most once per rule and round; a
+ *     closed item is skipped (`ITEM_CLOSED`). Nobody responds.
+ *   - Call webhook (5.1d, decision 659): `queueDeliveryToWebhook`, one
+ *     delivery on 5.2c's engine with the execution's id as its key; the
+ *     execution succeeds once the delivery is queued, and the delivery's own
+ *     log says how it went.
  *
  * A target the action names that is gone (a state, a label, a member, a
  * project) answers `hold: 'SETTING_GONE'`, and the engine holds the rule.
@@ -43,29 +50,35 @@ import { addDays } from '@/lib/time/week';
 import { tenantWorkItemPath } from '@/lib/work-item-paths';
 import { tenantPagePath } from '@/lib/pages/paths';
 
+import { webhookActorOf } from '@/lib/api/v1/serialize';
+
 import { enqueueEmail } from '../notifications/enqueue';
 import { createAutomationNotifications } from '../notifications/automation';
 import { resolveListRecipients } from '../notifications/recipient-list';
 import { memberDeliveries } from '../notifications/settings';
 import { dayKeyInTz } from '../notifications/work-item-due';
 import { visibleProjects } from '../policies/project-visibility';
-import { AutomationCreatedWorkItemRepository } from '../repositories/AutomationExecutionRepository';
+import { AutomationCreatedWorkItemRepository, AutomationReviewStepAdditionRepository } from '../repositories/AutomationExecutionRepository';
 import { MembershipRepository } from '../repositories/MembershipRepository';
 import { TeamRepository } from '../repositories/TeamRepository';
 import { WorkItemRepository, WorkItemWatcherRepository } from '../repositories/WorkItemRepository';
 import {
     NOTICE_WORDS_MAX,
     type AddCommentActionConfig,
+    type AddReviewStepActionConfig,
     type AssignActionConfig,
     type AutomationActionConfig,
     type CreateWorkItemActionConfig,
     type NotifyActionConfig,
     type SetFieldActionConfig,
+    type WebhookActionConfig,
 } from '../schemas/automation.schemas';
 import type { RequestContext } from '../types';
 import { setWorkItemCustomFieldValue } from '../usecases/custom-field';
 import { setWorkItemCycle } from '../usecases/cycle';
 import { setWorkItemMilestone } from '../usecases/milestone';
+import { appendWorkItemReviewStep } from '../usecases/review';
+import { queueDeliveryToWebhook } from '../usecases/webhook-delivery';
 import { assignWorkItem, createWorkItem, setWorkItemState, setWorkItemWaitingOn, updateWorkItem } from '../usecases/work-item';
 import { addComment, addWorkItemLabels, removeWorkItemLabel } from '../usecases/work-item-collab';
 import { setWorkItemGoal } from '../usecases/work-item-goal';
@@ -203,6 +216,10 @@ export async function executeAction(ctx: RequestContext, rule: ExecutableRule, e
                 return item ? await withVersionRetry(ctx, item, (v) => assign(ctx, rule.action.config as AssignActionConfig, v)) : noItem();
             case 'ADD_COMMENT':
                 return item ? await comment(ctx, rule.action.config as AddCommentActionConfig, item) : noItem();
+            case 'ADD_REVIEW_STEP':
+                return item ? await addReviewStep(ctx, rule, rule.action.config, item) : noItem();
+            case 'WEBHOOK':
+                return await callWebhook(rule.action.config, event);
             default: {
                 const unknown: never = rule.action;
                 return { status: 'FAILED', code: 'UNKNOWN_ACTION', detail: String((unknown as { actionType: string }).actionType) };
@@ -310,7 +327,8 @@ function readKeyFor(event: AutomationEventName) {
     if (event.startsWith('PAGE_')) return (p: { pages?: { view?: boolean } }) => p.pages?.view === true;
     if (event.startsWith('CHECKLIST_') || event === 'CHECK_RESULT_RECORDED') return (p: { checklists?: { view?: boolean } }) => p.checklists?.view === true;
     if (event.startsWith('INTAKE_')) return (p: { intake?: { view?: boolean } }) => p.intake?.view === true;
-    if (event === 'CYCLE_COMPLETED') return (p: { cycles?: { view?: boolean } }) => p.cycles?.view === true;
+    if (event === 'CYCLE_COMPLETED' || event === 'CYCLE_STARTED') return (p: { cycles?: { view?: boolean } }) => p.cycles?.view === true;
+    if (event === 'MILESTONE_DUE' || event === 'RULE_SCHEDULE_FIRED') return (p: { projects?: { view?: boolean } }) => p.projects?.view === true;
     return (p: { work_items?: { view?: boolean } }) => p.work_items?.view === true;
 }
 
@@ -425,4 +443,61 @@ async function createItem(ctx: RequestContext, rule: ExecutableRule, config: Cre
         if (err instanceof OpenItemExists) return { status: 'SKIPPED', code: 'OPEN_ITEM_EXISTS', outcome: { workItemId: err.workItemId, sourceEntityId } };
         throw err;
     }
+}
+
+/** Decision 627: one step appended to the steps not yet opened, once per rule and round; a closed item is not this rule's failure. */
+async function addReviewStep(ctx: RequestContext, rule: ExecutableRule, config: AddReviewStepActionConfig, item: ItemSnapshot): Promise<ActionResult> {
+    try {
+        const out = await appendWorkItemReviewStep(
+            ctx,
+            item.id,
+            { name: config.name, mode: config.mode, dueInWorkingDays: config.dueInWorkingDays, memberIds: config.memberIds, recipientListIds: config.recipientListIds },
+            {
+                alreadyAdded: (db, roundId) => AutomationReviewStepAdditionRepository.exists(db, ctx.tenantId, rule.id, roundId),
+                record: (db, roundId) => AutomationReviewStepAdditionRepository.record(db, ctx.tenantId, rule.id, roundId, item.id),
+            },
+        );
+        if (!out.added) return { status: 'SKIPPED', code: 'STEP_ALREADY_ADDED', outcome: { workItemId: item.id, roundId: out.roundId } };
+        return { status: 'SUCCEEDED', outcome: { workItemId: item.id, roundId: out.roundId, position: out.position } };
+    } catch (err) {
+        if (refusalCode(err) === 'ITEM_CLOSED') return { status: 'SKIPPED', code: 'ITEM_CLOSED' };
+        throw err;
+    }
+}
+
+/**
+ * Decision 659: a delivery queued to the configured webhook on 5.2c's engine,
+ * keyed by the execution (a repeated job queues nothing twice), carrying the
+ * event's ids and enums and, for an event about an item, the item's names
+ * read now (decision 654). A webhook deleted holds the rule (`SETTING_GONE`);
+ * one Off, held or moved to another project fails the execution by name.
+ */
+async function callWebhook(config: WebhookActionConfig, event: ActionEvent): Promise<ActionResult> {
+    const projectId = typeof event.data.projectId === 'string' ? event.data.projectId : null;
+    const out = await queueDeliveryToWebhook(
+        event.tenantId,
+        config.webhookId,
+        {
+            cause: 'AUTOMATION',
+            eventName: event.event,
+            eventKey: event.executionId,
+            entityType: event.entityType,
+            entityId: event.entityId,
+            executionId: event.executionId,
+            actor: webhookActorOf('AUTOMATION', null, () => false),
+            data: event.data,
+            workItemId: event.itemId,
+        },
+        new Date(),
+        { projectId },
+    );
+    if (out.queued) return { status: 'SUCCEEDED', outcome: { webhookId: config.webhookId, deliveryId: out.deliveryId } };
+    if (out.reason === 'WEBHOOK_NOT_FOUND') return { status: 'FAILED', code: 'SETTING_GONE', detail: 'The webhook this rule calls was deleted.', hold: 'SETTING_GONE' };
+    const detail =
+        out.reason === 'WEBHOOK_OFF'
+            ? 'The webhook this rule calls is off.'
+            : out.reason === 'WEBHOOK_HELD'
+              ? 'The webhook this rule calls is on hold.'
+              : 'The webhook this rule calls belongs to another project.';
+    return { status: 'FAILED', code: out.reason, detail };
 }

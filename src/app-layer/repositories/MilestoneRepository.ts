@@ -144,4 +144,23 @@ export class MilestoneRepository {
         if (r.count > 0) recordNotice(db, ctx.tenantId, { kind: 'milestone', op: 'delete', id: m.id, projectId: m.projectId });
         return r.count;
     }
+
+    /**
+     * The automation date sweep's milestones (5.1d, decision 620): due between
+     * `from` and `to` inclusive, of live, unarchived projects (one, for a
+     * project's rule). Ids and dates only, earliest first, at most `take`.
+     */
+    static async dueForAutomation(db: PrismaTx, tenantId: string, window: { from: Date; to: Date }, projectId: string | null, take: number) {
+        return db.milestone.findMany({
+            where: {
+                tenantId,
+                dueDate: { gte: window.from, lte: window.to },
+                ...(projectId ? { projectId } : {}),
+                project: { deletedAt: null, archivedAt: null },
+            },
+            orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+            take,
+            select: { id: true, projectId: true, dueDate: true },
+        });
+    }
 }

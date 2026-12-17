@@ -28,6 +28,8 @@ import { resolveMemberContext } from '../../src/app-layer/context-system';
 import { verifyAuditChain } from '../../src/lib/audit';
 import { runInTenantContext } from '../../src/lib/db-context';
 import { CANVAS_SCHEMA_REVISION } from '../../src/lib/canvas/schema';
+
+import { seedAutomationCounts } from './automations';
 import { prisma } from '../../src/lib/prisma';
 
 import { PAGE_RATIOS } from './pages';
@@ -70,6 +72,9 @@ export interface WorkspaceReport {
     pageMentions: number;
     /** Decision 525: the live comments on the first project's busiest live page. */
     busyPageComments: number;
+    /** Sub-phase 5.1d: automation rules and executions. */
+    automationRules: number;
+    automationExecutions: number;
 }
 
 export interface SeedReport {
@@ -223,6 +228,10 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         `SELECT coalesce(max(n), 0) AS n FROM (SELECT count(*) AS n FROM "Comment" c JOIN "Page" p ON p."id" = c."pageId" AND p."deletedAt" IS NULL
           WHERE c."tenantId" = $1 AND c."deletedAt" IS NULL GROUP BY c."pageId") x`,
     );
+    // Sub-phase 5.1d: the automation rules and their execution log.
+    const automationRules = await q(`SELECT count(*) AS n FROM "AutomationRule" WHERE "tenantId" = $1`);
+    const automationExecutions = await q(`SELECT count(*) AS n FROM "AutomationExecution" WHERE "tenantId" = $1`);
+    const recurringOn = await q(`SELECT count(*) AS n FROM "AutomationRule" WHERE "tenantId" = $1 AND "triggerEvent" = 'RULE_SCHEDULE_FIRED' AND "status" = 'ENABLED' AND "deletedAt" IS NULL`);
     const pageStrays = await q(
         `SELECT count(*) AS n FROM "Page" c JOIN "Page" p ON p."id" = c."parentId"
           WHERE c."tenantId" = $1 AND (p."projectId" IS DISTINCT FROM c."projectId" OR (c."deletedAt" IS NULL AND p."deletedAt" IS NOT NULL))`,
@@ -267,6 +276,12 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         busyPageComments >= PAGE_RATIOS.busyPageComments && busyPageComments > PAGE_COMMENTS_MAX,
         `${slug}: the busiest page holds ${busyPageComments} live comments (at least ${PAGE_RATIOS.busyPageComments} expected, past the read's ${PAGE_COMMENTS_MAX})`,
     );
+    const automationExpected = seedAutomationCounts(items);
+    check(
+        automationRules === automationExpected.rules && automationExecutions === automationExpected.executions,
+        `${slug}: ${automationRules} automation rules and ${automationExecutions} executions (${automationExpected.rules} and ${automationExpected.executions} expected)`,
+    );
+    check(recurringOn > 0 && recurringOn <= 50, `${slug}: ${recurringOn} recurring rules on (some, and at most 50)`);
     check(timeOffShapes === 1 && timeOffPlain === 0, `${slug}: time off's types are not one padded ciphertext length (${timeOffShapes} lengths, ${timeOffPlain} not in the envelope)`);
 
     const chain = await verifyAuditChain(tenantId);
@@ -324,6 +339,8 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         pageItemMentions,
         pageMentions,
         busyPageComments,
+        automationRules,
+        automationExecutions,
     };
 }
 

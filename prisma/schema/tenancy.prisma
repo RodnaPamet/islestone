@@ -152,6 +152,7 @@ model Tenant {
   automationRule                  AutomationRule[]
   automationExecutions            AutomationExecution[]
   automationCreatedWorkItems      AutomationCreatedWorkItem[]
+  automationReviewStepAdditions   AutomationReviewStepAddition[]
   automationSettings              TenantAutomationSettings?
   automationUsage                 TenantAutomationUsage[]
   // Sub-phase 5.2a: API keys.

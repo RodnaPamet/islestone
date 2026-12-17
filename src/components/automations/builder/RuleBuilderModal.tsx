@@ -123,7 +123,7 @@ export function RuleBuilderModal({ target, rules, heldKeys, onClose, onSaved }: 
                         </section>
                         <TriggerFields draft={draft} setDraft={setDraft} opts={opts} />
                         {itemTrigger && <ConditionsFields key={draft.triggerEvent} initial={draft.conditions} onChange={setConditions} />}
-                        <ActionFields draft={draft} setDraft={setDraft} opts={opts} itemTrigger={itemTrigger} />
+                        <ActionFields draft={draft} setDraft={setDraft} opts={opts} itemTrigger={itemTrigger} webhooks={heldKeys.includes('integrations.manage')} />
                         <section aria-labelledby="builder-after" className="space-y-default">
                             <h2 id="builder-after" className="text-base font-semibold text-content-emphasis">
                                 {t('after')}

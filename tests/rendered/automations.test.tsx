@@ -50,6 +50,8 @@ const RULE: AutomationRuleData = {
     triggerEvent: 'COMMENT_ADDED',
     triggerFilter: null,
     conditions: null,
+    scheduleConfig: null,
+    nextFireAt: null,
     actionType: 'NOTIFY',
     actionConfig: { roles: ['assignee'], text: 'New comment' },
     nextRuleId: null,

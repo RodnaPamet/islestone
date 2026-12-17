@@ -77,6 +77,9 @@ const DECIDED: Record<string, Record<'10k' | '100k', { p50?: number; p95: number
     // 4.2c's (docs/porting/maps/4.2.md, "Performance"): ten items from a canvas's shapes in one create, proposed from
     // its first measurement and reported, not enforced, until the owner settles question 511.
     'canvas-create-items-10': { '10k': { p95: 1000 }, '100k': { p95: 1000 } },
+    // 5.1d's (docs/porting/maps/5.1.md, "Performance"): ten rules' executions after one update, reported and not
+    // enforced, its budget an owner question for H5.
+    'automation-dispatch': { '10k': { p95: 2000 }, '100k': { p95: 2000 } },
     // 4.4b's (docs/porting/maps/4.4.md, "Performance (H2's rules)"), in decision 167's terms: an item's attachments
     // at the detail's budget, the palette's file-name search at the search's.
     'attachments-list': { '10k': { p50: 50, p95: 120 }, '100k': { p50: 50, p95: 120 } },
@@ -201,7 +204,7 @@ describe('budgets.json', () => {
     });
 
     it('marks the writes, which run after every read so their rows and vacuum never sit under a read', () => {
-        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['bulk-state', 'canvas-create-items-10', 'check-result-save', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
+        expect(Object.entries(budgets.scenarios).filter(([, b]) => b.write).map(([id]) => id).sort()).toEqual(['automation-dispatch', 'bulk-state', 'canvas-create-items-10', 'check-result-save', 'create', 'dashboard-widgets-set', 'edit', 'move', 'notice-delivery', 'notice-fanout', 'reorder', 'time-add', 'time-off-set', 'upload-start']);
         const main = runSource.slice(runSource.indexOf('// ── Main'));
         expect(main.indexOf('await runApi(world, false)')).toBeGreaterThan(0);
         expect(main.indexOf('await runApi(world, false)')).toBeLessThan(main.indexOf('await runBrowser('));

@@ -14,6 +14,8 @@
  *   - intake-purge:              02:50 UTC (decided requests past retention; 2.6a)
  *   - work-item-recurrence:      00:30 in NOTIFICATIONS_TZ (make due repeats; 2.5d)
  *   - calendar-sync-dispatch:    every 15 min (calendar sync runs and teardowns; 3.3b)
+ *   - automation-schedule-sweep: 00:20 in NOTIFICATIONS_TZ (date triggers; 5.1d)
+ *   - automation-recurring-sweep: every 15 min, just after each quarter hour (recurring rules; 5.1d)
  *
  * The two key rotations (`key-rotation`, `tenant-dek-rotation`) are started by
  * an operator through their admin routes and have no schedule.
@@ -332,6 +334,23 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         pattern: '45 3 * * *',    // 03:45 UTC
         // Decision 657: the delivery log is kept 30 days.
         description: 'Delete webhook deliveries (and their attempts) older than 30 days, in bounded pages per workspace as its system user. Counts-only audit entry per workspace.',
+        defaultPayload: {},
+    },
+    {
+        name: 'automation-schedule-sweep',
+        pattern: '20 0 * * *',    // 00:20 in NOTIFICATIONS_TZ
+        // Decision 620: after the 00:10 cycle rollover (a cycle starting today
+        // is in place) and before the 00:30 repeats, so a rule fires on its
+        // day before anyone's working day.
+        tz: env.NOTIFICATIONS_TZ,
+        description: 'For every On automation rule on a date trigger, fire it for the open work items due, the milestones due and the cycles starting so many days from today (its own offset), and the day before as a catch-up; once per rule, entity and date.',
+        defaultPayload: {},
+    },
+    {
+        name: 'automation-recurring-sweep',
+        pattern: '2,17,32,47 * * * *',   // every 15 minutes, two minutes after each quarter hour a recurring rule may name (shares :17 with the hourly upload expiry)
+        // Decision 620: a database sweep, not a BullMQ repeatable per rule.
+        description: 'Fire every On recurring automation rule whose next time has passed (the latest within 24 hours; older ones are skipped) and move it to its next time by one conditional claim.',
         defaultPayload: {},
     },
     {

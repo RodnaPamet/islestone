@@ -16,6 +16,27 @@ export const AUTOMATION_ACTION_KEYS: Readonly<Record<AutomationActionTypeName, r
     ASSIGN: ['work_items.assign'],
     ADD_COMMENT: ['work_items.comment'],
     CREATE_WORK_ITEM: ['work_items.create', 'projects.view'],
+    // 5.1d. A review step is an item's edit (decision 627); a webhook's
+    // delivery is queued by the engine and needs no key to run (the saver's
+    // `integrations.manage` below is asked at save only).
+    ADD_REVIEW_STEP: ['work_items.edit'],
+    WEBHOOK: [],
+};
+
+/**
+ * Keys asked of the person SAVING a rule beyond those its execution holds:
+ * "Call webhook" names a webhook only someone who manages webhooks may point
+ * a rule at (the map's "Keys": `integrations.manage` for a webhook). The
+ * execution never holds it: queuing a delivery is the engine's own act.
+ */
+const SAVE_ONLY_KEYS: Readonly<Record<AutomationActionTypeName, readonly PermissionKey[]>> = {
+    NOTIFY: [],
+    SET_FIELD: [],
+    ASSIGN: [],
+    ADD_COMMENT: [],
+    CREATE_WORK_ITEM: [],
+    ADD_REVIEW_STEP: [],
+    WEBHOOK: ['integrations.manage'],
 };
 
 /** The reads every execution needs to find and test the item it acts on. */
@@ -31,5 +52,10 @@ export function actionKeysFor(action: AutomationActionConfig): PermissionKey[] {
     return keys;
 }
 
+/** The keys the person saving a rule must hold (decision 617): the action's, and a webhook's `integrations.manage`. */
+export function saveKeysFor(action: AutomationActionConfig): PermissionKey[] {
+    return [...actionKeysFor(action), ...SAVE_ONLY_KEYS[action.actionType]];
+}
+
 /** Every key any action may need: the set the Automations page asks the server which of the viewer holds. */
-export const AUTOMATION_SAVE_KEYS: readonly PermissionKey[] = ['work_items.edit', 'work_items.assign', 'work_items.comment', 'work_items.create', 'projects.view', 'goals.view'];
+export const AUTOMATION_SAVE_KEYS: readonly PermissionKey[] = ['work_items.edit', 'work_items.assign', 'work_items.comment', 'work_items.create', 'projects.view', 'goals.view', 'integrations.manage'];

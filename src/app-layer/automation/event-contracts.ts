@@ -218,6 +218,41 @@ export interface PageCommentAddedData extends PageEventBase {
     authorUserId: string;
 }
 
+// ─── The sweeps' events (5.1d; decision 620) ─────────────────────────
+
+/**
+ * Common to the date triggers: the entity's own date (`YYYY-MM-DD`), the
+ * rule's offset from it in days (negative: before), and the day the rule
+ * fired for (the date plus the offset). Emitted for one rule only.
+ */
+export interface DateTriggerData {
+    date: string;
+    offsetDays: number;
+    fireDay: string;
+}
+
+export interface WorkItemDueData extends WorkItemEventBase, DateTriggerData {}
+
+/** A cycle's start (its `startsOn`); a team's cycle names no project. */
+export interface CycleStartedData extends DateTriggerData {
+    projectId: null;
+    teamId: string;
+}
+
+/** A milestone's due date. */
+export interface MilestoneDueData extends DateTriggerData {
+    projectId: string;
+}
+
+/**
+ * A recurring rule's fire (decision 633: no item): the rule's project (`null`
+ * for a workspace rule) and the scheduled instant it fired for (ISO).
+ */
+export interface RuleScheduleFiredData {
+    projectId: string | null;
+    scheduledFor: string;
+}
+
 /** Every event's payload, by name. */
 export interface AutomationEventDataMap {
     WORK_ITEM_CREATED: WorkItemCreatedData;
@@ -256,6 +291,10 @@ export interface AutomationEventDataMap {
     PAGE_RESTORED: PageChangedData;
     PAGE_EDITED: PageEditedData;
     PAGE_COMMENT_ADDED: PageCommentAddedData;
+    WORK_ITEM_DUE: WorkItemDueData;
+    CYCLE_STARTED: CycleStartedData;
+    MILESTONE_DUE: MilestoneDueData;
+    RULE_SCHEDULE_FIRED: RuleScheduleFiredData;
 }
 
 // Compile-time assertion: the shape catalogue names exactly the string

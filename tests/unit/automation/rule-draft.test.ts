@@ -35,6 +35,8 @@ function rule(over: Partial<AutomationRuleData> = {}): AutomationRuleData {
         triggerEvent: 'WORK_ITEM_STATE_CHANGED',
         triggerFilter: { logic: 'AND', conditions: [{ field: 'toCategory', operator: 'in', value: ['DONE', 'CANCELLED'] }] },
         conditions: { priority: ['HIGH'] },
+        scheduleConfig: null,
+        nextFireAt: null,
         actionType: 'SET_FIELD',
         actionConfig: { field: 'dueDate', value: { offsetDays: 3 } },
         nextRuleId: 'r2',
@@ -64,6 +66,7 @@ describe('a saved rule through the form', () => {
             triggerEvent: 'WORK_ITEM_STATE_CHANGED',
             triggerFilter: r.triggerFilter,
             conditions: { priority: ['HIGH'] },
+            scheduleConfig: null,
             actionType: 'SET_FIELD',
             actionConfig: { field: 'dueDate', value: { offsetDays: 3 } },
             nextRuleId: 'r2',
@@ -107,11 +110,59 @@ describe('a saved rule through the form', () => {
             ['ASSIGN', { assignee: { kind: 'creator' } }],
             ['ASSIGN', { assignee: { kind: 'nobody' } }],
             ['ADD_COMMENT', { body: 'Returned: {title}' }],
+            // 5.1d.
+            ['ADD_REVIEW_STEP', { name: 'Security review', mode: 'ANY', dueInWorkingDays: 2, memberIds: ['u1'], recipientListIds: ['l1'] }],
+            ['WEBHOOK', { webhookId: 'w1' }],
         ];
         for (const [actionType, actionConfig] of configs) {
             const d = draftFromRule(rule({ actionType, actionConfig }));
             expect([actionType, actionConfigOf(d)]).toEqual([actionType, parseActionConfig(actionType, actionConfig)!.config]);
         }
+    });
+});
+
+describe('a schedule through the form (5.1d)', () => {
+    const schedules: Array<[string, unknown]> = [
+        ['WORK_ITEM_DUE', { kind: 'DATE', offsetDays: -3 }],
+        ['MILESTONE_DUE', { kind: 'DATE', offsetDays: 0 }],
+        ['CYCLE_STARTED', { kind: 'DATE', offsetDays: 2 }],
+        ['RULE_SCHEDULE_FIRED', { kind: 'RECURRING', frequency: 'DAILY', time: '09:00' }],
+        ['RULE_SCHEDULE_FIRED', { kind: 'RECURRING', frequency: 'WORKING_DAYS', time: '23:45' }],
+        ['RULE_SCHEDULE_FIRED', { kind: 'RECURRING', frequency: 'WEEKLY', time: '08:15', weekdays: [1, 3, 5] }],
+        ['RULE_SCHEDULE_FIRED', { kind: 'RECURRING', frequency: 'MONTHLY', time: '00:00', dayOfMonth: 28 }],
+        ['RULE_SCHEDULE_FIRED', { kind: 'RECURRING', frequency: 'MONTHLY', time: '18:30', dayOfMonth: 'LAST' }],
+    ];
+
+    it('comes back as the same schedule, in a body the server takes', () => {
+        for (const [triggerEvent, scheduleConfig] of schedules) {
+            const saved = rule({ projectId: null, triggerEvent, scheduleConfig: scheduleConfig as AutomationRuleData['scheduleConfig'], actionType: 'NOTIFY', actionConfig: { words: 'x', userIds: ['u1'] } });
+            const body = draftToBody(draftFromRule(saved), { includeProject: true });
+            expect(body.scheduleConfig).toEqual(scheduleConfig);
+            expect(CreateAutomationRuleSchema.safeParse(body).success).toBe(true);
+        }
+    });
+
+    it('sends no schedule for an event trigger, and asks for one a date trigger lacks', () => {
+        expect(draftToBody(draftFromRule(rule()), { includeProject: true }).scheduleConfig).toBeNull();
+        const base: RuleDraft = { ...emptyDraft(), name: 'x', triggerEvent: 'WORK_ITEM_DUE', actionType: 'ADD_COMMENT', comment: { body: 'Soon' } };
+        expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'on', days: '' } })).toEqual([]);
+        expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'before', days: '' } })).toEqual(['schedule']);
+        expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '0' } })).toEqual(['schedule']);
+        expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '366' } })).toEqual(['schedule']);
+        expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '365' } })).toEqual([]);
+        const weekly: RuleDraft = { ...base, triggerEvent: 'RULE_SCHEDULE_FIRED', actionType: 'NOTIFY', notify: { words: 'x', userIds: ['u1'], recipientListIds: [], roles: [] } };
+        expect(draftProblems({ ...weekly, schedule: { ...weekly.schedule, frequency: 'WEEKLY', weekdays: [] } })).toEqual(['schedule']);
+    });
+
+    it('refuses an item action on a recurring rule, which names no item', () => {
+        const d: RuleDraft = { ...emptyDraft(), name: 'x', triggerEvent: 'RULE_SCHEDULE_FIRED', actionType: 'ADD_REVIEW_STEP', reviewStep: { name: 'Look', mode: 'ALL', dueInWorkingDays: '3', memberIds: ['u1'], recipientListIds: [] } };
+        expect(draftProblems(d)).toEqual(['actionNeedsItem']);
+    });
+
+    it('names integrations.manage as a key of saving "Call webhook", never of running it', () => {
+        const d = draftFromRule(rule({ actionType: 'WEBHOOK', actionConfig: { webhookId: 'w1' } }));
+        expect(draftKeys(d, [])).toEqual({ needs: [], missing: ['integrations.manage'] });
+        expect(draftKeys(d, ['integrations.manage']).missing).toEqual([]);
     });
 });
 

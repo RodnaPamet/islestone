@@ -33,9 +33,11 @@ model WorkItemReviewRound {
   createdById     String
   createdAt       DateTime          @default(now())
 
-  tenant   Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  workItem WorkItem             @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
-  steps    WorkItemReviewStep[]
+  tenant          Tenant                         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  workItem        WorkItem                       @relation(fields: [workItemId, tenantId], references: [id, tenantId], onDelete: Cascade)
+  steps           WorkItemReviewStep[]
+  /// 5.1d: the rules that added a step to this round (decision 627).
+  automationSteps AutomationReviewStepAddition[]
 
   @@unique([id, tenantId])
   /// Target of the step's composite FK: a step names its round's item.

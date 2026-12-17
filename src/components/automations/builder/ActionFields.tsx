@@ -1,9 +1,11 @@
 'use client';
 
 /**
- * The builder's "Then" (sub-phase 5.1b; the map's "Actions"): one of 5.1a's
- * five actions and its form. The webhook and "Add review step" are 5.1d's
- * and not offered. An action that needs a key the saver lacks is still shown
+ * The builder's "Then" (sub-phase 5.1b; the map's "Actions"): one of the
+ * actions and its form; since 5.1d "Add review step" (decision 627: a step's
+ * name, reviewers, all or any, due days) and "Call webhook" (decision 659: a
+ * webhook configured in Settings → Webhooks, listed for a viewer who holds
+ * `integrations.manage`). An action that needs a key the saver lacks is still shown
  * (the person sees what it would need) but the save names the missing key
  * (decision 617); the server refuses it again.
  *
@@ -21,7 +23,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAllUsableRecipientLists } from '@/components/recipient-lists/use-recipient-lists';
 import { useProjectCustomFields } from '@/components/work-items/data/use-custom-fields';
 import { useItemTemplates } from '@/components/work-items/data/use-item-templates';
-import { AUTOMATION_ACTION_TYPES, COMMENT_BODY_MAX, CREATED_TITLE_MAX, NOTICE_WORDS_MAX, NOTIFY_ROLES, type AutomationActionTypeName } from '@/lib/automation/action-config';
+import { AUTOMATION_ACTION_TYPES, COMMENT_BODY_MAX, CREATED_TITLE_MAX, NOTICE_WORDS_MAX, NOTIFY_ROLES, REVIEW_STEP_MODES, type AutomationActionTypeName } from '@/lib/automation/action-config';
+import { REVIEW_LIMITS } from '@/app-layer/domain/review-steps';
+
+import { useWebhookChoices } from '../data/use-automations';
 import type { DateDraft, NotifyRole, Priority, RuleDraft, SetFieldName } from '@/lib/automation/rule-draft';
 
 import { Choose, ChooseMany, type BuilderOptions, type Option } from './pickers';
@@ -30,7 +35,7 @@ const SET_FIELDS: readonly SetFieldName[] = ['state', 'priority', 'startDate', '
 
 type Props = { draft: RuleDraft; setDraft: (next: RuleDraft) => void; opts: BuilderOptions };
 
-export function ActionFields({ draft, setDraft, opts, itemTrigger }: Props & { itemTrigger: boolean }) {
+export function ActionFields({ draft, setDraft, opts, itemTrigger, webhooks }: Props & { itemTrigger: boolean; webhooks: boolean }) {
     const tAction = useTranslations('automations');
     const actions = useMemo<Option[]>(() => AUTOMATION_ACTION_TYPES.map((a) => ({ value: a, label: tAction(`actions.${a}`) })), [tAction]);
     return (
@@ -46,6 +51,8 @@ export function ActionFields({ draft, setDraft, opts, itemTrigger }: Props & { i
             {draft.actionType === 'SET_FIELD' && <SetFieldForm draft={draft} setDraft={setDraft} opts={opts} />}
             {draft.actionType === 'ASSIGN' && <AssignForm draft={draft} setDraft={setDraft} opts={opts} />}
             {draft.actionType === 'ADD_COMMENT' && <CommentForm draft={draft} setDraft={setDraft} />}
+            {draft.actionType === 'ADD_REVIEW_STEP' && <ReviewStepForm draft={draft} setDraft={setDraft} opts={opts} />}
+            {draft.actionType === 'WEBHOOK' && <WebhookForm draft={draft} setDraft={setDraft} webhooks={webhooks} />}
         </section>
     );
 }
@@ -273,6 +280,56 @@ function CommentForm({ draft, setDraft }: Omit<Props, 'opts'>) {
     return (
         <FormField label={tComment('commentBody')} required description={tComment('commentHint')}>
             <Textarea id="builder-comment-body" value={draft.comment.body} maxLength={COMMENT_BODY_MAX} rows={4} onChange={(e) => setDraft({ ...draft, comment: { body: e.target.value } })} />
+        </FormField>
+    );
+}
+
+/** Decision 627: one step appended to the item's steps not yet opened; nobody responds for the automation. */
+function ReviewStepForm({ draft, setDraft, opts }: Props) {
+    const tStep = useTranslations('automations.builder');
+    const { data: lists } = useAllUsableRecipientLists();
+    const listOptions = useMemo<Option[]>(() => (lists ?? []).map((l) => ({ value: l.id, label: l.name })), [lists]);
+    const r = draft.reviewStep;
+    const set = (next: Partial<RuleDraft['reviewStep']>) => setDraft({ ...draft, reviewStep: { ...r, ...next } });
+    return (
+        <div className="space-y-default">
+            <p className="text-xs text-content-muted">{tStep('reviewStepHint')}</p>
+            <FormField label={tStep('reviewStepName')} required>
+                <Input id="builder-review-name" value={r.name} maxLength={REVIEW_LIMITS.stepNameMax} onChange={(e) => set({ name: e.target.value })} />
+            </FormField>
+            <RadioGroup value={r.mode} onValueChange={(v) => set({ mode: v as RuleDraft['reviewStep']['mode'] })} aria-label={tStep('reviewStepMode')}>
+                {REVIEW_STEP_MODES.map((mode) => (
+                    <label key={mode} className="flex items-center gap-tight text-sm" htmlFor={`builder-review-mode-${mode}`}>
+                        <RadioGroupItem id={`builder-review-mode-${mode}`} value={mode} />
+                        {tStep(`reviewStepModes.${mode}`)}
+                    </label>
+                ))}
+            </RadioGroup>
+            <FormField label={tStep('reviewStepDue')} description={tStep('reviewStepDueHint', { min: REVIEW_LIMITS.minDueInWorkingDays, max: REVIEW_LIMITS.maxDueInWorkingDays })}>
+                <Input id="builder-review-due" inputMode="numeric" value={r.dueInWorkingDays} maxLength={2} onChange={(e) => set({ dueInWorkingDays: e.target.value.replace(/\D/g, '') })} />
+            </FormField>
+            <FormField label={tStep('reviewStepPeople')}>
+                <ChooseMany id="builder-review-people" values={r.memberIds} options={opts.members} placeholder={tStep('pickPeople')} onChange={(v) => set({ memberIds: v })} />
+            </FormField>
+            <FormField label={tStep('reviewStepLists')}>
+                <ChooseMany id="builder-review-lists" values={r.recipientListIds} options={listOptions} placeholder={tStep('pickLists')} onChange={(v) => set({ recipientListIds: v })} />
+            </FormField>
+        </div>
+    );
+}
+
+/** Decision 659: a webhook configured in Settings → Webhooks; its retries, log and signing are the webhook's. */
+function WebhookForm({ draft, setDraft, webhooks }: Omit<Props, 'opts'> & { webhooks: boolean }) {
+    const tHook = useTranslations('automations.builder');
+    const { data } = useWebhookChoices(webhooks);
+    const options = useMemo<Option[]>(
+        () => (data?.webhooks ?? []).filter((w) => !draft.projectId ? w.project === null : w.project === null || w.project.id === draft.projectId).map((w) => ({ value: w.id, label: w.project ? `${w.name} (${w.project.name})` : w.name })),
+        [data, draft.projectId],
+    );
+    if (!webhooks) return <p className="text-sm text-content-muted">{tHook('webhookNeedsKey')}</p>;
+    return (
+        <FormField label={tHook('webhook')} required description={tHook('webhookHint')}>
+            <Choose id="builder-webhook" value={draft.webhook.webhookId} options={options} placeholder={tHook('pickWebhook')} onChange={(v) => setDraft({ ...draft, webhook: { webhookId: v } })} />
         </FormField>
     );
 }

@@ -102,7 +102,7 @@ function RulesList({ affordances, configured, filterDefs }: RulesViewProps & { f
     const { state, search } = useFilters();
     const { data, error, isLoading } = useAutomationRules();
     const rules = useMemo(() => data?.items ?? [], [data]);
-    const names = useRuleNames(rules);
+    const names = useRuleNames(rules, { webhooks: affordances.heldKeys.includes('integrations.manage') });
     const [builder, setBuilder] = useState<BuilderTarget | null>(null);
     const [library, setLibrary] = useState(false);
 

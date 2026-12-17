@@ -251,6 +251,8 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     { name: 'templates: open items of a project', methods: ['WorkItemRepository.openItemsForTemplate'], indexes: ['WorkItem_tenantId_parentId_sortKey_idx|WorkItem_tenantId_projectId_sortKey_id_idx'], maxBuffers: 1700, maxBuffers100k: 3400 },
     // ── Jobs: reminders, the digest, the purge, the rebalance, the rebuild ─
     { name: 'job: due reminders', methods: ['WorkItemRepository.dueCandidates'], indexes: ['WorkItem_tenantId_stateCategory_dueDate_idx|WorkItem_tenantId_projectId_dueDate_id_idx|WorkItem_tenantId_dueDate_id_idx'], maxBuffers: 150, maxBuffers100k: 1300 },
+    // 5.1d's date sweep: one page of the items due on its two days (yesterday's catch-up and today); 38 buffers measured on a fresh 10k seed.
+    { name: 'job: the automation date sweep', methods: ['WorkItemRepository.dueForAutomation'], indexes: ['WorkItem_tenantId_stateCategory_dueDate_idx|WorkItem_tenantId_projectId_dueDate_id_idx|WorkItem_tenantId_dueDate_id_idx'], maxBuffers: 60, maxBuffers100k: 800 },
     { name: 'job: the daily digest', methods: ['WorkItemRepository.digestDueItems'], indexes: ['WorkItem_tenantId_assigneeId_stateCategory_dueDate_idx|WorkItem_tenantId_dueDate_id_idx'], maxBuffers: 1100, maxBuffers100k: 5400 },
     { name: 'job: the purge sweep', methods: ['WorkItemRepository.purgeableIds'], indexes: ['WorkItem_deletedAt_idx'], maxBuffers: 150, maxBuffers100k: 1500 },
     // Any index leading with (tenantId, projectId) serves both reads, and the planner picks among them by its
@@ -344,6 +346,36 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         noIndexBecause: "a workspace's dashboards are a few pages (at most 50 a person, DASHBOARD_LIMITS.perPerson; the seed writes a handful): a sequential scan is the cheapest plan, and Dashboard is not a guarded table; the budget holds it small",
         maxBuffers: 50,
         maxBuffers100k: 50,
+    },
+    // ── Automations (5.1d; docs/performance.md, "Automations (5.1d)") ───────
+    // `AutomationRule` and `AutomationExecution` are not guarded tables, so the coverage guard lists none of these
+    // methods; each runner calls its repository method. The seed holds 200 rules and 100,000 executions per 10k
+    // workspace (`scripts/seed-scale/automations.ts`), 1,000,000 at 100k. Measured on a fresh 10k seed (2026-12-17): the
+    // dispatcher's read 16 buffers, the log's first page 72, a rule's executions 55; each budget about one and a half
+    // times that, the same at 100k (each reads one bounded page on its index, whatever the table's size).
+    {
+        name: "automations: the dispatcher's rules for an event",
+        // `AutomationRuleRepository.listForEvent`: every event of the workspace reads it (decision 616).
+        methods: [],
+        indexes: ['AutomationRule_tenantId_triggerEvent_status_idx'],
+        maxBuffers: 30,
+        maxBuffers100k: 30,
+    },
+    {
+        name: 'automations: the execution log, newest first',
+        // `AutomationExecutionRepository.listPage` with no filter: the Execution log tab's first page.
+        methods: [],
+        indexes: ['AutomationExecution_tenantId_createdAt_idx'],
+        maxBuffers: 110,
+        maxBuffers100k: 110,
+    },
+    {
+        name: "automations: a rule's executions",
+        // `AutomationExecutionRepository.listPage` for one rule: the rule's sheet and the log's rule filter.
+        methods: [],
+        indexes: ['AutomationExecution_tenantId_ruleId_createdAt_idx'],
+        maxBuffers: 85,
+        maxBuffers100k: 85,
     },
     // ── Pages and the tree (4.1a; decisions 341 to 344, 347's titles) ──────
     // 10k measured (issue #134, H3's fresh 10k seed, about 1,100 pages a workspace: 100 per 1,000-item project, 100

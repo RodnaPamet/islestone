@@ -49,7 +49,7 @@ import { Button } from '@inflect/ui/components/ui/button';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useToast } from '@/components/ui/hooks';
 import { parseActionConfig } from '@/lib/automation/action-config';
-import { actionKeysFor } from '@/lib/automation/action-keys';
+import { saveKeysFor } from '@/lib/automation/action-keys';
 import { ApiClientError } from '@/lib/data/api-client';
 
 import {
@@ -356,7 +356,7 @@ export default function RuleFlow({ shown, rules, manage, heldKeys, names, onOpen
     const missingKeysOf = useCallback(
         (rule: RuleGraphRule): readonly PermissionKey[] => {
             const action = parseActionConfig(rule.actionType, rule.actionConfig);
-            return action ? actionKeysFor(action).filter((k) => !heldKeys.includes(k)) : [];
+            return action ? saveKeysFor(action).filter((k) => !heldKeys.includes(k)) : [];
         },
         [heldKeys],
     );

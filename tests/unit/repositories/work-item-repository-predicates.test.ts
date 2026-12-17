@@ -222,7 +222,9 @@ describe('WorkItemRepository — every person-facing method carries deletedAt AN
         // The daily digest's two reads (2.7c).
         await WorkItemRepository.digestDueItems(db, 'tenant-1', ['u-1'], new Date(), 10);
         await WorkItemRepository.liveForDigest(db, 'tenant-1', ['w1']);
-        expect(calls).toHaveLength(4);
+        // The automation date sweep's items (5.1d).
+        await WorkItemRepository.dueForAutomation(db, 'tenant-1', { from: new Date(), to: new Date() }, null, null, 10);
+        expect(calls).toHaveLength(5);
         for (const call of calls) {
             expect(call.args.where).toMatchObject({ tenantId: 'tenant-1', deletedAt: null, project: { deletedAt: null, archivedAt: null } });
         }

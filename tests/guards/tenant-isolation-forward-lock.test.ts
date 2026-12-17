@@ -44,6 +44,7 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     AutomationRule: 'tests/integration/automations.test.ts',
     AutomationExecution: 'tests/integration/automations.test.ts',
     AutomationCreatedWorkItem: 'tests/integration/automations.test.ts',
+    AutomationReviewStepAddition: 'tests/integration/automation-schedules.test.ts',
     TenantAutomationSettings: 'tests/integration/automations.test.ts',
     TenantAutomationUsage: 'tests/integration/automations.test.ts',
     ChecklistVersion: 'tests/integration/checklists.test.ts',

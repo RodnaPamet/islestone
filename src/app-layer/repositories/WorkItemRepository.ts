@@ -2616,6 +2616,38 @@ export class WorkItemRepository {
     }
 
     /**
+     * The automation date sweep's items (5.1d, decision 620): one page of a
+     * workspace's open, live items in live, unarchived projects (the job form
+     * of the visibility predicate) due between `from` and `to` inclusive, in
+     * one project when the rule is a project's. Keyset on `(dueDate, id)`,
+     * served by `[tenantId, stateCategory, dueDate]` (or the project's
+     * `[tenantId, projectId, dueDate, id]`). Ids and dates only.
+     */
+    static async dueForAutomation(
+        db: PrismaTx,
+        tenantId: string,
+        window: { from: Date; to: Date },
+        projectId: string | null,
+        after: { dueDate: Date; id: string } | null,
+        take: number,
+    ) {
+        return db.workItem.findMany({
+            where: {
+                tenantId,
+                deletedAt: null,
+                stateCategory: OPEN_CATEGORY_FILTER,
+                dueDate: { gte: window.from, lte: window.to },
+                ...(projectId ? { projectId } : {}),
+                project: { deletedAt: null, archivedAt: null },
+                ...(after ? { OR: [{ dueDate: { gt: after.dueDate } }, { dueDate: after.dueDate, id: { gt: after.id } }] } : {}),
+            },
+            orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+            take,
+            select: { id: true, projectId: true, teamId: true, version: true, dueDate: true },
+        });
+    }
+
+    /**
      * The daily digest's due items (2.7c, owner decision 133): open, live
      * items in live, unarchived projects (the job form; the job then narrows
      * each member to their own project visibility) assigned to, or waiting

@@ -7,6 +7,10 @@
  * refused at save, Paca's rule) joined by AND. A saved filter the form cannot
  * show as one AND group is kept unchanged and said so.
  *
+ * Since 5.1d a date trigger takes its days before, on or after the entity's
+ * date, and a recurring rule its schedule (decision 620): every day, every
+ * working day, some weekdays or one day a month, at a quarter hour.
+ *
  * Written fresh for Islestone; the source's `RuleBuilderModal` trigger and
  * condition rows are its pattern (PROVENANCE.md).
  */
@@ -19,7 +23,8 @@ import { Input } from '@/components/ui/input';
 import { AUTOMATION_EVENT_FIELDS } from '@/app-layer/automation/event-fields';
 import { AUTOMATION_EVENT_NAMES, type AutomationEventName } from '@/app-layer/automation/events';
 import { FILTER_OPERATORS, type FilterOperator } from '@/app-layer/automation/filters';
-import type { FilterRow, RuleDraft } from '@/lib/automation/rule-draft';
+import type { FilterRow, RuleDraft, ScheduleDraft } from '@/lib/automation/rule-draft';
+import { DATE_OFFSET_MAX_DAYS, RECURRING_FREQUENCIES, scheduleKindFor } from '@/lib/automation/schedule';
 
 import { Choose, ChooseMany, type BuilderOptions, type Option } from './pickers';
 
@@ -52,6 +57,79 @@ export function valueOptionsFor(field: string, opts: BuilderOptions): readonly O
     return fixed ? fixed.map((v) => ({ value: v, label: v })) : null;
 }
 
+/** Every quarter hour of the day, 00:00 to 23:45 (decision 632). */
+const QUARTER_HOURS: readonly string[] = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
+const DAYS_OF_MONTH: readonly string[] = [...Array.from({ length: 28 }, (_, i) => String(i + 1)), 'LAST'];
+
+function ScheduleFields({ draft, setDraft }: { draft: RuleDraft; setDraft: (next: RuleDraft) => void }) {
+    const tSchedule = useTranslations('automations');
+    const kind = draft.triggerEvent ? scheduleKindFor(draft.triggerEvent) : null;
+    const s = draft.schedule;
+    const set = (patch: Partial<ScheduleDraft>) => setDraft({ ...draft, schedule: { ...s, ...patch } });
+    const whenOptions = useMemo<Option[]>(() => (['before', 'on', 'after'] as const).map((w) => ({ value: w, label: tSchedule(`schedule.when.${w}`) })), [tSchedule]);
+    const frequencies = useMemo<Option[]>(() => RECURRING_FREQUENCIES.map((f) => ({ value: f, label: tSchedule(`schedule.frequency.${f}`) })), [tSchedule]);
+    const times = useMemo<Option[]>(() => QUARTER_HOURS.map((q) => ({ value: q, label: q })), []);
+    const weekdays = useMemo<Option[]>(() => [1, 2, 3, 4, 5, 6, 7].map((d) => ({ value: String(d), label: tSchedule(`schedule.weekdays.${d}`) })), [tSchedule]);
+    const monthDays = useMemo<Option[]>(() => DAYS_OF_MONTH.map((d) => ({ value: d, label: d === 'LAST' ? tSchedule('schedule.lastDay') : d })), [tSchedule]);
+    if (kind === null) return null;
+    if (kind === 'DATE') {
+        return (
+            <fieldset className="space-y-tight" data-testid="builder-schedule">
+                <legend className="text-sm font-medium text-content-emphasis">{tSchedule('schedule.dateLegend')}</legend>
+                <p className="text-xs text-content-muted">{tSchedule('schedule.dateHint')}</p>
+                <div className="flex flex-wrap items-end gap-tight">
+                    <div className="w-48">
+                        <FormField label={tSchedule('schedule.whenLabel')}>
+                            <Choose id="builder-schedule-when" value={s.when} options={whenOptions} placeholder={tSchedule('schedule.whenLabel')} onChange={(v) => set({ when: (v || 'on') as ScheduleDraft['when'] })} />
+                        </FormField>
+                    </div>
+                    {s.when !== 'on' && (
+                        <div className="w-32">
+                            <FormField label={tSchedule('schedule.days')}>
+                                <Input id="builder-schedule-days" inputMode="numeric" value={s.days} maxLength={3} onChange={(e) => set({ days: e.target.value.replace(/\D/g, '') })} aria-describedby="builder-schedule-days-hint" />
+                            </FormField>
+                            <p id="builder-schedule-days-hint" className="text-xs text-content-muted">{tSchedule('schedule.daysHint', { max: DATE_OFFSET_MAX_DAYS })}</p>
+                        </div>
+                    )}
+                </div>
+            </fieldset>
+        );
+    }
+    return (
+        <fieldset className="space-y-tight" data-testid="builder-schedule">
+            <legend className="text-sm font-medium text-content-emphasis">{tSchedule('schedule.recurringLegend')}</legend>
+            <p className="text-xs text-content-muted">{tSchedule('schedule.recurringHint')}</p>
+            <div className="flex flex-wrap items-end gap-tight">
+                <div className="w-56">
+                    <FormField label={tSchedule('schedule.frequencyLabel')}>
+                        <Choose id="builder-schedule-frequency" value={s.frequency} options={frequencies} placeholder={tSchedule('schedule.frequencyLabel')} onChange={(v) => set({ frequency: (v || 'DAILY') as ScheduleDraft['frequency'] })} />
+                    </FormField>
+                </div>
+                <div className="w-32">
+                    <FormField label={tSchedule('schedule.time')}>
+                        <Choose id="builder-schedule-time" value={s.time} options={times} placeholder={tSchedule('schedule.time')} onChange={(v) => set({ time: v || '09:00' })} />
+                    </FormField>
+                </div>
+                {s.frequency === 'WEEKLY' && (
+                    <div className="min-w-56 flex-1">
+                        <FormField label={tSchedule('schedule.weekdaysLabel')}>
+                            <ChooseMany id="builder-schedule-weekdays" values={s.weekdays.map(String)} options={weekdays} placeholder={tSchedule('schedule.weekdaysLabel')} onChange={(v) => set({ weekdays: v.map(Number) })} />
+                        </FormField>
+                    </div>
+                )}
+                {s.frequency === 'MONTHLY' && (
+                    <div className="w-40">
+                        <FormField label={tSchedule('schedule.dayOfMonth')}>
+                            <Choose id="builder-schedule-day-of-month" value={s.dayOfMonth} options={monthDays} placeholder={tSchedule('schedule.dayOfMonth')} onChange={(v) => set({ dayOfMonth: v || '1' })} />
+                        </FormField>
+                    </div>
+                )}
+            </div>
+            <p className="text-xs text-content-muted">{tSchedule('schedule.zoneHint')}</p>
+        </fieldset>
+    );
+}
+
 export function TriggerFields({ draft, setDraft, opts }: { draft: RuleDraft; setDraft: (next: RuleDraft) => void; opts: BuilderOptions }) {
     const tTrigger = useTranslations('automations');
     const events = useMemo<Option[]>(() => AUTOMATION_EVENT_NAMES.map((e) => ({ value: e, label: tTrigger(`events.${e}`) })), [tTrigger]);
@@ -75,6 +153,7 @@ export function TriggerFields({ draft, setDraft, opts }: { draft: RuleDraft; set
                     onChange={(v) => setDraft({ ...draft, triggerEvent: v as AutomationEventName | '', filterRows: [], filterKept: null })}
                 />
             </FormField>
+            <ScheduleFields draft={draft} setDraft={setDraft} />
             {draft.filterKept !== null ? (
                 <div className="space-y-tight text-sm" role="note">
                     <p className="text-content-muted">{tTrigger('builder.filterKept')}</p>

@@ -29,7 +29,7 @@ export type AutomationEventItemSource = 'entity' | 'workItemId' | 'none';
 
 export interface AutomationEventSpec {
     /** The `entityType` the event names. */
-    entityType: 'WorkItem' | 'Comment' | 'WorkItemReviewRound' | 'Cycle' | 'IntakeRequest' | 'ChecklistRecord' | 'Page';
+    entityType: 'WorkItem' | 'Comment' | 'WorkItemReviewRound' | 'Cycle' | 'Milestone' | 'IntakeRequest' | 'ChecklistRecord' | 'Page' | 'AutomationRule';
     item: AutomationEventItemSource;
 }
 
@@ -70,6 +70,14 @@ export const AUTOMATION_EVENTS = {
     PAGE_RESTORED: { entityType: 'Page', item: 'none' },
     PAGE_EDITED: { entityType: 'Page', item: 'none' },
     PAGE_COMMENT_ADDED: { entityType: 'Page', item: 'none' },
+    // 5.1d (decision 620): the daily date sweep's three date triggers and the
+    // recurring sweep's fire. Each is emitted for ONE rule (its own offset or
+    // schedule), never broadcast: `emitScheduledRuleEvent` in the sweeps.
+    WORK_ITEM_DUE: { entityType: 'WorkItem', item: 'entity' },
+    CYCLE_STARTED: { entityType: 'Cycle', item: 'none' },
+    MILESTONE_DUE: { entityType: 'Milestone', item: 'none' },
+    // Decision 633: a recurring fire carries no item.
+    RULE_SCHEDULE_FIRED: { entityType: 'AutomationRule', item: 'none' },
 } as const satisfies Record<string, AutomationEventSpec>;
 
 export type AutomationEventName = keyof typeof AUTOMATION_EVENTS;
@@ -79,14 +87,11 @@ export const AUTOMATION_EVENT_NAMES = Object.keys(AUTOMATION_EVENTS) as Automati
 /**
  * Contract-only names: in the vocabulary, emitted by a later part, and never
  * accepted as a rule's trigger until then (`isKnownAutomationEvent` refuses
- * them; the save answers `TRIGGER_RESERVED`). The date sweep and recurring
- * rules are 5.1d's (decision 620); source control is 5.3's; chat 5.4's.
+ * them; the save answers `TRIGGER_RESERVED`). Source control is 5.3's; chat
+ * 5.4's. (The date triggers and recurring rules, reserved for 5.1d, moved into
+ * the catalogue with their sweeps.)
  */
-export const RESERVED_AUTOMATION_EVENTS: Readonly<Record<string, '5.1d' | '5.3' | '5.4'>> = {
-    WORK_ITEM_DUE: '5.1d',
-    CYCLE_STARTED: '5.1d',
-    MILESTONE_DUE: '5.1d',
-    RULE_SCHEDULE_FIRED: '5.1d',
+export const RESERVED_AUTOMATION_EVENTS: Readonly<Record<string, '5.3' | '5.4'>> = {
     PULL_REQUEST_OPENED: '5.3',
     PULL_REQUEST_MERGED: '5.3',
     BRANCH_LINKED: '5.3',
@@ -99,6 +104,20 @@ export function isKnownAutomationEvent(name: string): name is AutomationEventNam
 
 export function isReservedAutomationEvent(name: string): boolean {
     return Object.prototype.hasOwnProperty.call(RESERVED_AUTOMATION_EVENTS, name);
+}
+
+/**
+ * The events emitted for ONE rule (5.1d, decision 620): a date trigger fires
+ * at each rule's own offset and a recurring rule on its own schedule, so the
+ * sweeps dispatch them to that rule alone (`targetRuleId`). They are never a
+ * broadcast: no webhook listens to them (`src/lib/webhooks/events.ts`), and a
+ * rule on one is never a Next or Otherwise rule's target.
+ */
+export const RULE_SCOPED_AUTOMATION_EVENTS = ['WORK_ITEM_DUE', 'CYCLE_STARTED', 'MILESTONE_DUE', 'RULE_SCHEDULE_FIRED'] as const satisfies readonly AutomationEventName[];
+export type RuleScopedAutomationEventName = (typeof RULE_SCOPED_AUTOMATION_EVENTS)[number];
+
+export function isRuleScopedAutomationEvent(name: string): name is RuleScopedAutomationEventName {
+    return (RULE_SCOPED_AUTOMATION_EVENTS as readonly string[]).includes(name);
 }
 
 /** Does a rule on this event have a work item to test and act on (decision 618)? */

@@ -21,6 +21,15 @@
  *   - names its version in `If-Match` on a change (428 without, 409 on a
  *     moved version).
  *
+ * Since 5.1d a rule on a date trigger or a recurring trigger carries its
+ * schedule (`scheduleConfig`, `src/lib/automation/schedule.ts`; decision 620),
+ * and no other rule does (400 `SCHEDULE_REQUIRED` / `SCHEDULE_NOT_ALLOWED`); at
+ * most 50 recurring rules are On in a workspace (409 `RECURRING_LIMIT`,
+ * decision 632), counted under the workspace's rule lock; an On recurring rule
+ * stores its next fire (`nextFireAt`) on every save. "Call webhook" names a
+ * live webhook of the workspace or of the rule's own project, and its saver
+ * holds `integrations.manage` (decision 659).
+ *
  * Turning a held rule On takes it off hold and resets its failure count
  * (decision 623). Archive is the delete: no row is removed. Audit entries
  * carry ids, the trigger and the action type, never the configuration's text.
@@ -40,7 +49,8 @@ import { logger } from '@/lib/observability/logger';
 import { hasPermission, type PermissionKey } from '@/lib/security/permission-key';
 import { sanitizePlainText } from '@/lib/security/sanitize';
 
-import { actionKeysFor } from '../automation/automation-context';
+import { saveKeysFor } from '@/lib/automation/action-keys';
+import { RECURRING_RULES_MAX, parseScheduleConfig, scheduleKindFor, type ScheduleConfig } from '@/lib/automation/schedule';
 import { AUTOMATION_EVENT_FIELDS } from '../automation/event-fields';
 import { eventHasItem, isKnownAutomationEvent, isReservedAutomationEvent, type AutomationEventName } from '../automation/events';
 import { fieldsOfFilter, isFilterGroup } from '../automation/filters';
@@ -52,6 +62,7 @@ import { visibleProjects } from '../policies/project-visibility';
 import { AutomationUsageRepository } from '../repositories/AutomationExecutionRepository';
 import { AutomationRuleRepository, type AutomationRuleRow, type AutomationRuleWrite } from '../repositories/AutomationRuleRepository';
 import { ProjectRepository } from '../repositories/ProjectRepository';
+import { WebhookRepository } from '../repositories/WebhookRepository';
 import {
     AUTOMATION_DEFAULT_LIMITS,
     parseActionConfig,
@@ -60,6 +71,7 @@ import {
     type UpdateAutomationRuleInput,
 } from '../schemas/automation.schemas';
 import type { RequestContext } from '../types';
+import { nextFireFor } from './automation-schedule';
 
 /** A rule as the API answers it: its configuration decrypted for a reader of automations, never audited. */
 export interface AutomationRuleDto {
@@ -72,6 +84,10 @@ export interface AutomationRuleDto {
     triggerEvent: string;
     triggerFilter: unknown;
     conditions: unknown;
+    /** 5.1d: a date trigger's offset or a recurring schedule; null for an event trigger. */
+    scheduleConfig: ScheduleConfig | null;
+    /** 5.1d: an On recurring rule's next fire. */
+    nextFireAt: string | null;
     actionType: AutomationActionType;
     actionConfig: unknown;
     nextRuleId: string | null;
@@ -105,6 +121,8 @@ export function toRuleDto(row: AutomationRuleRow): AutomationRuleDto {
         triggerEvent: row.triggerEvent,
         triggerFilter: row.triggerFilterJson,
         conditions: row.conditionJson,
+        scheduleConfig: row.scheduleConfigJson === null ? null : parseScheduleConfig(row.scheduleConfigJson),
+        nextFireAt: row.nextFireAt?.toISOString() ?? null,
         actionType: row.actionType,
         actionConfig,
         nextRuleId: row.nextRuleId,
@@ -122,7 +140,7 @@ export function toRuleDto(row: AutomationRuleRow): AutomationRuleDto {
     };
 }
 
-const ITEM_ACTIONS: ReadonlySet<AutomationActionType> = new Set(['SET_FIELD', 'ASSIGN', 'ADD_COMMENT']);
+const ITEM_ACTIONS: ReadonlySet<AutomationActionType> = new Set(['SET_FIELD', 'ASSIGN', 'ADD_COMMENT', 'ADD_REVIEW_STEP']);
 
 /** The action's configuration checked, its text sanitised; a 400 naming the action otherwise. */
 export function checkedActionConfig(actionType: AutomationActionType, raw: unknown): AutomationActionConfig {
@@ -138,6 +156,11 @@ export function checkedActionConfig(actionType: AutomationActionType, raw: unkno
             const body = sanitizePlainText(parsed.config.body).trim();
             if (!body) throw badRequest('A comment needs text.', { reason: 'ACTION_CONFIG_INVALID', actionType });
             return { actionType: 'ADD_COMMENT', config: { ...parsed.config, body } };
+        }
+        case 'ADD_REVIEW_STEP': {
+            const name = sanitizePlainText(parsed.config.name).trim();
+            if (!name) throw badRequest('A review step needs a name.', { reason: 'ACTION_CONFIG_INVALID', actionType });
+            return { actionType: 'ADD_REVIEW_STEP', config: { ...parsed.config, name, memberIds: [...new Set(parsed.config.memberIds)], recipientListIds: [...new Set(parsed.config.recipientListIds)] } };
         }
         case 'CREATE_WORK_ITEM': {
             if (parsed.config.title === undefined) return parsed;
@@ -172,9 +195,18 @@ interface PlannedRule {
     triggerEvent: string;
     triggerFilter: unknown;
     conditions: Record<string, string[]> | null;
+    schedule: ScheduleConfig | null;
     action: AutomationActionConfig;
     nextRuleId: string | null;
     elseRuleId: string | null;
+}
+
+/** A sent schedule checked against its own schema (the request's parse did that) or a stored one read back. */
+function scheduleFrom(raw: unknown): ScheduleConfig | null {
+    if (raw === null || raw === undefined) return null;
+    const parsed = parseScheduleConfig(raw);
+    if (!parsed) throw badRequest('The rule’s schedule is not valid.', { reason: 'SCHEDULE_INVALID' });
+    return parsed;
 }
 
 /** Every check a whole rule must pass, create or change alike. */
@@ -190,6 +222,18 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
         const unknown = fieldsOfFilter(rule.triggerFilter).filter((f) => !known.has(f));
         if (unknown.length > 0) throw badRequest('The trigger’s filter names a field the event does not carry.', { reason: 'FILTER_FIELD_UNKNOWN', fields: unknown });
     }
+    // 5.1d (decision 620): a schedule exactly for the triggers a schedule drives, of the trigger's kind.
+    const kind = scheduleKindFor(event);
+    if (kind === null && rule.schedule !== null) {
+        throw badRequest('Only a date or recurring trigger takes a schedule.', { reason: 'SCHEDULE_NOT_ALLOWED' });
+    }
+    if (kind !== null && (rule.schedule === null || rule.schedule.kind !== kind)) {
+        throw badRequest(kind === 'DATE' ? 'A date trigger needs its days before or after.' : 'A recurring rule needs its schedule.', { reason: 'SCHEDULE_REQUIRED', kind });
+    }
+    // A cycle is its team's, not a project's: its start reaches workspace rules only.
+    if (event === 'CYCLE_STARTED' && rule.projectId) {
+        throw badRequest('A cycle’s start is heard by workspace rules only.', { reason: 'TRIGGER_WORKSPACE_ONLY' });
+    }
     const hasItem = eventHasItem(event);
     const conditionCount = rule.conditions ? Object.values(rule.conditions).filter((v) => v.length > 0).length : 0;
     if (conditionCount > 0 && !hasItem) throw badRequest('Conditions test a work item, and this trigger has none.', { reason: 'CONDITIONS_NEED_ITEM' });
@@ -200,8 +244,9 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
         throw badRequest('The item’s people are named only for a trigger about a work item.', { reason: 'ACTION_NEEDS_ITEM' });
     }
 
-    // The saver holds every key the rule will act with (decision 617).
-    const keys = actionKeysFor(rule.action);
+    // The saver holds every key the rule will act with (decision 617), and
+    // `integrations.manage` to point a rule at a webhook (5.1d).
+    const keys = saveKeysFor(rule.action);
     const missing = ctx.appPermissions ? keys.filter((k) => !hasPermission(ctx.appPermissions!, k)) : [];
     if (missing.length > 0) await refuseMissingKeys(ctx, ruleId, missing);
 
@@ -214,6 +259,14 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
         if (p.archivedAt) throw new ConflictError('The project is archived.', { reason: 'PROJECT_ARCHIVED' });
     };
     if (rule.projectId) await projectReadable(rule.projectId);
+    // "Call webhook" (decision 659): a live webhook of the workspace or of this rule's own project.
+    if (rule.action.actionType === 'WEBHOOK') {
+        const w = await WebhookRepository.getById(db, ctx.tenantId, rule.action.config.webhookId);
+        if (!w || w.deletedAt) throw notFound('Webhook not found');
+        if (w.projectId && w.projectId !== rule.projectId) {
+            throw badRequest(rule.projectId ? 'A project’s rule calls the workspace’s webhooks or its own project’s.' : 'A workspace rule calls the workspace’s webhooks.', { reason: 'OUT_OF_SCOPE' });
+        }
+    }
     if (rule.action.actionType === 'CREATE_WORK_ITEM') {
         const target = rule.action.config.projectId;
         if (rule.projectId && target !== rule.projectId) {
@@ -241,6 +294,19 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
         if (chainWouldCycle(edges, ruleId ?? '__new__', targets)) {
             throw new ConflictError('This Next or Otherwise rule would lead back to this rule.', { reason: 'RULE_WOULD_CYCLE' });
         }
+    }
+}
+
+/**
+ * At most 50 recurring rules On in a workspace (decision 632): the 51st is a
+ * 409 `RECURRING_LIMIT`. Read under the workspace's rule lock, which every
+ * save takes first, so two saves cannot both take the last place.
+ */
+async function assertRecurringRoom(db: PrismaTx, ctx: RequestContext, ruleId: string | null, triggerEvent: string, status: AutomationRuleStatus): Promise<void> {
+    if (triggerEvent !== 'RULE_SCHEDULE_FIRED' || status !== 'ENABLED') return;
+    const others = await AutomationRuleRepository.countRecurringOn(db, ctx.tenantId, ruleId);
+    if (others >= RECURRING_RULES_MAX) {
+        throw new ConflictError(`A workspace has at most ${RECURRING_RULES_MAX} recurring rules on.`, { reason: 'RECURRING_LIMIT', limit: RECURRING_RULES_MAX });
     }
 }
 
@@ -303,19 +369,24 @@ export async function createAutomationRule(ctx: RequestContext, input: CreateAut
             triggerEvent: input.triggerEvent,
             triggerFilter: input.triggerFilter ?? null,
             conditions,
+            schedule: scheduleFrom(input.scheduleConfig),
             action,
             nextRuleId: input.nextRuleId ?? null,
             elseRuleId: input.elseRuleId ?? null,
         };
         await checkRule(db, ctx, null, planned);
+        const status = input.status ?? 'DRAFT';
+        await assertRecurringRoom(db, ctx, null, planned.triggerEvent, status);
         const data: AutomationRuleWrite = {
             name,
             description,
             projectId: planned.projectId,
-            status: input.status ?? 'DRAFT',
+            status,
             triggerEvent: planned.triggerEvent,
             triggerFilterJson: jsonOrNull(planned.triggerFilter),
             conditionJson: jsonOrNull(conditions),
+            scheduleConfigJson: jsonOrNull(planned.schedule),
+            nextFireAt: await nextFireFor(db, ctx, { triggerEvent: planned.triggerEvent, status, projectId: planned.projectId, schedule: planned.schedule }, new Date()),
             actionType: action.actionType,
             actionConfigJson: JSON.stringify(action.config),
             nextRuleId: planned.nextRuleId,
@@ -331,7 +402,7 @@ export async function createAutomationRule(ctx: RequestContext, input: CreateAut
             entityId: created.id,
             details: 'An automation rule was created',
             detailsJson: { category: 'entity_lifecycle', entityName: 'AutomationRule', operation: 'created', summary: 'AUTOMATION_RULE_CREATED' },
-            metadata: { projectId: created.projectId, triggerEvent: created.triggerEvent, actionType: created.actionType, status: created.status },
+            metadata: { projectId: created.projectId, triggerEvent: created.triggerEvent, actionType: created.actionType, status: created.status, ...(created.scheduleConfigJson ? { schedule: created.scheduleConfigJson } : {}) },
         });
         return created;
     });
@@ -356,18 +427,31 @@ export async function updateAutomationRule(ctx: RequestContext, id: string, inpu
         const rawConfig = input.actionConfig !== undefined ? input.actionConfig : toRuleDto(before).actionConfig;
         const action = checkedActionConfig(actionType, rawConfig);
         const conditions = input.conditions !== undefined ? conditionsOf(input.conditions) : conditionsOf(before.conditionJson);
+        const triggerEvent = input.triggerEvent ?? before.triggerEvent;
+        // A schedule not sent is kept while the trigger still takes one of its kind.
+        const stored = before.scheduleConfigJson === null ? null : parseScheduleConfig(before.scheduleConfigJson);
+        const schedule = input.scheduleConfig !== undefined ? scheduleFrom(input.scheduleConfig) : stored && scheduleKindFor(triggerEvent) === stored.kind ? stored : null;
         const planned: PlannedRule = {
             projectId: before.projectId,
-            triggerEvent: input.triggerEvent ?? before.triggerEvent,
+            triggerEvent,
             triggerFilter: input.triggerFilter !== undefined ? input.triggerFilter : before.triggerFilterJson,
             conditions,
+            schedule,
             action,
             nextRuleId: input.nextRuleId !== undefined ? input.nextRuleId : before.nextRuleId,
             elseRuleId: input.elseRuleId !== undefined ? input.elseRuleId : before.elseRuleId,
         };
         await checkRule(db, ctx, id, planned);
+        const status = input.status ?? before.status;
+        await assertRecurringRoom(db, ctx, id, planned.triggerEvent, status);
         const changed = (Object.keys(input) as Array<keyof UpdateAutomationRuleInput>).filter((k) => input[k] !== undefined);
         const turningOn = input.status === 'ENABLED' && (before.status !== 'ENABLED' || before.heldAt !== null);
+        // The next fire is kept while nothing it depends on changed (a rename skips no fire), else worked out again.
+        const sameSchedule = JSON.stringify(stored) === JSON.stringify(schedule) && triggerEvent === before.triggerEvent && status === before.status && !turningOn;
+        const nextFireAt =
+            sameSchedule && before.nextFireAt
+                ? before.nextFireAt
+                : await nextFireFor(db, ctx, { triggerEvent, status, projectId: before.projectId, schedule }, new Date());
         const data: Parameters<typeof AutomationRuleRepository.updateVersioned>[5] = {
             ...(input.name !== undefined ? { name: sanitizePlainText(input.name).trim() || before.name } : {}),
             ...(input.description !== undefined ? { description: input.description ? sanitizePlainText(input.description).trim() || null : null } : {}),
@@ -375,6 +459,8 @@ export async function updateAutomationRule(ctx: RequestContext, id: string, inpu
             triggerEvent: planned.triggerEvent,
             triggerFilterJson: jsonOrNull(planned.triggerFilter),
             conditionJson: jsonOrNull(conditions),
+            scheduleConfigJson: jsonOrNull(schedule),
+            nextFireAt,
             actionType: action.actionType,
             actionConfigJson: JSON.stringify(action.config),
             nextRuleId: planned.nextRuleId,
@@ -420,7 +506,7 @@ export async function archiveAutomationRule(ctx: RequestContext, id: string, exp
         const before = await AutomationRuleRepository.getById(db, ctx.tenantId, id);
         if (!before || before.deletedAt) throw notFound('Automation rule not found');
         const version = expectedVersion ?? before.version;
-        const after = await AutomationRuleRepository.updateVersioned(db, ctx.tenantId, id, version, ctx.userId, { status: 'ARCHIVED', deletedAt: new Date() });
+        const after = await AutomationRuleRepository.updateVersioned(db, ctx.tenantId, id, version, ctx.userId, { status: 'ARCHIVED', deletedAt: new Date(), nextFireAt: null });
         if (!after) throw new ConflictError('The rule changed since you read it.', { reason: 'VERSION_CONFLICT', version: before.version });
         await logEvent(db, ctx, {
             action: 'AUTOMATION_RULE_ARCHIVED',

@@ -89,6 +89,8 @@ function rule(id: string, name: string, over: Partial<AutomationRuleData> = {}):
         triggerEvent: 'COMMENT_ADDED',
         triggerFilter: null,
         conditions: null,
+        scheduleConfig: null,
+        nextFireAt: null,
         actionType: 'NOTIFY',
         actionConfig: { words: 'New comment', roles: ['ASSIGNEE'] },
         nextRuleId: null,
@@ -255,4 +257,5 @@ const NAMES = {
     person: () => undefined,
     list: () => undefined,
     rule: () => undefined,
+    webhook: () => undefined,
 };
