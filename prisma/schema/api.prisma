@@ -122,7 +122,7 @@ model ApiIdempotentRequest {
 
 /// A webhook (5.2c). The workspace's (`projectId` NULL) or one project's.
 model Webhook {
-  id                             String         @id @default(cuid())
+  id                             String        @id @default(cuid())
   tenantId                       String
   /// NULL: the workspace's; else its project's, cascading with the project.
   projectId                      String?
@@ -140,24 +140,24 @@ model Webhook {
   previousSigningSecretEndsAt    DateTime?
   /// The catalogue events it listens to (`src/lib/webhooks/events.ts`), checked on write.
   eventNames                     String[]
-  status                         WebhookStatus  @default(ENABLED)
+  status                         WebhookStatus @default(ENABLED)
   /// On hold and why (decision 656; both or neither, CHECK). Turning it On clears both.
   heldAt                         DateTime?
   holdReason                     WebhookHold?
   /// Events not queued while held, since the hold began.
-  heldEventCount                 Int            @default(0)
+  heldEventCount                 Int           @default(0)
   /// Deliveries that failed for good since the last success ("Send test" not counted).
-  consecutiveFailures            Int            @default(0)
+  consecutiveFailures            Int           @default(0)
   /// When the first of those failed; NULL after a success.
   failingSince                   DateTime?
   lastSucceededAt                DateTime?
   /// Actor stamps, no FK (decision 653: nothing stops when a person leaves).
   createdByUserId                String
   updatedByUserId                String
-  version                        Int            @default(1)
+  version                        Int           @default(1)
   deletedAt                      DateTime?
-  createdAt                      DateTime       @default(now())
-  updatedAt                      DateTime       @updatedAt
+  createdAt                      DateTime      @default(now())
+  updatedAt                      DateTime      @updatedAt
 
   tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   project    Project?          @relation(fields: [projectId, tenantId], references: [id, tenantId], onDelete: Cascade)

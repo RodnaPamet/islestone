@@ -70,7 +70,7 @@ export async function logEvent(
         entityId: payload.entityId,
         action: payload.action,
         details: combinedDetails,
-        detailsJson: validateAuditDetailsJson(withEmailReplyStamp(ctx, withApiKeyStamp(ctx, withAutomationStamp(ctx, payload.detailsJson)))),
+        detailsJson: validateAuditDetailsJson(withChatActStamp(ctx, withEmailReplyStamp(ctx, withApiKeyStamp(ctx, withAutomationStamp(ctx, payload.detailsJson))))),
         requestId: ctx.requestId,
         metadataJson: safeMetadata,
     };
@@ -126,5 +126,21 @@ export function withEmailReplyStamp(
     const mark = ctx.emailReply;
     if (!mark) return detailsJson;
     const stamp = { via: 'email', emailCommentAddressId: mark.addressId, inboundCommentEmailId: mark.inboundId };
+    return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
+}
+
+/**
+ * A Slack act run as its linked member says so (sub-phase 5.4a, decisions
+ * 704 and 707): `via: 'slack'`, the chat connection's id and the member's
+ * linked account's id, beside the member. Ids only, never a Slack id or a
+ * message. Every other context's payload is returned unchanged.
+ */
+export function withChatActStamp(
+    ctx: Pick<RequestContext, 'chatAct'>,
+    detailsJson: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+    const mark = ctx.chatAct;
+    if (!mark) return detailsJson;
+    const stamp = { via: mark.provider, chatConnectionId: mark.connectionId, chatIdentityId: mark.identityId };
     return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
 }

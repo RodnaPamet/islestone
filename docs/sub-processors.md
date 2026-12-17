@@ -59,3 +59,16 @@ Facts marked "(re-check)" were taken from search summaries, not a live page, and
 | **Retention** | Database dumps: 30 days live and 30 noncurrent (`deploy/gcs/backup-lifecycle.json`). Files: until removed in Islestone and purged (`attachment-purge`, `file-removal`), then the bucket's soft delete keeps them seven days. |
 | **Transfer basis** | Google Cloud's Data Processing Addendum (cloud.google.com/terms/data-processing-addendum), with the Standard Contractual Clauses for any access from outside the EEA (re-check). |
 | **Open operator step** | Record the accepted Cloud Data Processing Addendum for the project that hosts the VM and the buckets. |
+
+## Slack (Salesforce)
+
+| | |
+|---|---|
+| **What it does** | Hosts the customer's own Slack workspace, into which an Owner or Admin installs Islestone's Slack app (sub-phase 5.4a, `docs/chat.md`; ADR 0022; owner decisions 700 and 701). Delivers to Islestone the events, interactions and slash commands of that workspace that concern the app, and shows what Islestone answers. |
+| **Data** | Sent to Slack: item previews (a work item's key, title, status name, assignee's name, due date, project key and a link; decision 709), the create form's lists (the member's project names and the workspace's type names), the confirmation naming a created item's key and title, and the app's help sentences. Received from Slack: the Slack team and user ids, the Slack workspace's name, and the text of a message a member chose "Create work item" on, with the display names of the people it mentions (decision 706). |
+| **On whose instruction** | An Owner or Admin's, who connects the Slack workspace (decision 703), and each member's, who links their own Slack account and acts from Slack (decision 704). |
+| **Since** | Sub-phase 5.4a. Nothing flows until an operator registers the Slack app, sets its values and `CHAT_SLACK=1` (closed in production by default), and an Owner or Admin connects a Slack workspace. |
+| **Where it is stored** | In the customer's own Slack workspace, under the customer's contract with Slack. Region and transfer basis: re-check against Slack's current data processing addendum. |
+| **What Islestone keeps** | The connection: the Slack team's id, its name (encrypted) and the bot token (encrypted under the workspace's key, decision 701), with the granted scopes; and each member's link: the Slack user id. No message, channel name, message time stamp or Slack profile is stored. An item made from a message holds the text the member submitted, as their own act. |
+| **Removal** | "Disconnect" calls Slack's `apps.uninstall` (which revokes the token), then destroys the token, the links and the connection (rule 25). Removing the app in Slack ends the connection and destroys the token. |
+| **Open operator steps** | Register the Slack app from `deploy/slack/app-manifest.yml` (`docs/deployment.md`, "Chat"); re-read Slack's API terms on persistent copies and model use (re-check) before 7.x lets an agent read an item made from a message. |

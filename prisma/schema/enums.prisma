@@ -186,6 +186,10 @@ enum NotificationType {
   /// Sub-phase 5.5a: an import you started or last resumed failed, with its
   /// code; bell only.
   IMPORT_FAILED
+  /// Sub-phase 5.4a: Slack told Islestone the app was uninstalled or its
+  /// token revoked, so the workspace's chat connection stopped. Bell only,
+  /// to the holders of `integrations.manage`; never a Slack workspace's name.
+  CHAT_CONNECTION_STOPPED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -862,4 +866,27 @@ enum ImportPersonMatchBasis {
   EMAIL
   CHOSEN
   NOBODY
+}
+
+/// The chat product a chat connection is to (sub-phase 5.4a; ADR 0022). Slack
+/// alone: Microsoft Teams is the Agent 365 port's (decision 702, issue #223),
+/// which decides its own model.
+enum ChatProvider {
+  SLACK
+}
+
+/// A chat connection's state (5.4a). REMOVED_AT_PROVIDER: Slack said the app
+/// was uninstalled or its token revoked (the token is destroyed);
+/// DISCONNECTING: a person disconnected it and the teardown is running.
+enum ChatConnectionState {
+  CONNECTED
+  REMOVED_AT_PROVIDER
+  DISCONNECTING
+}
+
+/// Why a chat connection stopped at the provider (5.4a): set exactly while
+/// REMOVED_AT_PROVIDER (CHECK).
+enum ChatConnectionStopReason {
+  UNINSTALLED_AT_PROVIDER
+  TOKEN_REFUSED
 }

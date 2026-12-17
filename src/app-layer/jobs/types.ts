@@ -576,6 +576,46 @@ export interface CommentEmailFetchPayload {
     inboundId: string;
 }
 
+/**
+ * One Slack event the receiver acknowledged and did not answer inline
+ * (sub-phase 5.4a; the map's "Jobs"): the app removed from the Slack
+ * workspace, or its token revoked. Housekeeping, as the workspace's system
+ * user; the job id is the event's.
+ */
+export interface ChatEventPayload {
+    tenantId: string;
+    /** For the bell's link to Settings → Chat; null leaves the bell without one. */
+    tenantSlug: string | null;
+    connectionId: string;
+    kind: 'app_uninstalled' | 'tokens_revoked';
+}
+
+/**
+ * One Slack `link_shared` (5.4a; decisions 708 and 709): the previews built
+ * for the poster's linked membership, then `chat.unfurl`. The links are the
+ * event's work-item URLs on the deployment's host, at most five; nothing else
+ * of the message travels.
+ */
+export interface ChatPreviewPayload {
+    tenantId: string;
+    /** The connection's workspace: a link previews only when it names this one (rule 16). */
+    tenantSlug: string;
+    connectionId: string;
+    /** The poster's Slack user id. */
+    providerUserId: string;
+    channel: string;
+    unfurlId: string | null;
+    source: 'composer' | 'conversations_history' | null;
+    shareTs: string | null;
+    links: string[];
+}
+
+/** A disconnected Slack workspace's teardown (5.4a; rule 25): `apps.uninstall`, then the token, then the rows. */
+export interface ChatTeardownPayload {
+    tenantId: string;
+    connectionId: string;
+}
+
 /** Every 15 minutes (5.4d): pending replies whose job was lost are queued again. */
 export interface CommentEmailSweepPayload {
     tenantId?: string;
@@ -665,6 +705,9 @@ export interface JobPayloadMap {
     'import-undo': ImportUndoPayload;
     'import-watchdog': ImportWatchdogPayload;
     'import-staged-purge': ImportStagedPurgePayload;
+    'chat-event': ChatEventPayload;
+    'chat-preview': ChatPreviewPayload;
+    'chat-teardown': ChatTeardownPayload;
 }
 
 /** Union of all valid job names */
@@ -1110,6 +1153,29 @@ export const JOB_DEFAULTS: Record<JobName, {
         backoff: { type: 'fixed', delay: 0 },
         removeOnComplete: 50,
         removeOnFail: 100,
+    },
+    'chat-event': {
+        // An uninstall or a revoked token: local writes only, so a retry is
+        // cheap; three attempts backing off from 10 seconds.
+        attempts: 3,
+        backoff: { type: 'exponential', delay: 10_000 },
+        removeOnComplete: 100,
+        removeOnFail: 500,
+    },
+    'chat-preview': {
+        // One attempt (the map's "Jobs"): a preview late is worse than none.
+        attempts: 1,
+        backoff: { type: 'fixed', delay: 0 },
+        removeOnComplete: 100,
+        removeOnFail: 500,
+    },
+    'chat-teardown': {
+        // `apps.uninstall` may meet a throttle or an outage; the connection
+        // waits in DISCONNECTING until a later attempt finishes it.
+        attempts: 5,
+        backoff: { type: 'exponential', delay: 30_000 },
+        removeOnComplete: 100,
+        removeOnFail: 500,
     },
     'comment-email-fetch': {
         // As `intake-email-fetch`: five attempts backing off from 30 seconds;

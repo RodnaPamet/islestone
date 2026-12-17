@@ -97,6 +97,30 @@ const CONTRACTS: ReadonlyArray<{
         why: "Resend's inbound email webhook (2.6c, decision 98): the Svix signature over the capped raw body, refused outside five minutes; records the delivery and enqueues the fetch.",
     },
     {
+        prefix: '/api/chat',
+        handler: 'api/chat/slack/events/route.ts',
+        methods: { POST: /acceptSlackRequest\s*\(/ },
+        why: "Slack's Events API (5.4a, ADR 0022): the switch, a per-IP bound, the capped body and Slack's signature over the raw bytes within 300 seconds; acknowledges and queues.",
+    },
+    {
+        prefix: '/api/chat',
+        handler: 'api/chat/slack/interactions/route.ts',
+        methods: { POST: /acceptSlackRequest\s*\(/ },
+        why: "Slack's interactivity (5.4a): the same gate; the shortcut and the form's submit act as the linked member only.",
+    },
+    {
+        prefix: '/api/chat',
+        handler: 'api/chat/slack/commands/route.ts',
+        methods: { POST: /acceptSlackRequest\s*\(/ },
+        why: '`/islestone` (5.4a): the same gate before the form body is parsed.',
+    },
+    {
+        prefix: '/api/chat',
+        handler: 'api/chat/slack/options/route.ts',
+        methods: { POST: /acceptSlackRequest\s*\(/ },
+        why: "The create form's project options (5.4a): the same gate; the linked member's projects only.",
+    },
+    {
         prefix: '/api/v1',
         handler: 'api/v1/workspace/route.ts',
         methods: { GET: /withApiKey\s*\(/ },
@@ -157,6 +181,8 @@ describe('machine-caller paths authenticate themselves', () => {
 
     it('the list holds exactly the sub-phase 1.6 beacons, the 2.6b public intake routes and the 2.6c email webhook and the 5.2a public API — a new entry is a reviewed edit here', () => {
         expect([...MACHINE_CALLER_PREFIXES].sort()).toEqual([
+            // Sub-phase 5.4a (ADR 0022): Slack's four receivers, each gated by acceptSlackRequest.
+            '/api/chat',
             '/api/csp-report',
             '/api/intake/confirm',
             '/api/intake/email',
@@ -181,6 +207,10 @@ describe('the allowlist opens what it means to open, and nothing else', () => {
             '/api/security/csp-report-admin',
             '/api/telemetry/vitals-dump',
             '/api/stripe/webhook',
+            // Sub-phase 5.4a: Slack's receivers open their own prefix only.
+            '/api/chats',
+            '/api/chat-admin',
+            '/api/t/acme/chat/connections',
             // Sub-phase 5.2a: the public API opens its own prefix only.
             '/api/v1x',
             '/api/v10/workspace',

@@ -91,6 +91,12 @@ const ALLOWED_API_DIRS = new Set([
     // workspace, so the URL carries no workspace slug, and `withApiKey`
     // refuses a request without a live key before any handler runs.
     'v1',
+    // Sub-phase 5.4a: Slack's four receivers (`chat/slack/events`,
+    // `interactions`, `commands`, `options`), machine-caller paths that gate
+    // themselves through `acceptSlackRequest` (the signing secret over the raw
+    // body); the workspace comes from the Slack workspace's connection, never
+    // from a session. The Slack OAuth callbacks are under `integrations`.
+    'chat',
 ]);
 
 /** Global (non-tenant-scoped) API prefixes a tenant page may fetch with a flat path. */

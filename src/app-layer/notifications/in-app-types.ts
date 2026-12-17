@@ -42,6 +42,7 @@ import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './fi
 import { AUTOMATION_NOTIFICATION_COPY, type AutomationNotificationType } from './automation';
 import { API_KEY_NOTIFICATION_COPY, type ApiKeyNotificationType } from './api-key';
 import { WEBHOOK_HELD_NOTIFICATION_TITLE, WEBHOOK_HELD_NOTIFICATION_TYPE } from './webhook';
+import { CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE, CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE } from './chat';
 import {
     COMMENTED_NOTIFICATION_TITLE,
     COMMENTED_NOTIFICATION_TYPE,
@@ -102,5 +103,6 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
             type,
             title: IMPORT_NOTIFICATION_COPY[type].title,
         })),
+        { type: CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE, title: CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE },
     ];
 }

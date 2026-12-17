@@ -79,6 +79,17 @@ const EXCLUDED_MODELS = new Set([
     // the import creates and every import act stay audited.
     'ImportStagedEntity',
     'ImportedEntity',
+    // A member's linked chat account (5.4a, decided with the map's "Privacy,
+    // audit and encryption"): a link's insert and delete are audited by the
+    // usecases as CHAT_ACCOUNT_LINKED / CHAT_ACCOUNT_UNLINKED, and the row's
+    // `lastActedAt` is touched on every act from Slack, which would otherwise
+    // write a trail row per click.
+    'ChatIdentity',
+    // `ChatConnection` (5.4a): every act from Slack touches its
+    // `lastReceivedAt`; connecting, disconnecting, a stop and the teardown are
+    // audited by their usecases (`CHAT_CONNECTED`, `CHAT_DISCONNECTED`,
+    // `CHAT_STOPPED`, `CHAT_TORN_DOWN`).
+    'ChatConnection',
 ]);
 
 /**

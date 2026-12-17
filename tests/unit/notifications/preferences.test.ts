@@ -34,6 +34,8 @@ describe('preference defaults and types', () => {
         expect(PREFERENCE_DEFAULTS.WORK_ITEM_COMMENTED).toEqual({ inApp: false, email: 'OFF' });
         expect(IMMEDIATE_EMAIL_TYPES as readonly string[]).toContain('WORK_ITEM_COMMENTED');
         expect(PREFERENCE_DEFAULTS.EMAIL_COMMENT_NOT_POSTED).toEqual({ inApp: true, email: 'OFF' });
+        // 5.4a: a Slack connection stopped at Slack's side rings its managers in the app alone.
+        expect(PREFERENCE_DEFAULTS.CHAT_CONNECTION_STOPPED).toEqual({ inApp: true, email: 'OFF' });
     });
 
     it('the grid lists exactly the types a bell writer emits', () => {
@@ -74,6 +76,7 @@ describe('preference defaults and types', () => {
             // 5.5a: an import's end rings its person in the app alone.
             'IMPORT_COMPLETED',
             'IMPORT_FAILED',
+            'CHAT_CONNECTION_STOPPED',
         ]);
         // A webhook on hold (5.2c) rings its managers in the app alone.
         expect(PREFERENCE_DEFAULTS.WEBHOOK_HELD).toEqual({ inApp: true, email: 'OFF' });

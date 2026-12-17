@@ -58,6 +58,7 @@ import { createDashboard } from '@/app-layer/usecases/dashboard';
 import { createAutomationRule } from '@/app-layer/usecases/automation-rule';
 import { createWebhook, sendWebhookTest } from '@/app-layer/usecases/webhook';
 import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
+import { ChatRepository } from '@/app-layer/repositories/ChatRepository';
 import { runInTenantContext } from '@/lib/db-context';
 import { createEquipment } from '@/app-layer/usecases/electrical-equipment';
 import { setElectricalDesignSettings } from '@/app-layer/usecases/electrical-design-settings';
@@ -765,6 +766,41 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
                 data: { status: 'FAILED', failureCode: 'HTTP_STATUS', httpStatus: 500, attemptCount: 1, nextAttemptAt: null, finishedAt: new Date() },
             });
             return { webhookId: made.webhook.id, deliveryId: d.id };
+        }
+        // Sub-phase 5.4a: Slack's deployment values and a public origin (the connect and the link answer
+        // Slack URLs built on them; nothing is fetched), then a connection of a fresh Slack team, written
+        // through the repository so its name and token are encrypted as stored rows are.
+        case 'slackOn':
+        case 'chatConnection':
+        case 'ownChatIdentity':
+        case 'othersChatIdentity': {
+            process.env.SLACK_APP_ID ??= 'AMATRIX01';
+            process.env.SLACK_CLIENT_ID ??= '1111.2222';
+            process.env.SLACK_CLIENT_SECRET ??= 'matrix-slack-client-secret'; // pragma: allowlist secret
+            process.env.SLACK_SIGNING_SECRET ??= 'matrix-slack-signing-secret'; // pragma: allowlist secret
+            process.env.NEXT_PUBLIC_APP_URL ??= 'https://matrix.example.test';
+            if (name === 'slackOn') {
+                // "Connect Slack" asks the workspace to be under its five connections:
+                // the rows before it leave theirs, so the start begins from none.
+                await prisma.chatConnection.deleteMany({ where: { tenantId: w.tenantId } });
+                return {};
+            }
+            const team = `TM${nextSeq().replace(/[^0-9]/g, '')}X`;
+            const connectionId = await runInTenantContext(owner, async (db) => {
+                const row = await ChatRepository.createConnected(db, owner, {
+                    provider: 'SLACK',
+                    providerWorkspaceId: team,
+                    name: `Matrix Slack ${team}`,
+                    token: 'xoxb-matrix-token-never-sent', // pragma: allowlist secret
+                    grantedScopes: ['commands'],
+                    connectedByUserId: w.users.OWNER,
+                });
+                return row.id;
+            });
+            if (name === 'chatConnection') return { connectionId };
+            const userId = name === 'ownChatIdentity' ? me : w.users.ANN;
+            const identity = await prisma.chatIdentity.create({ data: { tenantId: w.tenantId, connectionId, userId, providerUserId: `U${team.slice(1)}` } });
+            return { connectionId, identityId: identity.id };
         }
         case 'ownApiKey': {
             const k = await createApiKey(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, scopes: ['workspace:read'] });

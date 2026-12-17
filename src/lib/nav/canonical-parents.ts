@@ -73,6 +73,9 @@ const PARENT_MAP: Record<string, CanonicalParent> = {
     // Sub-phase 5.2c: a webhook's delivery log falls back to the webhooks.
     '/settings/webhooks': { href: '/settings', label: 'Settings' },
     '/settings/webhooks/[webhookId]': { href: '/settings/webhooks', label: 'Webhooks' },
+    // Sub-phase 5.4a: Settings → Chat falls back to Settings; a member's chat accounts to the notification preferences.
+    '/settings/chat': { href: '/settings', label: 'Settings' },
+    '/account/chat': { href: '/inbox/preferences', label: 'Notification preferences' },
     '/projects/[projectKey]/recipient-lists': { href: '/projects/[projectKey]', label: 'Project' },
     // Sub-phase 3.2b: a goal's page falls back to Goals, an initiative's to Initiatives.
     '/roadmap/goals/[goalId]': { href: '/roadmap/goals', label: 'Goals' },

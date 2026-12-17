@@ -142,6 +142,10 @@ const ESM_PACKAGES = [
     // the one Jest's resolver takes through them.
     '@xyflow/[^/]+',
     'classcat',
+    // Slack's ID token (5.4a, src/lib/chat/id-token.ts): jose 6 ships ESM
+    // only (Node 24.9+ requires it natively; a contributor on Node 22 needs it
+    // compiled).
+    'jose',
 ];
 
 const moduleNameMapper = {

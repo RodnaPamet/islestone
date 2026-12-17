@@ -1119,3 +1119,59 @@ executorRegistry.register('import-staged-purge', async (payload) => {
     const r = await processImportStagedPurge(forwarded);
     return makeResult('import-staged-purge', startedAt, startMs, r.purged, r.purged, 0, { ...r });
 });
+
+// ── Slack (sub-phase 5.4a) ───────────────────────────────────────────
+//
+// All three are on demand: `chat-event` and `chat-preview` from the events
+// receiver (`receiveSlackEvent`), `chat-event` also from a Slack call refused
+// for its credential, `chat-teardown` from a disconnect. Each does nothing
+// while Slack is closed on the deployment.
+
+executorRegistry.register('chat-event', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { stopChatConnectionAtProvider } = await import('../usecases/chat-connection');
+    const { isSlackAvailable } = await import('@/lib/chat/switch');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        tenantSlug: payload.tenantSlug,
+        connectionId: payload.connectionId,
+        kind: payload.kind,
+    };
+    if (!isSlackAvailable()) return makeResult('chat-event', startedAt, startMs, 0, 0, 0, { outcome: 'skipped' });
+    const outcome = await stopChatConnectionAtProvider({
+        tenantId: forwarded.tenantId,
+        tenantSlug: forwarded.tenantSlug,
+        connectionId: forwarded.connectionId,
+        reason: forwarded.kind === 'app_uninstalled' ? 'UNINSTALLED_AT_PROVIDER' : 'TOKEN_REFUSED',
+    });
+    return makeResult('chat-event', startedAt, startMs, 1, 1, 0, { outcome });
+});
+
+executorRegistry.register('chat-preview', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { runChatPreview } = await import('../usecases/chat-slack');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        tenantSlug: payload.tenantSlug,
+        connectionId: payload.connectionId,
+        providerUserId: payload.providerUserId,
+        channel: payload.channel,
+        unfurlId: payload.unfurlId,
+        source: payload.source,
+        shareTs: payload.shareTs,
+        links: payload.links,
+    };
+    const outcome = await runChatPreview(forwarded);
+    return makeResult('chat-preview', startedAt, startMs, 1, 1, 0, { outcome });
+});
+
+executorRegistry.register('chat-teardown', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { runChatTeardown } = await import('../usecases/chat-connection');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId, connectionId: payload.connectionId };
+    const outcome = await runChatTeardown(forwarded);
+    return makeResult('chat-teardown', startedAt, startMs, 1, 1, 0, { outcome });
+});

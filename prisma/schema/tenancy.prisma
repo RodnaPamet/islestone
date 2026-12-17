@@ -207,6 +207,8 @@ model Tenant {
   intakeInboundEmails    IntakeInboundEmail[]
   emailCommentAddresses  EmailCommentAddress[]
   inboundCommentEmails   InboundCommentEmail[]
+  chatConnections        ChatConnection[]
+  chatIdentities         ChatIdentity[]
 
   @@index([organizationId])
 }
@@ -259,6 +261,8 @@ model TenantMembership {
   watchingPages         PageWatcher[]                    @relation("PageWatcherMember")
   /// Comment addresses (5.4d); they cascade with the membership.
   emailCommentAddresses EmailCommentAddress[]            @relation("EmailCommentAddressMember")
+  /// Linked Slack accounts (5.4a, decision 705); they cascade with the membership.
+  chatIdentities        ChatIdentity[]                   @relation("ChatIdentityMember")
 
   @@unique([tenantId, userId])
   /// The composite an FK from a tenant-scoped child references. `id` alone is

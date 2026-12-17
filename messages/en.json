@@ -248,6 +248,38 @@
             "withoutPassword": "This account signs in with Google, Microsoft or single sign-on, so it has no password to change.",
             "currentIncorrect": "Your current password is incorrect.",
             "passwordlessNotice": "You sign in with Google, Microsoft or single sign-on, so this account has no password to change here. Your sign-in is managed by that provider."
+        },
+        "chat": {
+            "title": "Your chat accounts",
+            "description": "Link your Slack account so you can create work items from Slack and see previews of links, as yourself.",
+            "loadFailed": "Your chat accounts could not be loaded.",
+            "whatHeading": "What a link lets Slack do",
+            "whatCreate": "Create work items from a message or with /islestone new, as you, in projects you can create in.",
+            "whatPreview": "Show previews of links to work items you can see, in channels that belong to your organisation.",
+            "whatNot": "Nothing else: no comments, assignments, status changes, reviews or time from Slack.",
+            "unavailable": "Slack is not available on this deployment.",
+            "none": "No Slack workspace is connected to this workspace. An Owner or Admin connects one in Settings → Chat.",
+            "slackWorkspace": "Slack: {name}",
+            "linkedSince": "Linked since {when}",
+            "unlinkOf": "Unlink your account in {name}",
+            "unlink": "Unlink",
+            "notConnected": "This Slack workspace is not connected now.",
+            "notLinked": "Your Slack account is not linked.",
+            "linkOf": "Link your account in {name}",
+            "link": "Link",
+            "mayNotLink": "You cannot link a chat account in this workspace.",
+            "linkHeading": "Your chat accounts",
+            "linkBody": "Link your Slack account to use Islestone from Slack.",
+            "open": "Open your chat accounts",
+            "outcome": {
+                "linked": "Your Slack account is linked.",
+                "declined": "Your Slack account was not linked: the sign-in was cancelled.",
+                "failed": "Your Slack account could not be linked. Try again.",
+                "refused": "Slack could not confirm your sign-in. Try again.",
+                "in_use": "That Slack account is linked to another member.",
+                "already_linked": "You have already linked another Slack account in that Slack workspace. Unlink it first.",
+                "not_connected": "You signed in to a Slack workspace that is not connected to this workspace."
+            }
         }
     },
     "invite": {
@@ -1835,6 +1867,11 @@
                 "title": "Import",
                 "body": "Bring work items in from a CSV file: map its columns, check what the import will do, run it, import again or undo it.",
                 "open": "Open imports"
+            },
+            "chat": {
+                "title": "Chat",
+                "body": "Slack: create work items from messages and preview links to work items.",
+                "open": "Open chat"
             }
         },
         "firstProject": {
@@ -2926,6 +2963,52 @@
                 "PROJECT_NOT_FOUND": "The target project no longer exists",
                 "PROJECT_ARCHIVED": "The target project is archived"
             }
+        },
+        "chat": {
+            "title": "Chat",
+            "description": "Connect Slack so members can create work items from messages and see previews of links to work items.",
+            "noAccess": "Only Owners and Admins manage chat connections.",
+            "loadFailed": "The chat connections could not be loaded.",
+            "unavailable": "Slack is not available on this deployment.",
+            "slackHeading": "Slack",
+            "connect": "Connect Slack",
+            "slackBody": "Each member links their own Slack account. Everything done from Slack is done as that member, with their permissions.",
+            "none": "No Slack workspace is connected.",
+            "stateLabel": "State",
+            "state": {
+                "CONNECTED": "Connected",
+                "DISCONNECTING": "Disconnecting",
+                "REMOVED_AT_PROVIDER": "Stopped in Slack",
+                "UNINSTALLED_AT_PROVIDER": "Removed in Slack",
+                "TOKEN_REFUSED": "Access revoked in Slack"
+            },
+            "connectedLabel": "Connected",
+            "lastActivityLabel": "Last activity",
+            "noActivity": "None yet",
+            "disconnectBody": "Disconnecting removes Islestone from this Slack workspace and removes every member's linked account. Work items already created stay.",
+            "disconnect": "Disconnect",
+            "disconnectOf": "Disconnect {name}",
+            "hideLinked": "Hide linked accounts",
+            "showLinked": "Linked accounts ({count})",
+            "loading": "Loading…",
+            "noLinked": "No member has linked an account.",
+            "formerMember": "A former member",
+            "lastActed": "last used {when}",
+            "neverActed": "not used yet",
+            "removeLinkOf": "Remove the link of {name}",
+            "removeLink": "Remove",
+            "loadMore": "Load more",
+            "outcome": {
+                "connected": "Slack is connected.",
+                "declined": "Slack was not connected: the install was cancelled.",
+                "failed": "Slack could not be connected. Try again.",
+                "refused": "Slack refused the install. Try again.",
+                "in_use": "This Slack workspace is already connected to another Islestone workspace.",
+                "org_install": "An install for a whole Slack Enterprise organisation is not supported. Install it in one Slack workspace.",
+                "limit": "This workspace already has as many Slack connections as it can.",
+                "disconnecting": "This Slack workspace is still being disconnected. Try again in a few minutes.",
+                "wrong_app": "That install was of another Slack app."
+            }
         }
     },
     "views": {
@@ -3360,7 +3443,8 @@
             "WORK_ITEM_COMMENTED": "Comments on items you watch",
             "EMAIL_COMMENT_NOT_POSTED": "Email replies not posted",
             "IMPORT_COMPLETED": "Imports completed",
-            "IMPORT_FAILED": "Imports that failed"
+            "IMPORT_FAILED": "Imports that failed",
+            "CHAT_CONNECTION_STOPPED": "Slack disconnected"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",
@@ -6773,6 +6857,63 @@
                 "monthly": "On day {day} of each month at {time}",
                 "monthlyLast": "On the last day of each month at {time}"
             }
+        }
+    },
+    "chat": {
+        "modal": {
+            "projectPlaceholder": "Choose a project",
+            "title": "Create work item",
+            "titleField": "Title",
+            "submit": "Create",
+            "close": "Cancel",
+            "project": "Project",
+            "type": "Type",
+            "typePlaceholder": "Choose a type",
+            "description": "Description",
+            "linksBack": "The work item will link back to this message.",
+            "noLinkBack": "The work item is created in Islestone as you.",
+            "createdTitle": "Work item created",
+            "done": "Done"
+        },
+        "answers": {
+            "created": "{key} created: {title}",
+            "linkPrompt": "Link your Islestone account to use Islestone from Slack.",
+            "linkLabel": "Link your account",
+            "notActive": "Your Islestone membership is not active, so nothing was done.",
+            "notAllowed": "You do not have permission to do this in Islestone.",
+            "noProjects": "You have no project in Islestone you can create work items in.",
+            "unknownPerson": "Slack user",
+            "failed": "Islestone could not do this. Try again in Islestone.",
+            "chooseProject": "Choose a project.",
+            "chooseType": "Choose a type.",
+            "titleNeeded": "Give the work item a title.",
+            "busy": "Islestone is busy. Try again in a moment.",
+            "fieldsMissing": "This type needs fields this form does not have. Choose another type, or create the work item in Islestone.",
+            "descriptionHidden": "This type has no description. Clear it, or choose another type.",
+            "projectArchived": "This project is archived.",
+            "projectGone": "This project is no longer available to you.",
+            "invalid": "Islestone could not accept this. Check the title and description.",
+            "notConnected": "This Slack workspace is not connected to Islestone.",
+            "help": "/islestone new <title> opens the form to create a work item. /islestone link links your Islestone account. \"Create work item\" on a message's menu creates one from that message.",
+            "channelLater": "Adding channels to Islestone is not available yet."
+        },
+        "preview": {
+            "open": "Open in Islestone",
+            "status": "Status: {status}",
+            "assignee": "Assignee: {name}",
+            "unassigned": "Unassigned",
+            "due": "Due {date}",
+            "noDue": "No due date",
+            "project": "Project {key}",
+            "linkPrompt": "Link your Islestone account to show previews of work items you can see."
+        },
+        "web": {
+            "disconnected": "Disconnecting {name}",
+            "undo": "Undo",
+            "failed": "That did not work. Try again.",
+            "removedLink": "Removed the link of {name}",
+            "formerMember": "a former member",
+            "unlinked": "Unlinked your account in {name}"
         }
     }
 }

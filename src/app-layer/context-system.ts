@@ -299,6 +299,21 @@ export async function resolveMemberContextWithReason(input: {
         where: { tenantId_userId: { tenantId: input.tenantId, userId: input.userId } },
         include: { customRole: true, tenant: { select: { slug: true } } },
     });
+    return memberContextFromMembership(membership, { ...input, tenantSlug: membership?.tenant?.slug });
+}
+
+/**
+ * The resolution from a membership row a caller has read itself (sub-phase
+ * 5.4a: Slack's acts read the link and the member with the connection in one
+ * statement, owner decision 783). The same rule as
+ * {@link resolveMemberContextWithReason}, which calls it: absent is
+ * `NOT_A_MEMBER`, anything but ACTIVE `NOT_ACTIVE`, and an ACTIVE row the
+ * role, coarse flags and granular set a request from that member gets.
+ */
+export function memberContextFromMembership(
+    membership: { status: MembershipStatus; role: Role; customRole: { grantsJson: unknown; baseRole: Role } | null } | null,
+    input: { tenantId: string; userId: string; job: string; discriminator?: string; tenantSlug?: string },
+): MemberContextResolution {
     if (!membership) return { ok: false, reason: 'NOT_A_MEMBER' };
     if (membership.status !== 'ACTIVE') {
         return { ok: false, reason: 'NOT_ACTIVE', status: membership.status };
@@ -312,7 +327,7 @@ export async function resolveMemberContextWithReason(input: {
             requestId: `${input.job}-${input.tenantId}${suffix}`,
             userId: input.userId,
             tenantId: input.tenantId,
-            tenantSlug: membership.tenant?.slug,
+            tenantSlug: input.tenantSlug,
             role: effectiveRole,
             permissions: computePermissions(effectiveRole),
             appPermissions: permissionsForMembership(membership),

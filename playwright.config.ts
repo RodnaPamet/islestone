@@ -161,6 +161,15 @@ export default defineConfig({
                 FILE_STORAGE_PATH: path.join(E2E_FILES_ROOT, 'store'),
                 FILE_UPLOAD_STAGING_PATH: path.join(E2E_FILES_ROOT, 'staging'),
                 FILE_CHECK_FAKE_SCANNER: '1',
+                // Sub-phase 5.4a: Slack is closed in production by default;
+                // the chat spec opens Settings → Chat and a member's chat
+                // accounts. Test values for the deployment's Slack app,
+                // never real ones; the spec answers slack.com itself.
+                CHAT_SLACK: '1',
+                SLACK_APP_ID: 'AE2ETEST1',
+                SLACK_CLIENT_ID: '1111.2222',
+                SLACK_CLIENT_SECRET: 'e2e-slack-client-secret-not-real', // pragma: allowlist secret
+                SLACK_SIGNING_SECRET: 'e2e-slack-signing-secret-not-real', // pragma: allowlist secret
             },
         },
         {

@@ -249,6 +249,9 @@ describeFn('rotateTenantDek and the sweep (integration — real DB)', () => {
             'AutomationRule.actionConfigJson',
             // Roadmap 3.3b (decision 238): a member's calendar token blob.
             'CalendarConnection.tokenEncrypted',
+            // Sub-phase 5.4a (decision 701): a Slack connection's team name and bot token.
+            'ChatConnection.nameEncrypted',
+            'ChatConnection.tokenEncrypted',
             // Sub-phase 4.5b: a check result's remark.
             'CheckResult.remark',
             // Sub-phase 4.5a: a check's guidance (its version's description is below).

@@ -18,6 +18,10 @@
  * are passed in. `tests/unit/electrical/pack-pdf.test.ts` holds every
  * `electrical.*` message the pack formats equal to next-intl's own output.
  *
+ * Since 5.4a the words Islestone writes into Slack read it too
+ * (`src/lib/chat/words.ts`); it lives outside `src/lib/pdf/` so the app can
+ * reach it without reaching the renderer (`tests/guards/pdf-renderer-seam.test.ts`).
+ *
  * Written fresh for Islestone.
  */
 

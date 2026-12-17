@@ -139,6 +139,12 @@ export const MACHINE_CALLER_PREFIXES: readonly string[] = [
     // the key itself (`withApiKey(<scope>, …)`, `src/lib/api/v1/context.ts`).
     // The OpenAPI document (`/api/v1/openapi.json`) is a public static file.
     '/api/v1',
+    // Sub-phase 5.4a (ADR 0022): Slack's four receivers, `/api/chat/slack/
+    // events`, `/interactions`, `/commands` and `/options`. Slack sends no
+    // cookie. POST only; every one is gated by `acceptSlackRequest` (the
+    // `CHAT_SLACK` switch, a per-IP bound, a capped body, Slack's signature
+    // over the raw bytes within 300 seconds) before anything is parsed.
+    '/api/chat',
     // Sub-phase 8.3 adds `/api/scim` (bearer SCIM token,
     // `authenticateScimRequest`); later sub-phases add their webhook receivers
     // and the platform-operator `/api/admin` routes, each with the in-handler

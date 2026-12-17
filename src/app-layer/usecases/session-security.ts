@@ -22,6 +22,7 @@
  * person out of every workspace they belong to.
  */
 import { publishSessionRevocations } from '@/lib/collab/notices';
+import { endChatLinksInWorkspace, endChatLinksOfPerson } from './chat-identity';
 import { prisma } from '@/lib/prisma';
 import type { RequestContext } from '../types';
 import { forbidden, notFound } from '@/lib/errors/types';
@@ -217,6 +218,8 @@ export async function revokeUserSessions(
 
     // After the commit: open page connections on these sessions close at once (4.1b, decision 360).
     await publishSessionRevocations([effectiveUserId]);
+    // And the person's linked chat accounts end with their sessions (5.4a, decision 705).
+    await endChatLinksOfPerson(effectiveUserId, 'sessions_revoked');
     return {
         userId: updated.id,
         newSessionVersion: updated.sessionVersion,
@@ -350,6 +353,8 @@ export async function revokeAllTenantSessions(
     // who is not an ACTIVE member here was not revoked at all.
     // Open page connections re-check at once; the caller's kept session passes (4.1b, decision 360).
     await publishSessionRevocations(memberIds);
+    // The incident lever ends this workspace's linked chat accounts too (5.4a, decision 705).
+    await endChatLinksInWorkspace(ctx, memberIds);
     return { usersAffected, currentSessionKept: kept !== null || !callerIsMember };
 }
 

@@ -584,6 +584,51 @@ exists today; if one is added, these hosts join it.
 
 Sub-phase 5.5a (ADR 0021; [`docs/imports.md`](imports.md)). **The switch.** `IMPORTS=1` in `.env.prod` opens imports (the app and the worker both read it through the compose file); `0` or empty keeps them closed in production, and every import route then answers 404 and no import job writes. Open it only once this release runs on both the app and the worker. A CSV file is streamed to the `islestone-uploads` staging volume (`FILE_UPLOAD_STAGING_PATH`, shared by the app and the worker), read once by the dry run and deleted; it is never written to the file store. Nothing leaves the deployment: CSV imports make no outbound request. Jira and Linear (5.5b, 5.5c) add `IMPORT_JIRA`, `IMPORT_LINEAR` and their hosts.
 
+## Chat
+
+Sub-phase 5.4a (ADR 0022; owner decisions 698 to 709; [`docs/chat.md`](chat.md)).
+Slack lets members create work items from messages and see previews of links
+to work items. Slack is a sub-processor for it
+([`docs/sub-processors.md`](sub-processors.md)). It is closed in production
+until an operator opens it.
+
+**Register the app** (decision 700): one Slack app for the deployment, made
+from the manifest the repository keeps, `deploy/slack/app-manifest.yml`
+(Slack's "Create an app" → "From an app manifest"), with
+`islestone.cloud` replaced by the deployment's host where it differs. It holds
+the bot scopes (`commands`, `chat:write`, `links:read`, `links:write`,
+`users:read`, `channels:read`, `groups:read`), no user scope, the Events API
+request URL `https://islestone.cloud/api/chat/slack/events` with the bot events
+`link_shared`, `app_uninstalled` and `tokens_revoked`, interactivity at
+`/api/chat/slack/interactions` with the options URL `/api/chat/slack/options`,
+the message shortcut "Create work item" (`create_work_item`), the slash command
+`/islestone` at `/api/chat/slack/commands`, the deployment's host as the unfurl
+domain, and two redirect URLs:
+
+| Redirect URL | For |
+|---|---|
+| `https://islestone.cloud/api/integrations/chat/slack/callback` | The install (an Owner or Admin's "Connect Slack") |
+| `https://islestone.cloud/api/integrations/chat/slack/identity-callback` | Sign in with Slack (a member's "Link") |
+
+Turn on public distribution (no Marketplace listing) and leave token rotation
+off. Copy the app's values into `.env.prod`: `SLACK_APP_ID`, `SLACK_CLIENT_ID`,
+`SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET`.
+
+**The switch.** `CHAT_SLACK=1` opens it (the app and the worker both read it
+through the compose file); empty keeps it closed, and every Slack route,
+receiver and callback then answers 404 and no chat job does anything.
+Production refuses `CHAT_SLACK=1` without the four values, at startup of both.
+Open it only once this release runs on both the app and the worker. Then an
+Owner or Admin connects a Slack workspace in Settings → Chat, and each member
+links their own account from Inbox → Notification preferences → "Your chat
+accounts".
+
+**Egress.** The app and the worker reach `slack.com` (the Web API, OAuth,
+OpenID Connect and its key set) and `hooks.slack.com` (a payload's
+`response_url`); browsers navigate to `slack.com`. No CSP change. The four
+receivers are machine callers under `/api/chat`, each verifying Slack's
+signature in its handler.
+
 ## Files
 
 Sub-phase 4.4a ([`docs/files.md`](files.md); owner decisions 449, 450 and

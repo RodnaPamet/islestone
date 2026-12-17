@@ -20,6 +20,12 @@
  * - `ImportStagedEntity`, `ImportedEntity`: an import's bookkeeping, its
  *   staged copy and its record of what it wrote (5.5a, owner decision 742);
  *   every other write and act of an import is still audited.
+ * - `ChatIdentity`: a member's linked chat account (5.4a; its link and
+ *   unlink are audited by their usecases, and every act from Slack touches
+ *   the row's `lastActedAt`).
+ * - `ChatConnection`: a workspace's Slack connection (5.4a; connecting,
+ *   disconnecting, a stop and the teardown are audited by their usecases, and
+ *   every act from Slack touches the row's `lastReceivedAt`).
  *
  * The guard holds the set to exactly these, so a new exclusion fails here
  * until it is decided and listed.
@@ -41,6 +47,8 @@ const DECIDED = [
     'InboundCommentEmail',
     'ImportStagedEntity',
     'ImportedEntity',
+    'ChatIdentity',
+    'ChatConnection',
 ];
 
 /** The string entries of the `EXCLUDED_MODELS` set literal, or null when there is no such literal. */

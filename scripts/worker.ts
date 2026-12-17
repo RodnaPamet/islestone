@@ -120,6 +120,15 @@ if (process.env.NODE_ENV === 'production') {
             process.exit(1);
         }
 
+        // ── Sub-phase 5.4a: Slack opened needs the deployment's Slack app ──
+        // The worker answers Slack's events (previews, an uninstall, the teardown).
+        const { checkProductionSlack } = await import('../src/lib/security/startup-chat-check');
+        const slack = checkProductionSlack(process.env);
+        if (!slack.ok) {
+            log.fatal('[startup] FATAL: ' + slack.reason);
+            process.exit(1);
+        }
+
         // ── Sub-phase 4.4a: the file check needs the store and the scanner ──
         // The worker checks and stores every file; the same refusals as the app.
         const { checkProductionFileStorage, checkProductionFakeScanner } = await import('../src/lib/security/startup-file-storage-check');

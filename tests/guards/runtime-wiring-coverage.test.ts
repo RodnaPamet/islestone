@@ -56,6 +56,15 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'intake-email-fetch':
         'One per inbound email delivery: dispatched by receiveInboundEmailEvent behind ' +
         'POST /api/intake/email/resend (sub-phase 2.6c).',
+    'chat-event':
+        'One per Slack app_uninstalled or tokens_revoked event: dispatched by receiveSlackEvent behind ' +
+        'POST /api/chat/slack/events, and by a Slack call refused for its credential (sub-phase 5.4a).',
+    'chat-preview':
+        'One per Slack link_shared event naming a work item: dispatched by receiveSlackEvent behind ' +
+        'POST /api/chat/slack/events (sub-phase 5.4a, decision 708).',
+    'chat-teardown':
+        "One per disconnected Slack workspace: dispatched by disconnectChatConnection behind " +
+        'DELETE /api/t/:slug/chat/connections/:id (sub-phase 5.4a, rule 25).',
     'comment-email-fetch':
         'One per emailed reply to a comment address and attempt: dispatched by receiveCommentEmailEvent behind ' +
         'POST /api/intake/email/resend and by the 15-minute comment-email-sweep (sub-phase 5.4d).',
