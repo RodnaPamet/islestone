@@ -498,8 +498,11 @@ describe(`plan checks on the seeded database (PERF_SHAPE=${process.env.PERF_SHAP
         // visibility map set (index-only scans fetch no heap pages at random),
         // and ANALYZE sampling every row at 10k (300 x 1,000 rows), where the
         // default target samples 30,000 at random and the same query could
-        // take another plan on the next run.
-        await direct.$executeRawUnsafe('VACUUM');
+        // take another plan on the next run. INDEX_CLEANUP ON: a plain VACUUM skips the indexes when a table's dead
+        // rows sit on under 2 % of its pages, so the rows a suite wrote and deleted before this run (the
+        // comment-email suite's replies, the harness's writes) stayed in the indexes after the harness, and the
+        // throttles' and the roadmap's checks read them and took another plan (pull request #235).
+        await direct.$executeRawUnsafe('VACUUM (INDEX_CLEANUP ON)');
         await direct.$transaction(async (tx) => {
             await tx.$executeRawUnsafe('SET LOCAL default_statistics_target = 1000');
             await tx.$executeRawUnsafe('ANALYZE');
