@@ -707,6 +707,92 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
         maxBuffers100k: 2500,
     },
     // ── end of the 5.4d block ──
+    // ── 5.5a imports (decision 776; docs/porting/maps/5.5.md, "Performance") ──
+    // The seed's imports (scripts/seed-scale/imports.ts): five a workspace, about 6,000 imported entities, 9,000
+    // imported changes and 2,000 staged rows. `WorkImport`, `ImportedEntity`, `ImportStagedEntity` and
+    // `ImportedChange` are not guarded tables (the map's "Performance"), so these name no repository method of theirs;
+    // the coverage guard holds the two `WorkItem` reads of the undo's walk. Budgets: about twice what a 10k seed
+    // measured (docs/performance.md, "Imports (5.5a)"); the 100k budgets are estimates (the seeded imports are a
+    // project's items each, 4,211 at 100k against 1,000 at 10k, so a page reads the same rows on a deeper index, while
+    // the dry run's counts read about four times as many) until the nightly run
+    // measures them, then about twice that, and only go down.
+    {
+        name: "imports: the workspace's imports",
+        // `WorkImportRepository.list` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: [],
+        noIndexBecause: 'a workspace holds a few imports at any size (five in the seed), so the planner rightly reads them whole; the list takes the newest 50 by WorkImport_tenantId_createdAt_idx once a workspace holds more',
+        maxBuffers: 35,
+        maxBuffers100k: 35,
+    },
+    {
+        name: "imports: a chunk's records by source id",
+        // `ImportedEntityRepository.findMany` reads no guarded table; its runner calls it (100 items, then their comments).
+        // Finding F4, fixed by decision 803 (docs/performance.md, "Findings"): `sourceKind` and `entityKind` are enums,
+        // whose `=` is not LEAKPROOF, so under row-level security the unique key was searched on `tenantId` alone and
+        // every imported entity of the workspace read. The text-only index is searched on the source ids.
+        methods: [],
+        indexes: ['ImportedEntity_tenantId_sourceWorkspaceId_sourceEntityId_idx'],
+        conditions: [{ index: 'ImportedEntity_tenantId_sourceWorkspaceId_sourceEntityId_idx', operator: '"sourceEntityId"' }],
+        maxBuffers: 160,
+        maxBuffers100k: 200,
+    },
+    {
+        name: "imports: a chunk's parents by name",
+        // `ImportedEntityRepository.itemsOfImportByName` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: ['ImportedEntity_tenantId_lastImportId_entityKind_idx'],
+        maxBuffers: 165,
+        maxBuffers100k: 200,
+    },
+    {
+        name: 'imports: the staged walk',
+        // `ImportStagedRepository.page` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: ['ImportStagedEntity_tenantId_workImportId_ordinal_key'],
+        maxBuffers: 440,
+        maxBuffers100k: 440,
+    },
+    {
+        name: 'imports: staged rows by outcome',
+        // `ImportStagedRepository.byOutcome` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: ['ImportStagedEntity_tenantId_workImportId_outcome_ordinal_idx'],
+        maxBuffers: 200,
+        maxBuffers100k: 250,
+    },
+    {
+        name: "imports: the dry run's codes",
+        // `ImportStagedRepository.codeCounts` reads no guarded table; its runner calls it.
+        methods: [],
+        indexes: [],
+        noIndexBecause:
+            "the count reads every staged row of one import, and on the seed the staged table holds four imports' copies (the recent and the stopped import of each workspace, 4,040 rows in 202 pages at 10k), so reading it whole and reading the import's quarter through ImportStagedEntity_tenantId_workImportId_ordinal_key cost about the same: of four fresh 10k seeds of the same code, one read it whole (202 buffers) and three took the index (69); a table of many imports' copies takes the index",
+        maxBuffers: 400,
+        maxBuffers100k: 1700,
+    },
+    {
+        name: "imports: an item's imported changes",
+        // `ImportedChangeRepository.forItem` and `ImportedEntityRepository.sourceOfItem` read no guarded table; its runner calls them.
+        methods: [],
+        indexes: ['ImportedChange_tenantId_workItemId_occurredAt_idx', 'ImportedEntity_tenantId_islestoneId_idx'],
+        maxBuffers: 25,
+        maxBuffers100k: 25,
+    },
+    {
+        name: "imports: the undo's walk",
+        // `ImportedEntityRepository.firstWrittenBy` reads no guarded table; the items' states and their live children do.
+        // The newest completed import's first page, the one an undo most often walks. Finding F4, fixed by decision
+        // 803: with `entityKind` a filter, the import's index could not give its rows in id order, so the planner
+        // walked the whole table's primary key (every workspace's rows, filtered). The text-only index gives the
+        // import's rows in id order.
+        methods: ['WorkItemRepository.importStates', 'WorkItemRepository.liveChildrenOf'],
+        indexes: ['ImportedEntity_tenantId_firstImportId_id_idx', 'WorkItem_pkey|WorkItem_id_tenantId_key|WorkItem_tenantId_id_covering', 'WorkItem_tenantId_parentId_sortKey_idx'],
+        conditions: [{ index: 'ImportedEntity_tenantId_firstImportId_id_idx', operator: '"firstImportId"' }],
+        maxBuffers: 870,
+        maxBuffers100k: 900,
+    },
+    // ── end of the 5.5a block ──
 ];
 
 /**
@@ -718,9 +804,6 @@ export const PLAN_CHECK_EXEMPT: Readonly<Record<string, string>> = {
     'CommentEmailRepository.findInbound': 'one received reply by its unique svix-id or email id (the webhook\'s repeat check, 5.4d)',
     'CommentEmailRepository.getInbound': 'one received reply by primary key (the fetch job, 5.4d)',
     'CommentEmailRepository.processedByDedupeHash': "one received reply by the unique (tenantId, sourceDedupeHash), the message's hash (the job's one message, one comment, 5.4d)",
-    // Sub-phase 5.5a: an import's reads of the items it wrote.
-    'WorkItemRepository.importStates': 'items by primary key, at most the ids of one page of imported entities (100 a chunk or an undo page; 5.5a)',
-    'WorkItemRepository.liveChildrenOf': "the live children of at most 100 named parents on @@index([tenantId, parentId, sortKey]), bounded at 20,000 (the undo's keep set, 5.5a)",
     'ChecklistRecordRepository.resultOf': 'one result by its unique key (a record and a check; the result write, 4.5b)',
     'ChecklistRecordRepository.resultById': 'one result by primary key (the evidence routes, 4.5b)',
     'ChecklistRecordRepository.evidenceProjectOf': 'one result by primary key, joined to its record and project (the evidence gate, 4.5b)',

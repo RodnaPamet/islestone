@@ -311,6 +311,11 @@ function canvasItems(n: number): Scenario {
  * `audit-stream.ts`). The 100-shape budget is raised by those two of the three
  * reads with the fix; the other two budgets go down.
  */
+/**
+ * Imports' reads (5.5a; decision 776): the counts the 10k seed measured when they landed (2026-12-17), each the
+ * route's own (the permission, the import or the item, and its parts), none per row; a budget only goes down.
+ */
+const IMPORT_BUDGET = { list: 4, page: 5, progress: 5, entities: 3, changes: 9 } as const;
 const CANVAS_ITEMS_BUDGET: Record<number, number> = { 1: 34, 10: 295, 100: 2_908 };
 
 /**
@@ -577,6 +582,56 @@ const SCENARIOS: Scenario[] = [
         path: () => '/work-items',
         body: (w, run) => ({ projectId: w.projectId, typeId: w.typeId, title: `Perf create ${run}`, description: 'Задачата на проекта and a description to index.' }),
         budget: 32,
+    },
+    // Imports (5.5a; decision 776): the workspace's imports, one import's page and the poll of one stopped half way
+    // (Settings → Import reads it every five seconds while it runs), its refused rows, as the owner (`admin.manage`);
+    // and an item's imported changes (its Activity), as the heavy member. The seed's imports
+    // (`scripts/seed-scale/imports.ts`); `tests/perf/imports.test.ts` counts the dry run's start and the jobs.
+    { name: "imports: the workspace's imports", file: `${ROUTES}/imports/route.ts`, method: 'GET', as: 'approver', path: () => '/imports', budget: IMPORT_BUDGET.list, answers: (b) => (JSON.parse(b) as { imports: unknown[] }).imports.length >= 5 },
+    {
+        name: "imports: one import's page",
+        file: `${ROUTES}/imports/[importId]/route.ts`,
+        method: 'GET',
+        as: 'approver',
+        path: (w) => `/imports/${w.recentImportId}`,
+        params: (w) => ({ importId: w.recentImportId }),
+        budget: IMPORT_BUDGET.page,
+        answers: (b) => (JSON.parse(b) as { status: string }).status === 'COMPLETED',
+    },
+    {
+        name: 'imports: the progress poll (an import stopped half way)',
+        file: `${ROUTES}/imports/[importId]/route.ts`,
+        method: 'GET',
+        as: 'approver',
+        path: (w) => `/imports/${w.stoppedImportId}`,
+        params: (w) => ({ importId: w.stoppedImportId }),
+        budget: IMPORT_BUDGET.progress,
+        answers: (b) => {
+            const d = JSON.parse(b) as { status: string; progress: { done: number; total: number } | null };
+            return d.status === 'STOPPED' && !!d.progress && d.progress.done > 0 && d.progress.done < d.progress.total;
+        },
+    },
+    {
+        name: "imports: an import's refused rows",
+        file: `${ROUTES}/imports/[importId]/entities/route.ts`,
+        method: 'GET',
+        as: 'approver',
+        path: (w) => `/imports/${w.recentImportId}/entities?outcome=REFUSED`,
+        params: (w) => ({ importId: w.recentImportId }),
+        budget: IMPORT_BUDGET.entities,
+        answers: (b) => JSON.stringify(JSON.parse(b)).includes('TITLE_MISSING'),
+    },
+    {
+        name: "imports: an item's imported changes",
+        file: `${ROUTES}/work-items/[workItemId]/imported-changes/route.ts`,
+        method: 'GET',
+        path: (w) => `/work-items/${w.importedChangeItemId}/imported-changes`,
+        params: (w) => ({ workItemId: w.importedChangeItemId }),
+        budget: IMPORT_BUDGET.changes,
+        answers: (b) => {
+            const d = JSON.parse(b) as { changes: unknown[]; source: unknown };
+            return d.changes.length > 0 && d.source !== null;
+        },
     },
     // A check result's write without an item (4.5b): each run changes the first check of the 300-check record
     // on the version the run before left (the seed leaves version 1; each write adds one).
