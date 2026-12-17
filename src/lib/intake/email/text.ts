@@ -72,6 +72,41 @@ function blockBreaks(html: string): string {
     return replaceBeforeLastGt(out, /<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, '\n');
 }
 
+/** A `<` that cannot open a tag: not followed by a letter, `/`, `!` or `?`. Text to an HTML parser. */
+const NON_TAG_LT = /<(?![A-Za-z/!?])/g;
+
+/**
+ * The C1 control characters that no character reference can produce: the HTML
+ * parser turns `&#128;` to `&#159;` into their Windows-1252 characters (`&#128;`
+ * is `€`), and no named reference means one (issue #194). Each is a candidate
+ * stand-in for a `<` that cannot open a tag: one character of plain text, where
+ * `&lt;` is an entity the sanitiser decodes one by one.
+ */
+const LT_STAND_INS = Array.from('\u0080\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008e\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009e\u009f');
+
+/**
+ * An opening tag near which a `&lt;` may be kept as written rather than
+ * decoded: the raw-text elements whose content is kept (`<xmp>`, `<noembed>`,
+ * `<noframes>`, `<plaintext>`), `<iframe>` (whose text the sanitiser parses
+ * again, and escapes as written past its depth), a CDATA section (raw text
+ * inside SVG or MathML) and, to be safe, `<noscript>` (whose browser end can
+ * leave the sanitiser reading a script's raw text). Each is a fixed word after
+ * `<`, so the pattern cannot backtrack over a run.
+ */
+const UNDECODED_TEXT_OPENER = /<(?:xmp|noembed|noframes|plaintext|iframe|noscript|!\[cdata\[)/i;
+
+/**
+ * The character to write for each `<` that cannot open a tag, or null to write
+ * `&lt;`. A stand-in is used only where it reads back exactly: the text holds
+ * no opener of undecoded text (where `&lt;` would stay `&lt;`), and does not
+ * hold the stand-in itself, which no character reference produces, so every
+ * one in the sanitised text is one written here.
+ */
+function ltStandInFor(blocks: string): string | null {
+    if (UNDECODED_TEXT_OPENER.test(blocks)) return null;
+    return LT_STAND_INS.find((c) => !blocks.includes(c)) ?? null;
+}
+
 /**
  * HTML mail to plain text. Block structure becomes line breaks first; then
  * `sanitize-html` (the library the plain-text sanitiser is built on) removes
@@ -82,16 +117,22 @@ function blockBreaks(html: string): string {
  * quote block, and is dropped first.
  */
 export function htmlToText(html: string): string {
-    // A `<` that cannot open a tag (not followed by a letter, `/`, `!` or `?`)
-    // is text to an HTML parser; written as `&lt;` it reads the same and costs
-    // the sanitiser a fraction of the time on a long run of them (H2f).
-    const blocks = blockBreaks(withoutQuoteBlocks(html)).replace(/<(?![A-Za-z/!?])/g, '&lt;');
+    // A `<` that cannot open a tag is text to an HTML parser. Written as `&lt;`
+    // it reads the same and costs the sanitiser a fraction of the time on a
+    // long run of them (H2f); written as a stand-in character that no reference
+    // can produce, it costs a fraction of that again, and is turned back into
+    // `<` after decoding (issue #194, decision 682). Both give the same text:
+    // a property holds this function equal to the `&lt;` one.
+    const broken = blockBreaks(withoutQuoteBlocks(html));
+    const standIn = ltStandInFor(broken);
+    const blocks = broken.replace(NON_TAG_LT, standIn ?? '&lt;');
     const stripped = sanitizeHtml(blocks, {
         allowedTags: [],
         allowedAttributes: {},
         nonTextTags: ['script', 'style', 'head', 'title', 'noscript', 'textarea', 'option'],
     });
-    return decodeEntities(stripped)
+    const decoded = decodeEntities(stripped);
+    return (standIn === null ? decoded : decoded.replaceAll(standIn, '<'))
         .split('\n')
         .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
         .join('\n')

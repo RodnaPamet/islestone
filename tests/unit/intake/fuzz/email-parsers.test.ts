@@ -397,6 +397,103 @@ describe('the inbound email parsers: the linear HTML rewrites answer as the patt
     );
 });
 
+/**
+ * `htmlToText` before issue #194 (decision 682), whole, kept as the reference: each
+ * `<` that cannot open a tag written as `&lt;`, which the sanitiser decodes one by one.
+ */
+function entityLtHtmlToText(html: string): string {
+    const withoutQuoteBlocks = (s: string): string => {
+        const open = /<blockquote\b/gi;
+        const close = /<\/blockquote\s*>/gi;
+        let out = '';
+        let from = 0;
+        for (;;) {
+            open.lastIndex = from;
+            const o = open.exec(s);
+            if (!o) break;
+            close.lastIndex = o.index + o[0].length;
+            const c = close.exec(s);
+            if (!c) break;
+            out += `${s.slice(from, o.index)}\n`;
+            from = c.index + c[0].length;
+        }
+        return out + s.slice(from);
+    };
+    const replaceBeforeLastGt = (s: string, pattern: RegExp, replacement: string): string => {
+        const end = s.lastIndexOf('>') + 1;
+        return s.slice(0, end).replace(pattern, replacement) + s.slice(end);
+    };
+    let blocks = replaceBeforeLastGt(withoutQuoteBlocks(html), /<br\s*\/?>/gi, '\n');
+    blocks = replaceBeforeLastGt(blocks, /<li\b[^>]*>/gi, '\n- ');
+    blocks = replaceBeforeLastGt(blocks, /<\/(p|div|tr|h[1-6]|table|ul|ol|section|article|header|footer)\s*>/gi, '\n');
+    blocks = replaceBeforeLastGt(blocks, /<(p|div|tr|h[1-6]|table|ul|ol)\b[^>]*>/gi, '\n').replace(/<(?![A-Za-z/!?])/g, '&lt;');
+    const stripped = sanitizeHtml(blocks, { allowedTags: [], allowedAttributes: {}, nonTextTags: ['script', 'style', 'head', 'title', 'noscript', 'textarea', 'option'] });
+    return decodeEntities(stripped)
+        .split('\n')
+        .map((l) => l.replace(/[ \t\u00a0]+/g, ' ').trim())
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+/** The C1 controls, among them every stand-in `htmlToText` may write for a `<`. */
+const C1_CONTROLS = Array.from({ length: 32 }, (_, i) => String.fromCharCode(0x80 + i)).join('');
+
+describe("the inbound email parsers: a run of '<' written as stand-ins answers as '&lt;' did (issue #194)", () => {
+    it(
+        'gives the same text as the entity escape for any short HTML, hostile entities and raw-text elements included',
+        () => {
+            const piece = fc.constantFrom(
+                // Runs of `<` that cannot open a tag, and what sits next to them.
+                '<', '<', '<>', '<<', '< ', '<=', '<3', '<-', '<.', '<;', '>', '&', ';', '#', 'x', '0', 'a', ' ', '\n', '\t', '\r',
+                // References: the escape's own, the decoder's named ones, invalid and out-of-range code points, the C1 remap.
+                '&lt;', '&lt', '&LT;', '&#60;', '&#x3c;', '&#x3C', '&amp;', '&amp', '&amp;lt;', '&gt;', '&quot;', '&nbsp;', '&not', '&notin;', '&Afr;',
+                '&#xE000;', '\uE000', '\u0000', '&#0;', '&#x0;', '&#x110000;', '&#1114112;', '&#xD800;', '&#xDFFF;', '\uD800', '\uDFFF', '&#x1D7FF;',
+                '&#128;', '&#x80;', '&#x9F;', '&#129;', '&#x8D;', '&#x85', '&#133;', '\u0080', '\u0081', '\u0082', '\u009f', C1_CONTROLS,
+                // Tags, attributes, comments, declarations.
+                '<p>', '</p>', '<p ', '<br>', '<li>', '<li', '<div>', '</div>', '<i>', '<b>', '</b>', '<a href="<">', '<a <>', 'title="', '"', "'", '=', '/>',
+                '<blockquote>', '</blockquote>', '<!--', '-->', '<!x', '<?x', '<!doctype html>', '<scr<script>ipt>', '<script<>', '<xmp<>',
+                // Elements whose text is dropped, or kept without decoding references.
+                '<script>', '</script>', '<style>', '</style>', '<title>', '</title>', '<textarea>', '</textarea>', '<option>', '<head>',
+                '<xmp>', '</xmp>', '<XMP>', '<iframe>', '</iframe>', '<noembed>', '</noembed>', '<noframes>', '<plaintext>', '<noscript>', '</noscript>',
+                '<svg>', '</svg>', '<math>', '<![CDATA[', ']]>',
+            );
+            const html = fc.oneof(
+                { weight: 4, arbitrary: fc.array(piece, { maxLength: 40 }).map((p) => p.join('')) },
+                { weight: 1, arbitrary: fc.array(fc.oneof(piece, fc.string({ unit: 'binary', maxLength: 6 })), { maxLength: 30 }).map((p) => p.join('')) },
+                { weight: 1, arbitrary: fc.string({ unit: fc.constantFrom('<', '>', '&', 'l', 't', ';', '#', 'x', '8', '0', '\u0080', 'a', ' '), maxLength: 60 }) },
+            );
+            assertFuzz(
+                fc.property(html, (h) => {
+                    expect(htmlToText(h)).toBe(entityLtHtmlToText(h));
+                }),
+            );
+        },
+        fuzzTimeout(2),
+    );
+
+    it('keeps the escape where a reference is read as text or a stand-in could be read back from the input', () => {
+        // `<xmp>`, `<noembed>`, `<noframes>` and `<plaintext>` keep `&lt;` as written; so does an iframe nested past the sanitiser's depth.
+        expect(htmlToText('<xmp>1 < 2</xmp>')).toBe('1 &lt; 2');
+        expect(htmlToText('<plaintext><<>')).toBe('&lt;&lt;>');
+        const nested = `${'<iframe>'.repeat(10)}a < b`;
+        expect(htmlToText(nested)).toBe(entityLtHtmlToText(nested));
+        expect(htmlToText(nested)).toContain('a &lt; b');
+        // The input's own C1 controls: the stand-in is another one, or the escape when all are present.
+        for (const h of ['\u0080 < \u0082 <<', `${C1_CONTROLS} < x`, '&#128; < &#x80;']) expect(htmlToText(h)).toBe(entityLtHtmlToText(h));
+        expect(htmlToText('&#128;<')).toBe('€<');
+    });
+
+    it("turns a 32 KB run of '<>' or '<' into text inside the bound (FC_SEED=771549099)", () => {
+        // The sanitiser decoded one `&lt;` per `<`: 50.24 ms on a loaded runner, against 50.
+        for (const unit of ['<>', '<']) {
+            const html = unit.repeat(MAX_HTML_SCAN / unit.length);
+            expect(bestTimeMs(() => htmlToText(html), PER_MESSAGE_MS)).toBeLessThanOrEqual(PER_MESSAGE_MS);
+            expect(htmlToText(html)).toBe(entityLtHtmlToText(html));
+        }
+    });
+});
+
 describe('the inbound email parsers: examples the fuzzing found (H2f)', () => {
     it('turns a run of unclosed list items into text in linear time (seed 874120566)', () => {
         // `/<li\b[^>]*>/gi` scanned to the end of the text from every `<li`: 120 KB took 3.5 s.
