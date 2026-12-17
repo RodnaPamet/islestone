@@ -56,6 +56,10 @@ const READ_ONLY_TABLES: readonly string[] = ['WorkItemTransition'];
  * row; a workspace purge cascades as the table owner.
  */
 const NO_DELETE_TABLES: readonly string[] = [
+    // Sub-phase 5.2a: an API key is revoked, never deleted; its projects go
+    // only with a cascade.
+    'TenantApiKey',
+    'TenantApiKeyProject',
     'NotificationOutbox',
     'TenantNotificationSettings',
     // Sub-phases 2.1–2.2: key bookkeeping is never pruned (prefixes and
@@ -382,6 +386,8 @@ describeFn('Guardrail: RLS coverage (pg_policies ↔ schema)', () => {
             'StoredFile',
             'StoredFileRemoval',
             'Team',
+            'TenantApiKey',
+            'TenantApiKeyProject',
             'TenantAutomationSettings',
             'TenantAutomationUsage',
             'TenantCalendarSettings',

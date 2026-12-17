@@ -40,6 +40,7 @@ import {
 } from './checklist';
 import { FILE_HELD_NOTIFICATION_COPY, type FileHeldNotificationType } from './file-held';
 import { AUTOMATION_NOTIFICATION_COPY, type AutomationNotificationType } from './automation';
+import { API_KEY_NOTIFICATION_COPY, type ApiKeyNotificationType } from './api-key';
 
 export interface InAppNotificationTypeEntry {
     type: NotificationType;
@@ -81,6 +82,10 @@ export function listInAppNotificationTypes(): InAppNotificationTypeEntry[] {
         ...(Object.keys(AUTOMATION_NOTIFICATION_COPY) as AutomationNotificationType[]).map((type) => ({
             type,
             title: AUTOMATION_NOTIFICATION_COPY[type].title,
+        })),
+        ...(Object.keys(API_KEY_NOTIFICATION_COPY) as ApiKeyNotificationType[]).map((type) => ({
+            type,
+            title: API_KEY_NOTIFICATION_COPY[type].title,
         })),
     ];
 }

@@ -160,6 +160,13 @@ enum NotificationType {
   /// Sub-phase 5.1a: a rule's creator left the workspace (decision 631):
   /// bell only, to holders of `automations.manage`.
   AUTOMATION_AUTHOR_LEFT
+  /// Sub-phase 5.2a: one of your API keys expires in 7 days (owner decision
+  /// 649: only a key that has an expiry); the key's name and date, never the
+  /// key. The bell, and the daily digest by preference.
+  API_KEY_EXPIRING
+  /// Sub-phase 5.2a: a holder of `api_keys.manage` revoked one of your API
+  /// keys; its name, never the key.
+  API_KEY_REVOKED
 }
 
 /// The kind of an outbound email in `NotificationOutbox` (sub-phase 1.6).
@@ -693,4 +700,16 @@ enum AutomationExecutionCause {
   EVENT
   NEXT_RULE
   MANUAL
+}
+
+/// Why an API key was revoked (5.2a; docs/porting/maps/5.2.md, "The model"):
+/// by its own person, by a holder of `api_keys.manage`, with its person's
+/// membership, or by "Replace key": replacing a key whose own predecessor is
+/// still in its 24 hours revokes that predecessor at once, so at most two
+/// secrets of one key are ever live.
+enum ApiKeyRevokedReason {
+  BY_PERSON
+  BY_ADMIN
+  MEMBER_REMOVED
+  REPLACED
 }

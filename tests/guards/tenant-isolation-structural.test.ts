@@ -86,6 +86,11 @@ const ALLOWED_API_DIRS = new Set([
     // route asks `requirePermission` for it and checks the state's user is the
     // session's.
     'integrations',
+    // Sub-phase 5.2a (owner decision 642): the public API (`v1/…`). A caller
+    // presents an `islk_` API key, never a session; the key names its one
+    // workspace, so the URL carries no workspace slug, and `withApiKey`
+    // refuses a request without a live key before any handler runs.
+    'v1',
 ]);
 
 /** Global (non-tenant-scoped) API prefixes a tenant page may fetch with a flat path. */

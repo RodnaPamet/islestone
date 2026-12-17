@@ -4,10 +4,12 @@ import { getToken } from 'next-auth/jwt';
 import { env } from '@/env';
 import { checkApiReadRateLimit, extractTenantSlug, isApiReadRateLimited } from '@/lib/rate-limit/apiReadRateLimit';
 import { checkAuthRateLimit } from '@/lib/rate-limit/authRateLimit';
+import { API_KEY_IP_LIMIT } from '@/lib/security/rate-limit';
 import { tenantLandingPath } from '@/lib/auth/landing';
 import { applySecurityHeaders } from '@/lib/security-headers';
 import {
     buildLoginRedirect,
+    carriesApiKey,
     checkAdminAccess,
     checkOrgAccess,
     checkTenantAccess,
@@ -17,9 +19,12 @@ import {
     isApiRoute,
     isMfaAllowedPath,
     isOrgPath,
+    isPublicApiPath,
     isPublicPath,
     isTenantPath,
+    matchPublicApiKeyRequest,
     pendingMfaWorkspaceSlug,
+    PUBLIC_API_OPENAPI_PATH,
     publicIntakeRateKey,
     unauthorizedJson,
 } from '@/lib/auth/guard';
@@ -61,8 +66,9 @@ import {
  * itself. Sub-phase 1.6 adds the web-vitals denominator (one `document_load`
  * line per served page and one `soft_navigation` line per client navigation)
  * and the CSP violation-report sink (the reporting headers, and an edge rate
- * limit on the sink's operator GET). Later: the `iflk_` API-key fall-through
- * (5.2). The parent's trust-centre,
+ * limit on the sink's operator GET). Sub-phase 5.2a adds the public API's
+ * recogniser and containment bucket (block 0g) and refuses a key on the
+ * internal API (block 0h). The parent's trust-centre,
  * device and vendor-assessment paths are cut.
  *
  * CSP flow:
@@ -137,6 +143,36 @@ async function authMiddleware(req: NextRequest): Promise<NextResponse> {
             const rl = await checkApiReadRateLimit(req, null, intakeKey);
             if (!rl.ok && rl.response) return rl.response;
         }
+    }
+
+    // ── 0g. The public API, `/api/v1/` (sub-phase 5.2a, owner decisions 641
+    // and 650) ──
+    //
+    // A program calls it with `Authorization: Bearer islk_…` and no cookie. The
+    // edge RECOGNISES the key's shape and meters the address in a containment
+    // bucket (600 a minute, `API_KEY_IP_LIMIT`) before anything reads the
+    // database; a request with no recognisable key is a 401 here. The handler
+    // verifies the key (`withApiKey`, `src/lib/api/v1/context.ts`): an unknown,
+    // revoked or expired key is its 401, and the per-key and per-workspace
+    // budgets are charged there on the verified key. Copied and adapted from
+    // inflect-compliance's block 0f (PROVENANCE.md): its per-digest bucket is
+    // dropped, and the surface is `/api/v1/` only, never `/api/t/`.
+    //
+    // The OpenAPI document is a public static file and needs no key.
+    if (isPublicApiPath(pathname) && pathname !== PUBLIC_API_OPENAPI_PATH) {
+        const bucket = matchPublicApiKeyRequest(pathname, req.headers.get('authorization'));
+        if (!bucket) return unauthorizedJson();
+        const rl = await checkApiReadRateLimit(req, null, bucket, API_KEY_IP_LIMIT);
+        if (!rl.ok && rl.response) return rl.response;
+        return NextResponse.next();
+    }
+
+    // ── 0h. A key on the internal API is refused (decision 641; ADR 0004 item
+    // 15): `/api/t/**` is the app's own API, cookie only, and a request that
+    // carries `Bearer islk_…` is judged on that key alone, so it is a 401
+    // whatever cookie rides beside it.
+    if (pathname.startsWith('/api/t/') && carriesApiKey(req.headers.get('authorization'))) {
+        return unauthorizedJson();
     }
 
     // ── 1. Allow public paths (login, auth callbacks, static, etc.) ──
@@ -423,9 +459,12 @@ export default async function middleware(
     const isAllowedOrigin = isOriginAllowed(origin, corsConfig);
 
     // ── CORS preflight for APIs ──
+    // No CORS on the public API (sub-phase 5.2a, the map's rule 11): it is for
+    // servers, and a key never belongs in a browser.
+    const corsApplies = pathname.startsWith('/api/') && !isPublicApiPath(pathname);
     if (pathname.startsWith('/api/') && req.method === 'OPTIONS') {
         const preflightHeaders = new Headers();
-        if (isAllowedOrigin && origin) {
+        if (corsApplies && isAllowedOrigin && origin) {
             applyCorsHeaders(preflightHeaders, origin);
         }
         for (const [key, value] of Object.entries(CORS_PREFLIGHT_HEADERS)) {
@@ -487,7 +526,7 @@ export default async function middleware(
     res.headers.set('Reporting-Endpoints', `${CSP_REPORT_GROUP}="${CSP_REPORT_PATH}"`);
 
     // ── CORS headers on API responses (environment-locked) ──
-    if (pathname.startsWith('/api/') && isAllowedOrigin && origin) {
+    if (corsApplies && isAllowedOrigin && origin) {
         applyCorsHeaders(res.headers, origin);
     }
 

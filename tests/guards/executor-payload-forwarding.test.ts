@@ -52,6 +52,7 @@ describe('GUARD: executors read their payload', () => {
         // cannot read would otherwise escape the check.
         const calls = code.match(/executorRegistry\.register\(/g) ?? [];
         expect(regs.map((r) => r.job).sort()).toEqual([
+            'api-key-expiry',
             'attachment-purge',
             'audit-outbox-flush',
             'automation-event-dispatch',

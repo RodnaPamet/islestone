@@ -62,6 +62,8 @@ function adminDb(status: 'ACTIVE' | 'DEACTIVATED', admins: number) {
         calendarConnection: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         // Sub-phase 3.6d: the removed member's personal dashboards.
         dashboard: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        // Sub-phase 5.2a: the removed member's API keys, revoked.
+        tenantApiKey: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         // Sub-phase 2.8a: the member's reviewer rows still asked are withdrawn first.
         workItemReviewer: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
         tenantMembership: {

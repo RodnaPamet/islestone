@@ -239,11 +239,41 @@ are counted in the database from `IntakeInboundEmail` rows: per intake
 address 30 emails an hour and 300 a day, per sender per address 10 an hour;
 past them a delivery is recorded and dropped, never fetched.
 
+## API keys (5.2a)
+
+API keys reach the public API, `/api/v1/`, with no session cookie, so they
+cannot be keyed on a user (owner decision 650; ADR 0020;
+[docs/api.md](api.md), "Limits"). Three buckets, in this order:
+
+1. **The address, at the edge** (block 0g of `src/middleware.ts`). Before
+   anything reads the database, `matchPublicApiKeyRequest` (`guard.ts`)
+   recognises `Authorization: Bearer islk_<43>` by its shape alone and the
+   address is metered at `API_KEY_IP_LIMIT`, 600 a minute, through the read
+   tier's limiter (`checkApiReadRateLimit` with that config). A request with
+   no key of the right shape is a 401 there and is not metered. The bucket is
+   the address alone, never the key: the presented key is the thing an
+   attacker varies. inflect-compliance's second edge bucket per key digest
+   (`fnv1a32`) is not carried, because the verified key's budget below
+   replaces it.
+2. **The verified key, in the handler** (`withApiKey`,
+   `src/lib/api/v1/context.ts`). After `verifyApiKey` has read the key,
+   `enforceApiKeyRateLimit` charges it `API_KEY_READ_LIMIT` (120 a minute)
+   for a GET or `API_KEY_WRITE_LIMIT` (60 a minute) for any other method,
+   keyed on its id (`buildApiKeyRateLimitKey`).
+3. **The workspace, in the handler.** `enforceApiKeyWorkspaceRateLimit`
+   charges every key of one workspace together `API_KEY_WORKSPACE_LIMIT`,
+   1,200 a minute.
+
+Each 429 carries `Retry-After` and the `X-RateLimit-*` headers, and its body
+names neither the key nor the workspace. The v1 routes turn the mutation
+tier off (`withApiErrorHandling(…, { rateLimit: false })`): an address-keyed
+bucket would make every program behind one egress address share a budget.
+The handler's buckets are per process, as every tier is under
+`RATE_LIMIT_MODE=memory` (decision 50: one app container); revisit when the
+app runs in more than one. Making and replacing a key in Settings take
+`API_KEY_CREATE_LIMIT` (5 an hour, scope `api-key-create`).
+
 ## Later callers
 
-API keys (5.2) reach the edge with no session cookie, so they cannot be
-keyed on a user. inflect-compliance meters them per key digest and per IP,
-on every method, because the credential is the thing an attacker varies;
-`enforceApiKeyRateLimit` and `buildApiKeyRateLimitKey` are already in
-`rate-limit-middleware.ts` for that. 5.2 brings the edge wiring and this
-section's full text.
+5.2b's writes are charged `API_KEY_WRITE_LIMIT` by the same handler with no
+new bucket.

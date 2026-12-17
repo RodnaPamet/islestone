@@ -61,6 +61,8 @@ export const PREFERENCE_TYPES = [
     'AUTOMATION_RULE_HELD',
     'AUTOMATION_LIMIT_REACHED',
     'AUTOMATION_AUTHOR_LEFT',
+    'API_KEY_EXPIRING',
+    'API_KEY_REVOKED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -105,7 +107,8 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * same list; from 4.4b the two file bells (migration
  * `20270111120200_attachment_search`); from 5.1a the three bells about rules
  * themselves (decisions 622, 623 and 631; migration
- * `20270120120500_automations`).
+ * `20270120120500_automations`); from 5.2a a key someone else revoked
+ * (migration `20270121120200_api_keys`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',
@@ -115,6 +118,7 @@ export const IN_APP_ONLY_TYPES = [
     'AUTOMATION_RULE_HELD',
     'AUTOMATION_LIMIT_REACHED',
     'AUTOMATION_AUTHOR_LEFT',
+    'API_KEY_REVOKED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
@@ -208,6 +212,9 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     AUTOMATION_RULE_HELD: { inApp: true, email: 'OFF' },
     AUTOMATION_LIMIT_REACHED: { inApp: true, email: 'OFF' },
     AUTOMATION_AUTHOR_LEFT: { inApp: true, email: 'OFF' },
+    // 5.2a: a key that expires in 7 days, by email in the daily digest by default; a key revoked by an admin, the bell only.
+    API_KEY_EXPIRING: { inApp: true, email: 'DAILY' },
+    API_KEY_REVOKED: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

@@ -250,6 +250,13 @@ export const SCHEDULED_JOBS: ScheduleDefinition[] = [
         defaultPayload: {},
     },
     {
+        name: 'api-key-expiry',
+        pattern: '40 7 * * *',    // 07:40 in NOTIFICATIONS_TZ, before the 08:10 digest that mails it
+        tz: env.NOTIFICATIONS_TZ,
+        description: 'Remind each person whose API key expires within 7 days (only keys with an expiry, decision 649; one bell per key and expiry date, under their preference). Writes no key; expiry itself is checked when a key is verified.',
+        defaultPayload: {},
+    },
+    {
         name: 'timesheet-reminder',
         pattern: '20 9 * * 1',    // Mondays 09:20 in NOTIFICATIONS_TZ
         // The start of the working week, off the hour (decision 276: a Monday reminder).

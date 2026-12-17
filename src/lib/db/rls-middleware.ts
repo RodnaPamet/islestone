@@ -119,6 +119,15 @@ export type RlsBypassReason =
      * `src/app-layer/usecases/file-removal.ts`.
      */
     | 'file-removal-orphans'
+    /**
+     * An API key read by its unique hash before any workspace is known
+     * (sub-phase 5.2a; docs/porting/maps/5.2.md, "Import closure"): a key
+     * names its workspace only once read. One indexed statement (the key, its
+     * workspace, its person's membership, its projects) and the minute stamp
+     * of its last use; everything after runs in `runInTenantContext` for the
+     * key's workspace. Its only site is `src/lib/auth/api-key-auth.ts`.
+     */
+    | 'api-key-verify'
     /** Seed scripts (prisma/seed.ts and friends). */
     | 'seed'
     /** One-off admin / maintenance script. */
@@ -183,6 +192,7 @@ const KNOWN_REASONS: ReadonlySet<RlsBypassReason> = new Set<RlsBypassReason>([
     'cross-tenant-sweep',
     'public-intake-resolve',
     'file-removal-orphans',
+    'api-key-verify',
     'seed',
     'admin-script',
     'test',

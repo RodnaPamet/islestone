@@ -244,12 +244,25 @@ describe('Observability Guard: Route handler coverage', () => {
         expect(routeFiles.length).toBeGreaterThanOrEqual(20);
     });
 
+    /**
+     * A public API route (sub-phase 5.2a) is wrapped by `withApiKey`, which is
+     * `withApiErrorHandling` with the key's authentication inside it: a v1
+     * route counts as wrapped when it exports through `withApiKey(`, and the
+     * wrapper itself is held to call `withApiErrorHandling`.
+     */
+    const isV1 = (f: string) => rel(f).startsWith('src/app/api/v1/');
+    const wrapped = (f: string) => readFile(f).includes('withApiErrorHandling') || (isV1(f) && /export const GET = withApiKey(?:<[^>]*>)?\(/.test(readFile(f)));
+
     it('every route file outside EXEMPT uses withApiErrorHandling', () => {
         const missing = routeFiles
             .filter((f) => !(rel(f) in EXEMPT))
-            .filter((f) => !readFile(f).includes('withApiErrorHandling'))
+            .filter((f) => !wrapped(f))
             .map(rel);
         expect(missing).toEqual([]);
+    });
+
+    it('withApiKey answers through withApiErrorHandling', () => {
+        expect(readFile(path.join(SRC, 'lib', 'api', 'v1', 'context.ts'))).toMatch(/return withApiErrorHandling[<(]/);
     });
 
     it('no EXEMPT entry is stale', () => {

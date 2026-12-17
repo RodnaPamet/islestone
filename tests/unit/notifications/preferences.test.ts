@@ -63,6 +63,7 @@ describe('preference defaults and types', () => {
             'AUTOMATION_RULE_HELD',
             'AUTOMATION_LIMIT_REACHED',
             'AUTOMATION_AUTHOR_LEFT',
+            'API_KEY_REVOKED',
         ]);
         // A held file (4.4b) rings the bell alone: the uploader and the admins learn of it in the app.
         expect(PREFERENCE_DEFAULTS.FILE_QUARANTINED).toEqual({ inApp: true, email: 'OFF' });
@@ -86,6 +87,13 @@ describe('preference defaults and types', () => {
         expect(IMMEDIATE_EMAIL_TYPES as readonly string[]).toContain('AUTOMATION_NOTICE');
         expect(emailChoicesFor('AUTOMATION_NOTICE')).toEqual(['OFF', 'IMMEDIATE', 'DAILY']);
         expect(PREFERENCE_DEFAULTS.AUTOMATION_NOTICE).toEqual({ inApp: true, email: 'DAILY' });
+    });
+
+    it('API key bells (5.2a): an expiring key mailed by preference, daily by default; a revoked key in the bell only', () => {
+        expect(PREFERENCE_DEFAULTS.API_KEY_EXPIRING).toEqual({ inApp: true, email: 'DAILY' });
+        expect(emailChoicesFor('API_KEY_EXPIRING')).toEqual(['OFF', 'DAILY']);
+        expect(PREFERENCE_DEFAULTS.API_KEY_REVOKED).toEqual({ inApp: true, email: 'OFF' });
+        expect(emailChoicesFor('API_KEY_REVOKED')).toEqual(['OFF']);
     });
 });
 

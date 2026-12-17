@@ -56,7 +56,7 @@ describe('getPermissionsForRole', () => {
             // edits, and agree with itself. A widening of the permission model
             // has to be written here too, which is what makes it deliberate.
             expect(Object.keys(perms).sort()).toEqual([
-                'admin', 'agents', 'analytics', 'automations', 'billing', 'checklists', 'cycles',
+                'admin', 'agents', 'analytics', 'api_keys', 'automations', 'billing', 'checklists', 'cycles',
                 'goals', 'intake', 'integrations', 'pages', 'projects', 'time', 'views', 'work_items', 'workload', 'workspace',
             ]);
         }
@@ -165,9 +165,15 @@ describe('parsePermissionsJson', () => {
         expect(result).toEqual(getPermissionsForRole('ADMIN'));
     });
 
-    test('empty object falls back to base role for all domains', () => {
+    test('empty object falls back to base role for all domains but api_keys, which reads all false', () => {
         const result = parsePermissionsJson({}, 'MEMBER');
-        expect(result).toEqual(getPermissionsForRole('MEMBER'));
+        // Sub-phase 5.2a: a credential is never granted by a role nobody re-saved (ABSENT_DOMAIN_READS_FALSE).
+        expect(result).toEqual({ ...getPermissionsForRole('MEMBER'), api_keys: { create: false, manage: false } });
+    });
+
+    test('a stored api_keys domain is read as stored, and its missing actions from the base role', () => {
+        expect(parsePermissionsJson({ api_keys: { create: true } }, 'ADMIN').api_keys).toEqual({ create: true, manage: true });
+        expect(parsePermissionsJson({ api_keys: { manage: false } }, 'MEMBER').api_keys).toEqual({ create: true, manage: false });
     });
 
     test('partial override merges with base role defaults', () => {

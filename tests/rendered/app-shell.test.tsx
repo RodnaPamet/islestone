@@ -153,13 +153,18 @@ describe('the application shell', () => {
         expect(within(nav).getByText('Workspace')).toBeInTheDocument();
     });
 
-    it('shows Settings to an owner and hides it from a member', async () => {
+    it('shows Settings to an owner and only Settings → API keys to a member (5.2a, decision 651)', async () => {
         const { unmount } = renderShell('OWNER');
         await settle();
         expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/t/acme/settings');
         unmount();
 
-        renderShell('MEMBER');
+        const member = renderShell('MEMBER');
+        await settle();
+        expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/t/acme/settings/api-keys');
+        member.unmount();
+
+        renderShell('VIEWER');
         await settle();
         expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
     });

@@ -219,6 +219,19 @@ describe('detect-secrets — secret classes', () => {
         expect(r.status).toBe(1);
         expect(r.stdout).toMatch(/NPM Token/);
     });
+
+    it('flags Islestone API keys (islk_ and 43 base64url characters), not a shorter or longer string', () => {
+        // Built at run time so this file holds no key-shaped literal.
+        const key = `islk_${'aB3_-'.repeat(8)}xyz`;
+        expect(key).toMatch(/^islk_[A-Za-z0-9_-]{43}$/);
+        const hit = run(fixture('islk.ts', `const KEY = "${key}";`));
+        expect(hit.status).toBe(1);
+        expect(hit.stdout).toMatch(/Islestone API Key/);
+        const short = run(fixture('islk-short.ts', `const PREFIX = "${key.slice(0, 12)}";`));
+        expect(short.status).toBe(0);
+        const long = run(fixture('islk-long.ts', `const NOT_A_KEY = "${key}Z";`));
+        expect(long.status).toBe(0);
+    });
 });
 
 // ─── Lengths are characters, not bytes ──────────────────────────────

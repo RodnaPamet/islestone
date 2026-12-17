@@ -29,6 +29,7 @@ import type { PrismaClient, Role } from '@prisma/client';
 import * as Y from 'yjs';
 
 import type { RequestContext } from '@/app-layer/types';
+import { createApiKey } from '@/app-layer/usecases/api-keys';
 import { archiveChecklist, createChecklist, saveChecklistVersion } from '@/app-layer/usecases/checklist';
 import { getChecklistRecord, recordCheckResult, startChecklistRecord } from '@/app-layer/usecases/checklist-record';
 import { createCustomRole, assignCustomRole } from '@/app-layer/usecases/custom-roles';
@@ -700,6 +701,14 @@ async function buildFixture(name: FixtureName, w: World, prisma: PrismaClient, c
         case 'ownView': {
             const v = await createSavedView(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, visibility: 'PERSONAL', layout: 'LIST', config: { filters: {}, sort: 'manual', laneBy: 'none' } });
             return { viewId: v.id };
+        }
+        case 'ownApiKey': {
+            const k = await createApiKey(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, scopes: ['workspace:read'] });
+            return { keyId: k.key.id };
+        }
+        case 'othersApiKey': {
+            const k = await createApiKey(ctxAs(w, 'ANN'), { name: `Ann's ${nextSeq()}`, scopes: ['workspace:read'] });
+            return { keyId: k.key.id };
         }
         case 'ownDashboard': {
             const d = await createDashboard(ctxAs(w, caller, 'MEMBER'), { name: `Mine ${nextSeq()}`, visibility: 'PERSONAL' });

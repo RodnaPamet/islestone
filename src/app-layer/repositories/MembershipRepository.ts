@@ -165,4 +165,18 @@ export class MembershipRepository {
             select: { id: true, name: true, email: true },
         });
     }
+
+    /**
+     * The workspace's ACTIVE members with their built-in role, in the order
+     * they joined (the public API's roster, 5.2a): the in-app roster's people
+     * (`users/assignable`) with the role a reader of configuration may see.
+     */
+    static async activeRoster(db: PrismaTx, ctx: RequestContext, take: number) {
+        return db.tenantMembership.findMany({
+            where: { tenantId: ctx.tenantId, status: 'ACTIVE' },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take,
+            select: { role: true, user: { select: { id: true, name: true, email: true } } },
+        });
+    }
 }

@@ -277,6 +277,39 @@ export const API_KEY_CREATE_LIMIT: RateLimitConfig = {
 };
 
 /**
+ * The public API's containment bucket at the edge (sub-phase 5.2a, owner
+ * decision 650): 600 requests a minute per address for every key-bearing
+ * `/api/v1/` request, before the key is checked. Keyed by the address alone,
+ * never by the presented key, which is the thing an attacker varies; a hosted
+ * caller's shared egress is why it is five times the read tier.
+ */
+export const API_KEY_IP_LIMIT: RateLimitConfig = {
+    maxAttempts: 600,
+    windowMs: 60 * 1000,
+};
+
+/**
+ * A verified API key's budgets (decision 650; H5's "rate limits keyed on the
+ * verified API key"): 120 reads and 60 writes a minute per key, every method
+ * charged, through `enforceApiKeyRateLimit` keyed on the key's row id.
+ */
+export const API_KEY_READ_LIMIT: RateLimitConfig = {
+    maxAttempts: 120,
+    windowMs: 60 * 1000,
+};
+
+export const API_KEY_WRITE_LIMIT: RateLimitConfig = {
+    maxAttempts: 60,
+    windowMs: 60 * 1000,
+};
+
+/** Every key of one workspace together: 1,200 requests a minute (decision 650). */
+export const API_KEY_WORKSPACE_LIMIT: RateLimitConfig = {
+    maxAttempts: 1200,
+    windowMs: 60 * 1000,
+};
+
+/**
  * Passwordless / magic-link email dispatch: 5 per hour per IP.
  *
  * Threat model: email bomb abuse (attacker pointing the "send link"

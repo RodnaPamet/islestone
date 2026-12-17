@@ -70,7 +70,7 @@ export async function logEvent(
         entityId: payload.entityId,
         action: payload.action,
         details: combinedDetails,
-        detailsJson: validateAuditDetailsJson(withAutomationStamp(ctx, payload.detailsJson)),
+        detailsJson: validateAuditDetailsJson(withApiKeyStamp(ctx, withAutomationStamp(ctx, payload.detailsJson))),
         requestId: ctx.requestId,
         metadataJson: safeMetadata,
     };
@@ -95,5 +95,20 @@ export function withAutomationStamp(
     const mark = ctx.automation;
     if (!mark) return detailsJson;
     const stamp = { via: 'automation', ruleId: mark.ruleId, executionId: mark.executionId };
+    return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
+}
+
+/**
+ * A request made with an API key says so (sub-phase 5.2a; docs/porting/maps/
+ * 5.2.md, "Privacy, audit and encryption"): `via: 'api_key'` and the key's id,
+ * beside the member it acts for and `actorType: 'API_KEY'`. Ids only, never
+ * the key or its hash. Every other context's payload is returned unchanged.
+ */
+export function withApiKeyStamp(
+    ctx: Pick<RequestContext, 'apiKeyId'>,
+    detailsJson: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+    if (!ctx.apiKeyId) return detailsJson;
+    const stamp = { via: 'api_key', apiKeyId: ctx.apiKeyId };
     return detailsJson ? { ...detailsJson, ...stamp } : { category: 'custom', ...stamp };
 }

@@ -56,8 +56,12 @@ const SENSITIVE_FRAGMENTS: readonly string[] = [
     'cookie',
 ];
 
-/** Names that are secret only as a whole word (`salt` inside a longer name is not). */
-const SENSITIVE_EXACT: ReadonlySet<string> = new Set(['salt', 'ssn']);
+/**
+ * Names that are secret only as a whole word (`salt` inside a longer name is not).
+ * `keyhash` is an API key's stored SHA-256 (5.2a): it identifies the key, so the
+ * audit extension's row for a `TenantApiKey` write never carries it.
+ */
+const SENSITIVE_EXACT: ReadonlySet<string> = new Set(['salt', 'ssn', 'keyhash']);
 
 /** Fields that hold a document body: always summarised, whatever their length. */
 const BLOB_FIELDS: ReadonlySet<string> = new Set([

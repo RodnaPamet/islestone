@@ -337,6 +337,8 @@ describe('the schema speaks ADR 0006', () => {
             'StoredFileRemoval',
             'Team',
             'Tenant',
+            'TenantApiKey',
+            'TenantApiKeyProject',
             'TenantAutomationSettings',
             'TenantAutomationUsage',
             'TenantCalendarSettings',
@@ -379,7 +381,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(59);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(60);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

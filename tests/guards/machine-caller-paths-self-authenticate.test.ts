@@ -96,9 +96,26 @@ const CONTRACTS: ReadonlyArray<{
         methods: { POST: /acceptResendWebhook\s*\(/ },
         why: "Resend's inbound email webhook (2.6c, decision 98): the Svix signature over the capped raw body, refused outside five minutes; records the delivery and enqueues the fetch.",
     },
+    {
+        prefix: '/api/v1',
+        handler: 'api/v1/workspace/route.ts',
+        methods: { GET: /withApiKey\s*\(/ },
+        why: "The public API (5.2a, decision 642): every route is `withApiKey`, which verifies the `islk_` Bearer key (401 without one) and asks its scope before the handler runs; tests/unit/api-v1/routes.test.ts holds every other v1 route file to the same gate. The OpenAPI document under the prefix is a static file in public/.",
+    },
 ];
 
 const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+
+/**
+ * A method's handler: its function's body, or for `export const GET = wrap(…)`
+ * (the public API's `withApiKey`) the initializer up to the next export.
+ */
+function methodBodyOf(src: string, method: string): string {
+    const constAt = src.search(new RegExp(`export\\s+const\\s+${method}\\b`));
+    if (constAt < 0) return functionBodyOf(src, method);
+    const next = src.indexOf('\nexport ', constAt + 1);
+    return src.slice(constAt, next < 0 ? src.length : next);
+}
 
 /** The HTTP methods a route file exports (function or const). */
 function exportedMethods(src: string): string[] {
@@ -116,7 +133,7 @@ describe('machine-caller paths authenticate themselves', () => {
                 exports: Object.keys(methods).sort(),
             });
             for (const [method, gate] of Object.entries(methods)) {
-                const body = functionBodyOf(src, method);
+                const body = methodBodyOf(src, method);
                 expect(body.length).toBeGreaterThan(0);
                 expect({ prefix, method, gated: gate.test(body) }).toEqual({ prefix, method, gated: true });
             }
@@ -138,7 +155,7 @@ describe('machine-caller paths authenticate themselves', () => {
         expect(CONTRACTS.filter((c) => !MACHINE_CALLER_PREFIXES.includes(c.prefix))).toEqual([]);
     });
 
-    it('the list holds exactly the sub-phase 1.6 beacons, the 2.6b public intake routes and the 2.6c email webhook — a new entry is a reviewed edit here', () => {
+    it('the list holds exactly the sub-phase 1.6 beacons, the 2.6b public intake routes and the 2.6c email webhook and the 5.2a public API — a new entry is a reviewed edit here', () => {
         expect([...MACHINE_CALLER_PREFIXES].sort()).toEqual([
             '/api/csp-report',
             '/api/intake/confirm',
@@ -146,6 +163,8 @@ describe('machine-caller paths authenticate themselves', () => {
             '/api/intake/forms',
             '/api/security/csp-report',
             '/api/telemetry/vitals',
+            // Sub-phase 5.2a (decision 642): the public API, authenticated by its key.
+            '/api/v1',
         ]);
     });
 });
@@ -162,6 +181,10 @@ describe('the allowlist opens what it means to open, and nothing else', () => {
             '/api/security/csp-report-admin',
             '/api/telemetry/vitals-dump',
             '/api/stripe/webhook',
+            // Sub-phase 5.2a: the public API opens its own prefix only.
+            '/api/v1x',
+            '/api/v10/workspace',
+            '/api/v1-admin',
             // Sub-phase 2.6b: the public intake entries open their own paths only.
             '/api/intake',
             '/api/intake/requests',

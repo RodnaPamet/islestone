@@ -80,6 +80,9 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     TimeOff: 'tests/integration/workload.test.ts',
     // Sub-phase 3.4d.
     BillableRate: 'tests/integration/billable-rates.test.ts',
+    // Sub-phase 5.2a.
+    TenantApiKey: 'tests/integration/api-keys.test.ts', // pragma: allowlist secret — a model name and a test path, not a key
+    TenantApiKeyProject: 'tests/integration/api-keys.test.ts',
     // Sub-phase 3.6d.
     Dashboard: 'tests/integration/dashboards.test.ts',
     DashboardWidget: 'tests/integration/dashboards.test.ts',

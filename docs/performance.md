@@ -85,6 +85,7 @@ Measured on the development machine (4 CPUs, 16 GB, Docker), with PgBouncer in f
 |---|---:|---:|---|
 | List, one project, first page | 8 | 9 | the item page, then one statement per relation it carries (state, project, labels, fields, reviews, recurrence), the tenant binding, and the page's paperclip counts (one grouped statement, owner decision 517) |
 | Board column of the largest project | 8 | 9 | the same read with a state |
+| The public API's list by an API key, one project, first page (5.2a) | 10 | 10 (not yet measured) | `GET /api/v1/work-items` with a key of the heavy member: the internal list's nine and the key's verification (one statement: the key by its hash joined with its membership and workspace; its last use is stamped at most once a minute, by the warm-up run). The budget is the map's figure (`docs/porting/maps/5.2.md`, "Performance") until the Performance job measures it |
 | Search, the command palette | 10 | 6 | titles, keys, projects, contents and snippets |
 | Search, the palette's Pages group (4.1f) | — | 5 | `GET /search/pages`: the tenant binding, page titles and page contents (each through its search function), the matched pages by id, and the snippets' texts |
 | Search, the palette's file names (4.4b) | — | 6 | `GET /search/files`: a route of its own, so `/search` keeps its 6: the tenant binding, the names' match (through its search function), the matched items' rows by id and their projects, and the matched attachments and their files' names |

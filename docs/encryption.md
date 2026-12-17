@@ -297,7 +297,12 @@ database: every value the rotation owns reads mid-flight, is rewritten, and
 reads under the new key alone after the old one is removed.
 
 The API-key liveness check inflect-compliance makes before the work (a key
-revoked while the job waited) returns with API keys in 5.2.
+revoked while the job waited) is not ported (sub-phase 5.2a; the map's rule
+24): an API key never reaches the rotation routes. They live under
+`/api/t/<slug>/admin/`, and `/api/t/**` refuses a request carrying a key at
+the edge and in `getTenantCtx` (ADR 0020), so no rotation is ever enqueued by
+a key. A key's secret is never encrypted or rotated either: only its SHA-256
+is stored (`TenantApiKey.keyHash`), with nothing to decrypt.
 
 ### Who a rotation acts as
 

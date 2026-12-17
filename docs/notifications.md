@@ -473,6 +473,13 @@ Owner decisions 622 to 624 and 631 ([docs/automation-events.md](automation-event
 
 The last three are **in-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270120120500_automations`). They link to Settings until 5.1b's Automations page exists. No automation bell names an item's content, and none is written for a person's own rule edits.
 
+## API keys (5.2a)
+
+Owner decisions 645, 646 and 649 ([docs/api.md](api.md); ADR 0020). Two bell types, each added in its own migration (`20270121120000_notification_type_api_key_expiring`, `…120100_notification_type_api_key_revoked`). Every writer is `src/app-layer/notifications/api-key.ts` and asks `isInAppTypeEnabled` first; each links to Settings → API keys and names the key by its name and display prefix, never its secret.
+
+- **`API_KEY_EXPIRING`**: to the person whose key expires within seven days, from the daily `api-key-expiry` job (07:40 in `NOTIFICATIONS_TZ`); only keys with an expiry (decision 649), live, in a live workspace; one per key and expiry date (a replaced key's new date reminds again). In the app by default, and in the daily digest (`DAILY`, the default); `IMMEDIATE` is not offered.
+- **`API_KEY_REVOKED`**: to the person whose key an Owner or Admin revoked (`api_keys.manage`), after the revoke's commit, naming the key and the admin who revoked it; never for one's own revoke, a replacement or a member's removal. **In-app only**: `IN_APP_ONLY_TYPES` and the CHECK `NotificationPreference_in_app_only_types` (re-created in `20270121120200_api_keys`).
+
 ## Retention (2.7c)
 
 Owner decision 135. The nightly `notification-purge` (03:10 UTC) deletes, per

@@ -241,7 +241,17 @@ describe('Command Palette — the Settings row', () => {
         await waitFor(() => expect(settingsRow()).not.toBeNull());
     });
 
-    it.each(['VIEWER', 'MEMBER', 'GUEST'] as Role[])('does not list Settings for a %s', async (role) => {
+    it('leads a MEMBER to Settings → API keys only (5.2a, decision 651)', async () => {
+        render(
+            <Shell>
+                <MemberAccess role="MEMBER" />
+            </Shell>,
+        );
+        await waitFor(() => expect(settingsRow()).not.toBeNull());
+        expect(settingsRow()!.getAttribute('data-href')).toBe('/t/acme-corp/settings/api-keys');
+    });
+
+    it.each(['VIEWER', 'GUEST'] as Role[])('does not list Settings for a %s', async (role) => {
         render(
             <Shell>
                 <MemberAccess role={role} />

@@ -48,6 +48,7 @@ const SITE_CONTRACTS: Record<string, string> = {
     'src/components/inbox/use-inbox.ts': 'marking a notification Done, and moving one back to the Inbox (the Inbox, 2.7c)',
     'src/components/recipient-lists/use-recipient-lists.ts': 'removing a person from a recipient list (Settings → Recipient lists and a project\'s lists, 2.7e)',
     'src/components/work-items/data/use-review.ts': 'removing a reviewer and removing a review step not yet opened (the detail\'s review section, 2.8b)',
+    'src/components/settings/api-keys/data/use-api-keys.ts': 'revoking an API key, one\'s own or (api_keys.manage) another person\'s (Settings → API keys, 5.2a)',
     'src/components/settings/use-type-review-steps.ts': 'removing a default review step of a type (Settings → a type → Review steps, 2.8c)',
     'src/components/analytics/data/use-dashboards.ts': "a dashboard's delete and a widget's removal (the Analytics page's dashboards, 3.6d)",
     'src/components/pages/use-pages.ts': 'page delete with the pages below it (a tree\'s rows, a page\'s own header, 4.1a)',

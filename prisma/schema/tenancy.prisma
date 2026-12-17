@@ -149,11 +149,14 @@ model Tenant {
   checklistSections               ChecklistSection[]
   checklistChecks                 ChecklistCheck[]
   // Sub-phase 5.1a: automation rules, executions and limits (ADR 0019).
-  automationRule                 AutomationRule[]
+  automationRule                  AutomationRule[]
   automationExecutions            AutomationExecution[]
   automationCreatedWorkItems      AutomationCreatedWorkItem[]
   automationSettings              TenantAutomationSettings?
   automationUsage                 TenantAutomationUsage[]
+  // Sub-phase 5.2a: API keys.
+  apiKeys                         TenantApiKey[]
+  apiKeyProjects                  TenantApiKeyProject[]
 
   teams                  Team[]
   workflowStates         WorkflowState[]
@@ -318,4 +321,6 @@ model User {
   billableRates     BillableRate[]     @relation("BillableRateMember")
   /// Sub-phase 4.5b: the sign-offs that name this person.
   checklistSignOffs ChecklistSignOff[] @relation("ChecklistSignOffSigner")
+  // Sub-phase 5.2a: the API keys that act for this person (decision 645).
+  apiKeys           TenantApiKey[]     @relation("TenantApiKeyPerson")
 }

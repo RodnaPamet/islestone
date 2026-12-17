@@ -86,6 +86,8 @@ const TIMESHEET_PERSON_TYPES: ReadonlySet<NotificationType> = new Set<Notificati
  * a link only, and the person was resolved as a recipient when it was sent.
  */
 const AUTOMATION_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['AUTOMATION_NOTICE']);
+/** A member's own API key about to expire (5.2a): the person's own credential, no project behind it. */
+const API_KEY_TYPES: ReadonlySet<NotificationType> = new Set<NotificationType>(['API_KEY_EXPIRING']);
 
 export interface NotificationDigestOptions {
     tenantId?: string;
@@ -240,6 +242,7 @@ async function digestPage(
             if (INTAKE_TYPES.has(r.type)) return plan.intakeView;
             if (TIMESHEET_APPROVER_TYPES.has(r.type)) return plan.timeApprove;
             if (TIMESHEET_PERSON_TYPES.has(r.type)) return plan.timeTrack;
+            if (API_KEY_TYPES.has(r.type)) return true;
             return false;
         });
         const due = plan.dueDaily

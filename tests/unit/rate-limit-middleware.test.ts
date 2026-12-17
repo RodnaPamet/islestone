@@ -45,7 +45,7 @@ import * as rateLimitModule from '@/lib/security/rate-limit';
 // "must find API_READ_LIMIT there"; the same argument applies here and the
 // gap is noted rather than papered over by importing it from the barrel it
 // is absent from.
-import { INTAKE_CONFIRM_LIMIT, INTAKE_EMAIL_WEBHOOK_LIMIT, INTAKE_PUBLIC_SUBMIT_HOURLY_LIMIT, INTAKE_PUBLIC_SUBMIT_LIMIT, TENANT_CREATE_LIMIT, UPLOAD_CHUNK_LIMIT, UPLOAD_START_LIMIT } from '@/lib/security/rate-limit';
+import { API_KEY_IP_LIMIT, API_KEY_READ_LIMIT, API_KEY_WORKSPACE_LIMIT, API_KEY_WRITE_LIMIT, INTAKE_CONFIRM_LIMIT, INTAKE_EMAIL_WEBHOOK_LIMIT, INTAKE_PUBLIC_SUBMIT_HOURLY_LIMIT, INTAKE_PUBLIC_SUBMIT_LIMIT, TENANT_CREATE_LIMIT, UPLOAD_CHUNK_LIMIT, UPLOAD_START_LIMIT } from '@/lib/security/rate-limit';
 import { NextRequest, NextResponse } from 'next/server';
 
 /**
@@ -522,6 +522,11 @@ describe('Preset policy sanity', () => {
         // Sub-phase 4.4b: an upload's start (the reservation) and its chunks, per member.
         ['UPLOAD_START_LIMIT', UPLOAD_START_LIMIT, 60, 60 * 60 * 1000, undefined],
         ['UPLOAD_CHUNK_LIMIT', UPLOAD_CHUNK_LIMIT, 600, 60 * 1000, undefined],
+        // Sub-phase 5.2a (decision 650): the public API's per-address, per-key and per-workspace budgets.
+        ['API_KEY_IP_LIMIT', API_KEY_IP_LIMIT, 600, 60 * 1000, undefined],
+        ['API_KEY_READ_LIMIT', API_KEY_READ_LIMIT, 120, 60 * 1000, undefined],
+        ['API_KEY_WRITE_LIMIT', API_KEY_WRITE_LIMIT, 60, 60 * 1000, undefined],
+        ['API_KEY_WORKSPACE_LIMIT', API_KEY_WORKSPACE_LIMIT, 1200, 60 * 1000, undefined],
     ];
 
     it('the pinned table covers every preset the module exports', () => {

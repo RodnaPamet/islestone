@@ -618,6 +618,20 @@ executorRegistry.register('page-sortkey-rebalance', async (payload) => {
     return makeResult('page-sortkey-rebalance', startedAt, startMs, r.pages, r.pages, 0, { groups: r.groups });
 });
 
+// ── API keys (sub-phase 5.2a) ───────────────────────────────────────
+
+executorRegistry.register('api-key-expiry', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { processApiKeyExpiry } = await import('./api-key-expiry');
+    const forwarded: NamesEveryField<typeof payload> = { tenantId: payload.tenantId };
+    const r = await processApiKeyExpiry(forwarded);
+    return makeResult('api-key-expiry', startedAt, startMs, r.keys, r.reminded, r.failedTenants, {
+        tenants: r.tenants,
+        reminded: r.reminded,
+    });
+});
+
 // ── Timesheets (sub-phase 3.4c) ─────────────────────────────────────
 
 executorRegistry.register('timesheet-reminder', async (payload) => {

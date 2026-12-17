@@ -122,6 +122,7 @@ export const SUBPAGES: readonly string[] = [
     '/settings/notifications',
     // Sub-phase 2.7e: the workspace's recipient lists, and a project's.
     '/settings/recipient-lists',
+    '/settings/api-keys',
     '/projects/[projectKey]/recipient-lists',
     // Sub-phase 3.2b (decision 221): a goal's page, and an initiative's page.
     '/roadmap/goals/[goalId]',

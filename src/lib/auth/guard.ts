@@ -132,6 +132,13 @@ export const MACHINE_CALLER_PREFIXES: readonly string[] = [
     // body, refused outside five minutes); it records the delivery and fetches
     // nothing inline.
     '/api/intake/email',
+    // Sub-phase 5.2a (owner decision 641): the public API. A program calls it
+    // with an API key and no cookie. The edge recognises the key's shape and
+    // meters the address before this allowlist returns (`src/middleware.ts`,
+    // block 0g: no recognisable key is a 401 there), and every handler verifies
+    // the key itself (`withApiKey(<scope>, …)`, `src/lib/api/v1/context.ts`).
+    // The OpenAPI document (`/api/v1/openapi.json`) is a public static file.
+    '/api/v1',
     // Sub-phase 8.3 adds `/api/scim` (bearer SCIM token,
     // `authenticateScimRequest`); later sub-phases add their webhook receivers
     // and the platform-operator `/api/admin` routes, each with the in-handler
@@ -179,6 +186,70 @@ export function publicIntakeRateKey(pathname: string): string | null {
     if (m) return `intakeform:${INTAKE_PUBLIC_ID.test(m[1]!) ? m[1] : 'invalid'}`;
     if (pathname.startsWith('/f/') || pathname === '/api/intake/forms' || pathname.startsWith('/api/intake/forms/')) return 'intakeform:invalid';
     return null;
+}
+
+// ─── API keys at the edge (sub-phase 5.2a) ──────────────────────────
+
+/**
+ * The `islk_` API-key prefix, duplicated for the Edge runtime: the canonical
+ * `API_KEY_PREFIX` lives in `src/lib/auth/api-key-auth.ts`, which reaches
+ * Prisma and `node:crypto`, and this file is bundled into the Edge middleware.
+ * `tests/unit/edge-api-key-request.test.ts` holds the two equal, and holds
+ * `matchPublicApiKeyRequest` to the header shapes `extractBearerToken` and the
+ * key's pattern accept. Copied and adapted from inflect-compliance's
+ * `EDGE_API_KEY_PREFIX` (PROVENANCE.md).
+ */
+export const EDGE_API_KEY_PREFIX = 'islk_';
+
+/** The whole key's shape, the same as `API_KEY_PATTERN`. */
+const EDGE_API_KEY_PATTERN = /^islk_[A-Za-z0-9_-]{43}$/;
+
+/** The public API's path prefix (owner decision 641). */
+export const PUBLIC_API_PREFIX = '/api/v1';
+
+/** The public OpenAPI document: a static file, reached with no key (decision 644). */
+export const PUBLIC_API_OPENAPI_PATH = '/api/v1/openapi.json';
+
+/** Is this path under the public API (`/api/v1` or below)? */
+export function isPublicApiPath(pathname: string): boolean {
+    return pathname === PUBLIC_API_PREFIX || pathname.startsWith(`${PUBLIC_API_PREFIX}/`);
+}
+
+/** The bearer token of an Authorization header, parsed exactly as `extractBearerToken` parses it. */
+function edgeBearerToken(authorization: string | null | undefined): string | null {
+    if (!authorization) return null;
+    const parts = authorization.split(' ');
+    if (parts.length !== 2 || parts[0]!.toLowerCase() !== 'bearer') return null;
+    return parts[1]!;
+}
+
+/**
+ * Recognise a public API request that carries an API key of the right shape:
+ * `/api/v1/` and `Authorization: Bearer islk_<43 base64url>`. Returns the
+ * containment bucket's name to meter it under (the address alone, never the
+ * key: the key is what an attacker varies, decision 650), or null.
+ *
+ * A RECOGNITION, not a verification (copied and adapted from inflect-compliance's
+ * `matchTenantApiKeyRequest`): Prisma is not reachable from the Edge runtime,
+ * and the handler stays the one authority (`withApiKey` verifies the key and
+ * answers 401 for one that is not usable). inflect's per-key digest bucket
+ * (`fnv1a32`) is not carried: the verified per-key budget is in the handler.
+ */
+export function matchPublicApiKeyRequest(pathname: string, authorization: string | null | undefined): string | null {
+    if (!isPublicApiPath(pathname) || pathname === PUBLIC_API_OPENAPI_PATH) return null;
+    const token = edgeBearerToken(authorization);
+    if (!token || !EDGE_API_KEY_PATTERN.test(token)) return null;
+    return 'apikey-ip';
+}
+
+/**
+ * Does a request carry `Authorization: Bearer islk_…`? On `/api/t/**` that is
+ * refused with a 401 (owner decision 641, ADR 0004 item 15: a Bearer key never
+ * falls back to the cookie, and the internal API is not a key's surface).
+ */
+export function carriesApiKey(authorization: string | null | undefined): boolean {
+    const token = edgeBearerToken(authorization);
+    return token !== null && token.startsWith(EDGE_API_KEY_PREFIX);
 }
 
 /**

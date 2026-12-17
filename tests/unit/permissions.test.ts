@@ -48,6 +48,7 @@ describe('the PermissionSet schema', () => {
             'checklists',
             'automations',
             'integrations',
+            'api_keys',
             'agents',
             'billing',
             'admin',
@@ -122,6 +123,8 @@ describe('the role matrix', () => {
                 'checklists.manage',
                 'automations.view',
                 'integrations.view',
+                // API keys (5.2a, decision 646): Members create their own, Owners and Admins manage every one.
+                'api_keys.create',
                 'agents.view',
                 'agents.delegate',
             ].sort(),

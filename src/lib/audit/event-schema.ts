@@ -22,6 +22,12 @@ import { z } from 'zod';
 const AUTOMATION_STAMP = {
     ruleId: z.string().min(1).optional(),
     executionId: z.string().min(1).optional(),
+    /**
+     * The API key stamp (sub-phase 5.2a; docs/porting/maps/5.2.md, "Privacy,
+     * audit and encryption"): every entry a key's request writes carries
+     * `via: 'api_key'` and the key's id, never the key or its hash.
+     */
+    apiKeyId: z.string().min(1).optional(),
 };
 
 // ─── Entity Lifecycle ───────────────────────────────────────────────
@@ -41,7 +47,7 @@ export const EntityLifecycleSchema = z.object({
      * automation rule's execution (5.1a, decision 617), with the rule and the
      * execution.
      */
-    via: z.enum(['calendar', 'automation']).optional(),
+    via: z.enum(['calendar', 'automation', 'api_key']).optional(),
     provider: z.enum(['GOOGLE', 'MICROSOFT']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
@@ -54,7 +60,7 @@ export const StatusChangeSchema = z.object({
     fromStatus: z.string().nullable(),
     toStatus: z.string().min(1),
     reason: z.string().optional(),
-    via: z.literal('automation').optional(),
+    via: z.enum(['automation', 'api_key']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -68,7 +74,7 @@ export const RelationshipSchema = z.object({
     targetEntity: z.string().min(1),
     targetId: z.string().min(1),
     relation: z.string().optional(),
-    via: z.literal('automation').optional(),
+    via: z.enum(['automation', 'api_key']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -80,7 +86,7 @@ export const AccessSchema = z.object({
     targetUserId: z.string().optional(),
     ipAddress: z.string().optional(),
     detail: z.string().optional(),
-    via: z.literal('automation').optional(),
+    via: z.enum(['automation', 'api_key']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
@@ -93,7 +99,7 @@ export const DataLifecycleSchema = z.object({
     model: z.string().optional(),
     reason: z.string().optional(),
     graceDays: z.number().int().positive().optional(),
-    via: z.literal('automation').optional(),
+    via: z.enum(['automation', 'api_key']).optional(),
     ...AUTOMATION_STAMP,
 }).strict();
 
