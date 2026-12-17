@@ -493,7 +493,7 @@ Owner decisions 653 and 656 ([docs/webhooks.md](webhooks.md); ADR 0020 §13). On
 
 Owner decisions 714 and 715 ([docs/intake.md](intake.md), "Comment by email
 (5.4d)"; `docs/porting/maps/5.4.md`). Two bell types and one email type, each
-added in its own migration (`20270122120000_notification_type_work_item_commented`,
+added in its own migration (`20270125120000_notification_type_work_item_commented`,
 `…120100_notification_type_email_comment_not_posted`,
 `…120200_email_type_work_item_commented`); the writers are
 `src/app-layer/notifications/comment-email.ts` and ask `isInAppTypeEnabled`
@@ -508,7 +508,7 @@ first.
   bell for it is on gets it in place of the watched-item bell for that
   comment ("Ada commented on ISL-12 "Title".", never the text); its email is
   `IMMEDIATE` or `DAILY` by preference (`IMMEDIATE_EMAIL_TYPES` and the
-  preference CHECK, re-created in `20270122120300_comment_email`); `DAILY`
+  preference CHECK, re-created in `20270125120300_comment_email`); `DAILY`
   needs the bell, which the digest lists.
 - The email (`email/work-item-commented.tsx`) and the **mention email of a
   comment** (`email/work-item-mentioned.tsx`) carry the comment's text,

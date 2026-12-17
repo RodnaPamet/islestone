@@ -83,7 +83,7 @@ export function isPreferenceType(type: string): type is PreferenceType {
  * automation rule's notice since 5.1a, decision 624; a comment on an item
  * you watch since 5.4d, decision 714). The CHECK
  * `NotificationPreference_immediate_types` (migration
- * `20270122120300_comment_email`) holds the same list.
+ * `20270125120300_comment_email`) holds the same list.
  */
 export const IMMEDIATE_EMAIL_TYPES = [
     'WORK_ITEM_ASSIGNED',
@@ -116,7 +116,7 @@ export function offersImmediateEmail(type: NotificationType): boolean {
  * (migration `20270121120200_api_keys`); from 5.2c a webhook on hold
  * (migration `20270123120100_webhooks`); from 5.4d an emailed reply that was
  * not posted (decision 715: never answered by email; migration
- * `20270122120300_comment_email`).
+ * `20270125120300_comment_email`).
  */
 export const IN_APP_ONLY_TYPES = [
     'CALENDAR_CHANGE_NOT_APPLIED',
