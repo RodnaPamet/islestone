@@ -283,6 +283,7 @@ describe('the schema speaks ADR 0006', () => {
             'BillableRate',
             'CalendarConnection',
             'CalendarSyncedEvent',
+            'ChatChannel',
             'ChatConnection',
             'ChatIdentity',
             'CheckResult',
@@ -396,7 +397,7 @@ describe('the schema speaks ADR 0006', () => {
             'WorkingCalendar',
             'WorkingCalendarHoliday',
         ]);
-        expect(ids.filter((i) => i.kind === 'enum').length).toBe(74);
+        expect(ids.filter((i) => i.kind === 'enum').length).toBe(76);
         expect(ids).toEqual(expect.arrayContaining([{ kind: 'value', name: 'MEMBER', where: 'Role.MEMBER' }]));
     });
 });

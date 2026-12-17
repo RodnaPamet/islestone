@@ -56,6 +56,7 @@ import { WorkItemLinkRepository } from '../repositories/WorkItemRepository';
 import type { RequestContext } from '../types';
 import { memberContextFromMembership, resolveMemberContext } from '../context-system';
 import { enqueueCalendarSync } from './calendar-sync-enqueue';
+import { addChatChannelFromSlack, removeChatChannelFromSlack } from './chat-channel';
 import { chatJobId, stopOnRefusedCredential } from './chat-connection';
 import { FIELD_HIDDEN, FIELD_SET_UNMET } from './field-set';
 import { inProjectSequenceQueue } from './project-sequence-queue';
@@ -533,7 +534,11 @@ export async function loadProjectOptions(payload: OptionsLoad): Promise<{ option
 
 // ─── `/islestone` ────────────────────────────────────────────────────
 
-/** `/islestone`'s inline answer (rule 27): `new <title>` opens the form, `link` the account page, anything else help. */
+/**
+ * `/islestone`'s inline answer (rule 27): `new <title>` opens the form,
+ * `link` the account page, `channel add` and `channel remove` (5.4b) add and
+ * remove the channel it is run in, anything else help.
+ */
 export async function answerSlashCommand(command: SlashCommand): Promise<Record<string, unknown> | null> {
     const t = chatWords();
     if (command.is_enterprise_install === 'true') return ephemeralText(t('answers.notConnected'));
@@ -542,7 +547,6 @@ export async function answerSlashCommand(command: SlashCommand): Promise<Record<
         recordChatAct({ act: 'help', outcome: 'done' });
         return ephemeralText(t('answers.help'));
     }
-    if (intent.word === 'channel') return ephemeralText(t('answers.channelLater'));
     const actor = await resolveSlackActor(command.team_id, command.user_id, 'chat-command');
     if (actor.kind === 'unknown') {
         recordChatReceived({ kind: 'command', outcome: 'unknown_workspace' });
@@ -557,6 +561,15 @@ export async function answerSlashCommand(command: SlashCommand): Promise<Record<
         return linkPrompt(actor.connection.tenantSlug);
     }
     if (actor.kind === 'not_active') return ephemeralText(t('answers.notActive'));
+    if (intent.word === 'channelAdd' || intent.word === 'channelRemove') {
+        // 5.4b (C14): the channel words, as the linked member, under `integrations.manage`.
+        const answer =
+            intent.word === 'channelAdd'
+                ? await addChatChannelFromSlack(actor, command, refuseAct)
+                : await removeChatChannelFromSlack(actor, command, refuseAct);
+        await touchActed(actor.ctx, actor.identityId);
+        return answer;
+    }
     if (!mayCreateFromChat(actor.ctx)) {
         await refuseAct(actor.ctx, 'create_work_item', 'WORK_ITEMS_CREATE_REQUIRED');
         recordChatAct({ act: 'open_create', outcome: 'refused' });

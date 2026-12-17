@@ -94,6 +94,8 @@ describe('a saved rule through the form', () => {
     it('reads every action it writes', () => {
         const configs: Array<[AutomationRuleData['actionType'], unknown]> = [
             ['NOTIFY', { words: 'Hi {key}', userIds: ['u1'], recipientListIds: ['l1'], roles: ['ASSIGNEE', 'WATCHERS'] }],
+            // 5.4b: a notice posted to chat channels, with or without people.
+            ['NOTIFY', { words: 'Done: {key}', userIds: [], recipientListIds: [], roles: [], chatChannelIds: ['c1', 'c2'] }],
             ['CREATE_WORK_ITEM', { projectId: 'p1', typeId: 't1', title: 'Follow up {key}', priority: 'HIGH', labelIds: ['a'], dueInDays: 2, asSubItem: true }],
             ['CREATE_WORK_ITEM', { projectId: 'p1', templateId: 'tpl1' }],
             ['SET_FIELD', { field: 'state', stateId: 's1' }],
@@ -150,7 +152,7 @@ describe('a schedule through the form (5.1d)', () => {
         expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '0' } })).toEqual(['schedule']);
         expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '366' } })).toEqual(['schedule']);
         expect(draftProblems({ ...base, schedule: { ...base.schedule, when: 'after', days: '365' } })).toEqual([]);
-        const weekly: RuleDraft = { ...base, triggerEvent: 'RULE_SCHEDULE_FIRED', actionType: 'NOTIFY', notify: { words: 'x', userIds: ['u1'], recipientListIds: [], roles: [] } };
+        const weekly: RuleDraft = { ...base, triggerEvent: 'RULE_SCHEDULE_FIRED', actionType: 'NOTIFY', notify: { words: 'x', userIds: ['u1'], recipientListIds: [], roles: [], chatChannelIds: [] } };
         expect(draftProblems({ ...weekly, schedule: { ...weekly.schedule, frequency: 'WEEKLY', weekdays: [] } })).toEqual(['schedule']);
     });
 
@@ -174,7 +176,7 @@ describe("the form's own checks", () => {
     it('refuses conditions, item actions and item roles on a trigger with no item', () => {
         const d: RuleDraft = { ...emptyDraft(), name: 'x', triggerEvent: 'CYCLE_COMPLETED', conditions: { priority: ['HIGH'] }, actionType: 'ASSIGN', assign: { kind: 'creator', userId: '' } };
         expect(draftProblems(d)).toEqual(['conditionsNeedItem', 'actionNeedsItem']);
-        const notify: RuleDraft = { ...emptyDraft(), name: 'x', triggerEvent: 'CYCLE_COMPLETED', notify: { words: 'Done', userIds: [], recipientListIds: [], roles: ['ASSIGNEE'] } };
+        const notify: RuleDraft = { ...emptyDraft(), name: 'x', triggerEvent: 'CYCLE_COMPLETED', notify: { words: 'Done', userIds: [], recipientListIds: [], roles: ['ASSIGNEE'], chatChannelIds: [] } };
         expect(draftProblems(notify)).toEqual(['rolesNeedItem']);
     });
 
@@ -204,7 +206,14 @@ describe('the template library', () => {
         expect(words).toBeDefined();
         expect(tpl.triggerEvent in AUTOMATION_EVENTS).toBe(true);
         expect(Object.hasOwn(RESERVED_AUTOMATION_EVENTS, tpl.triggerEvent)).toBe(false);
-        const draft = draftFromTemplate(tpl, words!);
+        let draft = draftFromTemplate(tpl, words!);
+        if (tpl.action.kind === 'notifyChannel') {
+            // 5.4b: a channel template asks for a chat channel, and makes a rule the server takes once one is chosen.
+            expect(draftProblems(draft)).toEqual(['action', 'chatChannel']);
+            expect(draft.notify.words).toBe(words!.text);
+            draft = { ...draft, notify: { ...draft.notify, chatChannelIds: ['channel-1'] } };
+            expect(draftKeys(draft, []).missing).toEqual(['integrations.manage']);
+        }
         expect(draftProblems(draft)).toEqual([]);
         const body = draftToBody(draft, { includeProject: true });
         expect(CreateAutomationRuleSchema.safeParse(body).success).toBe(true);

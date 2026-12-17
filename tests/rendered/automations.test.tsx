@@ -274,6 +274,58 @@ describe('templates and the builder', () => {
     });
 });
 
+describe('posting to a chat channel (5.4b)', () => {
+    const channelsView = {
+        slackAvailable: true,
+        channelLimit: 50,
+        channels: [
+            { id: 'ch1', provider: 'SLACK', connectionId: 'c1', name: 'ops', status: 'ENABLED', removalReason: null, sharedOutside: false, postable: true, addedBy: { userId: 'u1', name: 'Olive' }, addedAt: '2026-12-01T08:00:00.000Z', rules: { count: 0, workspaceRules: 0, projects: [] }, version: 1 },
+            { id: 'ch2', provider: 'SLACK', connectionId: 'c1', name: 'partners', status: 'ENABLED', removalReason: null, sharedOutside: true, postable: false, addedBy: { userId: 'u1', name: 'Olive' }, addedAt: '2026-12-01T08:00:00.000Z', rules: { count: 0, workspaceRules: 0, projects: [] }, version: 1 },
+        ],
+    };
+
+    it('asks for a channel from a channel template, offers only channels that take posts, and saves the chosen one', async () => {
+        installFetch(routes());
+        let chosen: RuleDraft | null = null;
+        const { unmount } = renderWorkspace(<TemplateLibrary onClose={jest.fn()} onChoose={(d) => (chosen = d)} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Use Post items that move to Done to a channel' }));
+        unmount();
+
+        const created = { ...RULE, id: 'rule-10', name: 'Post items that move to Done to a channel' };
+        const { calls } = installFetch({ ...routes(), 'GET /chat/channels': { body: channelsView }, 'POST /automation-rules': { status: 201, body: created } });
+        const onSaved = jest.fn();
+        const { baseElement } = renderWorkspace(
+            <RuleBuilderModal target={{ mode: 'create', draft: chosen! }} rules={[]} heldKeys={[...MANAGE.heldKeys, 'integrations.manage']} onClose={jest.fn()} onSaved={onSaved} />,
+        );
+        expect(await screen.findByText('A chat channel to post to.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+        expect(await axe(baseElement)).toHaveNoViolations();
+        fireEvent.click(await screen.findByRole('combobox', { name: 'Choose channels…' }));
+        expect(screen.queryByRole('option', { name: /partners/ })).toBeNull();
+        fireEvent.click(await screen.findByRole('option', { name: '#ops' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+        await waitFor(() => expect(onSaved).toHaveBeenCalledWith(created));
+        const post = calls.find((c) => c.method === 'POST')!;
+        expect(post.body).toMatchObject({ actionType: 'NOTIFY', actionConfig: { chatChannelIds: ['ch1'] } });
+    });
+
+    it('reads no channel without integrations.manage, and says the rule needs that key', async () => {
+        installFetch(routes());
+        let chosen: RuleDraft | null = null;
+        const { unmount } = renderWorkspace(<TemplateLibrary onClose={jest.fn()} onChoose={(d) => (chosen = d)} />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Use Post items that move to Done to a channel' }));
+        unmount();
+        const { calls } = installFetch({ ...routes(), 'GET /chat/channels': { body: channelsView } });
+        const draft: RuleDraft = { ...chosen!, notify: { ...chosen!.notify, chatChannelIds: ['ch1'] } };
+        renderWorkspace(<RuleBuilderModal target={{ mode: 'create', draft }} rules={[]} heldKeys={MANAGE.heldKeys} onClose={jest.fn()} onSaved={jest.fn()} />);
+        expect(await screen.findByText(/You do not hold integrations.manage/)).toBeInTheDocument();
+        expect(screen.getByText('This rule posts to chat channels. Changing it needs the permission to manage integrations.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+        expect(calls.some((c) => c.path === '/chat/channels')).toBe(false);
+    });
+});
+
 describe("an item's Activity", () => {
     it('names the rule behind an automation’s write, linked only for a reader of rules', async () => {
         const entry = (id: string, linkable: boolean) => ({

@@ -65,6 +65,7 @@ describe('GUARD: executors read their payload', () => {
             'calendar-sync-connection',
             'calendar-sync-dispatch',
             'calendar-teardown',
+            'chat-channel-post',
             'chat-event',
             'chat-preview',
             'chat-teardown',

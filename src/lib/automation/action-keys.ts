@@ -52,9 +52,17 @@ export function actionKeysFor(action: AutomationActionConfig): PermissionKey[] {
     return keys;
 }
 
-/** The keys the person saving a rule must hold (decision 617): the action's, and a webhook's `integrations.manage`. */
+/**
+ * The keys the person saving a rule must hold (decision 617): the action's, a
+ * webhook's `integrations.manage`, and (5.4b) the same key for a Notify that
+ * posts to chat channels: a channel is added and removed under it (C14), so
+ * only someone who manages chat points a rule at one. The execution never
+ * holds it: queuing a post is the engine's own act.
+ */
 export function saveKeysFor(action: AutomationActionConfig): PermissionKey[] {
-    return [...actionKeysFor(action), ...SAVE_ONLY_KEYS[action.actionType]];
+    const keys = [...actionKeysFor(action), ...SAVE_ONLY_KEYS[action.actionType]];
+    if (action.actionType === 'NOTIFY' && action.config.chatChannelIds.length > 0) keys.push('integrations.manage');
+    return keys;
 }
 
 /** Every key any action may need: the set the Automations page asks the server which of the viewer holds. */

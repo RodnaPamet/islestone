@@ -1175,3 +1175,25 @@ executorRegistry.register('chat-teardown', async (payload) => {
     const outcome = await runChatTeardown(forwarded);
     return makeResult('chat-teardown', startedAt, startMs, 1, 1, 0, { outcome });
 });
+
+// `chat-channel-post` (5.4b) is on demand: one per channel from an automation
+// execution's Notify (`queueChatChannelPosts`), and again from itself after a
+// 429 or a 5xx, at most three. Nothing while Slack is closed.
+executorRegistry.register('chat-channel-post', async (payload) => {
+    const startedAt = new Date().toISOString();
+    const startMs = performance.now();
+    const { runChatChannelPost } = await import('../usecases/chat-channel');
+    const forwarded: NamesEveryField<typeof payload> = {
+        tenantId: payload.tenantId,
+        tenantSlug: payload.tenantSlug,
+        executionId: payload.executionId,
+        ruleId: payload.ruleId,
+        channelId: payload.channelId,
+        workItemId: payload.workItemId,
+        entityType: payload.entityType,
+        entityId: payload.entityId,
+        attempt: payload.attempt,
+    };
+    const outcome = await runChatChannelPost(forwarded);
+    return makeResult('chat-channel-post', startedAt, startMs, 1, outcome === 'posted' ? 1 : 0, 0, { outcome });
+});

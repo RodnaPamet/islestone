@@ -2,9 +2,11 @@
 
 /**
  * Slack's reads and writes in the browser (sub-phase 5.4a; ADR 0022): Settings
- * → Chat and a member's chat accounts. Reads go through the tenant SWR cache
- * at the routes' own paths; writes through `apiSend`. "Disconnect", removing a
- * member's link and "Unlink" go through the undo toast
+ * → Chat and a member's chat accounts, and (5.4b) the chat channels for
+ * Settings → Chat and the rule builder's "Channels" picker. Reads go through
+ * the tenant SWR cache at the routes' own paths; writes through `apiSend`.
+ * "Disconnect", removing a member's link, "Unlink" and (5.4b) removing a
+ * chat channel go through the undo toast
  * (`tests/guards/undo-toast-coverage.test.ts` lists this file): the row leaves
  * at once and the DELETE is sent when the window closes. "Connect Slack" and
  * "Link" answer Slack's URL, which the page navigates to.
@@ -18,7 +20,7 @@ import { useSWRConfig } from 'swr';
 import useSWRInfinite from 'swr/infinite';
 
 import { useToast, useToastWithUndo } from '@/components/ui/hooks';
-import type { ChatConnectionData, ChatIdentityData, ChatIdentityPage, ChatSettingsView, MyChatAccountsView } from '@/lib/chat/types';
+import type { ChatChannelData, ChatChannelsView, ChatConnectionData, ChatIdentityData, ChatIdentityPage, ChatSettingsView, MyChatAccountsView } from '@/lib/chat/types';
 import { ApiClientError, apiGet, apiSend } from '@/lib/data/api-client';
 import { useTenantSWR } from '@/lib/data/use-tenant-swr';
 import { useTenantApiUrl } from '@/lib/tenant-context-provider';
@@ -33,6 +35,8 @@ export const CHAT_PATHS = {
     mine: '/chat/identities',
     link: '/chat/identities/link',
     identity: (id: string) => `/chat/identities/${encodeURIComponent(id)}`,
+    channels: '/chat/channels',
+    channel: (id: string) => `/chat/channels/${encodeURIComponent(id)}`,
 } as const;
 
 /** The refusal a person reads: the server's sentence, or `fallback`. */
@@ -42,6 +46,11 @@ export function chatRefusal(err: unknown, fallback: string): string {
 
 export function useChatSettings(enabled: boolean) {
     return useTenantSWR<ChatSettingsView>(enabled ? CHAT_PATHS.connections : null);
+}
+
+/** The workspace's chat channels (5.4b): read only for a viewer who manages integrations (the page's affordance or held keys say so). */
+export function useChatChannels(enabled: boolean) {
+    return useTenantSWR<ChatChannelsView>(enabled ? CHAT_PATHS.channels : null);
 }
 
 export function useMyChatAccounts() {
@@ -141,6 +150,38 @@ export function useChatWrites() {
         [triggerUndo, t, apiUrl, revalidateSettings, toast],
     );
 
+    /** Removing a chat channel from Settings → Chat (5.4b, through the undo toast): the row leaves at once, the DELETE is sent when the window closes. */
+    const setChannels = useCallback(
+        (update: (data: ChatChannelsView | undefined) => ChatChannelsView | undefined) =>
+            mutate<ChatChannelsView>(apiUrl(CHAT_PATHS.channels), (current) => update(current), { revalidate: false }),
+        [mutate, apiUrl],
+    );
+    const removeChannel = useCallback(
+        (channel: ChatChannelData) => {
+            let before: ChatChannelsView | undefined;
+            void setChannels((data) => {
+                before = data;
+                return data && { ...data, channels: data.channels.filter((c) => c.id !== channel.id) };
+            });
+            triggerUndo({
+                message: t('removedChannel', { name: channel.name }),
+                undoMessage: t('undo'),
+                action: () => apiSend('DELETE', apiUrl(CHAT_PATHS.channel(channel.id))),
+                undoAction: () => {
+                    void setChannels(() => before);
+                },
+                onCommit: () => {
+                    void mutate(apiUrl(CHAT_PATHS.channels));
+                },
+                onError: (err) => {
+                    void setChannels(() => before).then(() => mutate(apiUrl(CHAT_PATHS.channels)));
+                    toast.error(chatRefusal(err, t('failed')));
+                },
+            });
+        },
+        [setChannels, triggerUndo, t, apiUrl, mutate, toast],
+    );
+
     /** "Unlink" one's own account (through the undo toast). */
     const unlink = useCallback(
         (connectionId: string, identityId: string, name: string) => {
@@ -192,8 +233,9 @@ export function useChatWrites() {
             },
             disconnect,
             removeIdentity,
+            removeChannel,
             unlink,
         }),
-        [apiUrl, t, disconnect, removeIdentity, unlink],
+        [apiUrl, t, disconnect, removeIdentity, removeChannel, unlink],
     );
 }

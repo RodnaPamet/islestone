@@ -2966,7 +2966,7 @@
         },
         "chat": {
             "title": "Chat",
-            "description": "Connect Slack so members can create work items from messages and see previews of links to work items.",
+            "description": "Connect Slack so members can create work items from messages and see previews of links to work items, and automation rules can post to channels.",
             "noAccess": "Only Owners and Admins manage chat connections.",
             "loadFailed": "The chat connections could not be loaded.",
             "unavailable": "Slack is not available on this deployment.",
@@ -2997,6 +2997,27 @@
             "neverActed": "not used yet",
             "removeLinkOf": "Remove the link of {name}",
             "removeLink": "Remove",
+            "channelsHeading": "Chat channels",
+            "channelsBody": "Automation rules can post to these Slack channels from their Notify action. To add a channel, invite Islestone to it in Slack (/invite @Islestone) and run /islestone channel add there; you need a linked account and the permission to manage integrations. Channels shared with another organisation are never added.",
+            "channelsLoadFailed": "The chat channels could not be loaded.",
+            "noChannels": "No channel is added.",
+            "channelName": "#{name}",
+            "channelState": {
+                "POSTING": "Rules post here",
+                "SHARED_OUTSIDE": "Shared with another organisation: nothing is posted",
+                "CONNECTION_STOPPED": "Its Slack connection is stopped: nothing is posted",
+                "NOT_IN_CHANNEL": "Islestone left the channel: nothing is posted",
+                "CHANNEL_NOT_FOUND": "Slack no longer finds the channel: nothing is posted",
+                "ARCHIVED": "Archived in Slack: nothing is posted",
+                "REMOVED": "Removed: nothing is posted"
+            },
+            "channelAddedBy": "added by {name}, {when}",
+            "channelNoRules": "No rule posts here.",
+            "channelRules": "{count, plural, one {# rule posts here} other {# rules post here}}: {projects}",
+            "channelWorkspaceRules": "workspace rules",
+            "channelProjectsHidden": "in projects you cannot see",
+            "removeChannel": "Remove",
+            "removeChannelOf": "Remove the channel {name}",
             "loadMore": "Load more",
             "outcome": {
                 "connected": "Slack is connected.",
@@ -3444,7 +3465,8 @@
             "EMAIL_COMMENT_NOT_POSTED": "Email replies not posted",
             "IMPORT_COMPLETED": "Imports completed",
             "IMPORT_FAILED": "Imports that failed",
-            "CHAT_CONNECTION_STOPPED": "Slack disconnected"
+            "CHAT_CONNECTION_STOPPED": "Slack disconnected",
+            "CHAT_CHANNEL_REMOVED": "Chat channels Islestone can no longer post to"
         },
         "listLabel": "Notifications",
         "unreadMark": "Unread",
@@ -6376,7 +6398,19 @@
             "addComment": "Add a comment",
             "addReviewStep": "Add the review step “{name}” for {who}, due in {days} working days",
             "callWebhook": "Call the webhook {name}",
-            "aWebhook": "a webhook"
+            "aWebhook": "a webhook",
+            "notifyChannels": "Notify {who} and post to {channels}",
+            "postToChannels": "Post to {channels}",
+            "aChatChannel": "a chat channel"
+        },
+        "notify": {
+            "channels": "Channels",
+            "channelsHint": "Slack channels the notice is also posted to, at most {max}. A post shows the words, then the work item's key, title, status, assignee, due date and project, and a link. Channels are added from Slack with /islestone channel add.",
+            "pickChannels": "Choose channels…",
+            "channelsNone": "No channel is added yet",
+            "channelOption": "#{name}",
+            "channelOptionStopped": "#{name} (takes no posts)",
+            "channelsNeedKey": "This rule posts to chat channels. Changing it needs the permission to manage integrations."
         },
         "operators": {
             "eq": "is",
@@ -6642,6 +6676,7 @@
             "useNamed": "Use {name}",
             "categories": {
                 "notices": "Notices",
+                "channels": "Chat channels",
                 "assignment": "Assignment",
                 "reviews": "Reviews",
                 "checklists": "Checklists"
@@ -6661,6 +6696,16 @@
                     "name": "Flag new urgent items",
                     "description": "When an urgent work item is created, notify its assignee and watchers.",
                     "text": "Urgent: '{key}' '{title}'"
+                },
+                "newItemsToChannel": {
+                    "name": "Post new work items of a project to a channel",
+                    "description": "When a work item is created, post it to a Slack channel. Choose the rule's project and the channel.",
+                    "text": "New: '{key}' '{title}'"
+                },
+                "doneToChannel": {
+                    "name": "Post items that move to Done to a channel",
+                    "description": "When a work item moves to a Done state, post it to a Slack channel. Choose the channel.",
+                    "text": "Done: '{key}' '{title}'"
                 },
                 "unassignedToCreator": {
                     "name": "Assign new items to their creator",
@@ -6789,7 +6834,8 @@
                 "conditionsNeedItem": "This trigger names no work item: remove the conditions.",
                 "actionNeedsItem": "This trigger names no work item: choose Notify, Call webhook or Create work item.",
                 "rolesNeedItem": "This trigger names no work item: notify people or lists, not roles.",
-                "schedule": "The schedule."
+                "schedule": "The schedule.",
+                "chatChannel": "A chat channel to post to."
             },
             "saved": "Rule saved",
             "created": "Rule created",
@@ -6894,8 +6940,17 @@
             "projectGone": "This project is no longer available to you.",
             "invalid": "Islestone could not accept this. Check the title and description.",
             "notConnected": "This Slack workspace is not connected to Islestone.",
-            "help": "/islestone new <title> opens the form to create a work item. /islestone link links your Islestone account. \"Create work item\" on a message's menu creates one from that message.",
-            "channelLater": "Adding channels to Islestone is not available yet."
+            "help": "/islestone new <title> opens the form to create a work item. /islestone link links your Islestone account. /islestone channel add and /islestone channel remove, run in a channel, let automation rules post there or stop them. \"Create work item\" on a message's menu creates one from that message.",
+            "channelAdded": "Islestone may now post to this channel. An Owner or Admin chooses it in an automation rule's Notify action.",
+            "channelAlreadyAdded": "This channel is already added to Islestone.",
+            "channelNotAChannel": "Run /islestone channel add in the channel you want Islestone to post to.",
+            "channelInviteFirst": "Invite Islestone to this channel first (/invite @Islestone), then run /islestone channel add again.",
+            "channelShared": "This channel is shared with another organisation, so Islestone does not post to it.",
+            "channelArchived": "This channel is archived.",
+            "channelLimit": "This workspace already has as many chat channels as it can. Remove one in Islestone's Settings first.",
+            "channelNotAllowed": "Adding and removing channels needs the permission to manage integrations in Islestone.",
+            "channelRemoved": "Islestone will no longer post to this channel.",
+            "channelNotAdded": "This channel is not added to Islestone."
         },
         "preview": {
             "open": "Open in Islestone",
@@ -6913,7 +6968,8 @@
             "failed": "That did not work. Try again.",
             "removedLink": "Removed the link of {name}",
             "formerMember": "a former member",
-            "unlinked": "Unlinked your account in {name}"
+            "unlinked": "Unlinked your account in {name}",
+            "removedChannel": "Removed the channel {name}"
         }
     }
 }

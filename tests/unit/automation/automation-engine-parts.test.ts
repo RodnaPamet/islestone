@@ -7,6 +7,7 @@
  */
 import { chainMarkFor, stampAutomationEvent } from '@/app-layer/automation/automation-bus';
 import { AUTOMATION_ACTION_KEYS, AUTOMATION_READ_KEYS, actionKeysFor, permissionsHolding } from '@/app-layer/automation/automation-context';
+import { saveKeysFor } from '@/lib/automation/action-keys';
 import { refusalCode, renderPlaceholders } from '@/app-layer/automation/action-executor';
 import { eventFromPayload, itemIdOfEvent } from '@/app-layer/automation/engine';
 import { AUTOMATION_EVENT_FIELDS } from '@/app-layer/automation/event-fields';
@@ -60,6 +61,12 @@ describe('the trigger filter', () => {
         }
         for (const reserved of Object.keys(RESERVED_AUTOMATION_EVENTS)) expect(isKnownAutomationEvent(reserved)).toBe(false);
     });
+
+    it('holds no chat message event: decision 713 removed the reserved name, and no rule fires on a chat message', () => {
+        expect(Object.keys(RESERVED_AUTOMATION_EVENTS).sort()).toEqual(['BRANCH_LINKED', 'PULL_REQUEST_MERGED', 'PULL_REQUEST_OPENED']);
+        expect(isKnownAutomationEvent('CHAT_MESSAGE_RECEIVED')).toBe(false);
+        expect(AUTOMATION_EVENT_NAMES.filter((n) => n.startsWith('CHAT_'))).toEqual([]);
+    });
 });
 
 describe('the action configurations', () => {
@@ -67,6 +74,12 @@ describe('the action configurations', () => {
         expect(parseActionConfig('NOTIFY', { words: 'Hi', roles: ['ASSIGNEE'] })).toMatchObject({ actionType: 'NOTIFY', config: { userIds: [], recipientListIds: [] } });
         expect(parseActionConfig('NOTIFY', { words: 'Hi' })).toBeNull();
         expect(parseActionConfig('NOTIFY', { words: 'Hi', roles: ['ASSIGNEE'], extra: 1 })).toBeNull();
+        // 5.4b (C13): chat channels count as a target; at most five, each once.
+        expect(parseActionConfig('NOTIFY', { words: 'Hi', chatChannelIds: ['c1'] })).toMatchObject({ actionType: 'NOTIFY', config: { userIds: [], roles: [], chatChannelIds: ['c1'] } });
+        expect(parseActionConfig('NOTIFY', { words: 'Hi', roles: ['ASSIGNEE'] })).toMatchObject({ config: { chatChannelIds: [] } });
+        expect(parseActionConfig('NOTIFY', { words: 'Hi', chatChannelIds: [] })).toBeNull();
+        expect(parseActionConfig('NOTIFY', { words: 'Hi', chatChannelIds: ['c1', 'c1'] })).toBeNull();
+        expect(parseActionConfig('NOTIFY', { words: 'Hi', chatChannelIds: ['a', 'b', 'c', 'd', 'e', 'f'] })).toBeNull();
         expect(parseActionConfig('SET_FIELD', { field: 'dueDate', value: { date: '2027-01-01', offsetDays: 1 } })).toBeNull();
         expect(parseActionConfig('SET_FIELD', { field: 'dueDate', value: { offsetDays: -3 } })).not.toBeNull();
         expect(parseActionConfig('CREATE_WORK_ITEM', { projectId: 'p', title: 'x' })).toBeNull();
@@ -100,7 +113,11 @@ describe('the keys an execution holds (decision 617)', () => {
         expect(set.admin.manage).toBe(false);
         expect(set.automations.manage).toBe(false);
         expect(actionKeysFor({ actionType: 'SET_FIELD', config: { field: 'goal', goalId: 'g' } })).toEqual(['work_items.edit', 'goals.view']);
-        expect(actionKeysFor({ actionType: 'NOTIFY', config: { words: 'x', userIds: [], recipientListIds: [], roles: ['ASSIGNEE'] } })).toEqual([]);
+        expect(actionKeysFor({ actionType: 'NOTIFY', config: { words: 'x', userIds: [], recipientListIds: [], roles: ['ASSIGNEE'], chatChannelIds: [] } })).toEqual([]);
+        // 5.4b: a post to a chat channel needs no key to run; the saver is asked `integrations.manage` (C14).
+        expect(actionKeysFor({ actionType: 'NOTIFY', config: { words: 'x', userIds: [], recipientListIds: [], roles: [], chatChannelIds: ['c1'] } })).toEqual([]);
+        expect(saveKeysFor({ actionType: 'NOTIFY', config: { words: 'x', userIds: [], recipientListIds: [], roles: [], chatChannelIds: ['c1'] } })).toEqual(['integrations.manage']);
+        expect(saveKeysFor({ actionType: 'NOTIFY', config: { words: 'x', userIds: ['u1'], recipientListIds: [], roles: [], chatChannelIds: [] } })).toEqual([]);
         expect(Object.keys(AUTOMATION_ACTION_KEYS).sort()).toEqual([...AUTOMATION_ACTION_TYPES].sort());
     });
 });

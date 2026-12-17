@@ -155,7 +155,9 @@ const NON_RICH_TEXT_MODELS: Readonly<Record<string, string>> = {
     WebhookDelivery:
         "payloadJson is the delivery's JSON body (5.2c), built by serializeWebhookPayload from ids, enums and an item's key, title and status name, each already sanitised by the usecase that stored it; shown to a manager only as text in a pre element, never markup.",
     ChatConnection:
-        "nameEncrypted is the connected Slack workspace's name, read from Slack's OAuth answer and stored through sanitizePlainText (5.4a); shown only as text. tokenEncrypted is Slack's bot token (decisions 700 and 701), a secret from the provider, never rendered."
+        "nameEncrypted is the connected Slack workspace's name, read from Slack's OAuth answer and stored through sanitizePlainText (5.4a); shown only as text. tokenEncrypted is Slack's bot token (decisions 700 and 701), a secret from the provider, never rendered.",
+    ChatChannel:
+        "nameEncrypted is a Slack channel's name, read from Slack's conversations.info and stored through sanitizePlainText by addChatChannelFromSlack (5.4b); shown only as text, in Settings → Chat and the rule builder's picker."
 };
 
 /**
@@ -257,7 +259,7 @@ describe('rich-text sanitiser coverage — structural completeness', () => {
         // 4.6b, an equipment entry's remark, decision 567); another
         // encrypted free-text model must be classified before it lands.
         expect(coverageEntries.map(([model]) => model).sort()).toEqual(['AutomationRule', 'CheckResult', 'ChecklistCheck', 'ChecklistRecord', 'ChecklistVersion', 'Comment', 'ElectricalEquipment', 'FileUpload', 'Goal', 'Initiative', 'IntakeFollowUp', 'IntakeRequest', 'ProjectTemplate', 'ProjectTemplate', 'StoredFile', 'TimeEntry', 'Timesheet', 'WorkItem', 'WorkItem', 'WorkItemReviewer', 'WorkItemTemplate', 'WorkItemTemplate']);
-        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'ImportSource', 'WorkImport', 'ImportStagedEntity', 'ImportedChange', 'ImportPersonMatch', 'TimeOff', 'ApiIdempotentRequest', 'Webhook', 'WebhookDelivery', 'ChatConnection']);
+        expect(Object.keys(NON_RICH_TEXT_MODELS)).toEqual(['TenantSecuritySettings', 'CalendarConnection', 'PageContent', 'PageVersion', 'ImportSource', 'WorkImport', 'ImportStagedEntity', 'ImportedChange', 'ImportPersonMatch', 'TimeOff', 'ApiIdempotentRequest', 'Webhook', 'WebhookDelivery', 'ChatConnection', 'ChatChannel']);
     });
 
     it.each(coverageEntries.length > 0 ? coverageEntries : [['(none)', '(none)', 'sanitizePlainText'] as const])(

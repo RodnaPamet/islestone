@@ -63,6 +63,7 @@ import { AutomationUsageRepository } from '../repositories/AutomationExecutionRe
 import { AutomationRuleRepository, type AutomationRuleRow, type AutomationRuleWrite } from '../repositories/AutomationRuleRepository';
 import { ProjectRepository } from '../repositories/ProjectRepository';
 import { WebhookRepository } from '../repositories/WebhookRepository';
+import { ChatRepository } from '../repositories/ChatRepository';
 import {
     AUTOMATION_DEFAULT_LIMITS,
     parseActionConfig,
@@ -245,7 +246,8 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
     }
 
     // The saver holds every key the rule will act with (decision 617), and
-    // `integrations.manage` to point a rule at a webhook (5.1d).
+    // `integrations.manage` to point a rule at a webhook (5.1d) or (5.4b) at a
+    // chat channel.
     const keys = saveKeysFor(rule.action);
     const missing = ctx.appPermissions ? keys.filter((k) => !hasPermission(ctx.appPermissions!, k)) : [];
     if (missing.length > 0) await refuseMissingKeys(ctx, ruleId, missing);
@@ -266,6 +268,15 @@ async function checkRule(db: PrismaTx, ctx: RequestContext, ruleId: string | nul
         if (w.projectId && w.projectId !== rule.projectId) {
             throw badRequest(rule.projectId ? 'A project’s rule calls the workspace’s webhooks or its own project’s.' : 'A workspace rule calls the workspace’s webhooks.', { reason: 'OUT_OF_SCOPE' });
         }
+    }
+    // Notify's chat channels (5.4b, C13): channels of this workspace (the map's
+    // authority table). A channel Slack removed since stays nameable, so a rule
+    // naming it can still be changed or turned off; its post fails
+    // `CHAT_CHANNEL_GONE` until the rule names another.
+    if (rule.action.actionType === 'NOTIFY' && rule.action.config.chatChannelIds.length > 0) {
+        const found = await ChatRepository.channelsByIds(db, ctx, rule.action.config.chatChannelIds);
+        const missing = rule.action.config.chatChannelIds.filter((id) => !found.some((c) => c.id === id));
+        if (missing.length > 0) throw notFound('Chat channel not found');
     }
     if (rule.action.actionType === 'CREATE_WORK_ITEM') {
         const target = rule.action.config.projectId;

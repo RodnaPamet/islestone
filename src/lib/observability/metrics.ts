@@ -1289,6 +1289,7 @@ export function recordApiKeyRefusal(reason: string): void {
 
 let _chatReceived: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 let _chatActs: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
+let _chatChannelPosts: ReturnType<ReturnType<typeof getMeter>['createCounter']> | null = null;
 
 /** A verified request from Slack, by kind and what became of it (never a workspace or a person). */
 export function recordChatReceived(attrs: {
@@ -1303,11 +1304,23 @@ export function recordChatReceived(attrs: {
 
 /** A person's act from Slack, by act and outcome. */
 export function recordChatAct(attrs: {
-    act: 'open_create' | 'create' | 'preview' | 'link_prompt' | 'help';
+    act: 'open_create' | 'create' | 'preview' | 'link_prompt' | 'help' | 'channel_add' | 'channel_remove';
     outcome: 'done' | 'not_linked' | 'refused' | 'busy' | 'failed' | 'skipped';
 }): void {
     if (!_chatActs) {
         _chatActs = getMeter().createCounter('chat.acts', { description: 'Acts from Slack, by act and outcome', unit: '1' });
     }
     _chatActs.add(1, { provider: 'slack', ...attrs });
+}
+
+/**
+ * One chat channel post's end (5.4b; C13): posted, retried, skipped (the
+ * channel removed, shared or gone, the rule changed) or failed. Never a
+ * workspace, a channel or a rule.
+ */
+export function recordChatChannelPost(attrs: { outcome: 'posted' | 'retried' | 'skipped' | 'removed' | 'shared' | 'failed' }): void {
+    if (!_chatChannelPosts) {
+        _chatChannelPosts = getMeter().createCounter('chat.channel_posts', { description: 'Posts to chat channels by automation rules, by outcome', unit: '1' });
+    }
+    _chatChannelPosts.add(1, { provider: 'slack', ...attrs });
 }

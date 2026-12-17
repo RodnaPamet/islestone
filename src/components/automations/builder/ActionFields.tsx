@@ -5,7 +5,8 @@
  * actions and its form; since 5.1d "Add review step" (decision 627: a step's
  * name, reviewers, all or any, due days) and "Call webhook" (decision 659: a
  * webhook configured in Settings → Webhooks, listed for a viewer who holds
- * `integrations.manage`). An action that needs a key the saver lacks is still shown
+ * `integrations.manage`); since 5.4b Notify's "Channels" (C13: the chat
+ * channels it is also posted to, listed for the same viewer). An action that needs a key the saver lacks is still shown
  * (the person sees what it would need) but the save names the missing key
  * (decision 617); the server refuses it again.
  *
@@ -23,7 +24,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAllUsableRecipientLists } from '@/components/recipient-lists/use-recipient-lists';
 import { useProjectCustomFields } from '@/components/work-items/data/use-custom-fields';
 import { useItemTemplates } from '@/components/work-items/data/use-item-templates';
-import { AUTOMATION_ACTION_TYPES, COMMENT_BODY_MAX, CREATED_TITLE_MAX, NOTICE_WORDS_MAX, NOTIFY_ROLES, REVIEW_STEP_MODES, type AutomationActionTypeName } from '@/lib/automation/action-config';
+import {
+    AUTOMATION_ACTION_TYPES,
+    COMMENT_BODY_MAX,
+    CREATED_TITLE_MAX,
+    NOTICE_WORDS_MAX,
+    NOTIFY_CHAT_CHANNELS_MAX,
+    NOTIFY_ROLES,
+    REVIEW_STEP_MODES,
+    type AutomationActionTypeName,
+} from '@/lib/automation/action-config';
+import { useChatChannels } from '@/components/chat/data/use-chat';
 import { REVIEW_LIMITS } from '@/app-layer/domain/review-limits';
 
 import { useWebhookChoices } from '../data/use-automations';
@@ -36,6 +47,7 @@ const SET_FIELDS: readonly SetFieldName[] = ['state', 'priority', 'startDate', '
 type Props = { draft: RuleDraft; setDraft: (next: RuleDraft) => void; opts: BuilderOptions };
 
 export function ActionFields({ draft, setDraft, opts, itemTrigger, webhooks }: Props & { itemTrigger: boolean; webhooks: boolean }) {
+    // `webhooks` is the viewer's `integrations.manage` (the page's held keys): it also reads the chat channels (5.4b).
     const tAction = useTranslations('automations');
     const actions = useMemo<Option[]>(() => AUTOMATION_ACTION_TYPES.map((a) => ({ value: a, label: tAction(`actions.${a}`) })), [tAction]);
     return (
@@ -46,7 +58,7 @@ export function ActionFields({ draft, setDraft, opts, itemTrigger, webhooks }: P
             <FormField label={tAction('builder.action')} required description={itemTrigger ? undefined : tAction('builder.actionNoItemHint')}>
                 <Choose id="builder-action" value={draft.actionType} options={actions} placeholder={tAction('builder.pickAction')} onChange={(v) => v && setDraft({ ...draft, actionType: v as AutomationActionTypeName })} />
             </FormField>
-            {draft.actionType === 'NOTIFY' && <NotifyForm draft={draft} setDraft={setDraft} opts={opts} />}
+            {draft.actionType === 'NOTIFY' && <NotifyForm draft={draft} setDraft={setDraft} opts={opts} chatChannels={webhooks} />}
             {draft.actionType === 'CREATE_WORK_ITEM' && <CreateItemForm draft={draft} setDraft={setDraft} opts={opts} />}
             {draft.actionType === 'SET_FIELD' && <SetFieldForm draft={draft} setDraft={setDraft} opts={opts} />}
             {draft.actionType === 'ASSIGN' && <AssignForm draft={draft} setDraft={setDraft} opts={opts} />}
@@ -57,7 +69,7 @@ export function ActionFields({ draft, setDraft, opts, itemTrigger, webhooks }: P
     );
 }
 
-function NotifyForm({ draft, setDraft, opts }: Props) {
+function NotifyForm({ draft, setDraft, opts, chatChannels }: Props & { chatChannels: boolean }) {
     const tNotify = useTranslations('automations');
     const { data: lists } = useAllUsableRecipientLists();
     const listOptions = useMemo<Option[]>(() => (lists ?? []).map((l) => ({ value: l.id, label: l.name })), [lists]);
@@ -78,7 +90,39 @@ function NotifyForm({ draft, setDraft, opts }: Props) {
             <FormField label={tNotify('builder.lists')}>
                 <ChooseMany id="builder-notify-lists" values={n.recipientListIds} options={listOptions} placeholder={tNotify('builder.pickLists')} onChange={(v) => set({ recipientListIds: v })} />
             </FormField>
+            <ChannelsField chatChannelIds={n.chatChannelIds} enabled={chatChannels} onChange={(v) => set({ chatChannelIds: v })} />
         </div>
+    );
+}
+
+/**
+ * 5.4b (C13): "Channels", the chat channels the notice is also posted to, at
+ * most five. Offered to a viewer who manages integrations (the save asks it);
+ * a channel that no longer takes posts stays listed while the rule names it,
+ * marked, so it can be taken off.
+ */
+function ChannelsField({ chatChannelIds, enabled, onChange }: { chatChannelIds: string[]; enabled: boolean; onChange: (v: string[]) => void }) {
+    const tChannels = useTranslations('automations.notify');
+    const { data } = useChatChannels(enabled);
+    const options = useMemo<Option[]>(
+        () =>
+            (data?.channels ?? [])
+                .filter((c) => c.postable || chatChannelIds.includes(c.id))
+                .map((c) => ({ value: c.id, label: c.postable ? tChannels('channelOption', { name: c.name }) : tChannels('channelOptionStopped', { name: c.name }) })),
+        [data, chatChannelIds, tChannels],
+    );
+    if (!enabled) return chatChannelIds.length > 0 ? <p className="text-sm text-content-muted">{tChannels('channelsNeedKey')}</p> : null;
+    if (!data?.slackAvailable && chatChannelIds.length === 0) return null;
+    return (
+        <FormField label={tChannels('channels')} description={tChannels('channelsHint', { max: NOTIFY_CHAT_CHANNELS_MAX })}>
+            <ChooseMany
+                id="builder-notify-channels"
+                values={chatChannelIds}
+                options={options}
+                placeholder={options.length === 0 ? tChannels('channelsNone') : tChannels('pickChannels')}
+                onChange={(v) => onChange(v.slice(0, NOTIFY_CHAT_CHANNELS_MAX))}
+            />
+        </FormField>
     );
 }
 

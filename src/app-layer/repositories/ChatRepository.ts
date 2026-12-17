@@ -1,6 +1,6 @@
 /**
  * The chat tables' one module of queries (sub-phase 5.4a; ADR 0022):
- * `ChatConnection` and `ChatIdentity`. Every tenant read and write filters by
+ * `ChatConnection`, `ChatIdentity` and (5.4b) `ChatChannel`. Every tenant read and write filters by
  * `tenantId`; the two global reads, a connection by its Slack team and a
  * Slack act's connection, link and member (`slackActorOf`), run only under
  * `runWithoutRls({ reason: 'webhook-ingest' })` from the receivers. The bot
@@ -9,7 +9,7 @@
  *
  * Written fresh for Islestone.
  */
-import type { ChatConnectionState, ChatConnectionStopReason, ChatProvider, Prisma } from '@prisma/client';
+import type { ChatChannelRemovalReason, ChatConnectionState, ChatConnectionStopReason, ChatProvider, Prisma } from '@prisma/client';
 
 import type { PrismaTx } from '@/lib/db-context';
 import type { RequestContext } from '../types';
@@ -37,6 +37,24 @@ export interface SlackActorRow {
 export const CHAT_CONNECTIONS_PER_PROVIDER = 5;
 /** A page of a connection's linked accounts. */
 export const CHAT_IDENTITY_PAGE = 50;
+/** At most this many chat channels a workspace (5.4b; an owner question, `docs/porting/maps/5.4.md`). */
+export const CHAT_CHANNELS_PER_WORKSPACE = 50;
+
+const channelSelect = {
+    id: true,
+    connectionId: true,
+    providerChannelId: true,
+    nameEncrypted: true,
+    sharedOutside: true,
+    status: true,
+    removalReason: true,
+    addedByUserId: true,
+    version: true,
+    createdAt: true,
+    connection: { select: { provider: true, state: true } },
+} satisfies Prisma.ChatChannelSelect;
+
+export type ChatChannelRow = Prisma.ChatChannelGetPayload<{ select: typeof channelSelect }>;
 
 const connectionSelect = {
     id: true,
@@ -294,5 +312,98 @@ export class ChatRepository {
 
     static async touchActed(db: PrismaTx, ctx: Ctx, id: string, at: Date): Promise<void> {
         await db.chatIdentity.updateMany({ where: { id, tenantId: ctx.tenantId }, data: { lastActedAt: at } });
+    }
+
+    // ─── Channels (5.4b) ─────────────────────────────────────────────
+
+    /** The workspace's chat channels, oldest first, at most `CHAT_CHANNELS_PER_WORKSPACE`. */
+    static async channels(db: PrismaTx, ctx: Ctx): Promise<ChatChannelRow[]> {
+        return db.chatChannel.findMany({
+            where: { tenantId: ctx.tenantId },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: CHAT_CHANNELS_PER_WORKSPACE,
+            select: channelSelect,
+        });
+    }
+
+    /** The named channels of the workspace (a rule's, at most five). */
+    static async channelsByIds(db: PrismaTx, ctx: Ctx, ids: readonly string[]): Promise<ChatChannelRow[]> {
+        if (ids.length === 0) return [];
+        return db.chatChannel.findMany({
+            where: { tenantId: ctx.tenantId, id: { in: [...ids] } },
+            orderBy: { id: 'asc' },
+            take: CHAT_CHANNELS_PER_WORKSPACE,
+            select: channelSelect,
+        });
+    }
+
+    static async channel(db: PrismaTx, ctx: Ctx, id: string): Promise<ChatChannelRow | null> {
+        return db.chatChannel.findFirst({ where: { id, tenantId: ctx.tenantId }, select: channelSelect });
+    }
+
+    /** A connection's row for one Slack channel, whatever its state. */
+    static async channelOfProvider(db: PrismaTx, ctx: Ctx, connectionId: string, providerChannelId: string): Promise<ChatChannelRow | null> {
+        return db.chatChannel.findFirst({ where: { tenantId: ctx.tenantId, connectionId, providerChannelId }, select: channelSelect });
+    }
+
+    static async countChannels(db: PrismaTx, ctx: Ctx): Promise<number> {
+        return db.chatChannel.count({ where: { tenantId: ctx.tenantId } });
+    }
+
+    /** The channel row locked for a change (`FOR UPDATE`). */
+    static async lockChannel(db: PrismaTx, ctx: Ctx, id: string): Promise<boolean> {
+        const rows = await db.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "ChatChannel" WHERE "id" = ${id} AND "tenantId" = ${ctx.tenantId} FOR UPDATE`;
+        return rows.length === 1;
+    }
+
+    static async createChannel(db: PrismaTx, ctx: Ctx, data: { connectionId: string; providerChannelId: string; name: string; addedByUserId: string }) {
+        return db.chatChannel.create({
+            data: {
+                tenantId: ctx.tenantId,
+                connectionId: data.connectionId,
+                providerChannelId: data.providerChannelId,
+                nameEncrypted: data.name,
+                addedByUserId: data.addedByUserId,
+            },
+            select: { id: true },
+        });
+    }
+
+    /** A channel added again: enabled, internal, its name and adder as now. */
+    static async enableChannel(db: PrismaTx, ctx: Ctx, id: string, data: { name: string; addedByUserId: string }): Promise<number> {
+        const result = await db.chatChannel.updateMany({
+            where: { id, tenantId: ctx.tenantId },
+            data: { status: 'ENABLED', removalReason: null, sharedOutside: false, nameEncrypted: data.name, addedByUserId: data.addedByUserId, version: { increment: 1 } },
+        });
+        return result.count;
+    }
+
+    /** Slack's answer removed it: REMOVED with the reason, once (an ENABLED row only). */
+    static async markChannelRemoved(db: PrismaTx, ctx: Ctx, id: string, reason: ChatChannelRemovalReason): Promise<number> {
+        const result = await db.chatChannel.updateMany({
+            where: { id, tenantId: ctx.tenantId, status: 'ENABLED' },
+            data: { status: 'REMOVED', removalReason: reason, version: { increment: 1 } },
+        });
+        return result.count;
+    }
+
+    /** Slack said it is shared outside: no post until a person adds it again, once (C15). */
+    static async markChannelShared(db: PrismaTx, ctx: Ctx, id: string): Promise<number> {
+        const result = await db.chatChannel.updateMany({
+            where: { id, tenantId: ctx.tenantId, status: 'ENABLED', sharedOutside: false },
+            data: { sharedOutside: true, version: { increment: 1 } },
+        });
+        return result.count;
+    }
+
+    static async deleteChannel(db: PrismaTx, ctx: Ctx, id: string): Promise<number> {
+        const result = await db.chatChannel.deleteMany({ where: { id, tenantId: ctx.tenantId } });
+        return result.count;
+    }
+
+    /** Every channel of a connection (the teardown, before the connection); the count. */
+    static async deleteChannelsOfConnection(db: PrismaTx, ctx: Ctx, connectionId: string): Promise<number> {
+        const result = await db.chatChannel.deleteMany({ where: { tenantId: ctx.tenantId, connectionId } });
+        return result.count;
     }
 }

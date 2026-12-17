@@ -1735,6 +1735,19 @@ export const ROUTE_PERMISSIONS: readonly RoutePermissionRule[] = [
         permission: 'integrations.manage',
         note: "A connection's linked accounts, named by the member's name in Islestone.",
     },
+    // 5.4b (C14): the chat channels, under the same key; removing one is a person's act.
+    {
+        path: new RegExp(`^${T}\\/chat\\/channels$`),
+        methods: ['GET'],
+        permission: 'integrations.manage',
+        note: "The workspace's chat channels, for Settings → Chat and the rule builder's Channels picker.",
+    },
+    {
+        path: new RegExp(`^${T}\\/chat\\/channels\\/[^\\/]+$`),
+        methods: ['DELETE'],
+        permission: 'integrations.manage',
+        note: '"Remove" a chat channel (through the undo toast); rules naming it then fail CHAT_CHANNEL_GONE.',
+    },
     {
         path: new RegExp(`^${T}\\/chat\\/identities$`),
         methods: ['GET'],

@@ -188,6 +188,27 @@ export function itemPreviewBlocks(t: CatalogueTranslator, item: PreviewFields) {
     };
 }
 
+/**
+ * A rule's post to a chat channel (5.4b; C13 and decision 709): the rule's
+ * words as `plain_text`, then, for an event about a work item, the item's
+ * preview (C12's fields and a button); for another event with a page of its
+ * own, a button to it. `text` is Slack's notification fallback, escaped.
+ */
+export function channelPostBlocks(t: CatalogueTranslator, post: { words: string; item: PreviewFields | null; link: string | null }) {
+    const words = { type: 'section', text: plain(post.words, SLACK_LIMITS.sectionText) };
+    const rest = post.item
+        ? itemPreviewBlocks(t, post.item).blocks
+        : post.link
+          ? [{ type: 'actions', elements: [{ type: 'button', action_id: 'open_in_islestone', text: plain(t('preview.open'), 75), url: post.link }] }]
+          : [];
+    return { text: escapeMrkdwn(plainValue(post.words, SLACK_LIMITS.contextText)), blocks: [words, ...rest] };
+}
+
+/** A command's answer the whole channel sees (`/islestone channel add`, C14): escaped `mrkdwn`. */
+export function inChannelText(text: string) {
+    return { response_type: 'in_channel' as const, text: escapeMrkdwn(text) };
+}
+
 /** An ephemeral answer (a command's inline answer, or a `response_url` post): escaped `mrkdwn`. */
 export function ephemeralText(text: string) {
     return { response_type: 'ephemeral' as const, text: escapeMrkdwn(text) };

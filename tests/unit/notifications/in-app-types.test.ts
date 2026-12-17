@@ -45,7 +45,12 @@ import {
     COMMENT_NOT_POSTED_NOTIFICATION_TYPE,
 } from '@/app-layer/notifications/comment-email';
 import { IMPORT_NOTIFICATION_COPY } from '@/app-layer/notifications/import';
-import { CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE, CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE } from '@/app-layer/notifications/chat';
+import {
+    CHAT_CHANNEL_REMOVED_NOTIFICATION_TITLE,
+    CHAT_CHANNEL_REMOVED_NOTIFICATION_TYPE,
+    CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE,
+    CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE,
+} from '@/app-layer/notifications/chat';
 import {
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TITLE,
     CHECKLIST_RECORD_COMPLETED_NOTIFICATION_TYPE,
@@ -105,6 +110,7 @@ describe('the in-app type catalogue', () => {
             ...Object.entries(IMPORT_NOTIFICATION_COPY).map(([type, copy]) => ({ type, title: copy.title })),
             // Sub-phase 5.4a: a Slack connection stopped at Slack's side.
             { type: CHAT_CONNECTION_STOPPED_NOTIFICATION_TYPE, title: CHAT_CONNECTION_STOPPED_NOTIFICATION_TITLE },
+            { type: CHAT_CHANNEL_REMOVED_NOTIFICATION_TYPE, title: CHAT_CHANNEL_REMOVED_NOTIFICATION_TITLE },
         ]);
     });
 

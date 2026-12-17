@@ -209,6 +209,7 @@ model Tenant {
   inboundCommentEmails   InboundCommentEmail[]
   chatConnections        ChatConnection[]
   chatIdentities         ChatIdentity[]
+  chatChannels           ChatChannel[]
 
   @@index([organizationId])
 }

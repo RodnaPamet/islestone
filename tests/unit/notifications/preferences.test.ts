@@ -36,6 +36,7 @@ describe('preference defaults and types', () => {
         expect(PREFERENCE_DEFAULTS.EMAIL_COMMENT_NOT_POSTED).toEqual({ inApp: true, email: 'OFF' });
         // 5.4a: a Slack connection stopped at Slack's side rings its managers in the app alone.
         expect(PREFERENCE_DEFAULTS.CHAT_CONNECTION_STOPPED).toEqual({ inApp: true, email: 'OFF' });
+        expect(PREFERENCE_DEFAULTS.CHAT_CHANNEL_REMOVED).toEqual({ inApp: true, email: 'OFF' });
     });
 
     it('the grid lists exactly the types a bell writer emits', () => {
@@ -77,6 +78,8 @@ describe('preference defaults and types', () => {
             'IMPORT_COMPLETED',
             'IMPORT_FAILED',
             'CHAT_CONNECTION_STOPPED',
+            // 5.4b: a chat channel Islestone can no longer post to rings its managers in the app alone.
+            'CHAT_CHANNEL_REMOVED',
         ]);
         // A webhook on hold (5.2c) rings its managers in the app alone.
         expect(PREFERENCE_DEFAULTS.WEBHOOK_HELD).toEqual({ inApp: true, email: 'OFF' });

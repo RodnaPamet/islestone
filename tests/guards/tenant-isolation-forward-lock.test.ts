@@ -166,6 +166,8 @@ const ISOLATION_TESTED: Readonly<Record<string, string>> = {
     ImportPersonMatch: 'tests/integration/import-tables-isolation.test.ts',
     ChatConnection: 'tests/integration/chat-isolation.test.ts',
     ChatIdentity: 'tests/integration/chat-isolation.test.ts',
+    // Sub-phase 5.4b.
+    ChatChannel: 'tests/integration/chat-isolation.test.ts',
 };
 
 /** Models proven only structurally, pending a two-tenant test. Empty, and should stay so. */

@@ -56,6 +56,9 @@ const ON_DEMAND_JOBS: Readonly<Record<string, string>> = {
     'intake-email-fetch':
         'One per inbound email delivery: dispatched by receiveInboundEmailEvent behind ' +
         'POST /api/intake/email/resend (sub-phase 2.6c).',
+    'chat-channel-post':
+        "One automation execution's post to one chat channel (sub-phase 5.4b, C13): enqueued by queueChatChannelPosts " +
+        "from Notify's action after its bells commit, and again by runChatChannelPost itself after a 429 or a 5xx, at most three.",
     'chat-event':
         'One per Slack app_uninstalled or tokens_revoked event: dispatched by receiveSlackEvent behind ' +
         'POST /api/chat/slack/events, and by a Slack call refused for its credential (sub-phase 5.4a).',

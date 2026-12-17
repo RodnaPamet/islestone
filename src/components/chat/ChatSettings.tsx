@@ -4,7 +4,10 @@
  * Settings → Chat (sub-phase 5.4a; ADR 0022; owner decisions 700, 701, 703
  * and 705): "Connect Slack", the connected Slack workspaces with their state,
  * last activity and linked accounts, "Remove" on a member's link and
- * "Disconnect" (each through the undo toast). What the caller may do is asked
+ * "Disconnect" (each through the undo toast); and (5.4b, decision 711) the
+ * chat channels automation rules post to, each with who added it, whether a
+ * post reaches it and the projects of the rules naming it, and "Remove"
+ * (through the undo toast). A channel is added from Slack, never here. What the caller may do is asked
  * on the server (`chatAffordances`); without it the page offers no write.
  * `?slack=` is the install callback's outcome.
  *
@@ -19,9 +22,9 @@ import { Plus } from '@inflect/ui/components/ui/icons/nucleo';
 import { Heading } from '@inflect/ui/components/ui/typography';
 import { formatDateTime } from '@inflect/ui/lib/format-date';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
-import type { ChatAffordances, ChatConnectionData } from '@/lib/chat/types';
+import type { ChatAffordances, ChatChannelData, ChatConnectionData } from '@/lib/chat/types';
 
-import { useChatIdentities, useChatSettings, useChatWrites } from './data/use-chat';
+import { useChatChannels, useChatIdentities, useChatSettings, useChatWrites } from './data/use-chat';
 
 const OUTCOMES = ['connected', 'declined', 'failed', 'refused', 'in_use', 'org_install', 'limit', 'disconnecting', 'wrong_app'] as const;
 
@@ -73,6 +76,57 @@ function LinkedAccounts({ connection, canManage }: { connection: ChatConnectionD
                 </div>
             )}
         </div>
+    );
+}
+
+/** A channel's state in one phrase: posting, or why not. */
+function channelStateKey(channel: ChatChannelData): string {
+    if (channel.status === 'REMOVED') return `channelState.${channel.removalReason ?? 'REMOVED'}`;
+    if (channel.sharedOutside) return 'channelState.SHARED_OUTSIDE';
+    if (!channel.postable) return 'channelState.CONNECTION_STOPPED';
+    return 'channelState.POSTING';
+}
+
+function ChatChannels({ canManage }: { canManage: boolean }) {
+    const tChannels = useTranslations('settings.chat');
+    const { data, error } = useChatChannels(true);
+    const writes = useChatWrites();
+    return (
+        <Card as="section" aria-labelledby="chat-channels-heading" className="space-y-default">
+            <Heading level={2} id="chat-channels-heading">
+                {tChannels('channelsHeading')}
+            </Heading>
+            <p className="text-sm text-content-muted">{tChannels('channelsBody')}</p>
+            {error && <p role="alert">{tChannels('channelsLoadFailed')}</p>}
+            {data && data.channels.length === 0 && <p className="text-sm">{tChannels('noChannels')}</p>}
+            {data && data.channels.length > 0 && (
+                <ul className="space-y-tight" aria-label={tChannels('channelsHeading')}>
+                    {data.channels.map((channel) => (
+                        <li key={channel.id} className="flex flex-wrap items-start justify-between gap-default text-sm">
+                            <div className="space-y-tight">
+                                <p className="font-medium text-content-emphasis">{tChannels('channelName', { name: channel.name })}</p>
+                                <p className="text-content-muted">
+                                    {tChannels(channelStateKey(channel))} · {tChannels('channelAddedBy', { name: channel.addedBy.name ?? tChannels('formerMember'), when: formatDateTime(channel.addedAt) })}
+                                </p>
+                                <p className="text-content-muted">
+                                    {channel.rules.count === 0
+                                        ? tChannels('channelNoRules')
+                                        : tChannels('channelRules', {
+                                              count: channel.rules.count,
+                                              projects: [...(channel.rules.workspaceRules > 0 ? [tChannels('channelWorkspaceRules')] : []), ...channel.rules.projects.map((p) => p.name)].join(', ') || tChannels('channelProjectsHidden'),
+                                          })}
+                                </p>
+                            </div>
+                            {canManage && (
+                                <Button variant="secondary" aria-label={tChannels('removeChannelOf', { name: channel.name })} onClick={() => writes.removeChannel(channel)}>
+                                    {tChannels('removeChannel')}
+                                </Button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Card>
     );
 }
 
@@ -153,6 +207,7 @@ export function ChatSettings({ title, affordances, outcome }: { title: string; a
                     </ul>
                 </Card>
             )}
+            {data && data.slackAvailable && affordances.read && <ChatChannels canManage={affordances.manage} />}
         </DashboardLayout>
     );
 }

@@ -55,7 +55,7 @@ import { logger } from '@/lib/observability/logger';
  * job per key. Colon-free by construction and checked, as
  * `tests/guards/bullmq-job-id-rule.test.ts` asks (#3554).
  */
-export function chatJobId(job: 'chat-event' | 'chat-preview' | 'chat-teardown', key: string): string {
+export function chatJobId(job: 'chat-event' | 'chat-preview' | 'chat-teardown' | 'chat-channel-post', key: string): string {
     const id = `${job}-${key.replace(/[^A-Za-z0-9_-]/g, '')}`;
     if (!isValidBullMqJobId(id)) throw new Error(`chatJobId: "${id}" is not a valid BullMQ job id`);
     return id;
@@ -293,8 +293,8 @@ export type ChatTeardownOutcome = 'removed' | 'not_found' | 'skipped';
 /**
  * The teardown (rule 25), as the workspace's system user: Slack's
  * `apps.uninstall` first (it revokes the token; a credential Slack no longer
- * honours means the app is already gone), then the token, the links and the
- * connection in one transaction. A throttle or an outage throws, for the
+ * honours means the app is already gone), then the token, the channels
+ * (5.4b), the links and the connection in one transaction. A throttle or an outage throws, for the
  * queue's retry; the connection stays DISCONNECTING.
  */
 export async function runChatTeardown(input: { tenantId: string; connectionId: string }): Promise<ChatTeardownOutcome> {
@@ -310,6 +310,7 @@ export async function runChatTeardown(input: { tenantId: string; connectionId: s
     if (token) uninstalled = await uninstallSlackApp(token);
     const removed = await runInTenantContext(ctx, async (db) => {
         if (!(await ChatRepository.lockConnection(db, ctx, input.connectionId))) return null;
+        const channels = await ChatRepository.deleteChannelsOfConnection(db, ctx, input.connectionId);
         const links = await ChatRepository.deleteIdentitiesOfConnection(db, ctx, input.connectionId);
         const count = await ChatRepository.deleteConnection(db, ctx, input.connectionId);
         if (count === 0) return null;
@@ -317,9 +318,9 @@ export async function runChatTeardown(input: { tenantId: string; connectionId: s
             action: 'CHAT_TORN_DOWN',
             entityType: 'ChatConnection',
             entityId: input.connectionId,
-            details: 'Removed a Slack connection and its linked accounts',
+            details: 'Removed a Slack connection, its channels and its linked accounts',
             detailsJson: { category: 'entity_lifecycle', entityName: 'ChatConnection', operation: 'deleted' },
-            metadata: { provider: 'SLACK', linkedAccountsRemoved: links, uninstall: uninstalled },
+            metadata: { provider: 'SLACK', linkedAccountsRemoved: links, channelsRemoved: channels, uninstall: uninstalled },
         });
         return links;
     });

@@ -84,7 +84,7 @@ function recurringDraft(): RuleDraft {
         triggerEvent: 'RULE_SCHEDULE_FIRED',
         schedule: { ...d.schedule, frequency: 'WEEKLY', time: '08:45', weekdays: [1, 5] },
         actionType: 'NOTIFY',
-        notify: { words: 'Plan the week', userIds: [MEMBERS[0]!.id], recipientListIds: [], roles: [] },
+        notify: { words: 'Plan the week', userIds: [MEMBERS[0]!.id], recipientListIds: [], roles: [], chatChannelIds: [] },
     };
 }
 

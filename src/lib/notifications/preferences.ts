@@ -69,6 +69,7 @@ export const PREFERENCE_TYPES = [
     'IMPORT_COMPLETED',
     'IMPORT_FAILED',
     'CHAT_CONNECTION_STOPPED',
+    'CHAT_CHANNEL_REMOVED',
 ] as const satisfies readonly NotificationType[];
 
 export type PreferenceType = (typeof PREFERENCE_TYPES)[number];
@@ -137,6 +138,7 @@ export const IN_APP_ONLY_TYPES = [
     'IMPORT_COMPLETED',
     'IMPORT_FAILED',
     'CHAT_CONNECTION_STOPPED',
+    'CHAT_CHANNEL_REMOVED',
 ] as const satisfies readonly PreferenceType[];
 
 export function offersEmail(type: NotificationType): boolean {
@@ -246,6 +248,8 @@ export const PREFERENCE_DEFAULTS: Record<NotificationType, PreferenceChoice> = {
     IMPORT_FAILED: { inApp: true, email: 'OFF' },
     // 5.4a: Slack stopped a chat connection (uninstalled, token revoked), to holders of `integrations.manage`, in the bell only.
     CHAT_CONNECTION_STOPPED: { inApp: true, email: 'OFF' },
+    // 5.4b: a chat channel Slack says Islestone can no longer post to, or one that became shared outside, to holders of `integrations.manage`, in the bell only.
+    CHAT_CHANNEL_REMOVED: { inApp: true, email: 'OFF' },
 };
 
 /** What the workspace's settings say (`TenantNotificationSettings`). */

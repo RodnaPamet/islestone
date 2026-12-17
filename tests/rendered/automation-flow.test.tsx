@@ -258,4 +258,5 @@ const NAMES = {
     list: () => undefined,
     rule: () => undefined,
     webhook: () => undefined,
+    chatChannel: () => undefined,
 };

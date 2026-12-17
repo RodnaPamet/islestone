@@ -27,6 +27,8 @@ export interface RuleNames {
     rule: (id: string) => string | undefined;
     /** 5.1d: a webhook's name, for a reader who may read webhooks; otherwise none. */
     webhook: (id: string) => string | undefined;
+    /** 5.4b: a chat channel's name, for a reader who may read the channels; otherwise none. */
+    chatChannel: (id: string) => string | undefined;
 }
 
 function named(t: Translate, name: string | undefined): string {
@@ -70,7 +72,13 @@ export function actionWords(t: Translate, rule: Pick<AutomationRuleData, 'action
                 ...c.userIds.map((id) => named(t, names.person(id))),
                 ...c.recipientListIds.map((id) => named(t, names.list(id))),
             ];
-            return t('words.notify', { who: who.join(', ') });
+            // 5.4b: the chat channels it posts to, by name for a reader of them.
+            const channels = c.chatChannelIds.map((id) => {
+                const name = names.chatChannel(id);
+                return name ? `#${name}` : t('words.aChatChannel');
+            });
+            if (channels.length === 0) return t('words.notify', { who: who.join(', ') });
+            return who.length > 0 ? t('words.notifyChannels', { who: who.join(', '), channels: channels.join(', ') }) : t('words.postToChannels', { channels: channels.join(', ') });
         }
         case 'CREATE_WORK_ITEM': {
             const c = action.config;

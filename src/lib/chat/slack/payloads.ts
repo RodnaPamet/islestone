@@ -186,11 +186,11 @@ export function parseSlashCommand(rawBody: string): SlashCommand | null {
 }
 
 /**
- * `/islestone`'s words (the map's rule 27, as 5.4a builds it): `new <title>`,
- * `link`, `help`. `channel add` and `channel remove` are 5.4b's and answer
- * that adding channels is not available yet; anything else answers help.
+ * `/islestone`'s five words (the map's rule 27): `new <title>`, `link`,
+ * `channel add`, `channel remove` (5.4b) and `help`; anything else answers
+ * help.
  */
-export type SlashCommandIntent = { word: 'new'; title: string } | { word: 'link' } | { word: 'channel' } | { word: 'help' };
+export type SlashCommandIntent = { word: 'new'; title: string } | { word: 'link' } | { word: 'channelAdd' } | { word: 'channelRemove' } | { word: 'help' };
 
 export function slashCommandIntent(text: string): SlashCommandIntent {
     const trimmed = text.trim();
@@ -200,8 +200,13 @@ export function slashCommandIntent(text: string): SlashCommandIntent {
             return { word: 'new', title: trimmed.slice(first.length).trim() };
         case 'link':
             return rest.length === 0 ? { word: 'link' } : { word: 'help' };
-        case 'channel':
-            return { word: 'channel' };
+        case 'channel': {
+            const [verb = '', ...more] = rest;
+            if (more.length > 0) return { word: 'help' };
+            if (verb.toLowerCase() === 'add') return { word: 'channelAdd' };
+            if (verb.toLowerCase() === 'remove') return { word: 'channelRemove' };
+            return { word: 'help' };
+        }
         default:
             return { word: 'help' };
     }
