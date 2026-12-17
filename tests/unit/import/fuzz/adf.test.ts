@@ -93,5 +93,17 @@ describe('the ADF converter, fuzzed', () => {
         expect(bestTimeMs(() => check(wide), 1_500)).toBeLessThan(1_500);
     });
 
-    // Examples the fuzzing found: none yet.
+    // Examples the fuzzing found.
+    it('a card or link to a path stays text, never a link into Islestone (FC_SEED=-555356791 FC_PATH=66:2:2:5:4:4:4:4)', () => {
+        for (const content of [
+            [{ type: 'blockCard', attrs: { url: '/relative' } }],
+            [{ type: 'paragraph', content: [{ type: 'inlineCard', attrs: { url: '/relative' } }] }],
+            [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: '/api/t/x' } }] }] }],
+            [{ type: 'paragraph', content: [{ type: 'text', text: 'call', marks: [{ type: 'link', attrs: { href: 'tel:+359' } }] }] }],
+        ]) {
+            const input = { version: 1, type: 'doc', content };
+            expect(() => check(input)).not.toThrow();
+            expect(JSON.stringify(adfToItemText(input).document)).not.toContain('"href"');
+        }
+    });
 });

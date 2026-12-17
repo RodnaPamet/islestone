@@ -7,7 +7,8 @@
  *   paragraph, heading (levels above 3 as 3), blockquote, bullet and ordered
  *   lists (a list item's first child made a paragraph), code block, rule,
  *   hard break, text with bold (`strong`), italic (`em`), strike, code and
- *   link marks (a link only when `isAllowedPageUri` admits its href);
+ *   link marks (a link only on an absolute `http`, `https` or `mailto`
+ *   address `isAllowedPageUri` admits, `importedLinkHref`);
  *   panels, expands, layouts, decision and task lists as their content;
  *   tables as one paragraph a row, cells joined by " | "; media as
  *   "[image: name]" or "[file]"; mentions as the name as text (rule 13: no
@@ -26,6 +27,19 @@
  */
 import type { ItemTextDocument, ItemTextMark, ItemTextNode } from '@/lib/pages/item-text';
 import { isAllowedPageUri } from '@/lib/pages/link-uri';
+
+/**
+ * The href an imported link may keep, or null. Islestone's link rule admits a
+ * same-origin path (`/…`) and `tel:`, but a path in Jira's text is relative to
+ * the Jira site, so kept as a link it would point into Islestone; a link from
+ * an import is kept only on an absolute `http`, `https` or `mailto` address,
+ * and anything else stays as its text.
+ */
+export function importedLinkHref(raw: string): string | null {
+    const href = raw.trim();
+    if (!href || href.length > 2_000 || !isAllowedPageUri(href)) return null;
+    return /^(?:https?|mailto):/i.test(href) ? href : null;
+}
 
 /** The converter's own bounds, under item text's (10,000 nodes, 100,000 characters of JSON, 16 levels). */
 export const ADF_LIMITS = { maxNodes: 8_000, maxJsonChars: 80_000, maxListDepth: 5, maxInputDepth: 64, maxTextChars: 30_000, maxLines: 2_000 } as const;
@@ -117,8 +131,8 @@ function marksOf(node: Obj): ItemTextMark[] {
                 out.set('code', { type: 'code' });
                 break;
             case 'link': {
-                const href = isObj(m.attrs) ? str(m.attrs.href).trim() : '';
-                if (href && href.length <= 2_000 && isAllowedPageUri(href)) out.set('link', { type: 'link', attrs: { href } });
+                const href = importedLinkHref(isObj(m.attrs) ? str(m.attrs.href) : '');
+                if (href) out.set('link', { type: 'link', attrs: { href } });
                 break;
             }
             default:
@@ -226,7 +240,7 @@ function inlineOf(node: Obj, b: Budget, depth: number): ItemTextNode[] {
                 break;
             case 'inlineCard': {
                 const url = isObj(c.attrs) ? str(c.attrs.url).trim() : '';
-                if (url && url.length <= 2_000 && isAllowedPageUri(url)) push(textNode(url, [{ type: 'link', attrs: { href: url } }], b));
+                if (importedLinkHref(url)) push(textNode(url, [{ type: 'link', attrs: { href: url } }], b));
                 else push(textNode(url, [], b));
                 break;
             }
@@ -382,7 +396,7 @@ function blocksOf(nodes: Obj[], b: Budget, depth: number, listDepth: number): It
             case 'embedCard': {
                 const url = isObj(n.attrs) ? str(n.attrs.url).trim() : '';
                 if (!url) break;
-                const t = textNode(url, url.length <= 2_000 && isAllowedPageUri(url) ? [{ type: 'link', attrs: { href: url } }] : [], b);
+                const t = textNode(url, importedLinkHref(url) ? [{ type: 'link', attrs: { href: url } }] : [], b);
                 const p = t ? paragraph([t], b) : null;
                 if (p) out.push(p);
                 break;
