@@ -25,6 +25,7 @@ import { visibleProjects, type ProjectVisibility } from '@/app-layer/policies/pr
 import { ChecklistRepository } from '@/app-layer/repositories/ChecklistRepository';
 import { ChecklistRecordRepository } from '@/app-layer/repositories/ChecklistRecordRepository';
 import { CommentEmailRepository } from '@/app-layer/repositories/CommentEmailRepository';
+import { ImportedChangeRepository, ImportedEntityRepository, ImportStagedRepository, WorkImportRepository } from '@/app-layer/repositories/ImportRepository';
 import { ItemTextConversionRepository } from '@/app-layer/repositories/ItemTextConversionRepository';
 import { AutomationExecutionRepository } from '@/app-layer/repositories/AutomationExecutionRepository';
 import { AutomationRuleRepository } from '@/app-layer/repositories/AutomationRuleRepository';
@@ -44,12 +45,14 @@ import { WorkloadRepository } from '@/app-layer/repositories/WorkloadRepository'
 import { WorkItemTransitionRepository, type RecordScope } from '@/app-layer/repositories/WorkItemTransitionRepository';
 import { CommentRepository, listSortSpec, WorkItemRepository, type WorkItemFilters } from '@/app-layer/repositories/WorkItemRepository';
 import type { RequestContext } from '@/app-layer/types';
+import { CSV_ROW_REFUSALS } from '@/app-layer/usecases/import/csv-plan';
 import { resolveWorkingCalendars } from '@/app-layer/usecases/working-calendar';
 import type { PrismaTx } from '@/lib/db-context';
 import { runInTenantContext } from '@/lib/db-context';
 import { prisma } from '@/lib/prisma';
 import { sortValuesOf, type SortCursor } from '@/lib/pagination';
 import type { ListSort } from '@/lib/work-items/list-sorts';
+import { IMPORT_LIMITS } from '@/lib/import/counts';
 import { MENTIONING_PAGES_MAX } from '@/lib/work-items/refs';
 
 import { conditionMisses, GUARDED_TABLES, judgePlans, type CapturedPlan, type PlanVerdict } from './plan-capture';
@@ -458,6 +461,41 @@ const RUNNERS: Record<string, Runner> = {
     // The pages only: the purge deletes them after, which a plan check must not.
     'email comments: the purge page': (w, db, ctx) => CommentEmailRepository.purgeableInboundPage(db, ctx, new Date(Date.now() - 30 * DAY)),
     'email comments: expired addresses': (w, db, ctx) => CommentEmailRepository.expiredAddressPage(db, ctx, new Date()),
+    // Imports (5.5a, decision 776): each read as the import's page, its chunks, the dry run and the undo take it.
+    "imports: the workspace's imports": (w, db, ctx) => WorkImportRepository.list(db, ctx, 50),
+    "imports: a chunk's records by source id": async (w, db, ctx) => {
+        const source = { sourceKind: 'CSV' as const, sourceWorkspaceId: w.importSourceWorkspaceId };
+        await ImportedEntityRepository.findMany(db, ctx, source, 'WORK_ITEM', w.importItemSourceIds);
+        return ImportedEntityRepository.findMany(db, ctx, source, 'COMMENT', w.importCommentSourceIds);
+    },
+    "imports: a chunk's parents by name": (w, db, ctx) =>
+        ImportedEntityRepository.itemsOfImportByName(db, ctx, { sourceKind: 'CSV', sourceWorkspaceId: w.importSourceWorkspaceId }, w.recentImportId, {
+            sourceEntityIds: w.importItemSourceIds.slice(0, 50),
+            sourceKeys: w.importItemSourceKeys.slice(50),
+        }),
+    // The chunk's page from the stopped import's cursor, and the dry run's page of 500 from its start.
+    'imports: the staged walk': async (w, db, ctx) => {
+        await ImportStagedRepository.page(db, ctx, w.stoppedImportId, w.stoppedOrdinal, IMPORT_LIMITS.chunkItems);
+        return ImportStagedRepository.page(db, ctx, w.stoppedImportId, 0, 500);
+    },
+    // The import's page's lists: a completed import's refused rows, and a stopped one's planned refusals past its cursor.
+    'imports: staged rows by outcome': async (w, db, ctx) => {
+        await ImportStagedRepository.byOutcome(db, ctx, w.recentImportId, 'REFUSED', -1, 101);
+        return ImportStagedRepository.byOutcome(db, ctx, w.stoppedImportId, 'PLANNED_REFUSED', -1, 101, CSV_ROW_REFUSALS);
+    },
+    "imports: the dry run's codes": (w, db, ctx) => ImportStagedRepository.codeCounts(db, ctx, w.stoppedImportId),
+    "imports: an item's imported changes": async (w, db, ctx) => {
+        await ImportedChangeRepository.forItem(db, ctx, w.importedChangeItemId, null, 101);
+        return ImportedEntityRepository.sourceOfItem(db, ctx, w.importedChangeItemId);
+    },
+    "imports: the palette's lookup by a source key": (w, db, ctx) => ImportedEntityRepository.itemIdBySourceKey(db, ctx, w.importItemSourceKeys[0]!),
+    // The undo's page: what the import first wrote, those items' states, and the live children of the page.
+    "imports: the undo's walk": async (w, db, ctx, v) => {
+        const entities = await ImportedEntityRepository.firstWrittenBy(db, ctx, w.recentImportId, 'WORK_ITEM', null, 100);
+        const ids = entities.map((e) => e.islestoneId);
+        await WorkItemRepository.importStates(db, ctx, v, ids);
+        return WorkItemRepository.liveChildrenOf(db, ctx, v, ids);
+    },
     'job: the attachment purge': async (w, db, ctx) => {
         // Both pages as the purge takes them (a removal ninety days back finds none on the seed, and every seeded
         // file is attached: the cost is finding that out on the two indexes, decision 550).

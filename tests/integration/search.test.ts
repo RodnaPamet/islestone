@@ -160,6 +160,38 @@ describeFn('workspace search (2.7b)', () => {
         expect((await searchWorkspace(ctxA(), `SRA-${items.deleted!.number}`)).hits.filter((h) => h.type === 'workItem')).toEqual([]);
     });
 
+    it("a source's key an import kept finds the item it became, after the workspace's own keys (decision 840)", async () => {
+        const record = (tenantId: string, sourceKey: string, islestoneId: string, sourceEntityId: string, undoneAt: Date | null = null) => ({
+            tenantId,
+            sourceKind: 'JIRA' as const,
+            sourceWorkspaceId: `${TAG}-cloud`,
+            entityKind: 'WORK_ITEM' as const,
+            sourceEntityId,
+            sourceKey,
+            islestoneId,
+            firstImportId: `${TAG}-imp`,
+            lastImportId: `${TAG}-imp`,
+            contentHash: 'a'.repeat(64),
+            undoneAt,
+        });
+        await prisma.importedEntity.createMany({
+            data: [
+                record(tenantA, 'JRA_X-12', items.copy!.id, '1'),
+                record(tenantA, 'JRA_X-13', items.deleted!.id, '2'),
+                record(tenantA, 'JRA_X-14', items.plain!.id, '3', new Date()),
+                record(tenantA, `SRA-${items.plain!.number}`, items.copy!.id, '4'),
+                record(tenantB, 'JRA_X-15', items.other!.id, '5'),
+            ],
+        });
+        // In any case; a deleted item, an undone record and another workspace's record find nothing.
+        expect((await searchWorkspace(ctxA(), 'jra_x-12')).hits[0]).toMatchObject({ id: items.copy!.id, subtitle: `SRA-${items.copy!.number}` });
+        expect((await searchWorkspace(ctxA(), 'JRA_X-13')).hits.filter((h) => h.type === 'workItem')).toEqual([]);
+        expect((await searchWorkspace(ctxA(), 'JRA_X-14')).hits.filter((h) => h.type === 'workItem')).toEqual([]);
+        expect((await searchWorkspace(ctxA(), 'JRA_X-15')).hits.filter((h) => h.type === 'workItem')).toEqual([]);
+        // The workspace's own key wins over a source's.
+        expect((await searchWorkspace(ctxA(), `SRA-${items.plain!.number}`)).hits[0]?.id).toBe(items.plain!.id);
+    });
+
     it('a project key prefix finds the project', async () => {
         const r = await searchWorkspace(ctxA(), 'sra');
         expect(r.hits.find((h) => h.type === 'project')).toMatchObject({ title: 'Login revamp', score: 100 });

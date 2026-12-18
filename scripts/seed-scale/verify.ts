@@ -29,11 +29,13 @@ import { verifyAuditChain } from '../../src/lib/audit';
 import { runInTenantContext } from '../../src/lib/db-context';
 import { CANVAS_SCHEMA_REVISION } from '../../src/lib/canvas/schema';
 import { commentTokenFor, commentTokenHash } from '../../src/lib/comment-email/token';
+import { CsvMappingSchema } from '../../src/lib/import/csv-mapping';
 
 import { seedAutomationCounts } from './automations';
 import { prisma } from '../../src/lib/prisma';
 
 import { COMMENT_EMAIL_SEED, SEED_REPLIES_LAST_DAY } from './comment-email';
+import { IMPORT_SEED, importExpectations } from './imports';
 import { PAGE_RATIOS } from './pages';
 import { canvasCount, REFERENCE_RATIOS } from './references';
 import { shapeItemCount, type Shape } from './shapes';
@@ -80,6 +82,11 @@ export interface WorkspaceReport {
     /** Sub-phase 5.4d (decision 758): comment addresses and received replies. */
     commentAddresses: number;
     commentReplies: number;
+    /** Sub-phase 5.5a (decision 776): the seeded imports, their imported entities, imported changes and staged rows. */
+    imports: number;
+    importedEntities: number;
+    importedChanges: number;
+    stagedRows: number;
 }
 
 export interface SeedReport {
@@ -262,6 +269,42 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
     );
     const wrongTokens = sampledAddresses.filter((a) => commentTokenHash(commentTokenFor(a.id)) !== a.tokenHash).length;
 
+    // Sub-phase 5.5a (decision 776): the seeded imports (created before the run day; the perf suite's own imports are
+    // removed after it), every record naming a row of the workspace, each held staged copy whole, the stopped one's
+    // written rows exactly its cursor, and every encrypted column in the envelope.
+    const SEEDED = `"tenantId" = $1 AND "createdAt" < now() - interval '1 day'`;
+    const seededImports = await q(`SELECT count(*) AS n FROM "WorkImport" WHERE ${SEEDED}`);
+    const completedImports = await q(`SELECT count(*) AS n FROM "WorkImport" WHERE ${SEEDED} AND "status" = 'COMPLETED'`);
+    const stoppedImports = await q(`SELECT count(*) AS n FROM "WorkImport" WHERE ${SEEDED} AND "status" = 'STOPPED'`);
+    const againImports = await q(`SELECT count(*) AS n FROM "WorkImport" WHERE ${SEEDED} AND "previousImportId" IS NOT NULL`);
+    const importedEntities = await q(`SELECT count(*) AS n FROM "ImportedEntity" WHERE "tenantId" = $1`);
+    const importedItems = await q(`SELECT count(*) AS n FROM "ImportedEntity" WHERE "tenantId" = $1 AND "entityKind" = 'WORK_ITEM'`);
+    const touchedAgain = await q(`SELECT count(*) AS n FROM "ImportedEntity" WHERE "tenantId" = $1 AND "lastImportId" <> "firstImportId"`);
+    const strayEntities = await q(
+        `SELECT count(*) AS n FROM "ImportedEntity" e WHERE e."tenantId" = $1 AND (
+            (e."entityKind" = 'WORK_ITEM' AND NOT EXISTS (SELECT 1 FROM "WorkItem" w WHERE w."id" = e."islestoneId" AND w."tenantId" = e."tenantId"))
+         OR (e."entityKind" = 'COMMENT' AND NOT EXISTS (SELECT 1 FROM "Comment" c WHERE c."id" = e."islestoneId" AND c."tenantId" = e."tenantId"))
+         OR (e."entityKind" = 'PROJECT' AND NOT EXISTS (SELECT 1 FROM "Project" p WHERE p."id" = e."islestoneId" AND p."tenantId" = e."tenantId"))
+         OR NOT EXISTS (SELECT 1 FROM "WorkImport" i WHERE i."id" = e."firstImportId" AND i."tenantId" = e."tenantId"))`,
+    );
+    const importedChanges = await q(`SELECT count(*) AS n FROM "ImportedChange" WHERE "tenantId" = $1`);
+    const stagedRows = await q(`SELECT count(*) AS n FROM "ImportStagedEntity" WHERE "tenantId" = $1`);
+    const stagedMismatches = await q(
+        `SELECT count(*) AS n FROM "WorkImport" i WHERE i."tenantId" = $1 AND i."createdAt" < now() - interval '1 day'
+            AND (SELECT count(*) FROM "ImportStagedEntity" s WHERE s."workImportId" = i."id") <> CASE WHEN i."stagedPurgedAt" IS NULL THEN i."stagedCount" ELSE 0 END`,
+    );
+    const cursorMismatches = await q(
+        `SELECT count(*) AS n FROM "WorkImport" i WHERE i."tenantId" = $1 AND i."status" = 'STOPPED' AND i."createdAt" < now() - interval '1 day'
+            AND (SELECT count(*) FROM "ImportStagedEntity" s WHERE s."workImportId" = i."id" AND s."outcome" IS NOT NULL) <> (i."cursorJson"->>'ordinal')::int`,
+    );
+    const plannedRefusals = await q(`SELECT count(*) AS n FROM "ImportStagedEntity" WHERE "tenantId" = $1 AND "outcome" IS NULL AND "outcomeCode" IS NOT NULL`);
+    const importBadEnvelopes = await q(
+        `SELECT (SELECT count(*) FROM "WorkImport" WHERE "tenantId" = $1 AND ("scopeEncrypted" NOT LIKE 'v2:%' OR "mappingEncrypted" NOT LIKE 'v2:%'))
+              + (SELECT count(*) FROM "ImportStagedEntity" WHERE "tenantId" = $1 AND "payloadEncrypted" NOT LIKE 'v2:%')
+              + (SELECT count(*) FROM "ImportedChange" WHERE "tenantId" = $1 AND "changeEncrypted" NOT LIKE 'v2:%')
+              + (SELECT count(*) FROM "ImportPersonMatch" WHERE "tenantId" = $1 AND "displayNameEncrypted" NOT LIKE 'v2:%') AS n`,
+    );
+
     check(items === shapeItemCount(shape), `${slug} holds ${items} items, the shape ${shapeItemCount(shape)}`);
     check(liveItems > items * 0.95 && liveItems < items, `${slug}: ${liveItems} of ${items} items live (about 1 % are deleted)`);
     check(comments > items * 2 && comments < items * 4, `${slug}: ${comments} comments for ${items} items (about three each)`);
@@ -318,6 +361,18 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         `${slug}: ${commentReplies} received replies for ${addressedItems} addressed items (about ${COMMENT_EMAIL_SEED.repliesPerItem} each)`,
     );
     check(repliesLastDay <= SEED_REPLIES_LAST_DAY && purgeableReplies > 0 && pendingReplies > 0, `${slug}: ${repliesLastDay} replies in the last day (at most ${SEED_REPLIES_LAST_DAY}), ${purgeableReplies} past the purge, ${pendingReplies} pending`);
+    const importsExpected = importExpectations();
+    check(
+        seededImports === importsExpected.imports && completedImports === importsExpected.completed && stoppedImports === importsExpected.stopped && againImports === 1,
+        `${slug}: ${seededImports} seeded imports, ${completedImports} completed, ${stoppedImports} stopped, ${againImports} imported again (${importsExpected.imports}, ${importsExpected.completed}, ${importsExpected.stopped} and 1 expected)`,
+    );
+    check(strayEntities === 0 && importedItems > 0 && touchedAgain >= importedItems / 4, `${slug}: ${strayEntities} imported entities naming no row of the workspace, ${importedItems} items, ${touchedAgain} last written by a later import`);
+    check(
+        importedChanges > importedItems * 0.5 * IMPORT_SEED.changesPerItem && importedChanges < importedItems * 2 * IMPORT_SEED.changesPerItem,
+        `${slug}: ${importedChanges} imported changes for ${importedItems} imported items (about ${IMPORT_SEED.changesPerItem} on each completed import's)`,
+    );
+    check(stagedRows > 0 && stagedMismatches === 0 && cursorMismatches === 0 && plannedRefusals > 0, `${slug}: ${stagedRows} staged rows, ${stagedMismatches} imports whose staged copy is not whole, ${cursorMismatches} stopped imports whose written rows are not their cursor, ${plannedRefusals} planned refusals`);
+    check(importBadEnvelopes === 0, `${slug}: ${importBadEnvelopes} import scopes, mappings, staged rows, imported changes or people not in the workspace key's envelope`);
     check(timeOffShapes === 1 && timeOffPlain === 0, `${slug}: time off's types are not one padded ciphertext length (${timeOffShapes} lengths, ${timeOffPlain} not in the envelope)`);
 
     const chain = await verifyAuditChain(tenantId);
@@ -344,6 +399,14 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
             check(hits.matches.some((h) => h.workItemId === row.id), `${slug}: item ${row.id} is not found by its own description`);
             decryptedChecked++;
         }
+        // Sub-phase 5.5a: each seeded import's scope and mapping, and an imported change, decrypt to what their readers parse.
+        const seeded = await db.workImport.findMany({ where: { tenantId, createdAt: { lt: new Date(Date.now() - 86_400_000) } }, take: 10, select: { id: true, scopeEncrypted: true, mappingEncrypted: true } });
+        for (const imp of seeded) {
+            const scope = JSON.parse(imp.scopeEncrypted) as { kind?: string };
+            check(scope.kind === 'csv' && CsvMappingSchema.safeParse(JSON.parse(imp.mappingEncrypted ?? 'null')).success, `${slug}: import ${imp.id}'s scope or mapping does not parse`);
+        }
+        const change = await db.importedChange.findFirst({ where: { tenantId }, select: { changeEncrypted: true } });
+        check(change !== null && typeof (JSON.parse(change.changeEncrypted) as { field?: unknown }).field === 'string', `${slug}: an imported change does not decrypt to a change`);
     }, { timeout: 120_000 });
 
     return {
@@ -379,6 +442,10 @@ async function verifyWorkspace(bulk: PrismaClient, shape: Shape, slug: string): 
         automationExecutions,
         commentAddresses,
         commentReplies,
+        imports: seededImports,
+        importedEntities,
+        importedChanges,
+        stagedRows,
     };
 }
 

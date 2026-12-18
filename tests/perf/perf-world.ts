@@ -84,6 +84,21 @@ export interface PerfWorld {
     commentAddressId: string;
     commentAddressTokenHash: string;
     commentAddressItemId: string;
+    /**
+     * Sub-phase 5.5a (decision 776; `scripts/seed-scale/imports.ts`): the seeded imports. `recentImportId` completed
+     * five days ago and keeps its staged copy (the undo's walk reads its first page); `stoppedImportId` stopped half
+     * way at `stoppedOrdinal`.
+     */
+    recentImportId: string;
+    stoppedImportId: string;
+    stoppedOrdinal: number;
+    /** The recent import's source (a CSV file's SHA-256), 100 of its items' source ids and keys and those items' recorded comments' ids. */
+    importSourceWorkspaceId: string;
+    importItemSourceIds: string[];
+    importItemSourceKeys: string[];
+    importCommentSourceIds: string[];
+    /** The live item of a live, unarchived project with the most imported changes (an item's Activity). */
+    importedChangeItemId: string;
 }
 
 export function perfShape(): string {
@@ -246,6 +261,39 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         tenantId,
         heavy.id,
     );
+    // Sub-phase 5.5a: the seed's imports (created before the run day; the perf suite's own are removed after it).
+    const seededImport = (where: string) =>
+        one<{ id: string; sourceWorkspaceId: string; ordinal: number | null }>(
+            db,
+            `SELECT i."id", i."sourceWorkspaceId", (i."cursorJson"->>'ordinal')::int AS "ordinal" FROM "WorkImport" i
+              WHERE i."tenantId" = $1 AND i."createdAt" < now() - interval '1 day' AND ${where} ORDER BY i."createdAt", i."id" LIMIT 1`,
+            tenantId,
+        );
+    const recentImport = await seededImport(`i."status" = 'COMPLETED' AND i."stagedPurgedAt" IS NULL`);
+    const stoppedImport = await seededImport(`i."status" = 'STOPPED'`);
+    // A chunk's 100 rows from the middle of the recent import's file, and the comments recorded for them.
+    const importItems = await db.$queryRawUnsafe<Array<{ sourceEntityId: string; sourceKey: string; islestoneId: string }>>(
+        `SELECT "sourceEntityId", "sourceKey", "islestoneId" FROM "ImportedEntity"
+          WHERE "tenantId" = $1 AND "firstImportId" = $2 AND "entityKind" = 'WORK_ITEM' ORDER BY "sourceEntityId" OFFSET 400 LIMIT 100`,
+        tenantId,
+        recentImport.id,
+    );
+    if (importItems.length !== 100) throw new Error(`perf: the recent import records ${importItems.length} of 100 items past its 400th`);
+    const importComments = await db.$queryRawUnsafe<Array<{ sourceEntityId: string }>>(
+        `SELECT "sourceEntityId" FROM "ImportedEntity" WHERE "tenantId" = $1 AND "firstImportId" = $2 AND "entityKind" = 'COMMENT'
+            AND split_part("sourceEntityId", '#', 1) = ANY($3::text[]) ORDER BY "sourceEntityId"`,
+        tenantId,
+        recentImport.id,
+        importItems.map((i) => i.sourceEntityId),
+    );
+    const importedChangeItem = await one<{ id: string }>(
+        db,
+        `SELECT c."workItemId" AS "id" FROM "ImportedChange" c
+           JOIN "WorkItem" w ON w."id" = c."workItemId" AND w."deletedAt" IS NULL
+           JOIN "Project" p ON p."id" = w."projectId" AND p."deletedAt" IS NULL AND p."archivedAt" IS NULL
+          WHERE c."tenantId" = $1 GROUP BY c."workItemId" ORDER BY count(*) DESC, c."workItemId" LIMIT 1`,
+        tenantId,
+    );
     const lastMonday = await one<{ monday: string }>(db, `SELECT to_char(date_trunc('week', CURRENT_DATE) - interval '7 days', 'YYYY-MM-DD') AS "monday"`);
     const ctx = await resolveMemberContext({ tenantId, userId: heavy.id, job: 'perf' });
     if (!ctx) throw new Error('perf: the heavy member does not resolve');
@@ -296,5 +344,13 @@ export async function loadPerfWorld(db: PrismaClient): Promise<PerfWorld> {
         commentAddressId: commentAddress.id,
         commentAddressTokenHash: commentAddress.tokenHash,
         commentAddressItemId: commentAddress.workItemId,
+        recentImportId: recentImport.id,
+        stoppedImportId: stoppedImport.id,
+        stoppedOrdinal: stoppedImport.ordinal ?? 0,
+        importSourceWorkspaceId: recentImport.sourceWorkspaceId,
+        importItemSourceIds: importItems.map((i) => i.sourceEntityId),
+        importItemSourceKeys: importItems.map((i) => i.sourceKey),
+        importCommentSourceIds: importComments.map((c) => c.sourceEntityId),
+        importedChangeItemId: importedChangeItem.id,
     };
 }

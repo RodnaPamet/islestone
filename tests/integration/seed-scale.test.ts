@@ -12,6 +12,7 @@ import type { PrismaClient } from '@prisma/client';
 
 import { PAGE_COMMENTS_MAX } from '@/app-layer/repositories/PageCommentRepository';
 import { seedAutomationCounts } from '../../scripts/seed-scale/automations';
+import { importExpectations } from '../../scripts/seed-scale/imports';
 import { PAGE_RATIOS } from '../../scripts/seed-scale/pages';
 import { canvasCount, REFERENCE_RATIOS } from '../../scripts/seed-scale/references';
 import { seedScale } from '../../scripts/seed-scale/seed';
@@ -64,6 +65,11 @@ describeFn('the scale seeder (mini shape)', () => {
             // Sub-phase 5.4d (decision 758): comment addresses on the live items and about three replies an item (verify.ts checks their shape).
             expect(w.commentAddresses).toBeGreaterThan(w.liveItems);
             expect(w.commentReplies).toBeGreaterThan(w.liveItems * 2);
+            // Sub-phase 5.5a (decision 776): five imports, one stopped half way, their records, imported changes and a staged copy (verify.ts checks their shape).
+            expect(w.imports).toBe(importExpectations().imports);
+            expect(w.importedEntities).toBeGreaterThan(0);
+            expect(w.importedChanges).toBeGreaterThan(0);
+            expect(w.stagedRows).toBeGreaterThan(0);
             // Sub-phase 3.6a: a back-dated year in the record, about six rows an item.
             expect(w.transitionRows).toBeGreaterThan(w.items * 3);
             expect(w.yearCompletions).toBeGreaterThan(w.items * 0.3);

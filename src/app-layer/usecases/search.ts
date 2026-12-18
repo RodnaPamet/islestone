@@ -45,6 +45,7 @@
 import { assertCanReadWorkConfig } from '../policies/work-config.policies';
 import { mayReadWorkItems } from '../policies/work-item.policies';
 import { visibleProjects, type ProjectVisibility } from '../policies/project-visibility';
+import { ImportedEntityRepository } from '../repositories/ImportRepository';
 import { ProjectRepository, type ProjectSearchRow } from '../repositories/ProjectRepository';
 import { SearchVectorRepository, type SearchVectorMatch, type SearchVectorMatches } from '../repositories/SearchVectorRepository';
 import { WorkItemRepository, type WorkItemSearchRow } from '../repositories/WorkItemRepository';
@@ -174,17 +175,29 @@ export function clampPerTypeLimit(raw: number | undefined): number {
 /**
  * The item a typed key names, as `getWorkItemByKey` resolves it: the
  * project's current or retired prefix, then the number, then an alias left
- * by a move. Visibility is applied again by the title read.
+ * by a move, and failing those a source's key an import kept (decision 840).
+ * Visibility is applied again by the title read.
  */
 async function keyHitIdFor(db: PrismaTx, ctx: RequestContext, v: ProjectVisibility, query: string): Promise<string | null> {
     const parsed = parseKey(query);
-    if (!parsed) return null;
-    const prefix = await ProjectRepository.projectIdForPrefix(db, ctx, parsed.prefix);
-    if (!prefix) return null;
-    const live = await WorkItemRepository.findByNumber(db, ctx, v, prefix.projectId, parsed.number);
-    if (live) return live.id;
-    return (await WorkItemRepository.findAlias(db, ctx, prefix.projectId, parsed.number))?.workItemId ?? null;
+    if (parsed) {
+        const prefix = await ProjectRepository.projectIdForPrefix(db, ctx, parsed.prefix);
+        if (prefix) {
+            const live = await WorkItemRepository.findByNumber(db, ctx, v, prefix.projectId, parsed.number);
+            if (live) return live.id;
+            const alias = await WorkItemRepository.findAlias(db, ctx, prefix.projectId, parsed.number);
+            if (alias) return alias.workItemId;
+        }
+    }
+    // Decision 840: a key the workspace does not hold may be a source's, kept by
+    // an import (`ABC-12` pasted from Jira). Asked only of a key-shaped query.
+    const text = query.normalize('NFKC').trim();
+    if (!SOURCE_KEY.test(text)) return null;
+    return ImportedEntityRepository.itemIdBySourceKey(db, ctx, text);
 }
+
+/** A key as a source writes it: Jira's project key (letters, digits, `_`) and a number. */
+const SOURCE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,10}$/;
 
 /** `key` when the query is the code (a key, a prefix) or its start; `title` otherwise. */
 function titleSource(query: string, code: string): 'title' | 'key' {
