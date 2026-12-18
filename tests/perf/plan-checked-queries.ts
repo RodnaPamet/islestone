@@ -740,8 +740,10 @@ export const PLAN_CHECKED_QUERIES: readonly PlanCheckedQuery[] = [
     {
         name: "imports: a chunk's parents by name",
         // `ImportedEntityRepository.itemsOfImportByName` reads no guarded table; its runner calls it.
+        // Since decision 840's index the planner ORs the keys on `ImportedEntity_tenantId_sourceKey_idx`
+        // with the ids on the source-id index (22 buffers on the 10k seed, 82 on the import's own index before).
         methods: [],
-        indexes: ['ImportedEntity_tenantId_lastImportId_entityKind_idx'],
+        indexes: ['ImportedEntity_tenantId_sourceKey_idx'],
         maxBuffers: 165,
         maxBuffers100k: 200,
     },
