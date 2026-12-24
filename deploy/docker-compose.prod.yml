@@ -240,7 +240,7 @@ services:
 
   # ── PgBouncer (transaction pooling) ───────────────────────────────────
   pgbouncer:
-    image: edoburu/pgbouncer:v1.26.1-p0
+    image: edoburu/pgbouncer:v1.26.2-p0
     container_name: islestone-pgbouncer
     restart: unless-stopped
     logging: *default-logging
